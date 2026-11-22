@@ -60,6 +60,11 @@ def test_other_sdk_and_connection_protocol_regressions():
                                     body={'code': 'insufficient_quota'})
     assert normalize_error(error).kind == 'rate_limit'
     assert normalize_error(openai.APIConnectionError(request=request)).kind == 'connection'
+    assert normalize_error(httpx.RemoteProtocolError('peer closed connection')).kind == 'connection'
+    assert normalize_error(httpx.ReadError('stream reset')).kind == 'connection'
+    assert normalize_error(openai.APIError(SECRET, request=request, body={'type': 'server_error', 'code': 'server_error'})).kind == 'server'
+    assert normalize_error(openai.APIError(SECRET, request=request, body={'type': 'rate_limit_error', 'code': 'rate_limit_exceeded'})).kind == 'rate_limit'
+    assert normalize_error(openai.APIError(SECRET, request=request, body={'code': 'insufficient_quota'})).kind == 'quota'
     assert normalize_error(RuntimeError(SECRET)).kind == 'protocol'
     messages = [llm._provider_error(error)['message'] for error in [
         sdk_error({'code': 'insufficient_quota'}), sdk_error({}, 401), sdk_error({}, 404),

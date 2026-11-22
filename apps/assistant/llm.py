@@ -562,10 +562,10 @@ def stream_turn(
                     add_usage(state, None, None)
                     _invalidate_metering(config)
                     yield (clock.expired_event() if clock.remaining() <= 0 else
-                           _cut_off() if emitted else _provider_error(safe, config.base_url))
+                           _cut_off() if emitted else _provider_error(safe, config.base_url, exc_name=type(error).__name__))
                     return
                 if safe.kind not in ("rate_limit", "server") or attempt == RETRY_MAX_ATTEMPTS - 1:
-                    yield _call_failed(clock, safe, config.base_url)
+                    yield _call_failed(clock, safe, config.base_url, exc_name=type(error).__name__)
                     return
                 if clock.remaining() <= delay:
                     yield clock.expired_event()
@@ -1065,19 +1065,19 @@ def _cut_off() -> dict:
     }
 
 
-def _call_failed(clock: "_Clock", e: Exception, base_url: str = "") -> dict:
+def _call_failed(clock: "_Clock", e: Exception, base_url: str = "", *, exc_name: str = "") -> dict:
     """A request that dies once the deadline has passed *is* the deadline --
     the provider timed out because we told it to -- so say that, without a
     traceback. Anything earlier is the provider's."""
     if clock.remaining() <= 0:
         return clock.expired_event()
-    return _provider_error(e, base_url)
+    return _provider_error(e, base_url, exc_name=exc_name)
 
 
-def _provider_error(e: Exception, base_url: str = "") -> dict:
+def _provider_error(e: Exception, base_url: str = "", *, exc_name: str = "") -> dict:
     from .transport import normalize_error
     safe = normalize_error(e)
-    logger.warning("assistant: provider call failed (%s)", safe.kind)
+    logger.warning("assistant: provider call failed (%s, exc=%s)", safe.kind, exc_name or type(e).__name__)
     return {
         "type": "error", "code": "provider",
         "message": {

@@ -32,9 +32,9 @@ _QUOTA_CODES = frozenset({
 def _openai_quota_error(error):
     # Inspect only the SDK's unwrapped structured fields, never provider prose.
     # Other SDKs and arbitrary gateway envelopes retain their existing behavior.
-    from openai import APIStatusError
+    from openai import APIError, APIStatusError
 
-    if not isinstance(error, APIStatusError) or not isinstance(error.body, dict):
+    if not isinstance(error, (APIStatusError, APIError)) or not isinstance(error.body, dict):
         return False
     code, kind = error.body.get("code"), error.body.get("type")
     if type(code) is str and len(code) <= 80 and code in _QUOTA_CODES:
@@ -44,25 +44,52 @@ def _openai_quota_error(error):
     return code is None and type(kind) is str and kind == "insufficient_quota"
 
 
+_STREAM_SERVER_CODES = frozenset({
+    "server_error", "internal_error", "service_unavailable", "engine_overloaded",
+    "model_error", "server_is_overloaded",
+})
+_STREAM_RATE_LIMIT_CODES = frozenset({
+    "rate_limit_exceeded", "rate_limit_error", "too_many_requests", "slow_down",
+})
+_CONNECTION_ERROR_NAMES = frozenset({
+    "APIConnectionError", "APITimeoutError", "TimeoutError", "ConnectionError",
+    "RemoteProtocolError", "ReadError", "ReadTimeout", "WriteError",
+    "ConnectError", "ConnectTimeout", "PoolTimeout", "CloseError",
+})
+
+
 def normalize_error(error):
     if isinstance(error, TransportError):
         return error
     names = {cls.__name__ for cls in type(error).__mro__}
-    status = getattr(error, "status_code", None) or getattr(error, "code", None)
+    raw_status = getattr(error, "status_code", None)
+    if raw_status is None:
+        cand = getattr(error, "code", None)
+        if isinstance(cand, int) or (isinstance(cand, str) and cand.isdigit()):
+            raw_status = cand
+    status = raw_status
     response = getattr(error, "response", None)
     if status is None and isinstance(response, dict):
         status = response.get("ResponseMetadata", {}).get("HTTPStatusCode")
     overload_names = {"overload", "overloaded", "overloaderror", "overloadederror",
                       "overloadexception", "overloadedexception", "overloaded_error"}
     overload = any(name.lower() in overload_names for name in names)
-    # Some SDKs expose HTTP 529 only in a body or service error code.
+    stream_server = False
+    stream_rate_limit = False
+    # Some SDKs expose HTTP 529 or mid-stream SSE errors only in a body or service error code.
     for body in (getattr(error, "body", None), getattr(error, "details", None), response):
         if not isinstance(body, dict):
             continue
         detail = body.get("error", body.get("Error", body))
         if isinstance(detail, dict):
-            overload = overload or any(str(detail.get(key, "")).lower() in overload_names
-                                       for key in ("type", "code", "Code"))
+            vals = [
+                detail[key].lower()
+                for key in ("type", "code", "Code")
+                if isinstance(detail.get(key), str) and len(detail[key]) <= 80
+            ]
+            overload = overload or any(v in overload_names for v in vals)
+            stream_server = stream_server or any(v in _STREAM_SERVER_CODES for v in vals)
+            stream_rate_limit = stream_rate_limit or any(v in _STREAM_RATE_LIMIT_CODES for v in vals)
             if status is None:
                 status = next((detail[key] for key in ("status_code", "status", "code", "Code")
                                if str(detail.get(key, "")).isdigit()), None)
@@ -76,9 +103,16 @@ def normalize_error(error):
         if _openai_quota_error(error):
             return TransportError("quota", "The provider account has reached a credit, spend, or usage limit.")
         return TransportError("rate_limit", "The provider is rate limiting requests.")
-    if overload or isinstance(status, int) and 500 <= status < 600:
+    if overload or (isinstance(status, int) and 500 <= status < 600):
         return TransportError("server", "The provider is temporarily unavailable.")
-    if names & {"APIConnectionError", "APITimeoutError", "TimeoutError", "ConnectionError"}:
+    if status is None:
+        if _openai_quota_error(error):
+            return TransportError("quota", "The provider account has reached a credit, spend, or usage limit.")
+        if stream_rate_limit:
+            return TransportError("rate_limit", "The provider is rate limiting requests.")
+        if stream_server:
+            return TransportError("server", "The provider is temporarily unavailable.")
+    if names & _CONNECTION_ERROR_NAMES:
         return TransportError("connection", "Could not reach the model provider.")
     return TransportError("protocol", "The provider returned an invalid response.")
 
