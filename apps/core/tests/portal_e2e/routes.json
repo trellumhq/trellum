@@ -23663,11 +23663,11 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "73ab8aeac8332bed1b1fcb174185c8c0fd235b1f0b1b460c3e446bab90e123fc",
+      "source_sha256": "3aa4ce6434120a23a6d78421f3c73265d7812b1fe4657c941b306ed19823111d",
       "request_conditions": [
         "Session authentication only; existing full studio visibility required; private to current user."
       ],
-      "adapter_sha256": "0d202f13b96851698c083f885b0c32015fd7ce53ec878243fb5d2612dd7f0952",
+      "adapter_sha256": "3aef05086794eb897f43d083cf0cabd30442f34379bf576273127ea6e3e5fc99",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"

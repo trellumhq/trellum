@@ -199,19 +199,40 @@
         '  </div>' +
         '  <div class="assistant-context-chips" id="assistantContextChips" aria-label="Context for your next message"></div>' +
         '  <textarea id="assistantInput" rows="1" placeholder="Ask the AI assistant…" aria-label="Your question"></textarea>' +
-        '  <div class="assistant-composer-actions"><button type="button" id="assistantAddContext" aria-expanded="false" aria-controls="assistantContextPicker">+ Add context</button><button id="assistantSend" aria-label="Send">Send</button></div>' +
+        '  <div class="assistant-composer-actions"><button type="button" id="assistantAddContext" aria-expanded="false" aria-controls="assistantContextPicker" title="Add context"><svg class="assistant-context-plus" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg><span>Add context</span><span class="assistant-context-count" aria-hidden="true" hidden></span></button><button id="assistantSend" aria-label="Send">Send</button></div>' +
         '</div>';
 
     var contextRefs = [], contextAbort = null, contextSerial = 0, contextTimer = null;
     function wireRef(r) { var ref = { kind: r.kind, id: r.id }; if (r.revision) ref.revision = r.revision; return ref; }
     function validRef(r) { return r && ['report', 'source', 'work'].indexOf(r.kind) >= 0 && typeof r.id === 'string' && r.id.length <= 2048 && (!r.revision || typeof r.revision === 'string' && r.revision.length <= 256); }
+    var CTX_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">';
+    var CTX_ICONS = {
+        report: CTX_SVG + '<rect x="2.5" y="2" width="11" height="12" rx="2"/><path d="M5.5 10.5V8M8 10.5V5.5M10.5 10.5V7"/></svg>',
+        source: CTX_SVG + '<ellipse cx="8" cy="4" rx="5" ry="1.8"/><path d="M3 4v8c0 1 2.2 1.8 5 1.8s5-.8 5-1.8V4"/><path d="M3 8c0 1 2.2 1.8 5 1.8s5-.8 5-1.8"/></svg>',
+        work: CTX_SVG + '<path d="M8 2.5 9.3 6.7 13.5 8 9.3 9.3 8 13.5 6.7 9.3 2.5 8 6.7 6.7Z"/></svg>'
+    };
+    var CTX_CHECK = CTX_SVG.replace('stroke-width="1.5"', 'stroke-width="1.8"') + '<path d="M3.5 8.5 6.5 11.5 12.5 4.5"/></svg>';
+    var CTX_X = CTX_SVG.replace('stroke-width="1.5"', 'stroke-width="1.7"') + '<path d="M4.5 4.5 11.5 11.5M11.5 4.5 4.5 11.5"/></svg>';
+    function contextIcon(kind, cls) { var icon = el('span', cls); icon.setAttribute('aria-hidden', 'true'); icon.innerHTML = CTX_ICONS[kind] || CTX_ICONS.report; return icon; }
     function paintContext() {
         var chips = byId('assistantContextChips'); chips.replaceChildren();
         contextRefs.forEach(function (ref, i) {
-            var chip = el('button', 'assistant-context-chip', (ref.label || ref.id).slice(0, 200) + ' ×'); chip.type = 'button';
-            chip.setAttribute('aria-label', 'Remove context: ' + (ref.label || ref.id));
+            var name = ref.label || ref.id;
+            var chip = el('button', 'assistant-context-chip'); chip.type = 'button'; chip.dataset.kind = ref.kind; chip.title = name;
+            chip.setAttribute('aria-label', 'Remove context: ' + name);
+            var remove = el('span', 'assistant-context-chip-x'); remove.setAttribute('aria-hidden', 'true'); remove.innerHTML = CTX_X;
+            chip.append(contextIcon(ref.kind, 'assistant-context-chip-icon'), el('span', 'assistant-context-chip-label', name.slice(0, 200)), remove);
             chip.addEventListener('click', function () { if (ref.chart) _chart = null; contextRefs.splice(i, 1); paintContext(); input().dispatchEvent(new Event('input')); input().focus({ preventScroll: true }); });
             chips.appendChild(chip);
+        });
+        var count = document.querySelector('#assistantAddContext .assistant-context-count');
+        if (count) { count.textContent = String(contextRefs.length); count.hidden = !contextRefs.length; }
+    }
+    function syncContextKinds() {
+        var kinds = byId('assistantContextKind'); if (!kinds) return;
+        Array.from(kinds.options).forEach(function (o) {
+            var tab = document.querySelector('.assistant-context-tab[data-kind="' + o.value + '"]'); if (!tab) return;
+            tab.hidden = o.hidden; tab.setAttribute('aria-pressed', String(o.value === kinds.value));
         });
     }
     function addContext(ref) {
@@ -231,14 +252,29 @@
     function mountContextPicker() {
         var picker = el('div', 'assistant-context-picker'); picker.id = 'assistantContextPicker'; picker.hidden = true;
         picker.setAttribute('role', 'dialog'); picker.setAttribute('aria-label', 'Add context from this studio');
-        var label = el('label', '', 'Add context · ' + (_ctx ? _ctx[2] : 'This studio')); label.htmlFor = 'assistantContextSearch';
+        var head = el('div', 'assistant-context-head');
+        var title = el('div', 'assistant-context-title'); title.append(el('span', '', 'Add context'), el('span', 'assistant-context-scope', _ctx ? _ctx[2] : 'This studio'));
+        var close = el('button', 'assistant-context-close'); close.type = 'button'; close.setAttribute('aria-label', 'Close context picker'); close.title = 'Close'; close.innerHTML = CTX_X;
+        close.addEventListener('click', function () { invalidateContext(); byId('assistantAddContext').focus(); });
+        head.append(title, close);
+        var kinds = el('select'); kinds.id = 'assistantContextKind'; kinds.setAttribute('aria-label', 'Context type'); kinds.hidden = true;
+        var tabs = el('div', 'assistant-context-tabs'); tabs.setAttribute('role', 'group'); tabs.setAttribute('aria-label', 'Context type');
+        [['report', 'Reports'], ['source', 'Data sources'], ['work', 'This chat']].forEach(function (v) {
+            var o = el('option', '', v[1]); o.value = v[0]; kinds.appendChild(o);
+            var tab = el('button', 'assistant-context-tab', v[1]); tab.type = 'button'; tab.dataset.kind = v[0]; tab.setAttribute('aria-pressed', 'false');
+            tab.addEventListener('click', function () { if (kinds.value === v[0]) return; kinds.value = v[0]; kinds.dispatchEvent(new Event('change')); });
+            tabs.appendChild(tab);
+        });
+        var field = el('div', 'assistant-context-search');
+        var glass = el('span', 'assistant-context-search-icon'); glass.setAttribute('aria-hidden', 'true');
+        glass.innerHTML = CTX_SVG + '<circle cx="7" cy="7" r="4.25"/><path d="m10.2 10.2 3.3 3.3"/></svg>';
         var search = el('input'); search.id = 'assistantContextSearch'; search.type = 'search'; search.placeholder = 'Search context…'; search.maxLength = 200;
-        var kinds = el('select'); kinds.id = 'assistantContextKind'; kinds.setAttribute('aria-label', 'Context type');
-        [['report', 'Reports'], ['source', 'Data sources'], ['work', 'This chat']].forEach(function (v) { var o = el('option', '', v[1]); o.value = v[0]; kinds.appendChild(o); });
-        var status = el('p'); status.id = 'assistantContextStatus'; status.setAttribute('role', 'status');
+        search.setAttribute('aria-label', 'Search context'); search.autocomplete = 'off';
+        field.append(glass, search);
+        var status = el('p', 'assistant-context-status'); status.id = 'assistantContextStatus'; status.setAttribute('role', 'status');
         var choices = el('div', 'assistant-context-choices');
-        var close = el('button', '', 'Close'); close.type = 'button'; close.addEventListener('click', function () { invalidateContext(); byId('assistantAddContext').focus(); });
-        picker.append(label, search, kinds, status, choices, close); panel.querySelector('.assistant-input-row').appendChild(picker);
+        picker.append(head, tabs, kinds, field, status, choices); panel.querySelector('.assistant-input-row').appendChild(picker);
+        syncContextKinds();
         function load() {
             ++contextSerial; if (contextAbort) contextAbort.abort();
             if (picker.hidden || document.hidden) return;
@@ -255,8 +291,14 @@
                     var ref = { kind: r.kind || kinds.value, id: String(r.id || ''), revision: r.revision };
                     if (r.work_id) ref.work_id = r.work_id;
                     if (!validRef(ref) || !ref.id) return;
-                    var button = el('button', '', (r.label || r.title || ref.id) + (r.detail ? ' · ' + r.detail : '')); button.type = 'button';
                     ref.label = r.label || r.title || ref.id;
+                    var attached = contextRefs.some(function (c) { return c.kind === ref.kind && c.id === ref.id && c.revision === ref.revision; });
+                    var button = el('button', 'assistant-context-choice'); button.type = 'button'; button.dataset.kind = ref.kind;
+                    var text = el('span', 'assistant-context-choice-text'); text.appendChild(el('span', 'assistant-context-choice-label', ref.label));
+                    if (r.detail) text.appendChild(el('span', 'assistant-context-choice-detail', ' · ' + r.detail));
+                    var check = el('span', 'assistant-context-choice-check'); check.setAttribute('aria-hidden', 'true'); if (attached) check.innerHTML = CTX_CHECK;
+                    button.append(contextIcon(ref.kind, 'assistant-context-choice-icon'), text, check);
+                    if (attached) button.setAttribute('aria-pressed', 'true');
                     button.addEventListener('click', function () { if (addContext(ref)) { invalidateContext(); input().focus(); } }); choices.appendChild(button);
                 });
             }).catch(function (e) {
@@ -270,8 +312,22 @@
             picker.hidden = false; this.setAttribute('aria-expanded', 'true'); search.focus(); load();
         });
         search.addEventListener('input', function () { ++contextSerial; if (contextAbort) contextAbort.abort(); clearTimeout(contextTimer); contextTimer = setTimeout(load, 400); });
-        kinds.addEventListener('change', load);
-        picker.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); invalidateContext(); byId('assistantAddContext').focus(); } });
+        kinds.addEventListener('change', function () { syncContextKinds(); load(); });
+        picker.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); invalidateContext(); byId('assistantAddContext').focus(); return; }
+            if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+            var rows = Array.from(choices.querySelectorAll('button')), at = rows.indexOf(document.activeElement);
+            if (!rows.length || at < 0 && e.target !== search) return;
+            e.preventDefault();
+            if (at < 0) rows[e.key === 'ArrowDown' ? 0 : rows.length - 1].focus();
+            else if (e.key === 'ArrowUp' && at === 0) search.focus();
+            else rows[Math.min(rows.length - 1, at + (e.key === 'ArrowDown' ? 1 : -1))].focus();
+        });
+        byId('assistantAddContext').addEventListener('keydown', function (e) { if (e.key === 'Escape' && !picker.hidden) { e.preventDefault(); e.stopPropagation(); invalidateContext(); } });
+        document.addEventListener('pointerdown', function (e) {
+            if (picker.hidden || !e.target.isConnected || picker.contains(e.target) || byId('assistantAddContext').contains(e.target)) return;
+            invalidateContext();
+        }, true);
         document.addEventListener('visibilitychange', function () { if (document.hidden) invalidateContext(); });
     }
     function workReference(workId, revision, label, chart, isCurrent) {
@@ -301,6 +357,7 @@
         var kinds = byId('assistantContextKind');
         Array.from(kinds.options).forEach(function (o) { o.hidden = o.value === 'work' && purpose() !== 'workspace' || o.value === 'source' && purpose() === 'report_qa'; });
         if (kinds.selectedOptions[0].hidden) kinds.value = 'report';
+        syncContextKinds();
         var shell = document.querySelector('[data-console-workspace-url]'), edit = byId('assistantEditWorkspace');
         if (!edit && shell) {
             edit = el('button', '', 'Edit in AI workspace'); edit.id = 'assistantEditWorkspace'; edit.type = 'button';
@@ -1572,13 +1629,29 @@
         if (workspace) setSessionLoading(true);
     }
     var _lastTranscriptSig = '';
+    var _inFlightTimer = null, _inFlightSid = null;
+    function stopInFlightPoll() {
+        clearTimeout(_inFlightTimer);
+        _inFlightTimer = null;
+        _inFlightSid = null;
+    }
+    function pollInFlight(sid) {
+        stopInFlightPoll();
+        if (!sid || document.hidden) return;
+        _inFlightSid = String(sid);
+        _inFlightTimer = setTimeout(function () {
+            _inFlightTimer = null;
+            if (document.hidden || String(sessionId) !== _inFlightSid) { _inFlightSid = null; return; }
+            loadSession(_inFlightSid, { silent: true, preserveScroll: true }).catch(function () {});
+        }, 2000);
+    }
     function loadSession(id, options) {
         var m = messages(), sameSession = String(sessionId) === String(id);
         var silent = !!(options && options.silent && sameSession);
         var scroll = options && options.preserveScroll && sameSession
             ? { top: m.scrollTop, atBottom: m.scrollHeight - m.clientHeight - m.scrollTop <= 8 } : null;
         if (!silent) {
-            resetSession();
+            resetSession(null, { keepRunning: !!workspace });
         } else {
             ++_sessionSerial;
             if (_sessionAbort) _sessionAbort.abort();
@@ -1624,11 +1697,24 @@
                     renderPins();
                 }
                 setSessionLoading(false);
-                if (s.source_pending) { waitForSource(s.source_pending); pollSourceSoon(); }
-                if (s.private_run_pending) { waitForSource(Object.assign({}, s.private_run_pending, { kind: 'private' })); pollSourceSoon(); }
+                if (s.source_pending) { stopInFlightPoll(); waitForSource(s.source_pending); pollSourceSoon(); }
+                if (s.private_run_pending) { stopInFlightPoll(); waitForSource(Object.assign({}, s.private_run_pending, { kind: 'private' })); pollSourceSoon(); }
                 if (s.private_continuation) {
+                    stopInFlightPoll();
                     waitForSource(Object.assign({}, s.private_continuation, { kind: 'private', continuing: true }));
                     _source.reconcile = true; sourceStatus('The explanation is continuing. Checking its saved state…'); pollSourceSoon();
+                }
+                if (!s.source_pending && !s.private_run_pending && !s.private_continuation) {
+                    var activeInFlight = !!(s.in_flight || _bgStreams.has(String(s.id)));
+                    if (activeInFlight) {
+                        setBusy(true);
+                        showThinking();
+                        if (!_bgStreams.has(String(s.id))) pollInFlight(s.id);
+                    } else if (_inFlightSid === String(s.id) || (silent && busy && !_abort)) {
+                        stopInFlightPoll();
+                        hideThinking();
+                        setBusy(false);
+                    }
                 }
                 if (!unchanged && scroll && !scroll.atBottom) messages().scrollTop = scroll.top;
                 return s;
@@ -1661,10 +1747,12 @@
         contextRefs = []; paintContext(); input().value = ''; saveWidgetDraft();
     }
 
-    function resetSession(intro) {
+    function resetSession(intro, opts) {
+        var keepRunning = !!(opts && opts.keepRunning);
         clearClarify();
         clearReplyTo();
         stopWorkTicker();
+        stopInFlightPoll();
         _activeWork = null;
         _turnStartedAt = null;
         byId('assistantSystemStatus').replaceChildren(); byId('assistantSystemStatus').hidden = true;
@@ -1676,7 +1764,8 @@
         _sessionAbort = null;
         clearSource();
         clearPrivateReads();
-        stop();
+        stop(false, keepRunning);
+        if (!keepRunning) abortAllBackgroundStreams();
         sessionId = null;
         sessionScope = null;
         sessionReport = null;
@@ -2231,8 +2320,17 @@
 
     // While a reply streams, Send is Stop: it aborts the fetch, which ends
     // the read loop with an AbortError that the catch below treats as "the
-    // person changed their mind", not a failure.
+    // person changed their mind", not a failure. Switching chats in workspace
+    // detaches the stream into _bgStreams so the server finishes cleanly.
     var _abort = null, _reader = null, _gotText = false, _cancelPromise = null, _stoppedSid = null;
+    var _bgStreams = new Map();
+    function abortAllBackgroundStreams() {
+        _bgStreams.forEach(function (bg) {
+            if (bg.reader) bg.reader.cancel().catch(function () {});
+            if (bg.abort) bg.abort.abort();
+        });
+        _bgStreams.clear();
+    }
 
     function setBusy(on) {
         busy = on;
@@ -2262,19 +2360,35 @@
         }).catch(function () {}).finally(function () { clearTimeout(timer); });
     }
 
-    function stop(notifyServer) {
-        var wasStreaming = busy && !_source;
-        var activeSid = sessionId;
+    function stop(notifyServer, detach) {
+        var activeSid = sessionId ? String(sessionId) : null;
+        var bg = activeSid ? _bgStreams.get(activeSid) : null;
+        var wasStreaming = (busy && !_source) || !!bg;
         ++_turnSerial;
+        stopInFlightPoll();
+        if (detach && !notifyServer && busy && !_source && activeSid && _abort) {
+            _bgStreams.set(activeSid, { sid: activeSid, abort: _abort, reader: _reader });
+            _reader = null; _abort = null;
+            finishTurnWork();
+            hideThinking(); closeAssistant(); setBusy(!!_source);
+            if (workspaceUI && workspaceUI.onTurnStart) workspaceUI.onTurnStart(activeSid);
+            return;
+        }
         // Cancel the body reader too: it ends the read loop even when the
         // response body is not wired to the signal (proxies, stubs).
         if (_reader) _reader.cancel().catch(function () {});
         if (_abort) _abort.abort();
         _reader = null; _abort = null;
+        if (bg) {
+            _bgStreams.delete(activeSid);
+            if (bg.reader) bg.reader.cancel().catch(function () {});
+            if (bg.abort) bg.abort.abort();
+        }
         if (!_source) finishTurnWork();
         hideThinking(); closeAssistant(); setBusy(!!_source);
         if (notifyServer && wasStreaming && activeSid) {
             _stoppedSid = activeSid;
+            if (workspaceUI && workspaceUI.onTurnEnd) workspaceUI.onTurnEnd(activeSid, { cancelled: true });
             var p = cancelServerTurn(activeSid);
             _cancelPromise = p;
             p.finally(function () {
@@ -2344,23 +2458,27 @@
         body.purpose = purpose();
         setBusy(true);
         var serial = ++_turnSerial;
-        var complete = false;
-        _abort = new AbortController();
-        var signal = _abort.signal;
-        var timeout = setTimeout(function () { if (_abort && _abort.signal === signal) _abort.abort(); }, ((_deadline || 120) + 15) * 1000);
+        var complete = false, turnSid = null;
+        var controller = _abort = new AbortController();
+        var signal = controller.signal;
+        var timeout = setTimeout(function () { controller.abort(); }, ((_deadline || 120) + 15) * 1000);
+        function isDetached() {
+            var bg = turnSid && _bgStreams.get(turnSid);
+            return !!(bg && bg.abort === controller);
+        }
         function postTurn(sid, retried) {
             return _fetch(API_BASE + '/sessions/' + sid + '/message', {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
                 signal: signal, body: JSON.stringify(body)
             }).then(function (resp) {
-                if (serial !== _turnSerial || !resp) return;
+                if ((serial !== _turnSerial && !isDetached()) || !resp) return;
                 if (resp.status === 401) throw AuthError();
                 if (!resp.ok) {
                     return resp.json().then(function (j) {
                         if (resp.status === 409 && j && j.code === 'busy' && !retried && _stoppedSid === sid) {
                             _stoppedSid = null;
                             return cancelServerTurn(sid).then(function () {
-                                if (serial !== _turnSerial) return;
+                                if (serial !== _turnSerial && !isDetached()) return;
                                 return postTurn(sid, true);
                             });
                         }
@@ -2376,13 +2494,21 @@
             return ensureSession(signal);
         }).then(function (sid) {
             if (serial !== _turnSerial || !sid) return;
+            turnSid = String(sid);
+            if (workspaceUI && workspaceUI.onTurnStart) workspaceUI.onTurnStart(turnSid);
             return postTurn(sid, false);
         }).then(function (resp) {
-            if (serial !== _turnSerial || !resp) return;
-            var reader = _reader = resp.body.getReader(), decoder = new TextDecoder(), buffer = '';
+            if ((serial !== _turnSerial && !isDetached()) || !resp) return;
+            var reader = resp.body.getReader(), decoder = new TextDecoder(), buffer = '';
+            if (serial === _turnSerial) _reader = reader;
+            else if (isDetached()) _bgStreams.get(turnSid).reader = reader;
             function pump() {
                 return reader.read().then(function (chunk) {
-                    if (serial !== _turnSerial || chunk.done) return;
+                    if (chunk.done) return;
+                    if (serial !== _turnSerial) {
+                        if (!isDetached()) return;
+                        return pump();
+                    }
                     buffer += decoder.decode(chunk.value, { stream: true });
                     buffer = parseFrames(buffer, function (ev) {
                         handleEvent(ev);
@@ -2399,8 +2525,16 @@
             if (failed) failed(e);
         }).then(function () {
             clearTimeout(timeout);
+            if (isDetached()) {
+                _bgStreams.delete(turnSid);
+                if (workspaceUI && workspaceUI.onTurnEnd) {
+                    workspaceUI.onTurnEnd(turnSid, { reload: String(sessionId) === turnSid });
+                }
+                return;
+            }
             if (serial !== _turnSerial) return;
-            if (workspaceUI) workspaceUI.refresh();
+            if (turnSid && workspaceUI && workspaceUI.onTurnEnd) workspaceUI.onTurnEnd(turnSid, {});
+            else if (workspaceUI) workspaceUI.refresh();
             hideThinking(); closeAssistant();
             _abort = null; _reader = null;
             setBusy(!!_source);
@@ -3070,10 +3204,15 @@
             workspaceUI = window.TrellumAssistantWorkspace({
                 base: API_BASE,
                 load: loadSession,
-                reset: function () { resetSession(); },
+                reset: function (opts) { resetSession(null, opts); },
                 revoke: revokeVisible,
                 stop: function () { clearSource(); stop(); },
                 occupied: function () { return busy || decisionPending; },
+                isWorking: function (sid) {
+                    var id = String(sid || '');
+                    return _bgStreams.has(id) || (!!busy && String(sessionId) === id);
+                },
+                hasWorking: function () { return _bgStreams.size > 0 || !!busy; },
                 configure: function (j) { available = !!j.available; _deadline = j.deadline_s; setSessionLoading(sessionLoading); },
                 draft: function (value) { if (value !== undefined) { input().value = value; autosize(); } return input().value; },
                 analysis: openAnalysis, closeAnalysis: closeAnalysis, outputs: workOutputs,

@@ -386,3 +386,50 @@ def test_analysis_research_brief_toolbar_tables_and_status_badges(workspace_brow
     page.locator('#privateAnalysisBuildReport').click()
     assert 'interactive visual report' in page.locator('#assistantInput').input_value()
     assert errors == []
+
+
+@pytest.mark.django_db(transaction=True)
+def test_sidebar_three_states_and_in_flight_chat_switch_resume(workspace_browser):
+    from datetime import timedelta
+    from django.utils import timezone
+
+    page, base, old, turns, errors = workspace_browser
+    busy_chat = AssistantSession.objects.create(
+        user=old.user, org=old.org, studio=old.studio, purpose='workspace',
+        title='Deep research in progress',
+        in_flight_until=timezone.now() + timedelta(seconds=120),
+        state={'transcript': [{'role': 'user', 'content': 'Analyze Q3 revenue drops'}]},
+    )
+    page.goto(base + f'/chat?conversation={old.pk}')
+    expect(page.locator('#assistantMessages')).to_contain_text('Earlier private answer')
+
+    busy_li = page.locator(f'#chatHistoryList li:has(a[data-conversation="{busy_chat.pk}"])')
+    old_li = page.locator(f'#chatHistoryList li:has(a[data-conversation="{old.pk}"])')
+    # State 1 (seen/active) on old, State 2 (working) on busy_chat
+    expect(busy_li).to_have_attribute('data-chat-state', 'working')
+    expect(busy_li).to_contain_text('Working…')
+    expect(old_li).to_have_attribute('data-chat-state', 'seen')
+
+    # Switching into busy_chat immediately shows Thinking + Stop + Waiting for a reply…
+    busy_li.locator('a').click()
+    expect(page.locator('#assistantMessages')).to_contain_text('Analyze Q3 revenue drops')
+    expect(page.locator('#assistantMessages .assistant-thinking')).to_be_visible()
+    expect(page.locator('#assistantSend')).to_have_text('Stop')
+
+    # Switch back to old while busy_chat completes on the server -> flips to State 3 (unread)
+    old_li.locator('a').click()
+    expect(page.locator('#assistantMessages')).to_contain_text('Earlier private answer')
+    busy_chat.refresh_from_db()
+    busy_chat.in_flight_until = None
+    busy_chat.state['transcript'].append({'role': 'assistant', 'content': 'Q3 revenue dipped 4.2% in DE.'})
+    busy_chat.save(update_fields=['state', 'in_flight_until', 'updated_at'])
+
+    expect(busy_li).to_have_attribute('data-chat-state', 'unread', timeout=8000)
+    expect(busy_li).to_contain_text('New reply')
+
+    # Clicking busy_chat clears unread -> seen and renders the completed answer
+    busy_li.locator('a').click()
+    expect(page.locator('#assistantMessages')).to_contain_text('Q3 revenue dipped 4.2% in DE.')
+    expect(page.locator('#assistantSend')).to_have_text('Send')
+    expect(busy_li).to_have_attribute('data-chat-state', 'seen')
+    assert errors == []

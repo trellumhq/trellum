@@ -12,6 +12,14 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Make the Operations report view more compact and eliminate layout shifts during live runs: expanding a report now updates in place without rebuilding the page, opens directly on the live or latest terminal inside a fixed-height tabbed panel with a one-line health summary, moves run history and validation checks into separate tabs with status badges and historical log selection, and opens per-run recovery and diagnostic evidence in a compact modal dialog instead of inline table rows.
 - Include run `id` in `/api/reports/<slug>/status` history entries so operators can open any historical run's log tail directly in the Operations terminal.
 
+- Redesign the AI assistant composer `+ Add context` popover, context chips,
+  and unified focus ring (segmented category tabs, search with keyboard
+  navigation, compact kind-badged pills, click-outside dismiss, and no double
+  focus outline); keep streaming turns running cleanly in the background when
+  switching chats, show Thinking + live auto-refresh when returning to an
+  in-flight conversation, and add 3-state conversation indicators in the
+  workspace sidebar (seen/active, pulsing `Working…`, and `New reply`).
+
 - Upgrade AI workspace polish and interaction: color-code Draft (blue), Kept
   (green), and Changed (amber) badges across both the sidebar and work header;
   redesign the Analysis view into a Research Brief with a top action toolbar

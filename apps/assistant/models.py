@@ -217,6 +217,7 @@ class AssistantSession(models.Model):
             **self.to_summary(),
             "transcript": self.visible_transcript,
             "usage": self.usage,
+            "in_flight": bool(self.in_flight_until and self.in_flight_until > timezone.now()),
             "private_run_pending": (self.state or {}).get("_private_run_pending"),
             "private_continuation": continuing,
             "source_pending": (self.state or {}).get("_source_pending"),

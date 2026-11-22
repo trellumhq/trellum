@@ -10,8 +10,83 @@
         var previous = document.getElementById('chatPrevious');
         var next = document.getElementById('chatNext');
         var selected = null, selectionSerial = 0, page = 1, historySerial = 0;
-        var historyAbort = null, searchTimer = null, retryTimer = null;
+        var historyAbort = null, searchTimer = null, retryTimer = null, pollTimer = null;
         var draftKey = 'trellum-chat-drafts:' + root.dataset.assistantUser + ':' + location.pathname;
+        var seenKey = 'trellum-chat-seen:' + root.dataset.assistantUser + ':' + location.pathname;
+        var seenMap = {}, seenInitialized = false;
+        try {
+            var rawSeen = localStorage.getItem(seenKey);
+            if (rawSeen) {
+                var parsedSeen = JSON.parse(rawSeen);
+                if (parsedSeen && typeof parsedSeen === 'object') { seenMap = parsedSeen; seenInitialized = true; }
+            }
+        } catch (e) {}
+        var latestMeta = new Map(), localUnread = new Set(), knownWorking = new Set();
+        function saveSeen() {
+            var keys = Object.keys(seenMap);
+            if (keys.length > 200) { keys.slice(0, keys.length - 200).forEach(function (k) { delete seenMap[k]; }); }
+            try { localStorage.setItem(seenKey, JSON.stringify(seenMap)); } catch (e) {}
+        }
+        function markSeen(id, updatedAt) {
+            if (!id) return;
+            var sid = String(id);
+            localUnread.delete(sid);
+            var ts = updatedAt || (latestMeta.get(sid) && latestMeta.get(sid).updated_at) || new Date().toISOString();
+            if (!seenMap[sid] || ts > seenMap[sid]) {
+                seenMap[sid] = ts;
+                seenInitialized = true;
+                saveSeen();
+            }
+            updateRowState(sid);
+        }
+        function rowStatus(sid) {
+            var meta = latestMeta.get(sid);
+            var working = !!(meta && meta.working) || !!(assistant.isWorking && assistant.isWorking(sid));
+            if (working) return 'working';
+            if (String(selected) === sid) return 'seen';
+            if (localUnread.has(sid)) return 'unread';
+            if (meta && meta.updated_at && seenInitialized && (!seenMap[sid] || meta.updated_at > seenMap[sid])) {
+                return 'unread';
+            }
+            return 'seen';
+        }
+        function updateRowState(sid) {
+            var link = list.querySelector('a[data-conversation="' + sid + '"]');
+            if (!link || !link.parentElement) return;
+            var li = link.parentElement;
+            var st = rowStatus(sid);
+            li.classList.toggle('is-working', st === 'working');
+            li.classList.toggle('is-unread', st === 'unread');
+            li.dataset.chatState = st;
+            var dot = link.querySelector('.assistant-chat-status-dot');
+            if (!dot) {
+                dot = document.createElement('span');
+                dot.className = 'assistant-chat-status-dot';
+                dot.setAttribute('aria-hidden', 'true');
+                link.appendChild(dot);
+            }
+            var dateEl = link.querySelector('.assistant-tree-caption > small');
+            var meta = latestMeta.get(sid);
+            if (dateEl) {
+                if (st === 'working') dateEl.textContent = 'Working…';
+                else if (st === 'unread') dateEl.textContent = 'New reply';
+                else if (meta && meta.updated_at) dateEl.textContent = new Date(meta.updated_at).toLocaleDateString();
+            }
+            if (st === 'working') link.setAttribute('aria-label', (meta && meta.title ? meta.title : 'Conversation') + ' — working');
+            else if (st === 'unread') link.setAttribute('aria-label', (meta && meta.title ? meta.title : 'Conversation') + ' — new reply');
+            else link.removeAttribute('aria-label');
+        }
+        function scheduleHistoryPoll() {
+            clearTimeout(pollTimer); pollTimer = null;
+            if (disposed || document.hidden) return;
+            var anyWorking = false;
+            latestMeta.forEach(function (meta, sid) {
+                if (meta.working || (assistant.isWorking && assistant.isWorking(sid))) anyWorking = true;
+            });
+            if (!anyWorking && assistant.hasWorking && assistant.hasWorking()) anyWorking = true;
+            if (!anyWorking) return;
+            pollTimer = setTimeout(function () { pollTimer = null; refresh(false, true); }, 3000);
+        }
         var savedDrafts; try { savedDrafts = JSON.parse(sessionStorage.getItem(draftKey) || '[]'); } catch (e) { savedDrafts = []; }
         var drafts = new Map((Array.isArray(savedDrafts) ? savedDrafts : []).filter(function (row) { return Array.isArray(row) && row.length === 2 && typeof row[0] === 'string' && row[1] && typeof row[1] === 'object'; }).slice(-25)), disposed = false, index = (history.state || {}).chatIndex || 0;
         var url = new URL(location.href), ignoringPop = false;
@@ -69,12 +144,12 @@
                 if (body && tree.parentElement !== body) body.insertBefore(tree, list);
             }
         }
-        function refresh(retry) {
+        function refresh(retry, silent) {
             clearTimeout(retryTimer);
             if (disposed) return;
             if (historyAbort) historyAbort.abort();
             var controller = historyAbort = new AbortController(), serial = ++historySerial;
-            note.textContent = 'Loading conversations…';
+            if (!silent) note.textContent = 'Loading conversations…';
             previous.disabled = next.disabled = true;
             var params = new URLSearchParams({ page: page, q: search.value, purpose: 'workspace' });
             read(assistant.base + '/history?' + params, controller).then(function (j) {
@@ -93,9 +168,21 @@
                     }
                 });
                 page = j.page;
+                var firstLoadSeed = !seenInitialized;
                 var cursor = list.firstElementChild;
                 j.sessions.forEach(function (s) {
                     var id = String(s.id);
+                    var wasWorking = knownWorking.has(id);
+                    if (s.working) knownWorking.add(id); else knownWorking.delete(id);
+                    latestMeta.set(id, { title: s.title || 'Untitled', updated_at: s.updated_at, working: !!s.working });
+                    if (firstLoadSeed && !s.working && s.updated_at) {
+                        seenMap[id] = s.updated_at;
+                    } else if (String(selected) === id && !s.working && s.updated_at) {
+                        seenMap[id] = s.updated_at;
+                        localUnread.delete(id);
+                    } else if (wasWorking && !s.working && String(selected) !== id) {
+                        localUnread.add(id);
+                    }
                     var target = new URL(location.href);
                     if (id !== pointer()) target.searchParams.delete('regeneration');
                     target.searchParams.set('conversation', s.id);
@@ -127,8 +214,11 @@
                     }
                     if (li !== cursor) list.insertBefore(li, cursor);
                     cursor = li.nextElementSibling;
+                    updateRowState(id);
                 });
+                if (firstLoadSeed) { seenInitialized = true; saveSeen(); }
                 markSelected();
+                scheduleHistoryPoll();
                 note.textContent = j.sessions.length ? '' : search.value ? 'No matching conversations.' : 'No conversations yet.';
                 document.getElementById('chatPage').textContent = j.num_pages > 1 ? page + ' / ' + j.num_pages : '';
                 previous.disabled = !j.has_previous; next.disabled = !j.has_next;
@@ -158,12 +248,20 @@
             var draft = drafts.get(id || '') || {};
             assistant.draft(draft.text || ''); assistant.refs(draft.refs || []);
             if (!id) {
-                assistant.reset(); reports.select(null); document.getElementById('chatViewTitle').textContent = 'Conversation'; status.textContent = ''; if (options.focus) assistant.focus(); return true;
+                assistant.reset({ keepRunning: true }); reports.select(null); document.getElementById('chatViewTitle').textContent = 'Conversation'; status.textContent = ''; if (options.focus) assistant.focus(); return true;
             }
             if (!options.silent) status.textContent = 'Loading conversation…';
+            markSeen(id);
             assistant.load(id, { preserveScroll: options.preserveScroll, silent: options.silent, refsKnown: Object.prototype.hasOwnProperty.call(draft, 'refs') }).then(function (s) {
                 if (disposed || serial !== selectionSerial || !s) return;
                 status.textContent = '';
+                if (!s.in_flight && !s.source_pending && !s.private_run_pending && s.updated_at) {
+                    var iso = typeof s.updated_at === 'number' ? new Date(s.updated_at * 1000).toISOString() : String(s.updated_at);
+                    markSeen(id, iso);
+                } else {
+                    updateRowState(String(id));
+                    scheduleHistoryPoll();
+                }
                 reports.select(id); regeneration.select(id);
                 if (options.revalidate) reports.restore({ revalidate: true });
                 if (options.focus) assistant.focus();
@@ -198,7 +296,7 @@
         window.addEventListener('pagehide', function () {
             rememberDraft();
             disposed = true; ++historySerial; ++selectionSerial;
-            clearTimeout(searchTimer); clearTimeout(retryTimer);
+            clearTimeout(searchTimer); clearTimeout(retryTimer); clearTimeout(pollTimer);
             if (historyAbort) historyAbort.abort();
             // Stored drafts contain no transcripts or report payloads.
             assistant.reset();
@@ -209,19 +307,46 @@
         });
         document.addEventListener('visibilitychange', function () {
             if (document.hidden) {
-                ++historySerial; if (historyAbort) historyAbort.abort(); clearTimeout(retryTimer);
+                ++historySerial; if (historyAbort) historyAbort.abort(); clearTimeout(retryTimer); clearTimeout(pollTimer);
             } else if (!disposed) {
-                refresh();
+                refresh(false, true);
                 if (selected && !assistant.occupied()) select(selected, { pop: true, initial: true, preserveScroll: true, revalidate: true, silent: true });
             }
         });
         select(pointer(), { pop: true, initial: true }); refresh();
         return {
-            created: function (s) { drafts.delete(''); selected = String(s.id); rememberDraft(); reports.select(selected); writeURL(selected, true); markSelected(); refresh(); },
+            created: function (s) { drafts.delete(''); selected = String(s.id); markSeen(selected); rememberDraft(); reports.select(selected); writeURL(selected, true); markSelected(); refresh(false, true); },
             openResult: function (result) { reports.openResult(result); },
             openWork: function (row) { reports.openWork(row); },
             clearPrivateState: clearPrivateState,
-            refresh: function () { page = 1; refresh(); reports.refresh(); }
+            onTurnStart: function (sid) {
+                if (!sid) return;
+                var id = String(sid);
+                knownWorking.add(id);
+                var prev = latestMeta.get(id) || { title: 'Conversation', updated_at: new Date().toISOString() };
+                latestMeta.set(id, Object.assign({}, prev, { working: true }));
+                updateRowState(id);
+                scheduleHistoryPoll();
+            },
+            onTurnEnd: function (sid, opts) {
+                if (!sid) return;
+                var id = String(sid);
+                knownWorking.delete(id);
+                var nowIso = new Date().toISOString();
+                var prev = latestMeta.get(id) || { title: 'Conversation', updated_at: nowIso };
+                latestMeta.set(id, Object.assign({}, prev, { working: false, updated_at: nowIso }));
+                if (String(selected) === id) {
+                    markSeen(id, nowIso);
+                    if (opts && opts.reload) select(id, { pop: true, initial: true, preserveScroll: true, silent: true });
+                } else if (!(opts && opts.cancelled)) {
+                    localUnread.add(id);
+                    updateRowState(id);
+                } else {
+                    updateRowState(id);
+                }
+                refresh(false, true);
+            },
+            refresh: function () { page = 1; refresh(false, true); reports.refresh(); }
         };
     };
 })();

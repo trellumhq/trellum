@@ -65,7 +65,8 @@ def test_history_private_full_scope_metadata_and_sql_bound(
     data = response.json()
     assert len(data['sessions']) == 25 and data['num_pages'] == 2
     assert data['has_next'] and not data['has_previous']
-    assert set(data['sessions'][0]) == {'id', 'title', 'scope', 'purpose', 'report', 'updated_at'}
+    assert set(data['sessions'][0]) == {'id', 'title', 'scope', 'purpose', 'report', 'updated_at', 'working'}
+    assert data['sessions'][0]['working'] is False
     assert data['sessions'][0]['purpose'] == 'workspace' and data['sessions'][0]['report'] is None
     assert b'PRIVATE TRANSCRIPT' not in response.content
     session_queries = [q['sql'] for q in queries if 'FROM "assistant_assistantsession"' in q['sql']]
@@ -130,3 +131,23 @@ def test_stream_revocation_withholds_buffered_answer(source_context, login, monk
     raw = b''.join(response.streaming_content)
     assert b'access_changed' in raw
     assert b'REVOKED RESULT' not in raw
+
+
+def test_history_and_detail_report_in_flight_working_state(login, viewer, org, studio_tree, prefix):
+    from datetime import timedelta
+    from django.utils import timezone
+    busy_chat = AssistantSession.objects.create(
+        user=viewer, org=org, studio=studio_tree, purpose='workspace', title='Working chat',
+        in_flight_until=timezone.now() + timedelta(seconds=120),
+    )
+    idle_chat = AssistantSession.objects.create(
+        user=viewer, org=org, studio=studio_tree, purpose='workspace', title='Idle chat',
+    )
+    client = login(viewer)
+    client.defaults['HTTP_X_TRELLUM_CHAT_PURPOSE'] = 'workspace'
+    hist = client.get(prefix + '/history').json()['sessions']
+    by_id = {row['id']: row for row in hist}
+    assert by_id[busy_chat.pk]['working'] is True
+    assert by_id[idle_chat.pk]['working'] is False
+    assert client.get(f'{prefix}/sessions/{busy_chat.pk}').json()['in_flight'] is True
+    assert client.get(f'{prefix}/sessions/{idle_chat.pk}').json()['in_flight'] is False

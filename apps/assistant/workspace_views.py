@@ -1,10 +1,12 @@
 """Full-studio Chat surface and private, metadata-only conversation history."""
 from django.core.paginator import Paginator
+from django.db.models import Exists, OuterRef
 from django.http import Http404, JsonResponse
 from django.shortcuts import render
+from django.utils import timezone
 from django.views.decorators.http import require_GET
 
-from apps.assistant.models import AssistantSession
+from apps.assistant.models import AssistantSession, SourceQuery, AgentRun
 from apps.assistant.native_frame import frame_policy, layout_asset
 from apps.assistant.views import _session_only
 from apps.core import roles
@@ -60,14 +62,20 @@ def history(request, org_slug, studio_slug):
     else:
         if query:
             rows = rows.filter(title__icontains=query)
-        rows = rows.order_by("-updated_at", "-pk").values(
-            "id", "title", "scope", "report__slug", "updated_at",
+        now = timezone.now()
+        rows = rows.annotate(
+            _active_query=Exists(SourceQuery.objects.filter(session_id=OuterRef("pk"), finished_at__isnull=True)),
+            _active_run=Exists(AgentRun.objects.filter(session_id=OuterRef("pk"), finished_at__isnull=True)),
+        ).order_by("-updated_at", "-pk").values(
+            "id", "title", "scope", "report__slug", "updated_at", "in_flight_until", "_active_query", "_active_run",
         )
         raw_page = request.GET.get("page", "1")
         page = Paginator(rows, 25).get_page(raw_page if len(raw_page) <= 10 else "1")
         sessions = [
             {"id": row["id"], "title": row["title"][:200], "scope": row["scope"], "purpose": "workspace",
-             "report": row["report__slug"], "updated_at": row["updated_at"].isoformat()}
+             "report": row["report__slug"], "updated_at": row["updated_at"].isoformat(),
+             "working": bool((row["in_flight_until"] and row["in_flight_until"] > now)
+                             or row["_active_query"] or row["_active_run"])}
             for row in page.object_list
         ]
         response = JsonResponse({

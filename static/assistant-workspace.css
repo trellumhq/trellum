@@ -133,6 +133,45 @@ body.mgmt:has([data-assistant-workspace]) > footer { display: none; }
 #privateWorkList { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 2px; }
 #privateWorkList li { display: flex; align-items: center; gap: 0; margin: 0; border-radius: 7px; }
 #privateWorkList li.is-selected { background: var(--accent-soft); color: var(--accent-ink); }
+/* 3-state conversation indicators in sidebar: seen (quiet), working (pulsing), unread (solid dot) */
+#chatHistoryList .assistant-chat-status-dot {
+    display: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    flex: none;
+    margin-left: auto;
+}
+#chatHistoryList li.is-working > a .assistant-chat-status-dot {
+    display: inline-block;
+    background: var(--blue);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 22%, transparent);
+    animation: assistantChatPulse 1.4s ease-in-out infinite;
+}
+#chatHistoryList li.is-working > a .assistant-tree-caption > small {
+    color: var(--blue);
+    font-weight: 500;
+}
+#chatHistoryList li.is-unread > a .assistant-chat-status-dot {
+    display: inline-block;
+    background: var(--accent-ink);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-ink) 18%, transparent);
+}
+#chatHistoryList li.is-unread > a .assistant-tree-caption > span {
+    font-weight: 600;
+    color: var(--text);
+}
+#chatHistoryList li.is-unread > a .assistant-tree-caption > small {
+    color: var(--accent-ink);
+    font-weight: 600;
+}
+@keyframes assistantChatPulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.45; transform: scale(0.82); }
+}
+@media (prefers-reduced-motion: reduce) {
+    #chatHistoryList li.is-working > a .assistant-chat-status-dot { animation: none; }
+}
 #privateWorkList .assistant-work-open { display: flex; align-items: center; gap: 7px; flex: 1; min-width: 0; min-height: 44px; padding: 4px 6px; text-align: left; white-space: normal; border-color: transparent; font-size: 12.5px; font-weight: 500; }
 #privateWorkList .assistant-work-open .assistant-tree-caption { flex: 1; }
 #privateChatView[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-ink); border-color: transparent; font-weight: 600; }
