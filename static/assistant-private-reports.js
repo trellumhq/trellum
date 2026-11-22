@@ -609,7 +609,8 @@
                     li.dataset.work = r.id; label.dataset.work = r.id; label.type = 'button'; label.className = 'ui-btn ghost assistant-work-open';
                     if (active === r.id && chatView.getAttribute('aria-pressed') !== 'true') label.setAttribute('aria-current', 'page');
                     label.title = title;
-                    var badge = node('span', workState(r)); badge.className = 'ui-badge assistant-work-badge';
+                    var st = workState(r);
+                    var badge = node('span', st); badge.className = 'ui-badge assistant-work-badge is-' + st.toLowerCase();
                     label.appendChild(badge);
                     label.addEventListener('click', function () { reopen(li._row || r, false); });
                     li.appendChild(label);
@@ -739,7 +740,25 @@
         });
         byId('privateReportClose').addEventListener('click', function () { showReport(false); viewURL(null); chatView.focus({ preventScroll: true }); });
         chatView.addEventListener('click', function () { showReport(false); viewURL(null); closeNavigation(); });
+        function attachActiveAnalysis(prefill) {
+            var entry = selection();
+            showReport(false); viewURL(null);
+            if (entry && entry.row && entry.row.id && entry.row.latest_revision) {
+                var label = entry.row.title || entry.row.label || ('Analysis · ' + String(entry.row.id).slice(0, 8));
+                assistant.contextWork(entry.row.id, entry.row.latest_revision, label, null).catch(function () {});
+            }
+            if (prefill && !assistant.draft().trim()) assistant.draft(prefill);
+            assistant.focus();
+        }
         byId('privateAnalysisBack').addEventListener('click', function () { showReport(false); viewURL(null); assistant.focus(); });
+        if (byId('privateAnalysisAsk')) {
+            byId('privateAnalysisAsk').addEventListener('click', function () { attachActiveAnalysis(''); });
+        }
+        if (byId('privateAnalysisBuildReport')) {
+            byId('privateAnalysisBuildReport').addEventListener('click', function () {
+                attachActiveAnalysis('Build an interactive visual report from this analysis with executive KPIs, key trend charts, and clear commentary.');
+            });
+        }
         reportView.addEventListener('click', function () { activate(active || open.keys().next().value); });
         byId('workPrevious').addEventListener('click', function () { --page; visibleWork.clear(); paintWorkSelection(); refresh(); });
         byId('workNext').addEventListener('click', function () { ++page; visibleWork.clear(); paintWorkSelection(); refresh(); });

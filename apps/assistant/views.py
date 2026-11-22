@@ -487,6 +487,31 @@ def _page_context(page) -> str | None:
     return ctx
 
 
+def _resolve_reply_to(raw, session) -> dict | None:
+    """Resolve a client-selected reply target against the session's own visible assistant messages."""
+    if not isinstance(raw, dict):
+        return None
+    idx = raw.get("index")
+    if type(idx) is not int or idx < 0:
+        return None
+    assistant_texts = []
+    for entry in session.visible_transcript:
+        if entry.get("role") != "assistant":
+            continue
+        content = entry.get("content")
+        blocks = content if isinstance(content, list) else [{"type": "text", "text": str(content or "")}]
+        for block in blocks:
+            if isinstance(block, dict) and block.get("type") == "text" and block.get("text"):
+                assistant_texts.append(str(block["text"]))
+    if idx >= len(assistant_texts):
+        return None
+    text = " ".join(assistant_texts[idx].split()).strip()
+    if not text:
+        return None
+    excerpt = (text[:1199] + "…") if len(text) > 1200 else text
+    return {"index": idx, "excerpt": excerpt}
+
+
 @require_studio_role(roles.VIEWER)
 @require_POST
 @_session_only
@@ -544,6 +569,7 @@ def session_message(request, org_slug, studio_slug, session_id):  # noqa: ARG001
         return JsonResponse({"error": "A source read is still in progress.", "source_pending": session.state["_source_pending"]}, status=409)
 
     page = body.get("page") or {}
+    reply_to = _resolve_reply_to(body.get("reply_to"), session) if message else None
     if session.scope == AssistantSession.SCOPE_REPORT and isinstance(page, dict):
         match = _REPORT_PATH_RE.search(str(page.get("path") or ""))
         if match and match.group(1) != getattr(session.report, "slug", None):
@@ -689,6 +715,7 @@ def session_message(request, org_slug, studio_slug, session_id):  # noqa: ARG001
                 toolbox=toolbox,
                 system_blocks=system_blocks,
                 page_context=page_context,
+                reply_to=reply_to,
                 max_tokens=settings.ASSISTANT_MAX_OUTPUT_TOKENS,
                 remaining=remaining,
                 deadline_s=deadline_s,

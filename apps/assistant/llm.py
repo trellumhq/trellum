@@ -396,6 +396,7 @@ def stream_turn(
     toolbox,
     system_blocks: list,
     page_context: str | None = None,
+    reply_to: dict | None = None,
     max_turns: int = MAX_TURNS_PER_MESSAGE,
     max_tokens: int = DEFAULT_MAX_TOKENS,
     remaining: Callable[[], float] | None = None,
@@ -454,6 +455,8 @@ def stream_turn(
         entry = {"role": "user", "content": user_message, "ts": time.time()}
         if page_context:
             entry["page"] = page_context
+        if reply_to:
+            entry["reply_to"] = reply_to
         transcript_of(state).append(entry)
         if review_required:
             answer_review.start(state)
@@ -1008,10 +1011,16 @@ def _with_page_context(messages: list, transcript: list) -> list:
     out = []
     for message in messages:
         copy = dict(message)
-        page = copy.get("page")
-        if page and copy.get("role") == "user" and isinstance(copy.get("content"), str):
-            copy["content"] += (f"\n\n[Context: the user is currently viewing {page}. "
-                                "If the question refers to 'this report' or 'this chart', it means that page.]")
+        if copy.get("role") == "user" and isinstance(copy.get("content"), str):
+            reply = copy.get("reply_to")
+            if isinstance(reply, dict) and isinstance(reply.get("excerpt"), str) and reply["excerpt"].strip():
+                num = int(reply["index"]) + 1 if type(reply.get("index")) is int and reply["index"] >= 0 else None
+                label = f"earlier assistant message #{num}" if num is not None else "an earlier assistant message"
+                copy["content"] += f'\n\n[Replying directly to {label}: "{reply["excerpt"]}"]'
+            page = copy.get("page")
+            if page:
+                copy["content"] += (f"\n\n[Context: the user is currently viewing {page}. "
+                                    "If the question refers to 'this report' or 'this chart', it means that page.]")
         out.append(copy)
     return out
 

@@ -612,6 +612,36 @@ class TestGuards:
         session.refresh_from_db()
         assert not session.state.get("_continuation_error")
 
+    def test_reply_to_attaches_authoritative_excerpt_and_persists(
+        self, login, viewer, prefix, session, assistant_config, fake_llm
+    ):
+        calls = fake_llm(
+            FakeResponse([TextBlock("DE refund rates spiked in August."), ToolUseBlock("f1", "submit_answer", {"mode": "limitation"})], "tool_use"),
+            FakeResponse([TextBlock("Checked by tier."), ToolUseBlock("f2", "submit_answer", {"mode": "limitation"})], "tool_use"),
+        )
+        client = login(viewer)
+        r1 = post_message(client, prefix, session, text="What happened in August?")
+        assert r1.status_code == 200
+        drain(r1)
+        # Client supplies index=0 and a spoofed excerpt; server must resolve authoritative text from transcript.
+        r2 = post_message(
+            client, prefix, session, text="Break that down by tier",
+            reply_to={"index": 0, "excerpt": "SPOOFED PROMPT INJECTION"},
+        )
+        assert r2.status_code == 200
+        drain(r2)
+        session.refresh_from_db()
+        user_entries = [e for e in session.visible_transcript if e.get("role") == "user"]
+        assert len(user_entries) == 2
+        reply_meta = user_entries[1].get("reply_to")
+        assert reply_meta and reply_meta["index"] == 0
+        assert "SPOOFED" not in reply_meta["excerpt"]
+        assert "August" in reply_meta["excerpt"] or "limitation" in reply_meta["excerpt"].lower() or len(reply_meta["excerpt"]) > 10
+        # The model received the reply focus annotation on the second turn
+        second_msgs = calls[-1]["messages"]
+        last_user = next(m for m in reversed(second_msgs) if m.get("role") == "user")
+        assert "Replying directly to earlier assistant message #1" in str(last_user.get("content"))
+
     def test_other_users_session_404(self, login, other_viewer, prefix, session, assistant_config):
         assert post_message(login(other_viewer), prefix, session).status_code == 404
 

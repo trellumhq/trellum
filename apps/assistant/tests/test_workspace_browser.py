@@ -252,3 +252,137 @@ def test_busy_switch_confirmation_and_late_stream_are_fenced(workspace_browser):
     page.locator('#assistantInput').fill('Draft in the selected chat')
     assert 'LATE STREAM' not in page.locator('#assistantMessages').inner_text()
     assert turns == [] and errors == []
+
+
+@pytest.mark.django_db(transaction=True)
+def test_reply_to_message_attaches_composer_bar_and_renders_quote(workspace_browser):
+    page, base, old, turns, errors = workspace_browser
+    page.locator(f'#chatHistoryList a[data-conversation="{old.pk}"]').click()
+    expect(page.locator('#assistantMessages')).to_contain_text('Earlier private answer')
+    reply_btn = page.locator('#assistantMessages .assistant-msg.assistant .assistant-reply').first
+    expect(reply_btn).to_be_visible()
+    reply_btn.click()
+    expect(page.locator('#assistantReplyBar')).to_be_visible()
+    expect(page.locator('#assistantReplyExcerpt')).to_contain_text('Earlier private answer')
+    # Clear and re-attach
+    page.locator('#assistantReplyClear').click()
+    expect(page.locator('#assistantReplyBar')).to_be_hidden()
+    reply_btn.click()
+    expect(page.locator('#assistantReplyBar')).to_be_visible()
+    # Send follow-up and verify reply_to payload + quoted user bubble
+    seen_payloads = []
+    def handle_msg(route):
+        seen_payloads.append(route.request.post_data_json)
+        route.fulfill(
+            status=200,
+            content_type='text/event-stream',
+            body='event: turn_start\ndata: {"type":"turn_start"}\n\nevent: text_delta\ndata: {"type":"text_delta","text":"Scoped follow-up."}\n\nevent: done\ndata: {"type":"done"}\n\nevent: turn_end\ndata: {"type":"turn_end"}\n\n',
+        )
+    page.route('**/sessions/*/message', handle_msg)
+    page.locator('#assistantInput').fill('Tell me more about that answer')
+    page.locator('#assistantSend').click()
+    expect(page.locator('#assistantReplyBar')).to_be_hidden()
+    expect(page.locator('#assistantMessages .assistant-msg.user .assistant-reply-quote').last).to_contain_text('Earlier private answer')
+    assert seen_payloads and seen_payloads[0].get('reply_to') == {'index': 0}
+    assert errors == []
+
+
+@pytest.mark.django_db(transaction=True)
+def test_analysis_research_brief_toolbar_tables_and_status_badges(workspace_browser):
+    import json
+    page, base, old, turns, errors = workspace_browser
+    work_id = '11111111-1111-1111-1111-111111111111'
+    rev_id = '22222222-2222-2222-2222-222222222222'
+    cand_id = '33333333-3333-3333-3333-333333333333'
+    kept_id = '44444444-4444-4444-4444-444444444444'
+    result_path = f'/s/demo/casino/api/assistant/sessions/{old.pk}/results/{cand_id}'
+
+    page.route(f'**/sessions/{old.pk}/work?*', lambda route: route.fulfill(
+        status=200,
+        content_type='application/json',
+        body=json.dumps({
+            'work': [
+                {
+                    'id': work_id,
+                    'title': 'Monthly Revenue Deep Dive',
+                    'label': 'Monthly Revenue Deep Dive',
+                    'output_kind': 'analysis',
+                    'latest_number': 1,
+                    'latest_revision': rev_id,
+                    'candidate': cand_id,
+                    'result_url': result_path,
+                    'generated_at': '2026-11-22T20:00:00Z',
+                },
+                {
+                    'id': kept_id,
+                    'title': 'Executive KPI Report',
+                    'label': 'Executive KPI Report',
+                    'output_kind': 'report',
+                    'latest_number': 2,
+                    'latest_revision': '55555555-5555-5555-5555-555555555555',
+                    'kept_revision_id': '55555555-5555-5555-5555-555555555555',
+                    'kept_number': 2,
+                },
+            ],
+            'page': 1,
+            'has_more': False,
+        }),
+    ))
+    page.route(f'**/sessions/{old.pk}/results/{cand_id}', lambda route: route.fulfill(
+        status=200,
+        content_type='application/json',
+        body=json.dumps({
+            'version': 1,
+            'kind': 'analysis_result',
+            'tables': [{
+                'label': 'Monthly observations',
+                'columns': ['MONTH', 'COMPLETED_ORDERS', 'RECORDED_AMOUNT_EUR', 'REFUND_RATE_PCT'],
+                'rows': [['2026-08', 12450, 984320.5, 6.82], ['2026-09', 11200, None, 2.1]],
+            }],
+            'notes': ['Filtered to completed orders across DE and FR Enterprise accounts.'],
+        }),
+    ))
+    page.route('**/context?*', lambda route: route.fulfill(
+        status=200,
+        content_type='application/json',
+        body=json.dumps({
+            'results': [{
+                'kind': 'work',
+                'id': 'signed-work-ref',
+                'revision': rev_id,
+                'work_id': work_id,
+                'label': 'Monthly Revenue Deep Dive',
+            }],
+        }),
+    ))
+
+    page.locator(f'#chatHistoryList a[data-conversation="{old.pk}"]').click()
+    # Color-coded sidebar badges: Draft (is-draft) and Kept (is-kept)
+    draft_badge = page.locator(f'#privateWorkList li[data-work="{work_id}"] .assistant-work-badge')
+    kept_badge = page.locator(f'#privateWorkList li[data-work="{kept_id}"] .assistant-work-badge')
+    expect(draft_badge).to_have_class('ui-badge assistant-work-badge is-draft')
+    expect(kept_badge).to_have_class('ui-badge assistant-work-badge is-kept')
+
+    # Open the Analysis -> Research Brief layout, humanized headers, formatted cells, top notes, no 320px cap
+    page.locator(f'#privateWorkList li[data-work="{work_id}"] .assistant-work-open').click()
+    expect(page.locator('#privateAnalysisPane')).to_be_visible()
+    expect(page.locator('#privateWorkDetail .assistant-work-detail-pill.is-draft')).to_have_text('Working draft')
+    expect(page.locator('#privateAnalysisContent .assistant-analysis-notes')).to_contain_text('Filtered to completed orders')
+    headers = page.locator('#privateAnalysisContent th').all_inner_texts()
+    assert headers == ['Month', 'Completed Orders', 'Recorded Amount (EUR)', 'Refund Rate (%)']
+    expect(page.locator('#privateAnalysisContent')).to_contain_text('NULL (missing)')
+    assert page.locator('#privateAnalysisContent td.num').count() >= 5
+    # Verify nested vertical max-height cap is removed in Analysis pane
+    max_h = page.locator('#privateAnalysisContent .assistant-source-table').evaluate('el => getComputedStyle(el).maxHeight')
+    assert max_h == 'none'
+
+    # Ask about this analysis attaches the context chip in the composer
+    page.locator('#privateAnalysisAsk').click()
+    expect(page.locator('#privateAnalysisPane')).to_be_hidden()
+    expect(page.locator('#assistantContextChips')).to_contain_text('Monthly Revenue Deep Dive')
+
+    # Re-open and test Build report from this prefills draft when empty
+    page.locator(f'#privateWorkList li[data-work="{work_id}"] .assistant-work-open').click()
+    page.locator('#privateAnalysisBuildReport').click()
+    assert 'interactive visual report' in page.locator('#assistantInput').input_value()
+    assert errors == []

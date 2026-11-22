@@ -301,7 +301,11 @@ def build_system_prompt(toolbox, now=None) -> list:
                 "snapshots from Path('snapshots/<query_uuid>.json') (or Path(os.environ['TRELLUM_SNAPSHOTS_DIR']) "
                 "/ '<query_uuid>.json'), which contains JSON {'columns': [...], 'rows': [...]}. For ad hoc "
                 "Python analysis, save analysis.py and run with kind='analysis', writing Path('result.json') "
-                "via trellum.analysis_results.export_analysis_result. Do not claim a revision is built or "
+                "via trellum.analysis_results.export_analysis_result. In both chat answers and analysis "
+                "tables, prefer concise human-readable column headers (e.g. 'Month', 'Orders', 'Revenue (EUR)') "
+                "over wide uppercase SNAKE_CASE identifiers; keep inline chat tables compact (4-6 key columns "
+                "and top rows) and place wider multi-column breakdowns in an analysis or visual report, using "
+                "result.json notes for concise methodology and key highlights. Do not claim a revision is built or "
                 "ready before run_private_source succeeds, and never repeat an uncertain run. Keep, sharing "
                 "and publication are user-initiated UI actions, not tool calls.\n"
             )

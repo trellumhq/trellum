@@ -169,9 +169,12 @@ def test_named_analysis_real_metadata_results_and_draft(journey):
     assert hydrated.value.request.headers['x-trellum-chat-purpose'] == 'workspace'
     expect(page.locator('#privateAnalysisContent')).to_contain_text('NULL (missing)')
     expect(page.locator('#privateAnalysisContent table')).to_have_count(2)
+    expect(page.locator('#privateAnalysisContent .assistant-analysis-findings')).to_be_visible()
+    expect(page.locator('#privateAnalysisContent .assistant-analysis-notes')).to_be_visible()
     expect(page.locator('#chatViewTitle')).to_have_text(row['label'])
     expect(page.locator('#privateReportPane')).to_be_hidden()
-    assert page.locator('#privateAnalysisPane button').count() == 1
+    assert page.locator('#privateAnalysisContent button').count() == 0
+    assert page.locator('#privateAnalysisPane .assistant-analysis-toolbar button').count() == 3
     page.locator('#privateAnalysisBack').click()
     expect(page.locator('#assistantInput')).to_have_value('Continue this investigation')
     assert len(calls) == 1 and errors == []

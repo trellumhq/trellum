@@ -192,6 +192,11 @@
         '<div id="assistantAvailability" class="assistant-activity" role="status" hidden></div>' +
         '<section class="assistant-clarify" id="assistantClarify" aria-label="Clarification needed" hidden></section>' +
         '<div class="assistant-input-row">' +
+        '  <div class="assistant-reply-bar" id="assistantReplyBar" hidden>' +
+        '    <span class="assistant-reply-bar-icon" aria-hidden="true"><svg class="assistant-act-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 4 2.5 8l4 4"/><path d="M3 8h6.5a4 4 0 0 1 4 4v.5"/></svg></span>' +
+        '    <div class="assistant-reply-bar-body" id="assistantReplyJump" title="Scroll to original response"><div class="assistant-reply-bar-title">Replying to assistant</div><div class="assistant-reply-bar-excerpt" id="assistantReplyExcerpt"></div></div>' +
+        '    <button type="button" class="assistant-reply-close" id="assistantReplyClear" aria-label="Remove reply reference" title="Remove reply reference">×</button>' +
+        '  </div>' +
         '  <div class="assistant-context-chips" id="assistantContextChips" aria-label="Context for your next message"></div>' +
         '  <textarea id="assistantInput" rows="1" placeholder="Ask the AI assistant…" aria-label="Your question"></textarea>' +
         '  <div class="assistant-composer-actions"><button type="button" id="assistantAddContext" aria-expanded="false" aria-controls="assistantContextPicker">+ Add context</button><button id="assistantSend" aria-label="Send">Send</button></div>' +
@@ -451,6 +456,12 @@
     }
 
     function mount() {
+        function bindReplyBar() {
+            var clearBtn = byId('assistantReplyClear');
+            if (clearBtn) clearBtn.addEventListener('click', function () { clearReplyTo(); input().focus({ preventScroll: true }); });
+            var jumpEl = byId('assistantReplyJump');
+            if (jumpEl) jumpEl.addEventListener('click', function () { if (_replyTo) jumpToAssistantIndex(_replyTo.index); });
+        }
         if (workspace) {
             panel.setAttribute('role', 'region');
             panel.setAttribute('aria-label', 'Conversation');
@@ -458,9 +469,11 @@
             panel.querySelectorAll('.assistant-resize, .assistant-grab, .assistant-header, .assistant-history').forEach(function (node) { node.remove(); });
             workspace.querySelector('[data-assistant-mount]').appendChild(panel);
             mountContextPicker();
+            bindReplyBar();
             byId('assistantSend').addEventListener('click', send);
             input().addEventListener('keydown', function (ev) {
                 if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); send(); }
+                else if (ev.key === 'Escape' && !input().value && _replyTo) { ev.preventDefault(); clearReplyTo(); }
             });
             input().addEventListener('input', autosize);
             return;
@@ -469,6 +482,7 @@
         document.body.appendChild(pill);
         document.body.appendChild(panel);
         mountContextPicker();
+        bindReplyBar();
 
         window.addEventListener('trellum:assistant-context', function (ev) {
             var detail = ev.detail || {};
@@ -507,6 +521,10 @@
             if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing && ev.keyCode !== 229) {
                 ev.preventDefault();
                 send();
+            } else if (ev.key === 'Escape' && !input().value && _replyTo) {
+                ev.preventDefault();
+                ev.stopPropagation();
+                clearReplyTo();
             }
         });
         input().addEventListener('input', autosize);
@@ -901,9 +919,71 @@
         d.appendChild(body);
         return d;
     }
-    function appendUser(text) {
+    var _replyTo = null, _replyFlashTimer = null;
+    function replySnippet(md) {
+        var text = String(md || '')
+            .replace(/^Assistant (?:analysis|explanation|summary)[^:\n]*:\s*/i, '')
+            .replace(/```[\s\S]*?```/g, ' [code] ')
+            .replace(/`([^`]+)`/g, '$1')
+            .replace(/[*_~#>|]+/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+        return text.length > 260 ? text.slice(0, 259) + '…' : text;
+    }
+    function jumpToAssistantIndex(index) {
+        if (typeof index !== 'number' || index < 0) return;
+        var target = messages().querySelectorAll('.assistant-msg.assistant')[index];
+        if (!target) return;
+        var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (typeof target.scrollIntoView === 'function') {
+            target.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' });
+        }
+        messages().querySelectorAll('.assistant-msg.is-reply-target').forEach(function (n) { n.classList.remove('is-reply-target'); });
+        target.classList.add('is-reply-target');
+        clearTimeout(_replyFlashTimer);
+        _replyFlashTimer = setTimeout(function () { target.classList.remove('is-reply-target'); }, 1200);
+    }
+    function syncReplyButtons() {
+        messages().querySelectorAll('.assistant-msg.assistant').forEach(function (m, i) {
+            var b = m.querySelector('.assistant-reply');
+            if (b) b.setAttribute('aria-pressed', _replyTo && _replyTo.index === i ? 'true' : 'false');
+        });
+    }
+    function setReplyTo(index, md) {
+        var excerpt = replySnippet(md);
+        if (!excerpt || typeof index !== 'number' || index < 0) return;
+        _replyTo = { index: index, excerpt: excerpt };
+        var bar = byId('assistantReplyBar'), ex = byId('assistantReplyExcerpt');
+        if (ex) ex.textContent = excerpt;
+        if (bar) bar.hidden = false;
+        syncReplyButtons();
+        input().focus({ preventScroll: true });
+    }
+    function clearReplyTo() {
+        _replyTo = null;
+        var bar = byId('assistantReplyBar'), ex = byId('assistantReplyExcerpt');
+        if (bar) bar.hidden = true;
+        if (ex) ex.textContent = '';
+        syncReplyButtons();
+    }
+    function appendUser(text, replyTo) {
         clearEmptyHint();
         var d = speakerMessage('user', text);
+        if (replyTo && typeof replyTo.excerpt === 'string' && replyTo.excerpt.trim()) {
+            var q = el('button', 'assistant-reply-quote');
+            q.type = 'button';
+            q.title = 'Jump to original response';
+            q.setAttribute('aria-label', 'Replying to assistant: ' + replyTo.excerpt);
+            var qi = el('span', 'assistant-reply-quote-icon');
+            qi.setAttribute('aria-hidden', 'true');
+            qi.innerHTML = ICON_REPLY;
+            var qt = el('span', 'assistant-reply-quote-text');
+            qt.appendChild(el('strong', '', 'Replying to assistant: '));
+            qt.appendChild(document.createTextNode(replyTo.excerpt));
+            q.append(qi, qt);
+            q.addEventListener('click', function () { jumpToAssistantIndex(replyTo.index); });
+            d.insertBefore(q, d.querySelector('.assistant-message-body'));
+        }
         d.dataset.live = '1';
         messages().appendChild(d); scrollDown(); return d;
     }
@@ -1583,6 +1663,7 @@
 
     function resetSession(intro) {
         clearClarify();
+        clearReplyTo();
         stopWorkTicker();
         _activeWork = null;
         _turnStartedAt = null;
@@ -1749,6 +1830,7 @@
     var ICON_COPY = '<svg class="assistant-act-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9a1.5 1.5 0 0 0 1.5 1.5h2"/></svg>';
     var ICON_CHECK = '<svg class="assistant-act-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 4.5"/></svg>';
     var ICON_PIN = '<svg class="assistant-act-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.8 2.4 13.6 6.2 12 7.8l-1.5-.3-2.6 2.6.4 1.8-1.2 1.2-2.2-2.2-2.5 2.5-.4-.4 2.5-2.5L2.3 8.3 3.5 7.1l1.8.4 2.6-2.6-.3-1.5 2.2-1Z"/></svg>';
+    var ICON_REPLY = '<svg class="assistant-act-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 4 2.5 8l4 4"/><path d="M3 8h6.5a4 4 0 0 1 4 4v.5"/></svg>';
     var ICON_REPORT = '<svg class="assistant-output-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="2" width="11" height="12" rx="2"/><path d="M5.5 10.5V8"/><path d="M8 10.5V5.5"/><path d="M10.5 10.5V7"/></svg>';
     var ICON_ANALYSIS = '<svg class="assistant-output-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M2 6h12"/><path d="M6.5 6v7.5"/></svg>';
     var ICON_OPEN = '<svg class="assistant-output-arrow" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5h6.5V10"/><path d="M12.5 3.5 5 11"/></svg>';
@@ -1978,6 +2060,13 @@
             savePins(pins.sort(function (a, b) { return a - b; }));
             renderPins();
         });
+        var replyBtn = btn('assistant-reply', 'Reply to this response', ICON_REPLY);
+        replyBtn.setAttribute('aria-pressed', 'false');
+        replyBtn.addEventListener('click', function () {
+            var idx = turnIndex(msgEl);
+            if (_replyTo && _replyTo.index === idx) clearReplyTo();
+            else setReplyTo(idx, msgEl.dataset.md || '');
+        });
         msgEl.appendChild(bar);
     }
 
@@ -2004,7 +2093,7 @@
         transcript.forEach(function (entry) {
             if (entry.role === 'user' && typeof entry.content === 'string') {
                 flush();
-                appendUser(entry.content);
+                appendUser(entry.content, entry.reply_to || null);
                 turnStartTs = typeof entry.ts === 'number' ? entry.ts : null;
                 lastVisibleEntry = entry;
             } else if (entry.role === 'assistant') {
@@ -2222,7 +2311,9 @@
         clearClarify();
         finishTurnWork();
         _turnStartedAt = Date.now();
-        var userEl = appendUser(text);
+        var activeReply = _replyTo ? { index: _replyTo.index, excerpt: _replyTo.excerpt } : null;
+        clearReplyTo();
+        var userEl = appendUser(text, activeReply);
         closeAssistant();
         _gotText = false;
         byId('assistantSystemStatus').hidden = true;
@@ -2231,7 +2322,16 @@
         var referenceChart = contextRefs.find(function (ref) { return ref.chart; });
         if (referenceChart) page.chart = referenceChart.chart;
         else if (_chart) { page.chart = _chart; _chart = null; }
-        runTurn({ message: text, page: page, purpose: purpose(), context_refs: contextRefs.map(wireRef) }, function (e) {
+        var turnBody = { message: text, page: page, purpose: purpose(), context_refs: contextRefs.map(wireRef) };
+        if (activeReply) turnBody.reply_to = { index: activeReply.index };
+        runTurn(turnBody, function (e) {
+            if (!_gotText && activeReply) {
+                _replyTo = activeReply;
+                var rb = byId('assistantReplyBar'), re = byId('assistantReplyExcerpt');
+                if (re) re.textContent = activeReply.excerpt;
+                if (rb) rb.hidden = false;
+                syncReplyButtons();
+            }
             if (workspace && (e.isAuth || e.status === 403 || e.status === 404)) { revokeVisible(); appendErrorBanner(e.message); }
             else if (e && e.isAuth) appendLoginPrompt();
             else failTurn(text, userEl, workspace && !e.status && !e.fromServer
@@ -2630,6 +2730,7 @@
         if (!result || !/^[0-9a-f-]{36}$/i.test(result.candidate || '')) return;
         if (messages().querySelector('[data-private-result="' + result.candidate + '"]')) return;
         var card = el('section', 'assistant-source-evidence'); card.dataset.privateResult = result.candidate;
+        if (result.work) card.dataset.work = result.work;
         messages().appendChild(card);
         if (result.work) { var metadata = byId('assistantWorkOutputs'); if (metadata) Array.from(metadata.children).forEach(function (node) { if (node.dataset.work === result.work) node.remove(); }); }
         if (result.kind === 'report') {
@@ -2673,24 +2774,140 @@
         container.hidden = !rows.length;
     }
     // One trusted table renderer serves inline answers and optional expanded analysis.
-    function renderAnalysisContent(target, data) {
-            target.replaceChildren(el('strong', '', data.title || 'Exploratory observations'));
-            target.appendChild(el('p', '', 'Returned observations; calculation and business meaning remain unverified.'));
+    var _ACRONYMS = { eur: 'EUR', usd: 'USD', gbp: 'GBP', pct: '%', id: 'ID', ids: 'IDs', api: 'API', cac: 'CAC', roas: 'ROAS', arpa: 'ARPA', ltv: 'LTV', arr: 'ARR', mrr: 'MRR', p95: 'p95', p99: 'p99', ms: 'ms', sku: 'SKU', yoy: 'YoY', mom: 'MoM', qoq: 'QoQ', fy: 'FY', fx: 'FX' };
+    function humanizeColumn(name) {
+        var raw = String(name || '').trim();
+        if (!raw || raw.indexOf(' ') >= 0) return raw;
+        if (raw.indexOf('_') < 0 && raw !== raw.toUpperCase()) return raw;
+        var parts = raw.toLowerCase().split('_').filter(Boolean);
+        if (!parts.length) return raw;
+        var unit = null;
+        if (parts.length > 1 && ['eur', 'usd', 'gbp', 'ms', 'pct'].indexOf(parts[parts.length - 1]) >= 0) {
+            unit = _ACRONYMS[parts.pop()];
+        }
+        var words = parts.map(function (w) {
+            if (_ACRONYMS[w]) return _ACRONYMS[w];
+            return w.charAt(0).toUpperCase() + w.slice(1);
+        });
+        var out = words.join(' ');
+        return unit ? (unit === '%' ? out + ' (%)' : out + ' (' + unit + ')') : out;
+    }
+    function formatAnalysisCell(v) {
+        if (v === null || v === undefined) return { text: 'NULL (missing)', cls: 'is-null' };
+        if (typeof v === 'number' && isFinite(v)) {
+            if (Number.isInteger(v)) {
+                var text = (v >= 1900 && v <= 2100) ? String(v) : v.toLocaleString();
+                return { text: text, cls: 'num' };
+            }
+            var abs = Math.abs(v);
+            var maxFrac = (abs > 0 && abs < 0.01) ? 4 : 2;
+            return { text: v.toLocaleString(undefined, { maximumFractionDigits: maxFrac }), cls: 'num' };
+        }
+        return { text: String(v), cls: '' };
+    }
+    function findAnalysisFindings(row, candidate) {
+        var list = messages();
+        if (!list) return '';
+        var children = Array.from(list.children), start = -1;
+        for (var i = children.length - 1; i >= 0; --i) {
+            var node = children[i];
+            if (node.hasAttribute && node.hasAttribute('data-private-result')) {
+                if ((candidate && node.dataset.privateResult === candidate) || (row && row.id && node.dataset.work === row.id)) {
+                    start = i;
+                    break;
+                }
+            }
+        }
+        if (start < 0) return '';
+        for (var j = start + 1; j < children.length; ++j) {
+            var next = children[j];
+            if (next.classList && next.classList.contains('assistant-msg')) {
+                if (next.classList.contains('user')) break;
+                if (next.classList.contains('assistant') && next.dataset.md) return next.dataset.md;
+            }
+        }
+        return '';
+    }
+    function renderAnalysisContent(target, data, options) {
+            var fullPage = !!(options && options.fullPage);
+            var findingsMd = options && options.findingsMd ? String(options.findingsMd) : '';
+            var title = (options && options.title) || data.title || 'Exploratory observations';
+            if (fullPage) {
+                var headWrap = el('div', 'assistant-analysis-header');
+                headWrap.appendChild(el('h2', 'assistant-analysis-title', title));
+                headWrap.appendChild(el('p', 'assistant-analysis-subtitle', 'Returned observations; calculation and business meaning remain unverified.'));
+                target.replaceChildren(headWrap);
+                if (findingsMd) {
+                    var details = el('details', 'assistant-analysis-findings');
+                    details.open = true;
+                    var summary = el('summary');
+                    summary.appendChild(el('span', '', 'Key findings'));
+                    summary.appendChild(el('span', 'assistant-analysis-findings-meta', 'Assistant synthesis from conversation'));
+                    var body = el('div', 'assistant-analysis-findings-body');
+                    body.innerHTML = renderAssistantHtml(findingsMd);
+                    details.append(summary, body);
+                    target.appendChild(details);
+                }
+                if (data.notes && data.notes.length) {
+                    var notesBox = el('div', 'assistant-analysis-notes');
+                    notesBox.appendChild(el('div', 'assistant-analysis-notes-title', 'Notes & methodology'));
+                    data.notes.forEach(function (note) { notesBox.appendChild(el('p', 'assistant-source-note', note)); });
+                    target.appendChild(notesBox);
+                }
+            } else {
+                target.replaceChildren(el('strong', '', title));
+                target.appendChild(el('p', '', 'Returned observations; calculation and business meaning remain unverified.'));
+            }
             data.tables.forEach(function (table) {
+                var numericCols = table.columns.map(function (_, ci) {
+                    var seen = 0, nums = 0;
+                    for (var ri = 0; ri < Math.min(table.rows.length, 25); ++ri) {
+                        var cell = table.rows[ri][ci];
+                        if (cell !== null && cell !== undefined && cell !== '') {
+                            ++seen;
+                            if (typeof cell === 'number' && isFinite(cell)) ++nums;
+                        }
+                    }
+                    return seen > 0 && nums === seen;
+                });
                 var wrap = el('div', 'assistant-source-table'); wrap.tabIndex = 0;
                 wrap.setAttribute('role', 'region'); wrap.setAttribute('aria-label', table.label || 'Analysis table');
                 var t = el('table'); t.appendChild(el('caption', '', table.label));
                 var head = el('thead'), row = el('tr');
-                table.columns.forEach(function (c) { var th = el('th', '', c); th.scope = 'col'; row.appendChild(th); });
+                table.columns.forEach(function (c, ci) {
+                    var th = el('th', numericCols[ci] ? 'num' : '', humanizeColumn(c));
+                    th.scope = 'col';
+                    if (humanizeColumn(c) !== c) th.title = c;
+                    row.appendChild(th);
+                });
                 head.appendChild(row); t.appendChild(head);
                 var body = el('tbody');
                 table.rows.forEach(function (cells) {
-                    var tr = el('tr'); cells.forEach(function (v) { tr.appendChild(el('td', '', v === null ? 'NULL (missing)' : String(v))); }); body.appendChild(tr);
+                    var tr = el('tr');
+                    cells.forEach(function (v) {
+                        var fmt = formatAnalysisCell(v);
+                        tr.appendChild(el('td', fmt.cls, fmt.text));
+                    });
+                    body.appendChild(tr);
                 });
-                t.appendChild(body); wrap.appendChild(t); target.appendChild(wrap);
-                if (!table.rows.length) target.appendChild(el('p', '', 'No rows returned.'));
+                t.appendChild(body); wrap.appendChild(t);
+                if (fullPage) {
+                    var card = el('section', 'assistant-analysis-table-card');
+                    var bar = el('div', 'assistant-analysis-table-head');
+                    bar.appendChild(el('span', 'assistant-analysis-table-label', table.label || 'Observations'));
+                    var rc = table.rows.length, cc = table.columns.length;
+                    bar.appendChild(el('span', 'assistant-analysis-table-meta', rc + ' ' + (rc === 1 ? 'row' : 'rows') + ' · ' + cc + ' ' + (cc === 1 ? 'col' : 'cols')));
+                    card.append(bar, wrap);
+                    if (!rc) card.appendChild(el('p', 'assistant-source-note', 'No rows returned.'));
+                    target.appendChild(card);
+                } else {
+                    target.appendChild(wrap);
+                    if (!table.rows.length) target.appendChild(el('p', '', 'No rows returned.'));
+                }
             });
-            (data.notes || []).forEach(function (note) { target.appendChild(el('p', 'assistant-source-note', note)); });
+            if (!fullPage) {
+                (data.notes || []).forEach(function (note) { target.appendChild(el('p', 'assistant-source-note', note)); });
+            }
     }
     var analysisAbort = null, analysisSerial = 0;
     function closeAnalysis() {
@@ -2713,7 +2930,11 @@
             if (!r.ok) { var e = new Error('Analysis unavailable.'); e.status = r.status; throw e; } return r.json();
         }).then(function (data) {
             if (serial !== analysisSerial || controller.signal.aborted || sessionId !== expectedSession) return;
-            renderAnalysisContent(content, data);
+            renderAnalysisContent(content, data, {
+                fullPage: true,
+                title: row.title || row.label || data.title || 'Exploratory observations',
+                findingsMd: findAnalysisFindings(row, candidate),
+            });
         }).catch(function (e) {
             if (serial !== analysisSerial || sessionId !== expectedSession) return;
             content.textContent = 'Analysis unavailable. Your conversation and draft are preserved.';

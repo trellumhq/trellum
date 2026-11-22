@@ -16,7 +16,15 @@
         </div>
       </div>
       <div data-assistant-mount><div class="assistant-overlay-heading" hidden><strong>Authoring conversation</strong><button type="button" class="ui-btn ghost" id="privateOverlayClose" aria-label="Close authoring conversation">Close</button></div></div>
-      <section id="privateAnalysisPane" class="assistant-analysis-pane" aria-label="Analysis" hidden><button type="button" class="ui-btn ghost" id="privateAnalysisBack">Discuss in conversation</button><div id="privateAnalysisContent"></div></section>
+      <section id="privateAnalysisPane" class="assistant-analysis-pane" aria-label="Analysis" hidden>
+        <div class="assistant-analysis-toolbar" role="toolbar" aria-label="Analysis actions">
+          <button type="button" class="ui-btn ghost" id="privateAnalysisBack">← Back to chat</button>
+          <span class="assistant-analysis-toolbar-spacer" aria-hidden="true"></span>
+          <button type="button" class="ui-btn ghost" id="privateAnalysisAsk">Ask about this analysis</button>
+          <button type="button" class="ui-btn primary" id="privateAnalysisBuildReport">Build report from this</button>
+        </div>
+        <div id="privateAnalysisContent"></div>
+      </section>
       <section class="assistant-private-report" id="privateReportPane" aria-label="Private report" hidden>
         <div id="privateReportTabs" role="tablist" aria-label="Open reports"></div>
         <div class="assistant-report-toolbar">
