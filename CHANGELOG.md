@@ -13,10 +13,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Include run `id` in `/api/reports/<slug>/status` history entries so operators can open any historical run's log tail directly in the Operations terminal.
 
 - Release the server-side in-flight assistant turn claim immediately when the
-  user clicks Stop (fencing any abandoned turn and avoiding false
+  user clicks Stop (fencing any abandoned turn, closing unadmitted trailing
+  tool calls so the conversation stays usable, and avoiding false
   `A reply is still streaming in another tab.` conflicts on immediate
-  follow-up sends), and classify mid-stream provider API errors and transport
-  disconnects accurately instead of misreporting them as protocol failures.
+  follow-up sends), show explicit server SSE errors directly instead of
+  masking them as unconfirmed outcomes, and classify mid-stream provider API
+  errors and transport disconnects accurately instead of misreporting them as
+  protocol failures.
 
 - Add a `Beta` badge to the top-left `AI workspace` navigation item in the
   console shell.

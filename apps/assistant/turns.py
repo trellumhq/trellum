@@ -94,6 +94,7 @@ def cancel(session):
     if changed:
         session.refresh_from_db(fields=["state", "title", "turn_token", "in_flight_until", "authoring_context"])
         from . import storage
+        storage.close_unadmitted_tools(session, submit_only=False)
         storage.release(session, provider=True)
     return bool(changed)
 

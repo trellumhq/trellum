@@ -2117,6 +2117,7 @@
                 if (ev.code === 'access_changed') { err.status = 403; }
                 err.code = ev.code;
                 err.detail = ev.detail;
+                err.fromServer = true;
                 throw err;
         }
     }
@@ -2233,7 +2234,7 @@
         runTurn({ message: text, page: page, purpose: purpose(), context_refs: contextRefs.map(wireRef) }, function (e) {
             if (workspace && (e.isAuth || e.status === 403 || e.status === 404)) { revokeVisible(); appendErrorBanner(e.message); }
             else if (e && e.isAuth) appendLoginPrompt();
-            else failTurn(text, userEl, workspace && !e.status && e.code !== 'provider'
+            else failTurn(text, userEl, workspace && !e.status && !e.fromServer
                 ? 'Reply outcome unconfirmed. Check conversation history before trying again.'
                 : e.message || String(e), e.detail, e.code);
         });

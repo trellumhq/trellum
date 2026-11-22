@@ -583,6 +583,35 @@ class TestGuards:
         user_texts = [e.get("content") for e in session.visible_transcript if e.get("role") == "user"]
         assert user_texts == ["second"]
 
+    def test_unadmitted_submit_answer_heals_on_next_turn(
+        self, login, viewer, prefix, session, assistant_config, fake_llm
+    ):
+        from apps.assistant import turns
+        # Simulate an interrupted SSE stream right after checkpoint saved a
+        # submit_answer tool_use with _continuation_error=True (no tool admitted).
+        session.state.update({
+            "transcript": [
+                {"role": "user", "content": "check sales"},
+                {
+                    "role": "assistant",
+                    "_internal": True,
+                    "_response_identity": "a" * 64,
+                    "_generation": "00000000-0000-0000-0000-000000000001",
+                    "content": [{"type": "tool_use", "id": "call_1", "name": "submit_answer", "input": {}}],
+                },
+            ],
+            "_continuation_error": True,
+        })
+        session.save(update_fields=["state"])
+        fake_llm(FakeResponse([TextBlock("Recovered answer."), ToolUseBlock("finish", "submit_answer", {"mode": "limitation"})], "tool_use"))
+        resp = post_message(login(viewer), prefix, session, text="try again")
+        assert resp.status_code == 200
+        events = frames(resp)
+        assert not any(name == "error" for name, _ in events), events
+        assert any(name == "done" for name, _ in events)
+        session.refresh_from_db()
+        assert not session.state.get("_continuation_error")
+
     def test_other_users_session_404(self, login, other_viewer, prefix, session, assistant_config):
         assert post_message(login(other_viewer), prefix, session).status_code == 404
 

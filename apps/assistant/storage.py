@@ -758,11 +758,59 @@ def reconcile(session):
                 state['_source_pending'] = recovered[1]
         state.pop('_continuation_error', None)
         changed = True
+    if not changed and state.get('_continuation_error'):
+        changed = _close_unadmitted_trailing_tools(row, state, submit_only=True)
     if changed:
         write(row, state=state, recovery=True)
         session.state = state
         release(row)
     return changed
+
+
+def _close_unadmitted_trailing_tools(row, state, *, submit_only=False):
+    """Close a trailing assistant tool_use batch that never admitted any tool.
+
+    Only closes when zero durable reservations exist for the response, so an
+    admitted tool with an unknown outcome is never bypassed.
+    """
+    transcript = state.get('transcript') or []
+    if not transcript or transcript[-1].get('role') != 'assistant':
+        return False
+    origin = transcript[-1]
+    calls = [b for b in origin.get('content', []) if isinstance(b, dict) and b.get('type') == 'tool_use']
+    if not calls:
+        return False
+    if submit_only and not all(b.get('name') == 'submit_answer' for b in calls):
+        return False
+    resp_id = origin.get('_response_identity') or ''
+    if resp_id and _reservations(row).filter(response_identity=resp_id).exists():
+        return False
+    for call in calls:
+        transcript.append({
+            'role': 'tool',
+            'tool_use_id': call['id'],
+            'name': call['name'],
+            'input': {},
+            **({'_internal': True} if call.get('name') == 'submit_answer' else {}),
+            'result': 'Cancelled before execution.',
+            'is_error': True,
+        })
+    state.pop('_continuation_error', None)
+    return True
+
+
+@transaction.atomic
+def close_unadmitted_tools(session, *, submit_only=False):
+    import copy
+    row = _lock(session)
+    if not row.state.get('_continuation_error'):
+        return False
+    state = copy.deepcopy(row.state)
+    if not _close_unadmitted_trailing_tools(row, state, submit_only=submit_only):
+        return False
+    write(row, state=state, release=True, recovery=True)
+    session.state = state
+    return True
 
 
 

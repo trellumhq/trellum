@@ -62,3 +62,26 @@ def test_transport_failure_keeps_unconfirmed_outcome_and_draft(workspace_browser
     expect(page.locator('.assistant-error-banner')).to_contain_text('Reply outcome unconfirmed')
     expect(page.locator('#assistantInput')).to_have_value('Retain this synthetic question')
     assert turns == [] and errors == []
+
+
+@pytest.mark.django_db(transaction=True)
+def test_server_sse_error_shows_actual_message_not_unconfirmed(workspace_browser):
+    page, base, old, turns, errors = workspace_browser
+    page.route(
+        '**/sessions/*/message',
+        lambda route: route.fulfill(
+            status=200,
+            content_type='text/event-stream',
+            body=(
+                'event: turn_start\ndata: {"type":"turn_start"}\n\n'
+                'event: error\ndata: {"type":"error","code":"new_conversation","message":"This conversation has unfinished provider tool calls. Start a new conversation."}\n\n'
+                'event: turn_end\ndata: {"type":"turn_end"}\n\n'
+            ),
+        ),
+    )
+    page.locator('#assistantInput').fill('Follow up')
+    page.locator('#assistantSend').click()
+    banner = page.locator('.assistant-error-banner')
+    expect(banner).to_contain_text('unfinished provider tool calls')
+    assert 'Reply outcome unconfirmed' not in banner.inner_text()
+    assert turns == [] and errors == []
