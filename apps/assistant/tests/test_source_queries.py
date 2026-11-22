@@ -162,7 +162,8 @@ def test_cancel_accepted_and_running(source_context, executor):
     assert second.state == Job.CANCELLED and second.backend_pid == 12345 and not second.result
 
 
-def test_executor_error_is_safe_and_holds_capacity(source_context, executor):
+def test_executor_error_is_safe_and_holds_capacity(source_context, executor, settings):
+    settings.TRELLUM_CHAT_SESSION_RECOVERY_BYTES = 8 * 1024 * 1024
     job, _ = admit(source_context)
     executor.execute_query.side_effect = RuntimeError("password=secret SELECT private FROM hidden")
     service.process_next(worker_id="worker")
@@ -385,4 +386,39 @@ def test_executor_completion_classification(source_context, executor, confirmed,
     service.process_next(worker_id="worker")
     job.refresh_from_db()
     assert job.state == expected
+
+
+def test_mid_turn_grant_revocation_records_failed_and_audit(source_context, executor, monkeypatch):
+    from apps.core.models import AuditLog
+    from trellum.data.assistant_query import QueryExecutionError
+
+    clock = [100.0]
+    monkeypatch.setattr(service.time, "monotonic", lambda: clock[0])
+    job, _ = admit(source_context)
+
+    def revoke_during_run(*args, **kwargs):
+        source_context[3].users.clear()
+        clock[0] += 1.0
+        assert kwargs["cancelled"]() is True
+        raise QueryExecutionError("Query cancelled.", confirmed=True, cancelled=True)
+
+    executor.execute_query.side_effect = revoke_during_run
+    assert service.process_next(worker_id="worker") is True
+    job.refresh_from_db()
+    assert job.state == Job.FAILED
+    assert job.message == service.MSG_REVOKED
+    entry = AuditLog.objects.filter(action="assistant.source_finished").order_by("-id").first()
+    assert entry is not None and entry.outcome == "failure"
+    assert entry.metadata["query_id"] == str(job.pk)
+
+
+def test_finish_truncates_overlong_message(source_context, executor):
+    from trellum.data.assistant_query import QueryRejected
+
+    job, _ = admit(source_context)
+    executor.execute_query.side_effect = QueryRejected("x" * 350)
+    assert service.process_next(worker_id="worker") is True
+    job.refresh_from_db()
+    assert job.state == Job.FAILED
+    assert len(job.message) == 200
     assert job.result == {}

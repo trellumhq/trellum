@@ -172,7 +172,7 @@ def test_fixed_guidance_and_source_format(box, monkeypatch):
     starter = json.loads(box.execute("private_source_guidance", {"topic": "report-starter"}))
     assert "# analyst" in starter["guidance"] and "# design" in starter["guidance"]
     assert "# generator" in starter["guidance"] and "# snapshots" in starter["guidance"]
-    assert len(starter["guidance"]) < 24000
+    assert len(starter["guidance"]) < 32000
     for skill_topic in ("analyst", "design"):
         skill_res = json.loads(box.execute("private_source_guidance", {"topic": skill_topic}))
         assert skill_res["guidance"] == agentdoc.guide(skill_topic).render()[:24000]

@@ -211,7 +211,29 @@ def _suggestions(toolbox, path: str) -> list[str]:
     return [f"What's in {c}?" for c in top] or ["Which reports cover revenue?"]
 
 
+def _session_only(view):
+    """The panel is the human door; a bearer API key never reaches the chat
+    endpoints (the agent door is :mod:`apps.assistant.mcp` -- design §4)."""
+
+    @wraps(view)
+    def wrapper(request, *args, **kwargs):
+        if getattr(request, "api_key", None) is not None:
+            return JsonResponse({"error": "session_required"}, status=403)
+        # A long-lived Chat tab must not submit its draft under a different
+        # account after another tab changes the browser's session cookie.
+        actor = request.headers.get("X-Trellum-Chat-Actor")
+        if actor is not None and actor != str(request.user.pk):
+            return JsonResponse({
+                "code": "identity_changed",
+                "error": "Your signed-in account changed. Open Chat again to continue.",
+            }, status=403)
+        return view(request, *args, **kwargs)
+
+    return wrapper
+
+
 @require_studio_role(roles.VIEWER)
+@_session_only
 def studio_available(request, org_slug, studio_slug):  # noqa: ARG001
     from django.middleware.csrf import get_token
     from apps.orgs.models import OrgAssistantConfig
@@ -220,9 +242,6 @@ def studio_available(request, org_slug, studio_slug):  # noqa: ARG001
     # report page (which renders no form). Minting the token here guarantees
     # the csrftoken cookie exists for the POSTs that follow.
     get_token(request)
-    actor = request.headers.get("X-Trellum-Chat-Actor")
-    if actor is not None and actor != str(request.user.pk):
-        return JsonResponse({"code": "identity_changed"}, status=403)
     ok, reason = llm.is_available_cached(request.org)
     restricted = not request.org_roles.has_full_studio_visibility(request.studio)
     report = None
@@ -256,31 +275,12 @@ def studio_available(request, org_slug, studio_slug):  # noqa: ARG001
 # ── Budget ──────────────────────────────────────────────────────────────────
 
 @require_studio_role(roles.VIEWER)
+@_session_only
 def budget(request, org_slug, studio_slug):  # noqa: ARG001
     return JsonResponse(budget_mod.usage_state(request.org, request.user))
 
 
 # ── Sessions ────────────────────────────────────────────────────────────────
-
-def _session_only(view):
-    """The panel is the human door; a bearer API key never reaches the chat
-    endpoints (the agent door is :mod:`apps.assistant.mcp` -- design §4)."""
-
-    @wraps(view)
-    def wrapper(request, *args, **kwargs):
-        if getattr(request, "api_key", None) is not None:
-            return JsonResponse({"error": "session_required"}, status=403)
-        # A long-lived Chat tab must not submit its draft under a different
-        # account after another tab changes the browser's session cookie.
-        actor = request.headers.get("X-Trellum-Chat-Actor")
-        if actor is not None and actor != str(request.user.pk):
-            return JsonResponse({
-                "code": "identity_changed",
-                "error": "Your signed-in account changed. Open Chat again to continue.",
-            }, status=403)
-        return view(request, *args, **kwargs)
-
-    return wrapper
 
 
 #: Invisible safety bound on the history list: the 200 most recently updated
@@ -304,20 +304,20 @@ def _session_rows(request):
             rows = rows.filter(report__slug=report_slug)
         return rows
     restricted = not request.org_roles.has_full_studio_visibility(request.studio)
-    if not restricted:
-        return rows.filter(Q(scope=AssistantSession.SCOPE_FULL) | Q(
-            scope=AssistantSession.SCOPE_REPORT,
-            report__isnull=False,
-            report__studio=request.studio,
-            report__present_in_scan=True,
-        ))
     from apps.reports.models import Report
-
     permitted = visible_reports(
         request.user,
         Report.objects.filter(studio=request.studio, present_in_scan=True),
         request=request,
     ).order_by().values("pk")
+    if not restricted:
+        return rows.filter(Q(scope=AssistantSession.SCOPE_FULL) | Q(
+            scope=AssistantSession.SCOPE_REPORT,
+            report_id__in=permitted,
+            report__isnull=False,
+            report__studio=request.studio,
+            report__present_in_scan=True,
+        ))
     return rows.filter(
         scope=AssistantSession.SCOPE_REPORT,
         report_id__in=permitted,
@@ -516,16 +516,24 @@ def _resolve_reply_to(raw, session) -> dict | None:
 @require_POST
 @_session_only
 def session_message(request, org_slug, studio_slug, session_id):  # noqa: ARG001
-    session = _get_session(request, session_id)
     from . import storage
-    if int(request.META.get('CONTENT_LENGTH') or 0) > storage.BODY_BYTES:
-        return JsonResponse({'code': 'chat_payload_too_large', 'error': 'This chat request exceeds 64 KiB.'}, status=413)
+    raw_len = request.META.get('CONTENT_LENGTH')
+    if raw_len not in (None, ''):
+        try:
+            content_length = int(raw_len)
+        except (TypeError, ValueError):
+            return JsonResponse({'error': 'Invalid Content-Length header.'}, status=400)
+        if content_length < 0:
+            return JsonResponse({'error': 'Invalid Content-Length header.'}, status=400)
+        if content_length > storage.BODY_BYTES:
+            return JsonResponse({'code': 'chat_payload_too_large', 'error': 'This chat request exceeds 64 KiB.'}, status=413)
     if not hasattr(request, '_body'):
         from io import BytesIO
         request._body = request.read(storage.BODY_BYTES + 1)
         request._stream = BytesIO(request._body)
     if len(request.body) > storage.BODY_BYTES:
         return JsonResponse({'code': 'chat_payload_too_large', 'error': 'This chat request exceeds 64 KiB. Your saved history is unchanged.'}, status=413)
+    session = _get_session(request, session_id)
     body = json_body(request)
     if body.get("cancel_turn") is True:
         from . import turns
@@ -767,6 +775,11 @@ def session_message(request, org_slug, studio_slug, session_id):  # noqa: ARG001
                         break
         except storage.StorageError as exc:
             yield _frame({'type': 'error', 'code': exc.code, 'message': str(exc)})
+        except turns.StaleTurnError:
+            yield _frame({
+                "type": "error", "code": "turn_cancelled",
+                "message": "This reply was stopped or superseded in another tab.",
+            })
         except PermissionDenied:
             yield _frame({
                 "type": "error", "code": "access_changed",
@@ -885,15 +898,16 @@ def _claim_proposal(proposal):
     if (session is None or session.turn_token or session.in_flight_until
             or session.proposals.filter(status=ProposedAction.APPROVED).exists()):
         return False
+    changed = ProposedAction.objects.filter(pk=proposal.pk, status=ProposedAction.PROPOSED,
+        expires_at__gt=timezone.now()).update(status=ProposedAction.APPROVED)
+    if not changed:
+        return False
     from . import storage
     storage.reserve(session, key='proposal:' + str(proposal.pk),
         binding=[proposal.tool, proposal.arguments], recovery=storage.FRAME_BYTES + 524288,
         call_id='proposal:' + str(proposal.pk))
-    changed = ProposedAction.objects.filter(pk=proposal.pk, status=ProposedAction.PROPOSED,
-        expires_at__gt=timezone.now()).update(status=ProposedAction.APPROVED)
-    if changed:
-        AssistantSession.objects.filter(pk=session.pk).update(updated_at=timezone.now())
-    return bool(changed)
+    AssistantSession.objects.filter(pk=session.pk).update(updated_at=timezone.now())
+    return True
 
 
 @require_studio_role(roles.VIEWER)

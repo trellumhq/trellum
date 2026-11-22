@@ -471,3 +471,11 @@ def test_followup_can_reference_evidence_when_submission_call_id_is_reused(monke
     _, state, _, _ = run(monkeypatch, [submit_response(submission(entry))], state=state)
     events, state, _, _ = run(monkeypatch, [submit_response(submission(entry))], state=state, message="Explain that value again")
     assert rendered(events) and state["_answer_review"]["status"] == "accepted"
+
+
+def test_evidence_catalog_keeps_single_oversized_entry():
+    oversized = evidence(rows=[["x" * 2000] for _ in range(30)])
+    state = state_for(oversized)
+    catalog = review.evidence_catalog(state["transcript"])
+    assert len(catalog) == 1
+    assert catalog[0]["tool_result_id"] == oversized["tool_use_id"]

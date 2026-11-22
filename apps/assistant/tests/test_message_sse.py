@@ -650,3 +650,187 @@ class TestGuards:
 
     def test_get_not_allowed(self, login, viewer, prefix, session, assistant_config):
         assert login(viewer).get(f"{prefix}/sessions/{session.pk}/message").status_code == 405
+
+
+class TestAuditRegressions:
+    def test_readonly_tool_interrupted_at_deadline_heals_next_turn(
+        self, login, viewer, prefix, session, assistant_config, fake_llm, settings, monkeypatch, report_row
+    ):
+        from threading import Event
+        from types import SimpleNamespace
+        from django.db import connections
+        from apps.assistant import tools, views
+
+        settings.ASSISTANT_TURN_DEADLINE_S = 1
+        clock = [100.0]
+        monkeypatch.setattr(views, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+        entered, release, finished = Event(), Event(), Event()
+        orig_execute = tools.AssistantToolbox.execute
+
+        def slow_first_call(self, name, args):
+            if name == "list_reports":
+                clock[0] += 2
+                entered.set()
+                try:
+                    assert release.wait(10)
+                    return "slow"
+                finally:
+                    connections.close_all()
+                    finished.set()
+            return orig_execute(self, name, args)
+
+        monkeypatch.setattr(tools.AssistantToolbox, "execute", slow_first_call)
+        fake_llm(
+            FakeResponse([ToolUseBlock("tu_ro", "list_reports", {})], stop_reason="tool_use"),
+            FakeResponse([TextBlock("Draft"), ToolUseBlock("fin", "submit_answer", {"mode": "help"})], "tool_use"),
+        )
+        client = login(viewer)
+        try:
+            first_events = frames(post_message(client, prefix, session))
+            assert entered.is_set()
+        finally:
+            release.set()
+            assert finished.wait(10)
+        assert dict(first_events)["error"]["code"] == "deadline"
+
+        monkeypatch.setattr(tools.AssistantToolbox, "execute", orig_execute)
+        follow = post_message(client, prefix, session, text="Try again")
+        assert follow.status_code == 200
+        follow_events = frames(follow)
+        assert any(name == "done" for name, _ in follow_events)
+
+    def test_multitool_batch_cancel_after_first_tool_heals_unanswered_call(
+        self, login, viewer, prefix, session, assistant_config, fake_llm, settings, monkeypatch, report_row
+    ):
+        from threading import Event
+        from types import SimpleNamespace
+        from django.db import connections
+        from apps.assistant import tools, views
+
+        settings.ASSISTANT_TURN_DEADLINE_S = 1
+        clock = [100.0]
+        monkeypatch.setattr(views, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+        release, finished = Event(), Event()
+        orig_execute = tools.AssistantToolbox.execute
+        count = [0]
+
+        def slow_second(self, name, args):
+            count[0] += 1
+            if name == "list_reports" and count[0] == 2:
+                clock[0] += 2
+                try:
+                    assert release.wait(10)
+                    return "late"
+                finally:
+                    connections.close_all()
+                    finished.set()
+            return orig_execute(self, name, args)
+
+        monkeypatch.setattr(tools.AssistantToolbox, "execute", slow_second)
+        fake_llm(
+            FakeResponse([
+                ToolUseBlock("tu_1", "list_reports", {}),
+                ToolUseBlock("tu_2", "list_reports", {}),
+            ], stop_reason="tool_use"),
+            FakeResponse([ToolUseBlock("fin", "submit_answer", {"mode": "help"})], "tool_use"),
+        )
+        client = login(viewer)
+        try:
+            events = frames(post_message(client, prefix, session))
+        finally:
+            release.set()
+            assert finished.wait(10)
+        assert dict(events)["error"]["code"] == "deadline"
+        session.refresh_from_db()
+        assert any(e.get("tool_use_id") == "tu_1" for e in session.transcript)
+
+        monkeypatch.setattr(tools.AssistantToolbox, "execute", orig_execute)
+        follow = post_message(client, prefix, session, text="Continue")
+        assert follow.status_code == 200
+        follow_events = frames(follow)
+        assert any(name == "done" for name, _ in follow_events)
+
+    def test_turns_release_removes_claim_and_provider_reservations(self, session):
+        from apps.assistant import storage, turns
+        from apps.assistant.models import ChatStorageReservation
+
+        turns.claim(session, 30)
+        storage.reserve(session, key=f"provider:{session._turn_token}:0", binding=["p", 0], ordinary=32768)
+        assert ChatStorageReservation.objects.filter(session_id=session.pk).count() >= 2
+        turns.release(session)
+        assert ChatStorageReservation.objects.filter(session_id=session.pk).count() == 0
+
+    def test_session_message_header_and_size_guards_before_get_session(self, login, viewer, prefix, assistant_config):
+        client = login(viewer)
+        for bad_len in ("abc", "-1"):
+            resp = client.post(
+                f"{prefix}/sessions/999999/message",
+                data=json.dumps({"message": "hi"}),
+                content_type="application/json",
+                CONTENT_LENGTH=bad_len,
+            )
+            assert resp.status_code == 400
+        oversized = json.dumps({"message": "x" * 70000})
+        resp = client.post(
+            f"{prefix}/sessions/999999/message",
+            data=oversized,
+            content_type="application/json",
+        )
+        assert resp.status_code == 413
+        assert resp.json()["code"] == "chat_payload_too_large"
+
+    def test_claim_proposal_expired_leaves_no_reservation(self, viewer, org, studio_tree, report_row):
+        from datetime import timedelta
+        from django.utils import timezone
+        from apps.assistant import views
+        from apps.assistant.models import ChatStorageReservation, ProposedAction
+
+        s = AssistantSession.objects.create(user=viewer, org=org, studio=studio_tree)
+        proposal = ProposedAction.objects.create(
+            session=s, org=org, studio=studio_tree, user=viewer,
+            tool="run_report", summary="Run", arguments={"slug": report_row.slug},
+            required_role="developer", expires_at=timezone.now() - timedelta(seconds=10),
+        )
+        before = list(ChatStorageReservation.objects.filter(session_id=s.pk).values_list("key", flat=True))
+        assert views._claim_proposal(proposal) is False
+        after = list(ChatStorageReservation.objects.filter(session_id=s.pk).values_list("key", flat=True))
+        assert after == before
+
+    def test_stale_turn_error_emits_turn_cancelled_sse(
+        self, login, viewer, prefix, session, assistant_config, fake_llm, monkeypatch
+    ):
+        from apps.assistant import turns
+
+        fake_llm(FakeResponse([TextBlock("hi")]))
+        orig_boundary = turns.boundary
+        calls = [0]
+
+        def go_stale(toolbox):
+            calls[0] += 1
+            if calls[0] >= 2:
+                raise turns.StaleTurnError(turns.STALE)
+            return orig_boundary(toolbox)
+
+        monkeypatch.setattr(llm, "boundary" if hasattr(llm, "boundary") else "stream_turn", go_stale) if False else None
+        monkeypatch.setattr(turns, "boundary", go_stale)
+        events = frames(post_message(login(viewer), prefix, session))
+        assert dict(events)["error"]["code"] == "turn_cancelled"
+
+    def test_suppressed_review_text_does_not_mask_quota_error(self, monkeypatch, studio_tree):
+        from dataclasses import replace
+        from apps.assistant.tools import AssistantToolbox
+        from apps.assistant.tests.test_provider_errors import CONFIG, sdk_error
+
+        def adapter(*args, **kwargs):
+            yield {"type": "text_delta", "text": "Unapproved draft prose"}
+            raise sdk_error({"code": "insufficient_quota", "type": "insufficient_quota"})
+
+        monkeypatch.setattr(llm, "_adapter", lambda provider: adapter)
+        monkeypatch.setattr(llm.time, "sleep", lambda s: None)
+        state = {"transcript": []}
+        events = list(llm.stream_turn(
+            CONFIG, state, "What were sales?",
+            toolbox=AssistantToolbox(studio_tree), system_blocks=[],
+        ))
+        assert events[-1]["code"] == "provider"
+        assert events[-1]["detail"].startswith("quota:")

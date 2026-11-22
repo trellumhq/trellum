@@ -81,24 +81,25 @@ def execute(toolbox, name, args):
             search = str(args.get("search") or "")[:100]
             grants = list(grants_for(toolbox.studio, toolbox.actor, session=toolbox.session)
                           .filter(datasource__name__icontains=search)[:26])
-            from apps.assistant.source_access import resolved_fields
-            from apps.assistant.source_models import TABULAR_TYPES, validate_api_paths, validate_relations, validate_sheet_targets
+            from django.core.exceptions import ValidationError
+            from apps.assistant.source_access import resolved_fields, validate_grant
+            from apps.assistant.source_models import TABULAR_TYPES
             from trellum.data.assistant_http_api import parse_bool
             import os
             sources_out = []
             valid_grants = []
             for g in grants:
+                try:
+                    validate_grant(g)
+                except (PermissionDenied, ValidationError):
+                    continue
                 fields = resolved_fields(g.datasource, toolbox.studio)
                 if g.datasource.type == "postgres":
-                    if any(v for k, v in fields.items() if k.startswith("ssh_")):
-                        continue
-                    validate_relations(g.relations)
                     valid_grants.append(g)
                     if len(sources_out) < 25:
                         sources_out.append({"source_id": g.pk, "name": g.datasource.name,
                                             "type": "postgres", "relations": g.relations})
                 elif g.datasource.type == "http_api":
-                    validate_api_paths(g.relations)
                     valid_grants.append(g)
                     if len(sources_out) < 25:
                         sources_out.append({
@@ -109,7 +110,6 @@ def execute(toolbox, name, args):
                             "description": g.datasource.description or "",
                         })
                 elif g.datasource.type in TABULAR_TYPES:
-                    validate_sheet_targets(g.relations)
                     valid_grants.append(g)
                     if len(sources_out) < 25:
                         entry = {

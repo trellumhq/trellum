@@ -13,18 +13,22 @@
         var historyAbort = null, searchTimer = null, retryTimer = null, pollTimer = null;
         var draftKey = 'trellum-chat-drafts:' + root.dataset.assistantUser + ':' + location.pathname;
         var seenKey = 'trellum-chat-seen:' + root.dataset.assistantUser + ':' + location.pathname;
-        var seenMap = {}, seenInitialized = false;
+        var seenMap = {}, seenSeeded = false;
         try {
             var rawSeen = localStorage.getItem(seenKey);
             if (rawSeen) {
                 var parsedSeen = JSON.parse(rawSeen);
-                if (parsedSeen && typeof parsedSeen === 'object') { seenMap = parsedSeen; seenInitialized = true; }
+                if (parsedSeen && typeof parsedSeen === 'object' && !Array.isArray(parsedSeen)) {
+                    seenMap = parsedSeen;
+                    seenSeeded = parsedSeen._seeded === 1;
+                }
             }
         } catch (e) {}
         var latestMeta = new Map(), localUnread = new Set(), knownWorking = new Set();
         function saveSeen() {
-            var keys = Object.keys(seenMap);
+            var keys = Object.keys(seenMap).filter(function (k) { return k !== '_seeded'; });
             if (keys.length > 200) { keys.slice(0, keys.length - 200).forEach(function (k) { delete seenMap[k]; }); }
+            if (seenSeeded) seenMap._seeded = 1;
             try { localStorage.setItem(seenKey, JSON.stringify(seenMap)); } catch (e) {}
         }
         function markSeen(id, updatedAt) {
@@ -34,7 +38,6 @@
             var ts = updatedAt || (latestMeta.get(sid) && latestMeta.get(sid).updated_at) || new Date().toISOString();
             if (!seenMap[sid] || ts > seenMap[sid]) {
                 seenMap[sid] = ts;
-                seenInitialized = true;
                 saveSeen();
             }
             updateRowState(sid);
@@ -45,7 +48,7 @@
             if (working) return 'working';
             if (String(selected) === sid) return 'seen';
             if (localUnread.has(sid)) return 'unread';
-            if (meta && meta.updated_at && seenInitialized && (!seenMap[sid] || meta.updated_at > seenMap[sid])) {
+            if (meta && meta.updated_at && seenSeeded && (!seenMap[sid] || meta.updated_at > seenMap[sid])) {
                 return 'unread';
             }
             return 'seen';
@@ -81,7 +84,7 @@
             if (disposed || document.hidden) return;
             var anyWorking = false;
             latestMeta.forEach(function (meta, sid) {
-                if (meta.working || (assistant.isWorking && assistant.isWorking(sid))) anyWorking = true;
+                if ((meta.working && list.querySelector('a[data-conversation="' + sid + '"]')) || (assistant.isWorking && assistant.isWorking(sid))) anyWorking = true;
             });
             if (!anyWorking && assistant.hasWorking && assistant.hasWorking()) anyWorking = true;
             if (!anyWorking) return;
@@ -167,8 +170,11 @@
                         item.remove();
                     }
                 });
+                if (!search.value && j.page === 1) {
+                    Array.from(latestMeta.keys()).forEach(function (id) { if (!nextIds.has(id)) latestMeta.delete(id); });
+                }
                 page = j.page;
-                var firstLoadSeed = !seenInitialized;
+                var firstLoadSeed = !seenSeeded;
                 var cursor = list.firstElementChild;
                 j.sessions.forEach(function (s) {
                     var id = String(s.id);
@@ -216,7 +222,7 @@
                     cursor = li.nextElementSibling;
                     updateRowState(id);
                 });
-                if (firstLoadSeed) { seenInitialized = true; saveSeen(); }
+                if (firstLoadSeed) { seenSeeded = true; saveSeen(); list.querySelectorAll('a[data-conversation]').forEach(function (a) { updateRowState(a.dataset.conversation); }); }
                 markSelected();
                 scheduleHistoryPoll();
                 note.textContent = j.sessions.length ? '' : search.value ? 'No matching conversations.' : 'No conversations yet.';
@@ -268,7 +274,10 @@
             }).catch(function (e) {
                 if (disposed || serial !== selectionSerial) return;
                 if (e.isAuth || e.status === 401 || e.code === 'identity_changed') clearPrivateState();
-                else if (e.status === 403 || e.status === 404) { drafts.delete(id || ''); assistant.draft(''); }
+                else if (e.status === 403 || e.status === 404) {
+                    drafts.delete(id || ''); assistant.draft(''); assistant.refs([]);
+                    try { sessionStorage.setItem(draftKey, JSON.stringify(Array.from(drafts))); } catch (err) {}
+                }
                 status.textContent = 'Conversation unavailable. Choose another conversation or start a new chat.';
             });
             return true;
@@ -331,20 +340,28 @@
             onTurnEnd: function (sid, opts) {
                 if (!sid) return;
                 var id = String(sid);
-                knownWorking.delete(id);
                 var nowIso = new Date().toISOString();
                 var prev = latestMeta.get(id) || { title: 'Conversation', updated_at: nowIso };
+                if (opts && opts.waiting) {
+                    knownWorking.add(id);
+                    latestMeta.set(id, Object.assign({}, prev, { working: true, updated_at: nowIso }));
+                    updateRowState(id);
+                    scheduleHistoryPoll();
+                    if (!(opts && opts.deferRefresh)) refresh(false, true);
+                    return;
+                }
+                knownWorking.delete(id);
                 latestMeta.set(id, Object.assign({}, prev, { working: false, updated_at: nowIso }));
                 if (String(selected) === id) {
                     markSeen(id, nowIso);
                     if (opts && opts.reload) select(id, { pop: true, initial: true, preserveScroll: true, silent: true });
-                } else if (!(opts && opts.cancelled)) {
+                } else if (!(opts && (opts.cancelled || opts.error))) {
                     localUnread.add(id);
                     updateRowState(id);
                 } else {
                     updateRowState(id);
                 }
-                refresh(false, true);
+                if (!(opts && opts.deferRefresh)) refresh(false, true);
             },
             refresh: function () { page = 1; refresh(false, true); reports.refresh(); }
         };

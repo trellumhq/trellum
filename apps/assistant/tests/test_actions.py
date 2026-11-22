@@ -128,7 +128,7 @@ class TestCatalogue:
             assert schema["role"] in (roles.VIEWER, roles.DEVELOPER, roles.ADMIN, "org_admin")
         from apps.assistant.authoring_tools import AUTHORING_SCHEMAS
         private_reads = [s["name"] for s in AUTHORING_SCHEMAS if not s["mutates"]]
-        assert [s["name"] for s in TOOL_SCHEMAS if not s["mutates"]] == DEVELOPER_READ_TOOLS + ["list_data_sources", "describe_source", "query_source"] + METRIC_READ_TOOLS + private_reads + ["find_context", "read_context"]
+        assert [s["name"] for s in TOOL_SCHEMAS if not s["mutates"]] == DEVELOPER_READ_TOOLS + ["list_data_sources", "describe_source", "query_source", "fetch_api_source", "read_tabular_source"] + METRIC_READ_TOOLS + private_reads + ["find_context", "read_context"]
         from apps.assistant.authoring_tools import PRIVATE_WRITES
         assert {s["name"] for s in TOOL_SCHEMAS if s["mutates"]} == PRIVATE_WRITES | {
             "configure_data_source", "test_data_source", "run_report", "publish_repo_changes",

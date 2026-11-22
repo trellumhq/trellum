@@ -85,3 +85,104 @@ def test_server_sse_error_shows_actual_message_not_unconfirmed(workspace_browser
     expect(banner).to_contain_text('unfinished provider tool calls')
     assert 'Reply outcome unconfirmed' not in banner.inner_text()
     assert turns == [] and errors == []
+
+
+@pytest.mark.django_db(transaction=True)
+def test_truncated_http_200_sse_eof_shows_unconfirmed_and_retains_draft(workspace_browser):
+    page, base, old, turns, errors = workspace_browser
+    page.route(
+        '**/sessions/*/message',
+        lambda route: route.fulfill(
+            status=200,
+            content_type='text/event-stream',
+            body=(
+                'event: turn_start\ndata: {"type":"turn_start"}\n\n'
+                'event: text_delta\ndata: {"type":"text_delta","text":"Partial chunk"}\n\n'
+            ),
+        ),
+    )
+    page.locator('#assistantInput').fill('Check truncated EOF stream')
+    page.locator('#assistantSend').click()
+    banner = page.locator('.assistant-error-banner')
+    expect(banner).to_contain_text('Reply outcome unconfirmed')
+    expect(page.locator('#assistantInput')).to_have_value('Check truncated EOF stream')
+    expect(page.locator('#assistantSend')).to_have_text('Send')
+    assert turns == [] and errors == []
+
+
+@pytest.mark.django_db(transaction=True)
+def test_detached_stream_switch_error_and_waiting_lifecycle(workspace_browser):
+    from apps.assistant.models import AssistantSession
+
+    page, base, chat_a, _, errors = workspace_browser
+    chat_b = AssistantSession.objects.create(
+        user=chat_a.user, org=chat_a.org, studio=chat_a.studio, purpose='workspace', title='Chat B',
+        state={'transcript': [{'role': 'assistant', 'content': 'Existing answer in B'}]},
+    )
+    chat_c = AssistantSession.objects.create(
+        user=chat_a.user, org=chat_a.org, studio=chat_a.studio, purpose='workspace', title='Chat C',
+        state={'transcript': [{'role': 'assistant', 'content': 'Existing answer in C'}]},
+    )
+    # Controllable ReadableStream so we switch conversations mid-stream without blocking Playwright.
+    page.add_init_script(r"""(() => {
+      window.__sseControllers = {};
+      const origFetch = window.fetch;
+      window.fetch = (url, opts) => {
+        const s = String(url);
+        const m = s.match(/\/sessions\/(\d+)\/message$/);
+        if (m && opts && opts.method === 'POST') {
+          const sid = m[1];
+          const stream = new ReadableStream({
+            start(controller) {
+              window.__sseControllers[sid] = controller;
+              const enc = new TextEncoder();
+              controller.enqueue(enc.encode('event: turn_start\ndata: {"type":"turn_start","session_id":' + sid + '}\n\n'));
+            }
+          });
+          return Promise.resolve(new Response(stream, {
+            status: 200,
+            headers: { 'Content-Type': 'text/event-stream' }
+          }));
+        }
+        return origFetch(url, opts);
+      };
+      window.__pushSse = (sid, frame, close) => {
+        const c = window.__sseControllers[String(sid)];
+        if (!c) return false;
+        if (frame) c.enqueue(new TextEncoder().encode(frame));
+        if (close) c.close();
+        return true;
+      };
+    })();""")
+    page.goto(base + f'/chat?conversation={chat_a.pk}')
+    page.locator('#assistantInput').fill('Message while switching')
+    page.locator('#assistantSend').click()
+    page.wait_for_function(f'() => !!(window.__sseControllers && window.__sseControllers["{chat_a.pk}"])')
+
+    # Switch to Chat B while Chat A stream is active, then fail Chat A cleanly in background.
+    page.locator(f'#chatHistoryList a[data-conversation="{chat_b.pk}"]').click()
+    expect(page.locator('#assistantMessages')).to_contain_text('Existing answer in B')
+    assert page.evaluate(f'''() => window.__pushSse("{chat_a.pk}",
+        'event: error\\ndata: {{"type":"error","code":"provider","message":"Provider synthetic outage"}}\\n\\n' +
+        'event: turn_end\\ndata: {{"type":"turn_end"}}\\n\\n', true)''')
+    expect(page.locator(f'#chatHistoryList li:has(a[data-conversation="{chat_a.pk}"])')).to_have_attribute('data-chat-state', 'seen')
+
+    # Returning to Chat A after detached error displays error banner without clobbering typed draft.
+    page.locator(f'#chatHistoryList a[data-conversation="{chat_a.pk}"]').click()
+    expect(page.locator('.assistant-error-banner')).to_be_visible()
+    expect(page.locator('#assistantInput')).to_have_value('Message while switching')
+    page.locator('#assistantInput').fill('Preserved typed draft in A')
+
+    # Start stream in C and emit source_wait while switched back to B.
+    page.locator(f'#chatHistoryList a[data-conversation="{chat_c.pk}"]').click()
+    page.locator('#assistantInput').fill('Run durable source C')
+    page.locator('#assistantSend').click()
+    page.wait_for_function(f'() => !!(window.__sseControllers && window.__sseControllers["{chat_c.pk}"])')
+    page.locator(f'#chatHistoryList a[data-conversation="{chat_b.pk}"]').click()
+    assert page.evaluate(f'''() => window.__pushSse("{chat_c.pk}",
+        'event: source_wait\\ndata: {{"type":"source_wait","id":"1","status_url":"/x","kind":"query"}}\\n\\n' +
+        'event: turn_end\\ndata: {{"type":"turn_end"}}\\n\\n', true)''')
+    expect(page.locator(f'#chatHistoryList li:has(a[data-conversation="{chat_c.pk}"])')).to_have_attribute('data-chat-state', 'working')
+    page.locator(f'#chatHistoryList a[data-conversation="{chat_a.pk}"]').click()
+    expect(page.locator('#assistantInput')).to_have_value('Preserved typed draft in A')
+    assert errors == []

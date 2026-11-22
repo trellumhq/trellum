@@ -411,6 +411,25 @@ def tool_admission(toolbox, name, args):
     return _tool_admission(toolbox, name, args)
 
 
+_PRIVATE_EFFECT_TOOLS = frozenset({'create_private_source', 'append_private_source', 'run_private_source'})
+_SOURCE_EFFECT_TOOLS = frozenset({'describe_source', 'query_source', 'fetch_api_source', 'read_tabular_source'})
+
+
+def _is_effect_tool(toolbox, name):
+    if name in _PRIVATE_EFFECT_TOOLS or name in _SOURCE_EFFECT_TOOLS:
+        return True
+    extra = getattr(toolbox, '_extra', {}).get(name)
+    if extra and extra[0].get('mutates'):
+        return True
+    from .tools import _MUTATING
+    if name in _MUTATING:
+        return True
+    for schema in getattr(toolbox, 'schemas', ()) or ():
+        if schema.get('name') == name and schema.get('mutates'):
+            return True
+    return False
+
+
 @transaction.atomic
 def _tool_admission(toolbox, name, args):
     session = getattr(toolbox, 'session', None)
@@ -426,7 +445,7 @@ def _tool_admission(toolbox, name, args):
     # bounded durable receipt/context/deferred closures, before any effect.
     serialized(args, maximum=FRAME_BYTES - 65536)
     allowance = FRAME_BYTES + 512 * 1024
-    if name in ('create_private_source', 'append_private_source', 'run_private_source'):
+    if name in _PRIVATE_EFFECT_TOOLS:
         # These adapters return typed identifiers/hashes and a fixed sentence,
         # never source or arbitrary runtime output. The full receipt is <4KiB.
         # Charge duplicate arguments exactly and bounded closures separately.
@@ -439,11 +458,14 @@ def _tool_admission(toolbox, name, args):
                 break
         allowance = len(serialized(args)) + len(serialized(closures)) + 32768
         preflight_effect(session, args=args, closures=closures)
-    elif name in ('describe_source', 'query_source', 'fetch_api_source', 'read_tabular_source'):
+    elif name in _SOURCE_EFFECT_TOOLS:
         preflight_effect(session, args=args, future_nodes=45000)
+    effect = _is_effect_tool(toolbox, name)
     return reserve(session, key='tool:'   + str(session._turn_token) + ':' + toolbox.response_identity + ':' + toolbox.call_identity,
-        binding=[name, args], recovery=allowance, call_id=toolbox.call_identity,
-        response_identity=toolbox.response_identity, generation=session._turn_token)
+        binding=[name, args], recovery=allowance,
+        call_id=toolbox.call_identity if effect else '',
+        response_identity=toolbox.response_identity if effect else '',
+        generation=session._turn_token)
 
 
 @transaction.atomic
@@ -768,24 +790,40 @@ def reconcile(session):
 
 
 def _close_unadmitted_trailing_tools(row, state, *, submit_only=False):
-    """Close a trailing assistant tool_use batch that never admitted any tool.
+    """Close trailing unanswered assistant tool_use calls that never admitted an effect.
 
     Only closes when zero durable reservations exist for the response, so an
     admitted tool with an unknown outcome is never bypassed.
     """
     transcript = state.get('transcript') or []
-    if not transcript or transcript[-1].get('role') != 'assistant':
+    origin_idx = None
+    for i in range(len(transcript) - 1, -1, -1):
+        role = transcript[i].get('role')
+        if role == 'assistant':
+            origin_idx = i
+            break
+        if role != 'tool':
+            return False
+    if origin_idx is None:
         return False
-    origin = transcript[-1]
+    origin = transcript[origin_idx]
     calls = [b for b in origin.get('content', []) if isinstance(b, dict) and b.get('type') == 'tool_use']
     if not calls:
         return False
-    if submit_only and not all(b.get('name') == 'submit_answer' for b in calls):
-        return False
+    answered = {e.get('tool_use_id') for e in transcript[origin_idx + 1:] if e.get('role') == 'tool'}
+    unanswered = [b for b in calls if b.get('id') not in answered]
+    if not unanswered:
+        state.pop('_continuation_error', None)
+        return True
+    if submit_only:
+        from .tools import _MUTATING
+        protected = _PRIVATE_EFFECT_TOOLS | _SOURCE_EFFECT_TOOLS | _MUTATING
+        if any(b.get('name') in protected for b in unanswered):
+            return False
     resp_id = origin.get('_response_identity') or ''
     if resp_id and _reservations(row).filter(response_identity=resp_id).exists():
         return False
-    for call in calls:
+    for call in unanswered:
         transcript.append({
             'role': 'tool',
             'tool_use_id': call['id'],

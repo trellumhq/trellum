@@ -71,7 +71,7 @@ def test_history_private_full_scope_metadata_and_sql_bound(
     assert b'PRIVATE TRANSCRIPT' not in response.content
     session_queries = [q['sql'] for q in queries if 'FROM "assistant_assistantsession"' in q['sql']]
     assert len(session_queries) == 2  # COUNT + one metadata SELECT, irrespective of row count.
-    assert all('"state"' not in q and 'alert_run' not in q for q in session_queries)
+    assert all('"assistant_assistantsession"."state"' not in q and 'alert_run' not in q for q in session_queries)
     assert 'LIMIT 25' in session_queries[-1]
     second = client.get(prefix + '/history?page=2').json()
     assert len(second['sessions']) == 5 and second['has_previous'] and not second['has_next']
@@ -151,3 +151,70 @@ def test_history_and_detail_report_in_flight_working_state(login, viewer, org, s
     assert by_id[idle_chat.pk]['working'] is False
     assert client.get(f'{prefix}/sessions/{busy_chat.pk}').json()['in_flight'] is True
     assert client.get(f'{prefix}/sessions/{idle_chat.pk}').json()['in_flight'] is False
+
+
+def test_history_ignores_unconfirmed_agent_run_and_terminal_source_query(
+    login, viewer, org, studio_tree, prefix, assistant_config, monkeypatch,
+):
+    from trellum.data import assistant_query
+    from apps.assistant import agent_runs, source_queries, work
+    from apps.assistant.models import AgentRun, SourceQuery, SourceReadGrant
+    from apps.datasources.models import DataSource
+
+    chat = AssistantSession.objects.create(
+        user=viewer, org=org, studio=studio_tree, purpose='workspace', title='Stuck candidate',
+    )
+    private_work, rev = work.create_work(
+        studio=studio_tree, actor=viewer, session=chat,
+        files=[{'path': 'reports/demo/analysis.py', 'content': 'print(1)\n'}],
+    )
+    run, _ = agent_runs.admit_run(
+        private_work, rev, kind='analysis', idempotency_key='unconfirmed-run',
+        studio=studio_tree, actor=viewer, session=chat,
+    )
+    AgentRun.objects.filter(pk=run.pk).update(state=AgentRun.UNCONFIRMED, finished_at=None)
+
+    ds = DataSource.objects.create(
+        studio=studio_tree, name='pg_hist', type='postgres',
+        config={'host': 'db.internal', 'database': 'demo'}, credentials={},
+    )
+    grant = SourceReadGrant.objects.create(studio=studio_tree, datasource=ds, enabled=True, relations=['analytics.sales'])
+    grant.users.add(viewer)
+    monkeypatch.setattr(assistant_query, 'validate_query', lambda sql, relations: sql)
+    job, _ = source_queries.admit(
+        studio=studio_tree, actor=viewer, session=chat, grant_id=grant.pk,
+        sql='SELECT 1 FROM analytics.sales', idempotency_key='terminal-query',
+    )
+    SourceQuery.objects.filter(pk=job.pk).update(state=SourceQuery.SUCCEEDED, finished_at=None)
+
+    client = login(viewer)
+    client.defaults['HTTP_X_TRELLUM_CHAT_PURPOSE'] = 'workspace'
+    by_id = {row['id']: row for row in client.get(prefix + '/history').json()['sessions']}
+    assert by_id[chat.pk]['working'] is False
+
+
+def test_sessions_list_enforces_visible_reports_for_full_visibility_user(
+    login, viewer, org, studio_tree, report_row, prefix, monkeypatch,
+):
+    from apps.assistant import views
+    from apps.reports.models import Report
+
+    full_chat = AssistantSession.objects.create(
+        user=viewer, org=org, studio=studio_tree, scope=AssistantSession.SCOPE_FULL, title='Full chat',
+    )
+    AssistantSession.objects.create(
+        user=viewer, org=org, studio=studio_tree, scope=AssistantSession.SCOPE_REPORT,
+        report=report_row, title='Restricted report chat',
+    )
+    monkeypatch.setattr(views, 'visible_reports', lambda user, qs, request=None: Report.objects.none())
+    ids = [s['id'] for s in login(viewer).get(f'{prefix}/sessions').json()['sessions']]
+    assert ids == [full_chat.pk]
+
+
+@pytest.mark.parametrize('suffix', ['/api/assistant/available', '/api/assistant/budget'])
+def test_available_and_budget_reject_bearer_api_key(client, viewer, org, studio_tree, suffix):
+    path = f'/s/{org.slug}/{studio_tree.slug}' + suffix
+    _, secret = ApiKey.mint(user=viewer, org=org, name='chat-probe-key', scopes=ApiKey.READ)
+    resp = client.get(path, HTTP_AUTHORIZATION=f'Bearer {secret}')
+    assert resp.status_code == 403
+    assert resp.json() == {'error': 'session_required'}

@@ -7,6 +7,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed
+
+- Harden AI assistant turn recovery, live chat switching, UI accessibility, and data-source enforcement across workspace and panel modes: stop/deadline interruptions during read-only tools and multi-tool batches no longer wedge sessions in `chat_recovery_pending`; `turns.release` reclaims `claim:` and `provider:` storage reservations atomically; switching live workspace chats detaches active SSE streams without aborting them, resumes polling across tab hide/show and transient errors, and preserves deep-linked unread status and attached context chips; context picker switches, `Escape` key precedence, composer focus/clipping on desktop and mobile (44px touch targets), and WCAG AA contrast across Light and Dark themes are resolved; analysis tables and findings avoid prototype collisions, sibling reply stealing, and hidden toolbar states; native preview `script-hashes.json` matches rendered scripts; HTTP API validation blocks non-ASCII paths, multicast/NAT64 SSRF addresses, mixed-array crashes, and embedded-credential leakage; `sqlglot` AST checks accept `date_bin`/`to_char` and reject zero-column `SELECT`; and session views enforce bounded body reads, atomic proposal claiming, API-key isolation on `/available` and `/budget`, and `visible_reports` filtering on legacy sessions.
+
 ### Changed
 
 - Make the Operations report view more compact and eliminate layout shifts during live runs: expanding a report now updates in place without rebuilding the page, opens directly on the live or latest terminal inside a fixed-height tabbed panel with a one-line health summary, moves run history and validation checks into separate tabs with status badges and historical log selection, and opens per-run recovery and diagnostic evidence in a compact modal dialog instead of inline table rows.

@@ -274,7 +274,7 @@ def execute(toolbox, name, args):
                 if section is None:
                     raise work.WorkError("Package guidance is unavailable.")
                 guidance = section.render()
-            payload = {"topic": args["topic"], "guidance": guidance[:24000],
+            payload = {"topic": args["topic"], "guidance": guidance[:32000],
                        "package_version": __version__, "private_preview_version": VERSION,
                        "compatibility": "Ordinary Trellum BaseReport.generate(ctx) report source or analysis.py with the package analysis-result contract. Saving does not execute, validate or preview it."}
         elif name in ("list_private_work", "list_private_revisions"):

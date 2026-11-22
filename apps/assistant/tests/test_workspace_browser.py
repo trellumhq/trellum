@@ -1,5 +1,6 @@
 """Real Django/PostgreSQL journey with only the model-turn boundary replaced."""
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -8,6 +9,7 @@ from django.db import connection
 
 from apps.assistant import llm
 from apps.assistant.models import AssistantSession
+from apps.assistant.tests.private_preview_fixtures import fast_renderer, installed_package, trusted_install  # noqa: F401
 
 ARTIFACTS = Path(os.environ.get('TRELLUM_UI_ARTIFACTS', '/tmp/trellum-chat-slice-review'))
 EVIDENCE = {
@@ -384,7 +386,8 @@ def test_analysis_research_brief_toolbar_tables_and_status_badges(workspace_brow
     # Re-open and test Build report from this prefills draft when empty
     page.locator(f'#privateWorkList li[data-work="{work_id}"] .assistant-work-open').click()
     page.locator('#privateAnalysisBuildReport').click()
-    assert 'interactive visual report' in page.locator('#assistantInput').input_value()
+    expect(page.locator('#privateAnalysisPane')).to_be_hidden()
+    expect(page.locator('#assistantInput')).to_have_value(re.compile('interactive visual report'))
     assert errors == []
 
 
@@ -432,4 +435,545 @@ def test_sidebar_three_states_and_in_flight_chat_switch_resume(workspace_browser
     expect(page.locator('#assistantMessages')).to_contain_text('Q3 revenue dipped 4.2% in DE.')
     expect(page.locator('#assistantSend')).to_have_text('Send')
     expect(busy_li).to_have_attribute('data-chat-state', 'seen')
+    assert errors == []
+
+
+@pytest.mark.django_db(transaction=True)
+def test_deeplink_poll_stop_context_reply_and_escape_lifecycle(workspace_browser, report_row):
+    from datetime import timedelta
+    from django.utils import timezone
+
+    page, base, old, _, errors = workspace_browser
+    sibling = AssistantSession.objects.create(
+        user=old.user, org=old.org, studio=old.studio, purpose='workspace', title='Sibling chat',
+        state={'transcript': [{'role': 'assistant', 'content': 'Sibling answer'}]},
+    )
+
+    # 1. Deep-link with empty localStorage does not mark sibling chats unread.
+    page.evaluate('localStorage.clear()')
+    page.goto(base + f'/chat?conversation={old.pk}')
+    expect(page.locator(f'#chatHistoryList li:has(a[data-conversation="{sibling.pk}"])')).to_have_attribute('data-chat-state', 'seen')
+
+    # 2. pollInFlight preserves context chips and Thinking..., recovers from 503 and visibilitychange.
+    poll_count = [0]
+    in_flight = [True]
+
+    def handle_session(route):
+        url = route.request.url
+        if route.request.method == 'GET' and f'/sessions/{old.pk}' in url and '/work' not in url:
+            poll_count[0] += 1
+            if poll_count[0] == 2:
+                route.fulfill(status=503, json={'error': 'Temporary outage'})
+                return
+            transcript = list(old.state['transcript'])
+            if not in_flight[0]:
+                transcript.append({'role': 'assistant', 'content': 'Completed after 503 recovery'})
+            route.fulfill(json={
+                'id': old.pk, 'title': old.title, 'scope': 'full', 'purpose': 'workspace',
+                'report': None, 'alert_title': None,
+                'transcript': transcript,
+                'usage': {'input_tokens': 0, 'output_tokens': 0, 'cost_usd': 0},
+                'in_flight': in_flight[0],
+                'private_run_pending': None, 'private_continuation': None,
+                'source_pending': None, 'context_refs': [],
+            })
+            return
+        route.continue_()
+
+    page.route(f'**/api/assistant/sessions/{old.pk}*', handle_session)
+    page.route(
+        '**/api/assistant/context?*',
+        lambda route: route.fulfill(json={
+            'results': [
+                {'kind': 'report', 'id': report_row.slug, 'label': 'Sales v1', 'revision': 'rev-1', 'detail': 'v1'},
+            ],
+        }),
+    )
+    page.goto(base + f'/chat?conversation={old.pk}')
+    expect(page.locator('.assistant-thinking')).to_be_visible()
+
+    # Attach context chip while pollInFlight is running, verify chip & Thinking... survive poll + 503.
+    page.locator('#assistantAddContext').click()
+    expect(page.locator('#assistantContextPicker .assistant-context-choice').first).to_be_visible()
+    page.locator('#assistantContextPicker .assistant-context-choice').first.click()
+    expect(page.locator('.assistant-context-chip')).to_have_count(1)
+    # Wait past poll #2 (503) and wake up cleanly via visibilitychange with finished transcript.
+    page.wait_for_timeout(2300)
+    assert poll_count[0] >= 2
+    expect(page.locator('.assistant-context-chip')).to_have_count(1)
+    expect(page.locator('.assistant-thinking')).to_be_visible()
+    in_flight[0] = False
+    page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    expect(page.locator('#assistantMessages')).to_contain_text('Completed after 503 recovery')
+    expect(page.locator('.assistant-context-chip')).to_have_count(1)
+
+    # Duplicate kind+id with newer revision deduplicates in place.
+    page.route(
+        '**/api/assistant/context?*',
+        lambda route: route.fulfill(json={
+            'results': [
+                {'kind': 'report', 'id': report_row.slug, 'label': 'Sales v2', 'revision': 'rev-2', 'detail': 'v2'},
+            ],
+        }),
+    )
+    page.locator('#assistantAddContext').click()
+    expect(page.locator('#assistantContextPicker .assistant-context-choice').first).to_be_visible()
+    page.locator('#assistantContextPicker .assistant-context-choice').first.click()
+    expect(page.locator('.assistant-context-chip')).to_have_count(1)
+    expect(page.locator('.assistant-context-chip-label').first).to_have_text('Sales v2')
+
+    # Escape closes open picker without closing authoring overlay.
+    page.locator('[data-assistant-workspace]').evaluate("n => n.classList.add('authoring-overlay-open')")
+    page.locator('#assistantAddContext').click()
+    expect(page.locator('#assistantContextPicker')).to_be_visible()
+    page.keyboard.press('Escape')
+    expect(page.locator('#assistantContextPicker')).to_be_hidden()
+    assert page.locator('[data-assistant-workspace].authoring-overlay-open').count() == 1
+
+    # 3. Reply bar preserved across clarify submit, cleared on Escape without closing authoring overlay.
+    page.unroute(f'**/api/assistant/sessions/{old.pk}*')
+    msg_calls = [0]
+
+    def clarify_and_stop(route):
+        url = route.request.url
+        if route.request.method == 'POST' and url.endswith(f'/sessions/{old.pk}/message'):
+            body = route.request.post_data_json or {}
+            if body.get('cancel_turn'):
+                route.fulfill(json={'ok': True})
+                return
+            msg_calls[0] += 1
+            if msg_calls[0] == 1:
+                route.fulfill(
+                    status=200,
+                    content_type='text/event-stream',
+                    body=(
+                        'event: text_delta\ndata: {"type":"text_delta","text":"Clarification (assistant-authored):\\n\\nWhich?"}\n\n'
+                        'event: done\ndata: {"type":"done","stop_reason":"stop","clarification":{"fields":["s"],"questions":[{"id":"s","header":"S","question":"Pick?","options":[{"label":"All"}]}]}}\n\n'
+                        'event: turn_end\ndata: {"type":"turn_end"}\n\n'
+                    ),
+                )
+            elif msg_calls[0] == 2:
+                route.fulfill(
+                    status=200,
+                    content_type='text/event-stream',
+                    body='event: text_delta\ndata: {"type":"text_delta","text":"Clarified answer"}\n\nevent: done\ndata: {"type":"done"}\n\nevent: turn_end\ndata: {"type":"turn_end"}\n\n',
+                )
+            elif msg_calls[0] == 3:
+                route.fulfill(status=409, json={'code': 'busy', 'error': 'busy'})
+            else:
+                route.fulfill(
+                    status=200,
+                    content_type='text/event-stream',
+                    body='event: text_delta\ndata: {"type":"text_delta","text":"Retried after 409 busy"}\n\nevent: done\ndata: {"type":"done"}\n\nevent: turn_end\ndata: {"type":"turn_end"}\n\n',
+                )
+            return
+        route.continue_()
+
+    page.route(f'**/api/assistant/sessions/{old.pk}/message', clarify_and_stop)
+    page.locator('#assistantInput').fill('Ask for clarification')
+    page.locator('#assistantSend').click()
+    expect(page.locator('#assistantClarify')).to_be_visible()
+    page.locator('.assistant-msg.assistant .assistant-reply').first.click()
+    expect(page.locator('#assistantReplyBar')).to_be_visible()
+    page.locator('#assistantClarify .assistant-clarify-opt').first.click()
+    page.locator('#assistantClarify .assistant-clarify-send').click()
+    expect(page.locator('#assistantClarify')).to_be_hidden()
+    expect(page.locator('#assistantReplyBar')).to_be_visible()
+
+    page.locator('#assistantInput').focus()
+    page.keyboard.press('Escape')
+    expect(page.locator('#assistantReplyBar')).to_be_hidden()
+    assert page.locator('[data-assistant-workspace].authoring-overlay-open').count() == 1
+
+    # 3b. Stop during open stream sets _stoppedSid and retries immediately on 409 busy.
+    page.evaluate(r"""() => {
+      window.__openHang = false;
+      const origFetch = window.fetch;
+      window.fetch = (url, opts) => {
+        if (window.__openHang && String(url).endsWith('/message') && opts && opts.method === 'POST') {
+          const b = JSON.parse(opts.body || '{}');
+          if (!b.cancel_turn) {
+            window.__openHang = false;
+            const stream = new ReadableStream({
+              start(ctrl) {
+                window.__hangCtrl = ctrl;
+                ctrl.enqueue(new TextEncoder().encode('event: turn_start\ndata: {"type":"turn_start"}\n\n'));
+                if (opts.signal) opts.signal.addEventListener('abort', () => { try { ctrl.close(); } catch (_) {} });
+              }
+            });
+            return Promise.resolve(new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } }));
+          }
+        }
+        return origFetch(url, opts);
+      };
+      window.__openHang = true;
+    }""")
+    page.locator('#assistantInput').fill('Hanging request')
+    page.locator('#assistantSend').click()
+    page.wait_for_function('() => !!window.__hangCtrl')
+    page.locator('#assistantSend').click()  # Stop
+    expect(page.locator('#assistantSend')).to_have_text('Send')
+    page.locator('#assistantInput').fill('Immediate re-send')
+    page.locator('#assistantSend').click()
+    expect(page.locator('#assistantMessages')).to_contain_text('Retried after 409 busy')
+
+    # 4. ensureSession survives context tab switch while POST /sessions is pending.
+    page.locator('#chatNew').click()
+    page.evaluate("""() => {
+      window.__sessionCreates = 0;
+      const origFetch = window.fetch;
+      window.fetch = (url, opts) => {
+        if (String(url).endsWith('/api/assistant/sessions') && opts && opts.method === 'POST') {
+          window.__sessionCreates++;
+          return new Promise((resolve) => {
+            window.__resolveSessionCreate = () => resolve(new Response(JSON.stringify({
+              id: 99991, title: 'Created live', scope: 'full', purpose: 'workspace', report: null,
+              transcript: [], usage: {}, in_flight: false, context_refs: []
+            }), { status: 201, headers: { 'Content-Type': 'application/json' } }));
+          });
+        }
+        return origFetch(url, opts);
+      };
+    }""")
+    page.route(
+        '**/api/assistant/context?*',
+        lambda route: route.fulfill(json={'results': [{'kind': 'work', 'id': 'w1', 'label': 'W1', 'revision': 'r1'}]}),
+    )
+    page.locator('#assistantAddContext').click()
+    work_tab = page.locator('#assistantContextPicker .assistant-context-tab[data-kind="work"]')
+    if work_tab.count():
+        work_tab.click()
+    assert page.evaluate('() => window.__sessionCreates <= 1')
+    assert errors == []
+
+
+@pytest.mark.django_db(transaction=True)
+def test_analysis_formatting_toolbar_work_discard_popstate_and_compact_recovery(workspace_browser, fast_renderer):
+    from apps.assistant import private_preview as previews, work
+    from apps.assistant.tests.private_preview_fixtures import synthetic_candidate
+    from apps.assistant.tests.test_source_review import FILES
+    from apps.studios.models import StudioMembership
+
+    page, base, chat, _, errors = workspace_browser
+    StudioMembership.objects.filter(user=chat.user, studio=chat.studio).update(role='admin')
+    cand_1 = '33333333-3333-3333-3333-333333333331'
+    cand_2 = '33333333-3333-3333-3333-333333333332'
+    cand_src = '33333333-3333-3333-3333-333333333333'
+    chat.state = {
+        'transcript': [
+            {'role': 'user', 'content': 'Compare outputs'},
+            {'role': 'tool', 'private_result': {'work': 'work-1', 'candidate': cand_1,
+                            'title': 'Analysis One', 'kind': 'analysis',
+                            'result_url': f'/s/demo/casino/api/assistant/sessions/{chat.pk}/results/{cand_1}'}},
+            {'role': 'assistant', 'content': 'First analysis finding text'},
+            {'role': 'tool', 'private_result': {'work': 'work-2', 'candidate': cand_2,
+                            'title': 'Analysis Two', 'kind': 'analysis',
+                            'result_url': f'/s/demo/casino/api/assistant/sessions/{chat.pk}/results/{cand_2}'}},
+            {'role': 'assistant', 'content': 'Second analysis finding text'},
+        ]
+    }
+    chat.save(update_fields=['state'])
+
+    works = [
+        {'id': 'work-1', 'output_kind': 'analysis', 'title': 'Analysis One', 'label': 'Analysis One',
+         'latest_revision': 'rev-1', 'candidate': cand_1,
+         'result_url': f'/s/demo/casino/api/assistant/sessions/{chat.pk}/results/{cand_1}',
+         'preparation': None, 'pending_preparation': None, 'kept_preparation': None,
+         'preview_number': 1, 'latest_number': 1, 'conversation': chat.pk},
+        {'id': 'work-source', 'output_kind': 'source', 'title': 'Source Helper', 'label': 'Source Helper',
+         'latest_revision': None, 'candidate': None, 'preparation': None,
+         'result_url': f'/s/demo/casino/api/assistant/sessions/{chat.pk}/results/{cand_src}',
+         'preview_number': 1, 'latest_number': 1, 'conversation': chat.pk},
+    ]
+
+    def api_stub(route):
+        url = route.request.url
+        path = url.split(f'/sessions/{chat.pk}', 1)[-1].split('?', 1)[0]
+        if path == '/work':
+            route.fulfill(json={'work': works, 'page': 1, 'has_next': False, 'has_previous': False})
+        elif path == f'/results/{cand_1}':
+            route.fulfill(json={
+                'version': 1, 'kind': 'analysis_result', 'title': 'Analysis One',
+                'tables': [{
+                    'label': 'Prototype Check',
+                    'columns': ['CONSTRUCTOR', 'user_id', 'tiny_delta', 'neg_zero'],
+                    'rows': [['RowA', 12345, 0.000005, -0.0]],
+                }],
+                'notes': [],
+            })
+        elif path in (f'/results/{cand_2}', f'/results/{cand_src}'):
+            route.fulfill(json={'version': 1, 'kind': 'analysis_result', 'title': 'Analysis Two', 'tables': [], 'notes': []})
+        elif path.endswith('/discard') and route.request.method == 'POST':
+            wid = path.split('/')[2]
+            works[:] = [w for w in works if w['id'] != wid]
+            route.fulfill(json={'ok': True})
+        else:
+            route.continue_()
+
+    page.route(f'**/api/assistant/sessions/{chat.pk}/**', api_stub)
+    page.on('dialog', lambda d: d.accept())
+    page.goto(base + f'/chat?conversation={chat.pk}')
+
+    # Open work-1 analysis: verify humanizeColumn('CONSTRUCTOR'), numeric formatting, non-stolen sibling finding, and toolbar buttons.
+    page.locator('#privateWorkList button[data-work="work-1"]').click()
+    content = page.locator('#privateAnalysisContent')
+    expect(content).to_contain_text('Constructor')
+    assert 'native code' not in content.inner_text()
+    expect(content.locator('td').nth(1)).to_have_text('12345')
+    assert '0.000005' in content.inner_text()
+    assert '-0' not in content.inner_text()
+    expect(content).to_contain_text('First analysis finding text')
+    assert 'Second analysis finding text' not in content.inner_text()
+    expect(page.locator('#privateAnalysisAsk')).to_be_visible()
+    expect(page.locator('#privateAnalysisBuildReport')).to_be_visible()
+
+    # Non-analysis source work hides Ask/Build buttons.
+    page.locator('#privateWorkList button[data-work="work-source"]').click()
+    expect(page.locator('#privateAnalysisPane')).to_be_visible()
+    expect(page.locator('#privateAnalysisAsk')).to_be_hidden()
+    expect(page.locator('#privateAnalysisBuildReport')).to_be_hidden()
+
+    # Sibling work-source can be discarded cleanly while analysis toolbar is hidden.
+    page.locator('#privateAnalysisBack').click()
+    src_actions = page.locator('#privateWorkList li[data-work="work-source"] .assistant-work-actions')
+    src_actions.locator('summary').click()
+    page.locator('#work-actions-work-source button[data-work-action="Discard"]').click()
+    expect(page.locator('#privateWorkList li[data-work="work-source"]')).to_have_count(0)
+
+    # Active analysis work Discard closes analysis pane and clears ?work= URL.
+    page.locator('#privateWorkList button[data-work="work-1"]').click()
+    expect(page.locator('#privateAnalysisPane')).to_be_visible()
+    w1_actions = page.locator('#privateWorkList li[data-work="work-1"] .assistant-work-actions')
+    w1_actions.locator('summary').click()
+    page.locator('#work-actions-work-1 button[data-work-action="Discard"]').click()
+    expect(page.locator('#privateAnalysisPane')).to_be_hidden()
+    assert page.evaluate("() => !new URL(location.href).searchParams.get('work')")
+
+    # Real prepared report + kept v1 vs latest v2 popstate + #compactCheck 409 recovery + report Discard.
+    page.unroute(f'**/api/assistant/sessions/{chat.pk}/**')
+    chat.state = {'transcript': []}
+    chat.save(update_fields=['state'])
+    ctx = {'studio': chat.studio, 'actor': chat.user, 'session': chat}
+    report_work, rev1, cand1 = synthetic_candidate(ctx, title='Regional sales')
+    prep1 = previews.admit(cand1, idempotency_key='pop-p1', **ctx)
+    assert previews.run_once()
+    expired_review_hits = [0]
+    latest_rev = [str(rev1.pk)]
+    op_exp = '11111111-1111-4111-8111-111111111111'
+    expired_op = {
+        'operation_id': op_exp, 'review_id': 'rev-exp', 'work': str(report_work.pk),
+        'state': 'expired', 'repository_saved': False, 'live': False,
+    }
+
+    def pub_seam(route):
+        path = route.request.url.split('?', 1)[0]
+        if path.endswith('/publication-flow'):
+            route.fulfill(json={'operation': expired_op})
+        elif path.endswith(f'/publication-flows/{op_exp}'):
+            route.fulfill(json=expired_op)
+        elif path.endswith('/review-status'):
+            route.fulfill(json={'latest_revision': latest_rev[0], 'latest_review': 'rev-exp', 'operation_ids': [], 'publication_operation_id': None})
+        elif path.endswith('/reviews/rev-exp'):
+            expired_review_hits[0] += 1
+            route.fulfill(status=409, json={'error': 'Expired review'})
+        elif path.endswith('/review') and route.request.method == 'POST':
+            route.fulfill(status=202, json={'operation_id': 'op-new', 'state': 'pending'})
+        elif '/review-operations/' in path:
+            op_id = path.rsplit('/', 1)[-1]
+            route.fulfill(json={'operation_id': op_id, 'state': 'done', 'review_id': 'rev-fresh', 'audience': 'private', 'audience_grants': []})
+        elif path.endswith('/reviews/rev-fresh'):
+            route.fulfill(json={'id': 'rev-fresh', 'digest': 'd2', 'revision': latest_rev[0], 'latest_revision': latest_rev[0],
+                                'audience': 'private', 'audience_grants': [], 'status': 'ready', 'files': []})
+        elif path.endswith('/disclosure'):
+            route.fulfill(json={'review_id': 'rev-fresh', 'digest': 'd2', 'policy': 'p', 'notice': 'Notice',
+                                'destination': 'd', 'branch': 'main', 'path': 'r',
+                                'audience': {'audience': 'private', 'grants': []}, 'expires_at': '2099-01-01T00:00:00Z',
+                                'approval_token': 'tok', 'dispatch_available': True,
+                                'publish_url': f'/s/demo/casino/api/assistant/sessions/{chat.pk}/reviews/rev-fresh/publish-report'})
+        else:
+            route.continue_()
+
+    page.route(f'**/api/assistant/sessions/{chat.pk}/**', pub_seam)
+    page.goto(base + f'/chat?conversation={chat.pk}')
+    page.locator(f'#privateWorkList li[data-work="{report_work.pk}"] .assistant-work-open').click()
+    expect(page.frame_locator('#privateReportFrame iframe').locator('.fw-kpi-value')).to_be_visible()
+    page.locator('#privateReportKeep').click()
+    expect(page.locator('#privateReportKeep')).to_have_text('Kept this version')
+
+    # Add revision v2 preview so Open kept v1 contrasts with v2 for ?kept=1 popstate.
+    rev2 = work.append_revision(report_work, parent_revision=rev1, files=[{'path': 'report.py', 'content': '# v2'}], **ctx)
+    latest_rev[0] = str(rev2.pk)
+    _, _, cand2 = synthetic_candidate(ctx, revision=rev2, title='Regional sales v2')
+    previews.admit(cand2, idempotency_key='pop-p2', **ctx)
+    assert previews.run_once()
+    page.reload()
+    rep_li = page.locator(f'#privateWorkList li[data-work="{report_work.pk}"]')
+    expect(rep_li.locator('.assistant-work-badge')).to_have_text('Changed')
+    rep_li.locator('.assistant-work-actions summary').click()
+    page.locator(f'#work-actions-{report_work.pk} button[data-work-action^="Open kept"]').click()
+    page.wait_for_function("() => new URL(location.href).searchParams.get('kept') === '1'")
+    page.go_back()
+    page.wait_for_function("() => !new URL(location.href).searchParams.get('kept')")
+
+    # Compact Check 409 renewal recovery.
+    page.locator('#publicationReviewOpen').click()
+    expect(page.locator('#compactCheck')).to_be_visible()
+    page.locator('#compactCheck').click()
+    expect(page.locator('#compactStatus')).to_have_text('Ready for your approval.')
+    assert expired_review_hits[0] == 1
+    page.locator('#compactBack').click()
+
+    # Active report Discard clears ?work= and hides #privateReportPane.
+    rep_li.locator('.assistant-work-actions summary').click()
+    page.locator(f'#work-actions-{report_work.pk} button[data-work-action="Discard"]').click()
+    expect(page.locator('#privateReportPane')).to_be_hidden()
+    assert page.evaluate("() => !new URL(location.href).searchParams.get('work')")
+    assert errors == []
+
+
+@pytest.mark.django_db(transaction=True)
+def test_layout_clarify_chips_mobile_targets_and_light_dark_contrast(workspace_browser, report_row):
+    from pathlib import Path as _Path
+
+    page, base, chat, _, errors = workspace_browser
+    scratch = _Path(
+        '/home/haarbal/.t3/userdata/providers/antigravity/'
+        'ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/'
+        'antigravity-acp/brain/7b0e69f6-2c7a-446c-b5e8-16f89a433e40/scratch'
+    )
+    scratch.mkdir(parents=True, exist_ok=True)
+    chat.state = {'transcript': [{'role': 'assistant', 'content': 'Synthetic response for UI checks.'}]}
+    chat.save(update_fields=['state'])
+    page.route(
+        f'**/api/assistant/sessions/{chat.pk}/work*',
+        lambda route: route.fulfill(json={
+            'work': [{
+                'id': 'w-ui', 'output_kind': 'report', 'title': 'Contrast Work', 'label': 'Contrast Work',
+                'latest_revision': 'r1', 'candidate': 'c1', 'preparation': 'p1',
+                'preview_number': 2, 'kept_number': 1, 'kept_preparation': 'p0',
+                'latest_number': 2, 'conversation': chat.pk,
+            }],
+            'page': 1, 'has_next': False, 'has_previous': False,
+        }),
+    )
+
+    def seed_crowded_composer():
+        page.evaluate("""() => {
+          const clarify = document.getElementById('assistantClarify');
+          clarify.hidden = false;
+          clarify.innerHTML = '<div class="assistant-clarify-head"><span class="assistant-clarify-step">1 / 2</span><button class="assistant-clarify-close" type="button" aria-label="Dismiss">×</button></div>'
+            + '<div class="assistant-clarify-prompt">Pick a segmentation grain across all markets for Q4?</div>'
+            + '<div class="assistant-clarify-opts">'
+            + '<button class="assistant-clarify-opt" type="button"><span class="assistant-clarify-key">A</span><span>Weekly cohorts</span></button>'
+            + '<button class="assistant-clarify-opt" type="button"><span class="assistant-clarify-key">B</span><span>Monthly cohorts</span></button>'
+            + '<button class="assistant-clarify-opt" type="button"><span class="assistant-clarify-key">C</span><span>Quarterly cohorts</span></button>'
+            + '</div>';
+          document.getElementById('assistantReplyBar').hidden = false;
+          document.getElementById('assistantReplyExcerpt').textContent = 'Synthetic response for UI checks.';
+          const chips = document.getElementById('assistantContextChips');
+          chips.innerHTML = Array.from({ length: 8 }, (_, i) =>
+            '<button type="button" class="assistant-context-chip"><span class="assistant-context-chip-label">Report #' + (i + 1) + '</span><span class="assistant-context-chip-x">×</span></button>'
+          ).join('');
+        }""")
+
+    contrast_js = """() => {
+      const cv = document.createElement('canvas');
+      cv.width = cv.height = 1;
+      const ctx = cv.getContext('2d', { willReadFrequently: true });
+      function parseCssColor(str) {
+        ctx.clearRect(0, 0, 1, 1);
+        ctx.fillStyle = str;
+        ctx.fillRect(0, 0, 1, 1);
+        const d = ctx.getImageData(0, 0, 1, 1).data;
+        return [d[0], d[1], d[2], d[3] / 255];
+      }
+      function blend(top, base) {
+        const a = top[3];
+        return [top[0] * a + base[0] * (1 - a), top[1] * a + base[1] * (1 - a), top[2] * a + base[2] * (1 - a), 1];
+      }
+      function effectiveBg(el) {
+        const layers = [];
+        for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
+          const c = parseCssColor(getComputedStyle(cur).backgroundColor);
+          if (c[3] > 0) layers.unshift(c);
+        }
+        let rgb = document.documentElement.dataset.theme === 'dark' ? [15, 17, 21, 1] : [255, 255, 255, 1];
+        for (const l of layers) rgb = blend(l, rgb);
+        return rgb;
+      }
+      function lum(rgb) {
+        const [r, g, b] = rgb.slice(0, 3).map(v => {
+          v /= 255;
+          return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+        });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      }
+      function ratio(sel) {
+        const el = document.querySelector(sel);
+        if (!el) return null;
+        const bg = effectiveBg(el);
+        const fg = blend(parseCssColor(getComputedStyle(el).color), bg);
+        const l1 = lum(fg), l2 = lum(bg);
+        return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+      }
+      return {
+        replyTitle: ratio('.assistant-reply-bar-title'),
+        replyExcerpt: ratio('.assistant-reply-bar-excerpt'),
+        clarifyKey: ratio('.assistant-clarify-key'),
+        badge: ratio('#privateWorkList .assistant-work-badge'),
+      };
+    }"""
+
+    for theme in ('light', 'dark'):
+        page.set_viewport_size({'width': 1440, 'height': 900})
+        page.evaluate(f"localStorage.setItem('mgmt-theme', '{theme}')")
+        page.goto(base + f'/chat?conversation={chat.pk}')
+        expect(page.locator('#privateWorkList .assistant-work-badge')).to_be_visible()
+        seed_crowded_composer()
+        page.wait_for_timeout(260)
+        geom_desktop = page.evaluate("""() => {
+          const p = document.getElementById('assistantPanel').getBoundingClientRect();
+          const s = document.getElementById('assistantSend').getBoundingClientRect();
+          return { pBottom: p.bottom, sBottom: s.bottom, scrollOk: document.documentElement.scrollWidth <= innerWidth };
+        }""")
+        assert geom_desktop['scrollOk'] and geom_desktop['sBottom'] <= geom_desktop['pBottom'] + 1
+        ratios = page.evaluate(contrast_js)
+        for k, v in ratios.items():
+            assert v is not None and v >= 4.5, f'{theme} {k} contrast {v} < 4.5 (all={ratios})'
+        page.screenshot(path=str(scratch / f'verify-desktop-{theme}.png'))
+
+        page.set_viewport_size({'width': 390, 'height': 844})
+        page.wait_for_timeout(200)
+        geom_mobile = page.evaluate("""() => {
+          const p = document.getElementById('assistantPanel').getBoundingClientRect();
+          const s = document.getElementById('assistantSend').getBoundingClientRect();
+          const box = sel => {
+            const n = document.querySelector(sel);
+            return n ? n.getBoundingClientRect() : null;
+          };
+          return {
+            pBottom: p.bottom, sBottom: s.bottom,
+            scrollOk: document.documentElement.scrollWidth <= innerWidth,
+            send: box('#assistantSend'), addCtx: box('#assistantAddContext'),
+            replyClose: box('#assistantReplyClear'), clarifyClose: box('.assistant-clarify-close'),
+            actionBtn: box('.assistant-actions button'), chip: box('.assistant-context-chip'),
+          };
+        }""")
+        assert geom_mobile['scrollOk'] and geom_mobile['sBottom'] <= geom_mobile['pBottom'] + 1
+        for key in ('send', 'addCtx', 'replyClose', 'clarifyClose', 'actionBtn'):
+            b = geom_mobile[key]
+            assert b and b['height'] >= 43.5, f'{theme} mobile {key} height {b}'
+        assert geom_mobile['chip']['height'] >= 43.5
+        page.screenshot(path=str(scratch / f'verify-mobile-{theme}.png'))
+
+    # Also check overlay widget header buttons >= 44px on <=767px mobile viewport.
+    page.set_viewport_size({'width': 390, 'height': 844})
+    page.goto(base + '/')
+    if page.locator('#assistantPill').is_visible():
+        page.locator('#assistantPill').click()
+        expect(page.locator('#assistantPanel')).to_be_visible()
+        hdr_btns = page.evaluate("""() => Array.from(document.querySelectorAll('#assistantPanel .assistant-header button'))
+            .filter(b => b.offsetParent !== null)
+            .map(b => b.getBoundingClientRect().height)""")
+        assert hdr_btns and all(h >= 43.5 for h in hdr_btns), f'widget header heights: {hdr_btns}'
     assert errors == []

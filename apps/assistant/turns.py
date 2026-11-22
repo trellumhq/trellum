@@ -12,6 +12,10 @@ from .models import AssistantSession
 STALE = "This conversation turn expired or was replaced. Its writes cannot be replayed."
 
 
+class StaleTurnError(PermissionDenied):
+    """Turn claim was cancelled, expired, or superseded."""
+
+
 def identity(session):
     return {name: getattr(session, name) for name in (
         'pk', 'purpose', 'scope', 'report_id', 'user_id', 'org_id', 'studio_id')}
@@ -33,6 +37,7 @@ def claim(session, seconds):
     session._turn_token = token
     from . import storage
     recovered = storage.reconcile(session)
+    storage.release(session, provider=True)
     if not recovered and not (session.state.get('_private_run_pending') or session.state.get('_source_pending')):
         storage.reserve(session, key='claim:' + str(token), binding=['claim'],
             ordinary=storage.FRAME_BYTES + 131072)
@@ -47,7 +52,7 @@ def owned(session):
 
 def check(session):
     if not owned(session).exists():
-        raise PermissionDenied(STALE)
+        raise StaleTurnError(STALE)
 
 
 def boundary(toolbox):
@@ -70,7 +75,7 @@ def checkpoint(session, *, release=False):
             session.state.clear()
             session.state.update(durable)
     if not owned(session).exists():
-        raise PermissionDenied(STALE)
+        raise StaleTurnError(STALE)
     from . import storage
     storage.write(session, title=session.title, release=release, recovery=True)
     storage.release(session, provider=True)
@@ -99,8 +104,17 @@ def cancel(session):
     return bool(changed)
 
 
+@transaction.atomic
 def release(session):
     # No expiry condition: an expired owner may release its own claim, but
     # can never clear a replacement's token or save expired transcript state.
-    AssistantSession.objects.filter(pk=session.pk, turn_token=getattr(session, "_turn_token", None)).update(
+    token = getattr(session, "_turn_token", None)
+    if not token:
+        return
+    from .work import lock_scope
+    lock_scope()
+    changed = AssistantSession.objects.filter(pk=session.pk, turn_token=token).update(
         in_flight_until=None, turn_token=None)
+    if changed:
+        from . import storage
+        storage.release(session, provider=True)

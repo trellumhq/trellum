@@ -792,6 +792,15 @@
                 if (busy || uncertain || flow.repository_saved !== false || flow.live !== false || ['refused', 'expired', 'cancelled'].indexOf(flow.state) < 0) return;
                 var previous = flow;
                 ++generation; stop(); invalidate();
+                function renewFromExpired() {
+                    try { sessionStorage.removeItem(key('compact-publication')); } catch (_) {}
+                    flow = null; review = null; preparation = null; el('Groups').replaceChildren();
+                    if (metadata) { renewReview(); return; }
+                    read(prefix + '/publication-access', function (access) {
+                        metadata = access; renewReview();
+                    });
+                }
+                if (!previous.review_id) { renewFromExpired(); return; }
                 read(prefix + '/reviews/' + encodeURIComponent(previous.review_id), function (j) {
                     if (j.replacement) return;
                     selection = {audience: j.audience, grants: grantIds(j.audience_grants)};
@@ -802,7 +811,7 @@
                         flow = null; review = null; preparation = null; el('Groups').replaceChildren();
                         accessSummary(); readGroups(prepare);
                     });
-                });
+                }, null, renewFromExpired, renewFromExpired);
             } else if (metadata && selection) prepare(); else discovery();
         });
         publish.addEventListener('click', function () {

@@ -51,7 +51,8 @@ Add Sub Mul Div Mod Neg Case If Cast DataType DataTypeParam Interval Var AtTimeZ
 _FUNCTIONS = frozenset("""
 Count Sum Avg Min Max Abs Round Ceil Floor Sqrt Pow Sign Coalesce Nullif
 Greatest Least Lower Upper Length Trim LTrim RTrim Substring Replace Concat
-ConcatWs Left Right StrPosition TimestampTrunc DateTrunc Extract CurrentDate
+ConcatWs Left Right StrPosition TimestampTrunc DateTrunc DateBin TimeToStr
+Extract CurrentDate
 CurrentTimestamp RowNumber Rank DenseRank PercentRank CumeDist Ntile Lag Lead
 FirstValue LastValue NthValue PercentileCont PercentileDisc Stddev StddevPop
 StddevSamp Variance VariancePop VarianceSamp LogicalAnd LogicalOr
@@ -127,6 +128,8 @@ def validate_query(sql: str, relations: list[str]) -> str:
             if name not in _NODES and name not in _FUNCTIONS:
                 if not (type(node) is exp.Anonymous and node.name.lower() in _ANONYMOUS):
                     raise ValueError
+            if isinstance(node, exp.Select) and not node.expressions:
+                raise ValueError
             if isinstance(node, exp.With) and node.args.get("recursive"):
                 raise ValueError
             if isinstance(node, exp.DataType):

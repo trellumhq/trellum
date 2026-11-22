@@ -330,7 +330,7 @@ def _finish(job, state, message, result=None):
                 # Successful execution confirms that remote SQL finished. A late
                 # cancel can safely discard its output without claiming a kill.
                 state, message, result = Job.CANCELLED, "Source read finished; its result was discarded.", {}
-        fresh.state, fresh.message, fresh.result = state, message, result or {}
+        fresh.state, fresh.message, fresh.result = state, (message or "")[:200], result or {}
         fresh.finished_at, fresh.lease_token = timezone.now(), None
         if state != Job.UNCONFIRMED:
             fresh.lease_expires_at = None
@@ -388,9 +388,10 @@ def process_next(*, worker_id, pools=None):
     last_check = 0.0
     last_heartbeat = 0.0
     stopped = False
+    revoked = False
 
     def cancelled():
-        nonlocal last_check, last_heartbeat, stopped
+        nonlocal last_check, last_heartbeat, stopped, revoked
         if stopped:
             return True
         if time.monotonic() - last_check < 0.25:
@@ -401,7 +402,12 @@ def process_next(*, worker_id, pools=None):
             if current is None or current.cancel_requested or current.lease_expires_at <= timezone.now():
                 stopped = True
             else:
-                _current_grant(job)
+                try:
+                    _current_grant(job)
+                except PermissionDenied:
+                    revoked = True
+                    stopped = True
+                    return True
                 if time.monotonic() - last_heartbeat >= 1:
                     # A bounded heartbeat cannot extend a stuck query forever.
                     ceiling = job.started_at + timedelta(seconds=2 * LEASE_SECONDS)
@@ -442,7 +448,10 @@ def process_next(*, worker_id, pools=None):
     try:
         grant = _current_grant(job)
         if cancelled():
-            _finish(job, Job.CANCELLED, "Source read cancelled before execution.")
+            if revoked:
+                _finish(job, Job.FAILED, MSG_REVOKED)
+            else:
+                _finish(job, Job.CANCELLED, "Source read cancelled before execution.")
             return True
         from apps.assistant.source_models import TABULAR_TYPES
         fields = resolved_fields(grant.datasource, grant.studio)
@@ -537,7 +546,10 @@ def process_next(*, worker_id, pools=None):
         if isinstance(exc, (ApiRequestRejected, TabularRequestRejected)):
             _finish(job, Job.FAILED, str(exc))
         elif isinstance(exc, (ApiExecutionError, TabularExecutionError)) and exc.confirmed:
-            _finish(job, Job.CANCELLED if exc.cancelled else Job.FAILED, str(exc))
+            if exc.cancelled and revoked:
+                _finish(job, Job.FAILED, MSG_REVOKED)
+            else:
+                _finish(job, Job.CANCELLED if exc.cancelled else Job.FAILED, str(exc))
         else:
             try:
                 from trellum.data.assistant_query import QueryExecutionError, QueryRejected
@@ -546,7 +558,10 @@ def process_next(*, worker_id, pools=None):
             if isinstance(exc, QueryRejected):
                 _finish(job, Job.FAILED, str(exc))
             elif isinstance(exc, QueryExecutionError) and exc.confirmed:
-                _finish(job, Job.CANCELLED if exc.cancelled else Job.FAILED, str(exc))
+                if exc.cancelled and revoked:
+                    _finish(job, Job.FAILED, MSG_REVOKED)
+                else:
+                    _finish(job, Job.CANCELLED if exc.cancelled else Job.FAILED, str(exc))
             else:
                 _finish(job, Job.UNCONFIRMED if attempted and not completed else Job.FAILED, MSG_FAILED)
         # An arbitrary executor/transport failure cannot prove remote completion.

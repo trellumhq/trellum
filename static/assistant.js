@@ -63,7 +63,6 @@
     function purpose() { return workspace ? 'workspace' : _contextReport ? 'report_qa' : 'portal'; }
     var workspaceUI = null, sessionLoading = false, decisionPending = false;
     var _sessionAbort = null, _decisionAbort = null;
-    var workspacePins = {};
     var sessionId = null;
     var busy = false;
     var available = false;
@@ -237,9 +236,15 @@
     }
     function addContext(ref) {
         if (!validRef(ref)) return false;
-        var existing = contextRefs.find(function (r) { return r.kind === ref.kind && r.id === ref.id && r.revision === ref.revision; });
-        if (existing) { existing.label = ref.label; existing.chart = ref.chart || null; if (!ref.chart) _chart = null; } else {
-            if (contextRefs.length >= 8) { byId('assistantContextStatus').textContent = 'Up to eight references per message. Remove one to add another.'; return false; }
+        var existing = contextRefs.find(function (r) { return r.kind === ref.kind && r.id === ref.id; });
+        if (existing) { existing.revision = ref.revision; existing.label = ref.label; existing.chart = ref.chart || null; if (!ref.chart) _chart = null; } else {
+            if (contextRefs.length >= 8) {
+                var msg = 'Up to eight references per message. Remove one to add another.';
+                if (byId('assistantContextStatus')) byId('assistantContextStatus').textContent = msg;
+                var picker = byId('assistantContextPicker');
+                if (!picker || picker.hidden) appendErrorBanner(msg);
+                return false;
+            }
             contextRefs.push(ref);
         }
         paintContext(); input().dispatchEvent(new Event('input')); return true;
@@ -292,7 +297,7 @@
                     if (r.work_id) ref.work_id = r.work_id;
                     if (!validRef(ref) || !ref.id) return;
                     ref.label = r.label || r.title || ref.id;
-                    var attached = contextRefs.some(function (c) { return c.kind === ref.kind && c.id === ref.id && c.revision === ref.revision; });
+                    var attached = contextRefs.some(function (c) { return c.kind === ref.kind && c.id === ref.id; });
                     var button = el('button', 'assistant-context-choice'); button.type = 'button'; button.dataset.kind = ref.kind;
                     var text = el('span', 'assistant-context-choice-text'); text.appendChild(el('span', 'assistant-context-choice-label', ref.label));
                     if (r.detail) text.appendChild(el('span', 'assistant-context-choice-detail', ' · ' + r.detail));
@@ -460,6 +465,7 @@
     function closePanel(fromPop) {
         if (workspace) return;
         if (!isOpen()) return;
+        invalidateContext();
         pauseSource();
         if (_resultAbort) _resultAbort.abort();
         panel.classList.remove('assistant-open', 'assistant-tall');
@@ -530,7 +536,7 @@
             byId('assistantSend').addEventListener('click', send);
             input().addEventListener('keydown', function (ev) {
                 if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); send(); }
-                else if (ev.key === 'Escape' && !input().value && _replyTo) { ev.preventDefault(); clearReplyTo(); }
+                else if (ev.key === 'Escape' && !input().value && _replyTo) { ev.preventDefault(); ev.stopPropagation(); clearReplyTo(); }
             });
             input().addEventListener('input', autosize);
             return;
@@ -592,7 +598,10 @@
                 togglePanel(ask);
             } else if (ev.key === 'Escape' && isOpen()) {
                 ev.preventDefault();
-                if (!historyPop().hidden) toggleHistory(false); else closePanel();
+                var picker = byId('assistantContextPicker');
+                if (picker && !picker.hidden) { invalidateContext(); byId('assistantAddContext').focus(); }
+                else if (!historyPop().hidden) toggleHistory(false);
+                else closePanel();
             }
         });
         window.addEventListener('resize', function () { applyLayout(true); });
@@ -811,6 +820,7 @@
         s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, function (_, label, href) {
             if (!/^(https?:)?\//.test(href) || !sameOrigin(href)) return label;
             var safeLabel = escapeHtml(label)
+                .replace(/\u0001(\d+)\u0001/g, function (_, index) { return tokens[Number(index)]; })
                 .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
                 .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
             tokens.push('<a href="' + attr(href) + '" target="_blank" rel="noopener">' + safeLabel + '</a>');
@@ -893,8 +903,19 @@
             return !r.every(function (c) { return /^:?-{2,}:?$/.test(c); });
         });
         if (!body.length) return '';
-        var out = '<table><thead><tr>';
-        out += body[0].map(function (c) { return '<th>' + inlineMd(c) + '</th>'; }).join('');
+        var numCols = body[0].map(function (_, ci) {
+            var seen = 0, nums = 0;
+            for (var ri = 1; ri < body.length; ri++) {
+                var rawCell = (body[ri][ci] || '').trim();
+                if (!rawCell) continue;
+                seen++;
+                var lit = rawCell.replace(/\\([\\`*_{}\[\]()#+.!|~><&-])/g, '$1');
+                if (isNumeric(lit)) nums++;
+            }
+            return seen > 0 && nums === seen;
+        });
+        var out = '<div class="assistant-md-table"><table><thead><tr>';
+        out += body[0].map(function (c, ci) { return (numCols[ci] ? '<th class="num">' : '<th>') + inlineMd(c) + '</th>'; }).join('');
         out += '</tr></thead><tbody>';
         for (var r = 1; r < body.length; r++) {
             out += '<tr>' + body[r].map(function (c) {
@@ -902,7 +923,7 @@
                 return (isNumeric(literal) ? '<td class="num">' : '<td>') + inlineMd(c) + '</td>';
             }).join('') + '</tr>';
         }
-        return out + '</tbody></table>';
+        return out + '</tbody></table></div>';
     }
 
     // ── Message rendering ──────────────────────────────────────────────
@@ -1531,7 +1552,7 @@
 
     var _thinkingEl = null;
     function showThinking() {
-        if (_thinkingEl) return;
+        if (_thinkingEl && _thinkingEl.isConnected) return;
         _thinkingEl = el('div', 'assistant-thinking');
         _thinkingEl.dataset.live = '1';
         _thinkingEl.innerHTML = '<span>Thinking</span><span class="assistant-thinking-dots" aria-hidden="true"><i></i><i></i><i></i></span>';
@@ -1569,33 +1590,66 @@
     }
     function ensureSession(signal) {
         if (sessionId) return Promise.resolve(sessionId);
-        if (creationPending && creationPending.serial === _sessionSerial) return creationPending.promise;
-        var sessionSerial = _sessionSerial, key = creationKey();
-        var pending = _fetch(API_BASE + '/sessions', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
-            signal: signal,
-            body: JSON.stringify(Object.assign({ purpose: purpose() }, purpose() === 'report_qa' ? { report: _contextReport } : {}))
-        })
-            .then(function (r) {
-                if (r.status === 401) throw AuthError();
-                if (!r.ok) return r.json().then(function (j) { throw httpError(r.status, j); });
-                return r.json();
+        if (signal && signal.aborted) return Promise.reject(new DOMException('Aborted', 'AbortError'));
+        var sessionSerial = _sessionSerial;
+        if (!creationPending || creationPending.serial !== sessionSerial) {
+            var key = creationKey();
+            var sharedController = new AbortController();
+            var entry = { serial: sessionSerial, controller: sharedController, waiters: 0, settled: false, promise: null };
+            entry.promise = _fetch(API_BASE + '/sessions', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
+                signal: sharedController.signal,
+                body: JSON.stringify(Object.assign({ purpose: purpose() }, purpose() === 'report_qa' ? { report: _contextReport } : {}))
             })
-            .then(function (s) {
-                if (sessionSerial !== _sessionSerial || signal && signal.aborted) throw new DOMException('Conversation changed', 'AbortError');
-                sessionId = s.id;
-                sessionScope = s.scope;
-                sessionReport = s.report;
-                storeSession(sessionId, sessionScope, sessionReport);
-                if (workspaceUI) workspaceUI.created(s); else saveWidgetDraft();
-                forgetCreation();
-                return sessionId;
-            }).finally(function () {
-                if (creationPending && creationPending.promise === pending) creationPending = null;
+                .then(function (r) {
+                    if (r.status === 401) throw AuthError();
+                    if (!r.ok) return r.json().then(function (j) { throw httpError(r.status, j); });
+                    return r.json();
+                })
+                .then(function (s) {
+                    if (sessionSerial !== _sessionSerial) throw new DOMException('Conversation changed', 'AbortError');
+                    sessionId = s.id;
+                    sessionScope = s.scope;
+                    sessionReport = s.report;
+                    storeSession(sessionId, sessionScope, sessionReport);
+                    if (workspaceUI) workspaceUI.created(s); else saveWidgetDraft();
+                    forgetCreation();
+                    return sessionId;
+                }).finally(function () {
+                    entry.settled = true;
+                    if (creationPending === entry) creationPending = null;
+                });
+            creationPending = entry;
+        }
+        var current = creationPending;
+        current.waiters++;
+        return new Promise(function (resolve, reject) {
+            var done = false;
+            function cleanup() {
+                if (done) return;
+                done = true;
+                if (signal) signal.removeEventListener('abort', onAbort);
+                current.waiters = Math.max(0, current.waiters - 1);
+                if (current.waiters === 0 && !current.settled) {
+                    current.controller.abort();
+                    if (creationPending === current) creationPending = null;
+                }
+            }
+            function onAbort() {
+                cleanup();
+                reject(new DOMException('Aborted', 'AbortError'));
+            }
+            if (signal) signal.addEventListener('abort', onAbort, { once: true });
+            current.promise.then(function (sid) {
+                cleanup();
+                if (signal && signal.aborted) reject(new DOMException('Aborted', 'AbortError'));
+                else resolve(sid);
+            }, function (err) {
+                cleanup();
+                reject(err);
             });
-        creationPending = { serial: sessionSerial, promise: pending };
-        return pending;
+        });
     }
 
     function restoreSession() {
@@ -1612,6 +1666,7 @@
             Object.keys(m).forEach(function (k) { if (String(m[k]) === String(stored)) delete m[k]; });
             lsSet(LS_SESSION + '_v2', JSON.stringify(m));
             resetSession();
+            contextRefs = []; paintContext(); saveWidgetDraft();
         });
     }
 
@@ -1629,21 +1684,23 @@
         if (workspace) setSessionLoading(true);
     }
     var _lastTranscriptSig = '';
-    var _inFlightTimer = null, _inFlightSid = null;
+    var _inFlightTimer = null, _inFlightSid = null, _inFlightDelay = 2000;
     function stopInFlightPoll() {
         clearTimeout(_inFlightTimer);
         _inFlightTimer = null;
         _inFlightSid = null;
+        _inFlightDelay = 2000;
     }
-    function pollInFlight(sid) {
-        stopInFlightPoll();
+    function pollInFlight(sid, delayMs) {
+        clearTimeout(_inFlightTimer);
+        _inFlightTimer = null;
         if (!sid || document.hidden) return;
         _inFlightSid = String(sid);
         _inFlightTimer = setTimeout(function () {
             _inFlightTimer = null;
             if (document.hidden || String(sessionId) !== _inFlightSid) { _inFlightSid = null; return; }
-            loadSession(_inFlightSid, { silent: true, preserveScroll: true }).catch(function () {});
-        }, 2000);
+            loadSession(_inFlightSid, { silent: true, preserveScroll: true, refsKnown: true }).catch(function () {});
+        }, delayMs || 2000);
     }
     function loadSession(id, options) {
         var m = messages(), sameSession = String(sessionId) === String(id);
@@ -1682,19 +1739,22 @@
                     (s.scope === 'report' && s.report !== _contextReport)) throw new Error('This conversation is unavailable in this context.');
                 var sig = JSON.stringify([s.id, s.alert_title || '', s.transcript || []]);
                 var unchanged = silent && sig === _lastTranscriptSig && !s.source_pending && !s.private_run_pending && !s.private_continuation;
+                _inFlightDelay = 2000;
                 sessionId = s.id;
                 sessionScope = s.scope;
                 sessionReport = s.report;
                 _lastTranscriptSig = sig;
                 storeSession(sessionId, sessionScope, sessionReport);
                 if (!workspace) restoreWidgetDraft();
-                if (workspace && !(options && options.refsKnown) && Array.isArray(s.context_refs)) { contextRefs = s.context_refs.filter(validRef).slice(0, 8); paintContext(); input().dispatchEvent(new Event('input')); }
+                if (workspace && !silent && !(options && options.refsKnown) && Array.isArray(s.context_refs)) { contextRefs = s.context_refs.filter(validRef).slice(0, 8); paintContext(); input().dispatchEvent(new Event('input')); }
                 if (!unchanged) {
+                    hideThinking();
                     messages().innerHTML = '';
                     setAbout(s.alert_title);
                     if ((s.transcript || []).length) renderTranscript(s.transcript);
                     else appendEmptyHint(s.alert_title ? 'This conversation starts from the alert above — ask about it.' : null);
                     renderPins();
+                    syncReplyButtons();
                 }
                 setSessionLoading(false);
                 if (s.source_pending) { stopInFlightPoll(); waitForSource(s.source_pending); pollSourceSoon(); }
@@ -1709,11 +1769,28 @@
                     if (activeInFlight) {
                         setBusy(true);
                         showThinking();
-                        if (!_bgStreams.has(String(s.id))) pollInFlight(s.id);
+                        pollInFlight(s.id);
                     } else if (_inFlightSid === String(s.id) || (silent && busy && !_abort)) {
                         stopInFlightPoll();
                         hideThinking();
                         setBusy(false);
+                    }
+                    if (!silent && !activeInFlight && _bgErrors.has(String(s.id))) {
+                        var pendingBg = _bgErrors.get(String(s.id));
+                        _bgErrors.delete(String(s.id));
+                        var bgErr = pendingBg && pendingBg.error;
+                        if (bgErr) {
+                            if (workspace && (bgErr.status === 403 || bgErr.status === 404)) {
+                                revokeVisible();
+                                appendErrorBanner(bgErr.message);
+                            } else {
+                                var bgMsg = workspace && !bgErr.status && !bgErr.fromServer
+                                    ? 'Reply outcome unconfirmed. Check conversation history before trying again.'
+                                    : bgErr.message;
+                                if (!input().value.trim() && pendingBg.draftMessage) { input().value = pendingBg.draftMessage; autosize(); }
+                                appendErrorBanner(bgMsg);
+                            }
+                        }
                     }
                 }
                 if (!unchanged && scroll && !scroll.atBottom) messages().scrollTop = scroll.top;
@@ -1721,6 +1798,10 @@
             }).catch(function (e) {
                 if (serial !== _sessionSerial) return;
                 if (silent && !(e.isAuth || e.status === 401 || e.status === 403 || e.status === 404 || e.code === 'identity_changed')) {
+                    if (busy && !_abort && !_source && String(sessionId) === String(id)) {
+                        _inFlightDelay = Math.min(10000, Math.round(_inFlightDelay * 1.5));
+                        pollInFlight(id, _inFlightDelay);
+                    }
                     return;
                 }
                 messages().innerHTML = '';
@@ -1755,16 +1836,18 @@
         stopInFlightPoll();
         _activeWork = null;
         _turnStartedAt = null;
+        _stoppedSid = null;
         byId('assistantSystemStatus').replaceChildren(); byId('assistantSystemStatus').hidden = true;
         closeAnalysis(); invalidateContext();
         ++_sessionSerial;
+        if (creationPending && creationPending.controller) { creationPending.controller.abort(); creationPending = null; }
         if (_decisionAbort) _decisionAbort.abort();
         _decisionAbort = null; decisionPending = false;
         if (_sessionAbort) _sessionAbort.abort();
         _sessionAbort = null;
+        stop(false, keepRunning);
         clearSource();
         clearPrivateReads();
-        stop(false, keepRunning);
         if (!keepRunning) abortAllBackgroundStreams();
         sessionId = null;
         sessionScope = null;
@@ -1880,17 +1963,25 @@
         }).filter(function (l) { return l !== null; }).join('\n');
     }
 
+    function pinsStorageKey() {
+        var base = LS_PINS + ':' + purposeKey();
+        return workspace ? base + ':' + (workspace.dataset.assistantUser || '') : base;
+    }
     function pinSet() {
-        if (workspace) return workspacePins[sessionId] || [];
-        var all = lsJson(LS_PINS + ':' + purposeKey());
+        var all = lsJson(pinsStorageKey());
         return sessionId && Array.isArray(all[sessionId]) ? all[sessionId] : [];
     }
     function savePins(list) {
         if (!sessionId) return;
-        if (workspace) { workspacePins[sessionId] = list; return; }
-        var all = lsJson(LS_PINS + ':' + purposeKey());
-        if (list.length) all[sessionId] = list; else delete all[sessionId];
-        lsSet(LS_PINS + ':' + purposeKey(), JSON.stringify(all));
+        var key = pinsStorageKey();
+        var all = lsJson(key);
+        if (list.length) {
+            delete all[sessionId];
+            all[sessionId] = list;
+        } else delete all[sessionId];
+        var keys = Object.keys(all);
+        while (keys.length > 50) delete all[keys.shift()];
+        lsSet(key, JSON.stringify(all));
     }
 
     // Pinned answers are copies (minus their own controls) in a collapsible
@@ -2258,9 +2349,9 @@
                 break;
             case 'done':
                 var doneText = _liveMd;
-                finishTurnWork();
                 renderProvenance(_live || lastAnswer(), _prov);
                 _prov = [];
+                finishTurnWork();
                 closeAssistant();
                 renderPins();
                 if (ev.clarification || (doneText && doneText.indexOf(_CLARIFY_PREFIX) === 0)) {
@@ -2274,7 +2365,10 @@
                 showThinking();
                 break;
             case 'tool_result':
-                if (ev.provenance) _prov.push(ev.provenance);
+                if (ev.provenance) {
+                    if (ev.provenance.kind === 'source_query') renderSourceEvidence(ev.provenance, { historical: false });
+                    else _prov.push(ev.provenance);
+                }
                 var chip = toolChip(ev);
                 if (chip) {
                     chip.classList.add(ev.is_error ? 'error' : 'done');
@@ -2290,6 +2384,15 @@
                 showThinking();
                 break;
             case 'error':
+                if (_live && _live.isConnected) {
+                    if (_liveRaf && typeof window.cancelAnimationFrame === 'function') {
+                        window.cancelAnimationFrame(_liveRaf);
+                        _liveRaf = 0;
+                    }
+                    _live.remove();
+                    _live = null;
+                    _liveMd = '';
+                }
                 // Surfaces through send()'s catch as a failed turn (Retry).
                 var err = new Error(errorText(ev.code, ev.message));
                 if (ev.code === 'access_changed') { err.status = 403; }
@@ -2323,13 +2426,14 @@
     // person changed their mind", not a failure. Switching chats in workspace
     // detaches the stream into _bgStreams so the server finishes cleanly.
     var _abort = null, _reader = null, _gotText = false, _cancelPromise = null, _stoppedSid = null;
-    var _bgStreams = new Map();
+    var _bgStreams = new Map(), _bgErrors = new Map();
     function abortAllBackgroundStreams() {
         _bgStreams.forEach(function (bg) {
             if (bg.reader) bg.reader.cancel().catch(function () {});
             if (bg.abort) bg.abort.abort();
         });
         _bgStreams.clear();
+        _bgErrors.clear();
     }
 
     function setBusy(on) {
@@ -2366,6 +2470,10 @@
         var wasStreaming = (busy && !_source) || !!bg;
         ++_turnSerial;
         stopInFlightPoll();
+        if (notifyServer) {
+            ++_sessionSerial;
+            if (_sessionAbort) { _sessionAbort.abort(); _sessionAbort = null; }
+        }
         if (detach && !notifyServer && busy && !_source && activeSid && _abort) {
             _bgStreams.set(activeSid, { sid: activeSid, abort: _abort, reader: _reader });
             _reader = null; _abort = null;
@@ -2388,11 +2496,12 @@
         hideThinking(); closeAssistant(); setBusy(!!_source);
         if (notifyServer && wasStreaming && activeSid) {
             _stoppedSid = activeSid;
-            if (workspaceUI && workspaceUI.onTurnEnd) workspaceUI.onTurnEnd(activeSid, { cancelled: true });
+            if (workspaceUI && workspaceUI.onTurnEnd) workspaceUI.onTurnEnd(activeSid, { cancelled: true, deferRefresh: true });
             var p = cancelServerTurn(activeSid);
             _cancelPromise = p;
             p.finally(function () {
                 if (_cancelPromise === p) _cancelPromise = null;
+                if (workspaceUI && workspaceUI.refresh) workspaceUI.refresh();
             });
         }
     }
@@ -2414,19 +2523,20 @@
         input().value = '';
         input().dispatchEvent(new Event('input'));
         autosize();
-        sendText(text);
+        sendText(text, { useReply: true });
     }
 
     // One turn: the composer's text, or the automatic follow-up a decided
     // proposal posts so the model hears what happened.
     var _turnSerial = 0, _turnStartedAt = null;
-    function sendText(text) {
+    function sendText(text, opts) {
         if (busy || _source || sessionLoading || !available) return;
+        if (sessionId) _bgErrors.delete(String(sessionId));
         clearClarify();
         finishTurnWork();
         _turnStartedAt = Date.now();
-        var activeReply = _replyTo ? { index: _replyTo.index, excerpt: _replyTo.excerpt } : null;
-        clearReplyTo();
+        var activeReply = (opts && opts.useReply && _replyTo) ? { index: _replyTo.index, excerpt: _replyTo.excerpt } : null;
+        if (activeReply) clearReplyTo();
         var userEl = appendUser(text, activeReply);
         closeAssistant();
         _gotText = false;
@@ -2459,6 +2569,7 @@
         setBusy(true);
         var serial = ++_turnSerial;
         var complete = false, turnSid = null;
+        var detachedWaiting = false, detachedError = null, receivedTerminal = false;
         var controller = _abort = new AbortController();
         var signal = controller.signal;
         var timeout = setTimeout(function () { controller.abort(); }, ((_deadline || 120) + 15) * 1000);
@@ -2475,17 +2586,18 @@
                 if (resp.status === 401) throw AuthError();
                 if (!resp.ok) {
                     return resp.json().then(function (j) {
-                        if (resp.status === 409 && j && j.code === 'busy' && !retried && _stoppedSid === sid) {
+                        if (resp.status === 409 && j && j.code === 'busy' && !retried && _stoppedSid === String(sid)) {
                             _stoppedSid = null;
                             return cancelServerTurn(sid).then(function () {
                                 if (serial !== _turnSerial && !isDetached()) return;
                                 return postTurn(sid, true);
                             });
                         }
+                        if (_stoppedSid === String(sid)) _stoppedSid = null;
                         throw httpError(resp.status, j);
                     });
                 }
-                if (_stoppedSid === sid) _stoppedSid = null;
+                if (_stoppedSid === String(sid)) _stoppedSid = null;
                 return resp;
             });
         }
@@ -2504,22 +2616,50 @@
             else if (isDetached()) _bgStreams.get(turnSid).reader = reader;
             function pump() {
                 return reader.read().then(function (chunk) {
-                    if (chunk.done) return;
-                    if (serial !== _turnSerial) {
-                        if (!isDetached()) return;
-                        return pump();
+                    if (chunk.done) {
+                        if (serial === _turnSerial && !complete && !_source && !receivedTerminal) {
+                            throw new Error('Stream ended unexpectedly');
+                        }
+                        if (isDetached() && !complete && !receivedTerminal && !detachedError) {
+                            detachedError = { message: 'Reply outcome unconfirmed. Check conversation history before trying again.' };
+                        }
+                        return;
                     }
+                    if (serial !== _turnSerial && !isDetached()) return;
                     buffer += decoder.decode(chunk.value, { stream: true });
                     buffer = parseFrames(buffer, function (ev) {
-                        handleEvent(ev);
+                        if (ev.type === 'done' || ev.type === 'source_wait' || ev.type === 'private_run_wait' || ev.type === 'error') {
+                            receivedTerminal = true;
+                        }
+                        if (serial === _turnSerial) {
+                            handleEvent(ev);
+                            if (ev.type === 'done') complete = true;
+                            return;
+                        }
                         if (ev.type === 'done') complete = true;
+                        else if (ev.type === 'source_wait' || ev.type === 'private_run_wait') detachedWaiting = true;
+                        else if (ev.type === 'error') {
+                            detachedError = {
+                                message: errorText(ev.code, ev.message), detail: ev.detail, code: ev.code,
+                                status: ev.code === 'access_changed' ? 403 : undefined, fromServer: true
+                            };
+                        }
                     });
                     return pump();
                 });
             }
             return pump();
         }).catch(function (e) {
-            if (serial !== _turnSerial) return;
+            if (serial !== _turnSerial) {
+                if (isDetached() && !detachedError) {
+                    detachedError = {
+                        message: (e && e.message) || 'Reply outcome unconfirmed. Check conversation history before trying again.',
+                        detail: e && e.detail, code: e && e.code, status: e && e.status, fromServer: !!(e && e.fromServer)
+                    };
+                }
+                return;
+            }
+            if (turnSid && _stoppedSid === turnSid) _stoppedSid = null;
             complete = false;
             if (_reader) _reader.cancel().catch(function () {});
             if (failed) failed(e);
@@ -2527,8 +2667,26 @@
             clearTimeout(timeout);
             if (isDetached()) {
                 _bgStreams.delete(turnSid);
+                var viewingDetached = String(sessionId) === turnSid;
                 if (workspaceUI && workspaceUI.onTurnEnd) {
-                    workspaceUI.onTurnEnd(turnSid, { reload: String(sessionId) === turnSid });
+                    workspaceUI.onTurnEnd(turnSid, { reload: viewingDetached && !detachedError, waiting: detachedWaiting, error: !!detachedError });
+                }
+                if (detachedError) {
+                    if (viewingDetached) {
+                        hideThinking(); closeAssistant(); _abort = null; _reader = null; setBusy(!!_source);
+                        if (workspace && (detachedError.status === 403 || detachedError.status === 404)) { revokeVisible(); appendErrorBanner(detachedError.message); }
+                        else {
+                            var errText = workspace && !detachedError.status && !detachedError.fromServer
+                                ? 'Reply outcome unconfirmed. Check conversation history before trying again.'
+                                : detachedError.message;
+                            if (!input().value.trim() && body.message) { input().value = body.message; autosize(); }
+                            appendErrorBanner(errText);
+                        }
+                    } else {
+                        _bgErrors.delete(turnSid);
+                        _bgErrors.set(turnSid, { error: detachedError, draftMessage: body.message || '' });
+                        while (_bgErrors.size > 25) _bgErrors.delete(_bgErrors.keys().next().value);
+                    }
                 }
                 return;
             }
@@ -2677,6 +2835,7 @@
                     messages().innerHTML = ''; renderTranscript(s.transcript || []);
                 }
                 renderPins();
+                syncReplyButtons();
                 if (s.source_pending) { waitForSource(s.source_pending); pollSourceSoon(); }
                 if (s.private_run_pending) { waitForSource(Object.assign({}, s.private_run_pending, { kind: 'private' })); pollSourceSoon(); }
                 if (s.private_continuation) {
@@ -2716,7 +2875,8 @@
     document.addEventListener('visibilitychange', function () {
         if (document.hidden) pauseSource();
         else if (_source && _source.reconcile) reconcileSource(_source);
-        else pollSourceSoon();
+        else if (_source) pollSourceSoon();
+        else if (busy && !_abort && sessionId) loadSession(sessionId, { silent: true, preserveScroll: true, refsKnown: true }).catch(function () {});
     });
     window.addEventListener('pagehide', function () { pauseSource(); stop(); });
     window.addEventListener('pageshow', function () { pollSourceSoon(); });
@@ -2734,7 +2894,7 @@
         var isPreviewClipped = Boolean(pv.preview_truncated) || rowCount > previewRows.length;
         var rowCountText = typeof rowCount === 'number' && rowCount.toLocaleString ? rowCount.toLocaleString() : String(rowCount);
         var rowMeta = isPreviewClipped
-            ? rowCountText + ' rows returned (showing ' + String(previewRows.length) + ')' + (pv.truncated ? ' · Truncated result' : '')
+            ? rowCountText + (rowCount === 1 ? ' row returned' : ' rows returned') + ' (showing ' + String(previewRows.length) + ')' + (pv.truncated ? ' · Truncated result' : '')
             : String(rowCount) + (rowCount === 1 ? ' row returned' : ' rows returned') + (pv.truncated ? ' · Truncated result' : '');
         if (!approved && pv.source_name) card.dataset.sourceName = String(pv.source_name);
         var target = card;
@@ -2908,7 +3068,7 @@
         container.hidden = !rows.length;
     }
     // One trusted table renderer serves inline answers and optional expanded analysis.
-    var _ACRONYMS = { eur: 'EUR', usd: 'USD', gbp: 'GBP', pct: '%', id: 'ID', ids: 'IDs', api: 'API', cac: 'CAC', roas: 'ROAS', arpa: 'ARPA', ltv: 'LTV', arr: 'ARR', mrr: 'MRR', p95: 'p95', p99: 'p99', ms: 'ms', sku: 'SKU', yoy: 'YoY', mom: 'MoM', qoq: 'QoQ', fy: 'FY', fx: 'FX' };
+    var _ACRONYMS = Object.assign(Object.create(null), { eur: 'EUR', usd: 'USD', gbp: 'GBP', pct: '%', id: 'ID', ids: 'IDs', api: 'API', cac: 'CAC', roas: 'ROAS', arpa: 'ARPA', ltv: 'LTV', arr: 'ARR', mrr: 'MRR', p95: 'p95', p99: 'p99', ms: 'ms', sku: 'SKU', yoy: 'YoY', mom: 'MoM', qoq: 'QoQ', fy: 'FY', fx: 'FX' });
     function humanizeColumn(name) {
         var raw = String(name || '').trim();
         if (!raw || raw.indexOf(' ') >= 0) return raw;
@@ -2926,15 +3086,17 @@
         var out = words.join(' ');
         return unit ? (unit === '%' ? out + ' (%)' : out + ' (' + unit + ')') : out;
     }
-    function formatAnalysisCell(v) {
+    function formatAnalysisCell(v, colName) {
         if (v === null || v === undefined) return { text: 'NULL (missing)', cls: 'is-null' };
         if (typeof v === 'number' && isFinite(v)) {
+            if (v === 0) v = 0;
             if (Number.isInteger(v)) {
-                var text = (v >= 1900 && v <= 2100) ? String(v) : v.toLocaleString();
+                var isIdCol = /(?:^|_)ids?$/i.test(String(colName || ''));
+                var text = ((v >= 1900 && v <= 2100) || isIdCol) ? String(v) : v.toLocaleString();
                 return { text: text, cls: 'num' };
             }
             var abs = Math.abs(v);
-            var maxFrac = (abs > 0 && abs < 0.01) ? 4 : 2;
+            var maxFrac = (abs > 0 && abs < 0.0001) ? 6 : (abs > 0 && abs < 0.01) ? 4 : 2;
             return { text: v.toLocaleString(undefined, { maximumFractionDigits: maxFrac }), cls: 'num' };
         }
         return { text: String(v), cls: '' };
@@ -2946,7 +3108,7 @@
         for (var i = children.length - 1; i >= 0; --i) {
             var node = children[i];
             if (node.hasAttribute && node.hasAttribute('data-private-result')) {
-                if ((candidate && node.dataset.privateResult === candidate) || (row && row.id && node.dataset.work === row.id)) {
+                if (candidate ? node.dataset.privateResult === candidate : (row && row.id && node.dataset.work === row.id)) {
                     start = i;
                     break;
                 }
@@ -2955,6 +3117,7 @@
         if (start < 0) return '';
         for (var j = start + 1; j < children.length; ++j) {
             var next = children[j];
+            if (next.hasAttribute && next.hasAttribute('data-private-result')) break;
             if (next.classList && next.classList.contains('assistant-msg')) {
                 if (next.classList.contains('user')) break;
                 if (next.classList.contains('assistant') && next.dataset.md) return next.dataset.md;
@@ -3018,8 +3181,8 @@
                 var body = el('tbody');
                 table.rows.forEach(function (cells) {
                     var tr = el('tr');
-                    cells.forEach(function (v) {
-                        var fmt = formatAnalysisCell(v);
+                    cells.forEach(function (v, ci) {
+                        var fmt = formatAnalysisCell(v, table.columns[ci]);
                         tr.appendChild(el('td', fmt.cls, fmt.text));
                     });
                     body.appendChild(tr);
@@ -3044,8 +3207,14 @@
             }
     }
     var analysisAbort = null, analysisSerial = 0;
+    function setAnalysisActions(visible) {
+        var askBtn = byId('privateAnalysisAsk'), buildBtn = byId('privateAnalysisBuildReport');
+        if (askBtn) askBtn.hidden = !visible;
+        if (buildBtn) buildBtn.hidden = !visible;
+    }
     function closeAnalysis() {
         ++analysisSerial; if (analysisAbort) analysisAbort.abort(); analysisAbort = null;
+        setAnalysisActions(false);
         var content = byId('privateAnalysisContent'); if (content) content.replaceChildren();
         var pane = byId('privateAnalysisPane'); if (pane) pane.hidden = true;
         if (workspace) workspace.classList.remove('has-private-analysis');
@@ -3069,6 +3238,7 @@
                 title: row.title || row.label || data.title || 'Exploratory observations',
                 findingsMd: findAnalysisFindings(row, candidate),
             });
+            setAnalysisActions(!!row.latest_revision && (row.output_kind || row.kind || 'analysis') === 'analysis');
         }).catch(function (e) {
             if (serial !== analysisSerial || sessionId !== expectedSession) return;
             content.textContent = 'Analysis unavailable. Your conversation and draft are preserved.';

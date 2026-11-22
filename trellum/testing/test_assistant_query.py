@@ -197,3 +197,11 @@ def test_cancellation_before_execute_does_not_start_work():
         operation.assert_not_awaited()
         conn.cancel_safe.assert_not_awaited()
     asyncio.run(check())
+
+
+def test_date_bin_to_char_allowed_and_empty_select_rejected():
+    sql = "SELECT date_bin('1 day', ts, TIMESTAMPTZ '2026-01-01'), to_char(ts, 'YYYY-MM') FROM analytics.sales"
+    normalized = validate_query(sql, ["analytics.sales"])
+    assert "DATE_BIN" in normalized and "TO_CHAR" in normalized
+    with pytest.raises(QueryRejected):
+        validate_query("SELECT FROM analytics.sales", ["analytics.sales"])

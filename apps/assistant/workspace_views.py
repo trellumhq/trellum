@@ -64,8 +64,10 @@ def history(request, org_slug, studio_slug):
             rows = rows.filter(title__icontains=query)
         now = timezone.now()
         rows = rows.annotate(
-            _active_query=Exists(SourceQuery.objects.filter(session_id=OuterRef("pk"), finished_at__isnull=True)),
-            _active_run=Exists(AgentRun.objects.filter(session_id=OuterRef("pk"), finished_at__isnull=True)),
+            _active_query=Exists(SourceQuery.objects.filter(
+                session_id=OuterRef("pk"), state__in=SourceQuery.ACTIVE_STATES, finished_at__isnull=True)),
+            _active_run=Exists(AgentRun.objects.filter(
+                session_id=OuterRef("pk"), state__in=(AgentRun.ACCEPTED, AgentRun.RUNNING), finished_at__isnull=True)),
         ).order_by("-updated_at", "-pk").values(
             "id", "title", "scope", "report__slug", "updated_at", "in_flight_until", "_active_query", "_active_run",
         )

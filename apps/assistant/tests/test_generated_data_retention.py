@@ -152,6 +152,7 @@ def test_fences_never_release_capacity(ctx, policy, fence):
     elif fence == 'continuation':
         # Exact fields are intentionally filled by the existing continuation contract.
         from apps.assistant.authoring_models import PrivateInvocation
+        storage.reserve(ctx['session'], key='synthetic-cont', binding=['synthetic'], recovery=4096)
         invocation = PrivateInvocation.objects.create(session=ctx['session'], generation=uuid.uuid4(),
             response_identity='synthetic', call_identity='synthetic', argument_hash='a' * 64,
             tool='run_private_source', result={})

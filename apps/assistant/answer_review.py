@@ -202,7 +202,7 @@ def evidence_catalog(transcript):
                 continue
             seen.add(identity)
             size += len(encoded(ref).encode())
-            if len(catalog) >= 32 or size > 48000:
+            if len(catalog) >= 32 or (catalog and size > 48000):
                 break
             catalog.append(ref)
     return catalog

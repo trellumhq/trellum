@@ -450,3 +450,58 @@ def test_audit_regressions_prefix_encoding_scrubbing_allow_post_and_repo_ds(djan
     assert fp1 != fp2
 
 
+def test_list_data_sources_skips_http_api_with_userinfo_in_base_url(django_user_model):
+    org = Organization.objects.create(name="Userinfo Org", slug="userinfo-org")
+    studio = Studio.objects.create(org=org, name="Demo", slug="demo")
+    user = django_user_model.objects.create_user(email="userinfo@api.test")
+    OrgMembership.objects.create(org=org, user=user, role="member")
+    StudioMembership.objects.create(studio=studio, user=user, role="viewer")
+    OrgAssistantConfig.objects.create(org=org, enabled=True, provider="openai", model="gpt-5")
+    session = AssistantSession.objects.create(org=org, studio=studio, user=user, purpose="workspace")
+
+    ds = DataSource.objects.create(
+        studio=studio, name="leaky_api", type="http_api",
+        config={"base_url": "https://api.example.com/v1", "auth_mode": "none"},
+    )
+    grant = SourceReadGrant.objects.create(studio=studio, datasource=ds, enabled=True, relations=["/v1/"])
+    grant.users.add(user)
+    DataSource.objects.filter(pk=ds.pk).update(
+        config={"base_url": "https://user:leaked_secret@api.example.com/v1", "auth_mode": "none"},
+    )
+
+    out = source_tools.execute(AssistantToolbox(studio, actor=user, session=session), "list_data_sources", {})
+    payload = json.loads(out)
+    assert payload["sources"] == []
+    assert "leaked_secret" not in out
+
+
+def test_http_api_non_ascii_path_ssrf_and_mixed_wrapper_regressions(monkeypatch):
+    with pytest.raises(api.ApiRequestRejected):
+        api.validate_request_spec(json.dumps({"path": "/v1/caf\u00e9"}), ["/v1/"])
+
+    for bad_ip, family in [
+        ("224.0.0.1", api.socket.AF_INET),
+        ("ff02::1", api.socket.AF_INET6),
+        ("64:ff9b::127.0.0.1", api.socket.AF_INET6),
+        ("64:ff9b:1::10.0.0.1", api.socket.AF_INET6),
+    ]:
+        monkeypatch.setattr(
+            api.socket, "getaddrinfo",
+            lambda host, port, *a, _ip=bad_ip, _fam=family, **kw: [(_fam, api.socket.SOCK_STREAM, 6, "", (_ip, port))],
+        )
+        with pytest.raises(api.ApiRequestRejected, match="non-public"):
+            api._resolve_public_ips("api.example.com", 443)
+
+    mixed = api._normalize_tabular(
+        json.dumps({"data": [{"id": 1}, None, "scalar"]}).encode(),
+        "application/json",
+        query_label="GET /v1/mix",
+        max_rows=50,
+        max_bytes=65536,
+        secrets=[],
+        elapsed_ms=1,
+    )
+    assert mixed["columns"] == ["id", "value"]
+    assert len(mixed["rows"]) == 3
+
+

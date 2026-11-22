@@ -26,7 +26,7 @@ class TestStudioScoped:
             "can_configure": False,
             "settings_url": None,
             "suggestions": ["Which reports cover revenue?"],
-            "deadline_s": 120,
+            "deadline_s": 240,
         }
 
     def test_unconfigured_admin_gets_setup_state(self, login, org_admin, prefix):
@@ -220,7 +220,7 @@ class TestWidgetBundle:
 def test_probe_fences_changed_actor(login, viewer, prefix, status_actor):
     response = login(viewer).get(f"{prefix}/available", HTTP_X_TRELLUM_CHAT_ACTOR=status_actor)
     assert response.status_code == 403
-    assert response.json() == {"code": "identity_changed"}
+    assert response.json()["code"] == "identity_changed"
 
 
 def test_member_setup_failure_does_not_disclose_configuration(login, viewer, prefix, monkeypatch):

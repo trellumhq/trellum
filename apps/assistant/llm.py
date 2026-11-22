@@ -532,9 +532,9 @@ def stream_turn(
                         if streamed_bytes > storage.FRAME_BYTES:
                             raise TransportError("protocol", "The provider response exceeds its byte limit.")
                         if event["text"]:
-                            emitted = True
                             heartbeat = time.monotonic()
                             if not review_required:
+                                emitted = True
                                 yield event
                     elif event.get("type") == "response":
                         if response is not None:

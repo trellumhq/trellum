@@ -65,8 +65,14 @@ def parse_bool(value: object, *, default: bool = False) -> bool:
     raise ApiRequestRejected(f"Invalid boolean setting value: {value!r}.")
 
 
+_NAT64_WELL_KNOWN = ipaddress.IPv6Network("64:ff9b::/96")
+_NAT64_LOCAL = ipaddress.IPv6Network("64:ff9b:1::/48")
+
+
 def _has_unsafe_path_segments(path: str) -> bool:
     if _AMBIGUOUS_PCT.search(path):
+        return True
+    if any(ord(c) < 33 or ord(c) > 126 for c in path):
         return True
     decoded = unquote(path)
     if "\\" in decoded or any(ord(c) < 32 or ord(c) == 127 for c in decoded):
@@ -277,7 +283,19 @@ def _resolve_public_ips(
         except ValueError:
             continue
         check_ip = ip.ipv4_mapped if (isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped) else ip
-        if not allow_private and not check_ip.is_global:
+        is_nat64 = isinstance(check_ip, ipaddress.IPv6Address) and (
+            check_ip in _NAT64_WELL_KNOWN or check_ip in _NAT64_LOCAL
+        )
+        if not allow_private and (
+            not check_ip.is_global
+            or check_ip.is_multicast
+            or check_ip.is_reserved
+            or check_ip.is_private
+            or check_ip.is_loopback
+            or check_ip.is_link_local
+            or check_ip.is_unspecified
+            or is_nat64
+        ):
             raise ApiRequestRejected("API host resolved to a non-public IP address.")
         if addr not in seen:
             seen.add(addr)
@@ -407,11 +425,14 @@ def _extract_records(data) -> list[dict] | None:
             return [{"key": k, **v} for k, v in data.items()]
         for key in ("data", "items", "results", "records", "rows", "entities", "apps", "metrics", "series"):
             val = data.get(key)
-            if isinstance(val, list) and (not val or isinstance(val[0], dict)):
-                return val
-        list_keys = [k for k, v in data.items() if isinstance(v, list) and v and isinstance(v[0], dict)]
+            if isinstance(val, list) and (not val or any(isinstance(x, dict) for x in val)):
+                return [x if isinstance(x, dict) else {"value": x} for x in val]
+        list_keys = [k for k, v in data.items() if isinstance(v, list) and v and all(isinstance(x, dict) for x in v)]
         if len(list_keys) == 1:
             return data[list_keys[0]]
+        mixed_keys = [k for k, v in data.items() if isinstance(v, list) and v and any(isinstance(x, dict) for x in v)]
+        if len(mixed_keys) == 1:
+            return [x if isinstance(x, dict) else {"value": x} for x in data[mixed_keys[0]]]
         col_keys = [k for k, v in data.items() if _is_columnar_dict(v)]
         if len(col_keys) == 1:
             return _transpose_columnar(data[col_keys[0]])
