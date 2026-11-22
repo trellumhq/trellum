@@ -550,6 +550,39 @@ class TestGuards:
         drain(first)  # the turn ends and releases the claim
         assert post_message(client, prefix, session, text="now?").status_code == 200
 
+    def test_cancel_turn_releases_in_flight_claim_and_fences_abandoned_turn(
+        self, login, viewer, other_viewer, prefix, session, assistant_config, fake_llm
+    ):
+        fake_llm(FakeResponse([TextBlock("abandoned")]), FakeResponse([TextBlock("fresh")]))
+        client = login(viewer)
+        first = post_message(client, prefix, session, text="first")  # claimed, not drained
+        assert first.status_code == 200
+        # Other user cannot cancel this session's turn
+        other_cancel = login(other_viewer).post(
+            f"{prefix}/sessions/{session.pk}/message",
+            data=json.dumps({"cancel_turn": True}),
+            content_type="application/json",
+        )
+        assert other_cancel.status_code == 404
+        # Owner cancels the in-flight streaming turn -> releases immediately
+        client = login(viewer)
+        cancel = client.post(
+            f"{prefix}/sessions/{session.pk}/message",
+            data=json.dumps({"cancel_turn": True}),
+            content_type="application/json",
+        )
+        assert cancel.status_code == 200
+        assert cancel.json() == {"cancelled": True}
+        # Immediate next message succeeds without 409 busy
+        second = post_message(client, prefix, session, text="second")
+        assert second.status_code == 200
+        drain(second)
+        # Draining the abandoned generator does not clobber the second turn
+        drain(first)
+        session.refresh_from_db()
+        user_texts = [e.get("content") for e in session.visible_transcript if e.get("role") == "user"]
+        assert user_texts == ["second"]
+
     def test_other_users_session_404(self, login, other_viewer, prefix, session, assistant_config):
         assert post_message(login(other_viewer), prefix, session).status_code == 404
 

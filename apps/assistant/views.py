@@ -502,6 +502,9 @@ def session_message(request, org_slug, studio_slug, session_id):  # noqa: ARG001
     if len(request.body) > storage.BODY_BYTES:
         return JsonResponse({'code': 'chat_payload_too_large', 'error': 'This chat request exceeds 64 KiB. Your saved history is unchanged.'}, status=413)
     body = json_body(request)
+    if body.get("cancel_turn") is True:
+        from . import turns
+        return JsonResponse({"cancelled": turns.cancel(session)})
     from . import context_refs
     continuing = bool(body.get('resume_source_query') or body.get('resume_private_run'))
     try:

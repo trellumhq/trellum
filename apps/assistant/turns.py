@@ -76,6 +76,28 @@ def checkpoint(session, *, release=False):
     storage.release(session, provider=True)
 
 
+@transaction.atomic
+def cancel(session):
+    """Release an in-flight streaming turn owned by this session's user.
+
+    Fences any still-running server turn immediately (its token no longer
+    matches ``owned(session)`` so it cannot write or checkpoint), while
+    leaving approved proposals and durable background work untouched.
+    """
+    from .work import lock_scope
+    lock_scope()
+    if session.proposals.filter(status="approved").exists():
+        return False
+    changed = AssistantSession.objects.filter(**identity(session)).filter(
+        in_flight_until__isnull=False
+    ).update(in_flight_until=None, turn_token=None, updated_at=timezone.now())
+    if changed:
+        session.refresh_from_db(fields=["state", "title", "turn_token", "in_flight_until", "authoring_context"])
+        from . import storage
+        storage.release(session, provider=True)
+    return bool(changed)
+
+
 def release(session):
     # No expiry condition: an expired owner may release its own claim, but
     # can never clear a replacement's token or save expired transcript state.

@@ -2142,7 +2142,7 @@
     // While a reply streams, Send is Stop: it aborts the fetch, which ends
     // the read loop with an AbortError that the catch below treats as "the
     // person changed their mind", not a failure.
-    var _abort = null, _reader = null, _gotText = false;
+    var _abort = null, _reader = null, _gotText = false, _cancelPromise = null, _stoppedSid = null;
 
     function setBusy(on) {
         busy = on;
@@ -2160,7 +2160,21 @@
         });
     }
 
-    function stop() {
+    function cancelServerTurn(sid) {
+        if (!sid) return Promise.resolve();
+        var controller = new AbortController();
+        var timer = setTimeout(function () { controller.abort(); }, 3000);
+        return _fetch(API_BASE + '/sessions/' + sid + '/message', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: JSON.stringify({ cancel_turn: true, purpose: purpose() })
+        }).catch(function () {}).finally(function () { clearTimeout(timer); });
+    }
+
+    function stop(notifyServer) {
+        var wasStreaming = busy && !_source;
+        var activeSid = sessionId;
         ++_turnSerial;
         // Cancel the body reader too: it ends the read loop even when the
         // response body is not wired to the signal (proxies, stubs).
@@ -2169,6 +2183,14 @@
         _reader = null; _abort = null;
         if (!_source) finishTurnWork();
         hideThinking(); closeAssistant(); setBusy(!!_source);
+        if (notifyServer && wasStreaming && activeSid) {
+            _stoppedSid = activeSid;
+            var p = cancelServerTurn(activeSid);
+            _cancelPromise = p;
+            p.finally(function () {
+                if (_cancelPromise === p) _cancelPromise = null;
+            });
+        }
     }
 
     function send() {
@@ -2178,7 +2200,7 @@
             return;
         }
         if (busy) {
-            stop();
+            stop(true);
             setBusy(false);
             return;
         }
@@ -2225,16 +2247,37 @@
         _abort = new AbortController();
         var signal = _abort.signal;
         var timeout = setTimeout(function () { if (_abort && _abort.signal === signal) _abort.abort(); }, ((_deadline || 120) + 15) * 1000);
-        return ensureSession(signal).then(function (sid) {
-            if (serial !== _turnSerial) return;
+        function postTurn(sid, retried) {
             return _fetch(API_BASE + '/sessions/' + sid + '/message', {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
                 signal: signal, body: JSON.stringify(body)
+            }).then(function (resp) {
+                if (serial !== _turnSerial || !resp) return;
+                if (resp.status === 401) throw AuthError();
+                if (!resp.ok) {
+                    return resp.json().then(function (j) {
+                        if (resp.status === 409 && j && j.code === 'busy' && !retried && _stoppedSid === sid) {
+                            _stoppedSid = null;
+                            return cancelServerTurn(sid).then(function () {
+                                if (serial !== _turnSerial) return;
+                                return postTurn(sid, true);
+                            });
+                        }
+                        throw httpError(resp.status, j);
+                    });
+                }
+                if (_stoppedSid === sid) _stoppedSid = null;
+                return resp;
             });
+        }
+        return Promise.resolve(_cancelPromise).then(function () {
+            if (serial !== _turnSerial) return;
+            return ensureSession(signal);
+        }).then(function (sid) {
+            if (serial !== _turnSerial || !sid) return;
+            return postTurn(sid, false);
         }).then(function (resp) {
             if (serial !== _turnSerial || !resp) return;
-            if (resp.status === 401) throw AuthError();
-            if (!resp.ok) return resp.json().then(function (j) { throw httpError(resp.status, j); });
             var reader = _reader = resp.body.getReader(), decoder = new TextDecoder(), buffer = '';
             function pump() {
                 return reader.read().then(function (chunk) {
