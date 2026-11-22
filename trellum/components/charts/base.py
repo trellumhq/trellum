@@ -212,6 +212,7 @@ def _chart_container_html(
     container_style: str = "",
     title_class: str = "",
     summary: bool = False,
+    preview: bool = False,
     header_context: Optional[str] = None,
 ) -> str:
     """The chart's title, optional controls and canvas box.
@@ -225,6 +226,8 @@ def _chart_container_html(
         f'<button class="fw-chart-dl" data-csv-chart="{cid}" '
         f'title="Download CSV">{_DOWNLOAD_SVG}</button>'
     )
+    if preview:
+        dl_btn = ""
     box = f"fw-chart-container {container_class}".strip()
     style_attr = f' style="{escape(container_style, quote=True)}"' if container_style else ""
     context = _header_context_html(cid, header_context)
@@ -275,7 +278,7 @@ def _stack_toggle_html(
     btns: list[str] = []
     for i, label in enumerate(options.keys()):
         active = " active" if i == 0 else ""
-        btns.append(f'<button class="fw-toggle-btn{active}">{label}</button>')
+        btns.append(f'<button class="fw-toggle-btn{active}">{escape(str(label))}</button>')
     if toggle_id:
         attr = f'data-toggle-id="{toggle_id}"'
     else:

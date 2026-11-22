@@ -62,6 +62,20 @@ ENV TRELLUM_SOURCE_URL=$SOURCE_URL \
 USER 10001:10001
 
 
+# Fixed trusted preview installation; separate from the portal interpreter.
+FROM python:3.12-slim AS preview-package
+ARG PIP_INDEX_URL=https://pypi.org/simple
+COPY trellum/ /build/trellum/
+COPY constraints.txt /build/constraints.txt
+RUN python -m pip wheel --index-url "${PIP_INDEX_URL}" --no-deps --wheel-dir /wheels /build/trellum \
+    && python -m venv --copies /opt/trellum-preview \
+    && cp /usr/local/lib/libpython3.12.so.1.0 /opt/trellum-preview/lib/ \
+    && /opt/trellum-preview/bin/pip install --no-cache-dir --no-compile \
+       --index-url "${PIP_INDEX_URL}" -c /build/constraints.txt /wheels/trellum-*.whl \
+    && /opt/trellum-preview/bin/pip uninstall -y setuptools pip \
+    && find /opt/trellum-preview -type l -delete \
+    && chmod -R a-w /opt/trellum-preview
+
 # ── portal: the Django control plane ───────────────────────────────────────
 # The same image runs every role; the entrypoint picks by CMD:
 #   web      gunicorn serving the portal (default)
@@ -74,7 +88,7 @@ WORKDIR /app
 # git: per-studio reports-repo sync. curl: compose healthchecks.
 RUN apt-get update \
     && apt-get upgrade -y \
-    && apt-get install -y --no-install-recommends git curl \
+    && apt-get install -y --no-install-recommends git curl bubblewrap util-linux \
     && rm -rf /var/lib/apt/lists/*
 
 ARG PIP_INDEX_URL=https://pypi.org/simple
@@ -99,6 +113,9 @@ RUN pip install --no-cache-dir --index-url "${PIP_INDEX_URL}" pip-licenses \
         --output-file THIRD-PARTY-LICENSES.txt \
         --ignore-packages pip-licenses prettytable wcwidth \
     && pip uninstall -y pip-licenses prettytable wcwidth
+
+COPY --from=preview-package /opt/trellum-preview /opt/trellum-preview
+RUN chmod a-w /opt/trellum-preview
 
 # Side-by-side packages at /app: `import trellum` and `import apps` both
 # resolve from the working directory. The worker spawns report builds with

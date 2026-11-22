@@ -907,6 +907,8 @@ def _deliver(report, recipients, *, attach_pdf: bool, schedule=None, sample: boo
     from apps.core.report_access import can_view_report
     from apps.reports.models import Report
 
+    from .quarantine import deny
+    deny(report.studio, report.slug, (report.config or {}).get("slug"))
     outcome = ScheduleDelivery()
     snapshot = snapshot or (deliveries.schedule_snapshot(schedule) if schedule is not None else None)
     def eligible(user):

@@ -212,3 +212,10 @@ each one.
 - [Connecting a repository](/docs/latest/portal/connecting-a-repository/)
 - [Connecting your data sources](/docs/latest/portal/connecting-your-data-sources/)
 - [Build failures](/docs/latest/troubleshooting/build-failures/)
+
+Private Chat source review is currently an internal server foundation. It does
+not publish source or activate a report. Source reviews stay encrypted and
+private to the originating chat, and unresolved disclosure or validation is
+never treated as publication approval. A separate durable destination quarantine
+blocks legacy ingestion, execution and HTML delivery for an admitted target;
+erasing or expiring private review content does not release that prohibition.

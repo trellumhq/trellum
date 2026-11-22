@@ -14,11 +14,12 @@ pytestmark = pytest.mark.django_db
 
 
 @pytest.fixture
-def source_context(studio, org_admin, assistant_config):
+def source_context(studio, org_admin, assistant_config, client):
     source = DataSource.objects.create(studio=studio, name="warehouse", type="postgres", config={"host": "synthetic.invalid"}, credentials={"user": "synthetic", "password": "test-only"})
     grant = SourceReadGrant.objects.create(studio=studio, datasource=source, enabled=True, relations=["analytics.sales"])
     grant.users.add(org_admin)
-    session = AssistantSession.objects.create(org=studio.org, studio=studio, user=org_admin)
+    client.defaults['HTTP_X_TRELLUM_CHAT_PURPOSE'] = 'workspace'
+    session = AssistantSession.objects.create(org=studio.org, studio=studio, user=org_admin, purpose='workspace')
     return studio, org_admin, session, grant
 
 

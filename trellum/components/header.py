@@ -97,6 +97,8 @@ class ReportHeader(Component):
             f'{self.scope_toggle_html}{export_html}{help_html}{self.theme_select_html}'
             f'</div>'
         )
+        if ctx.plain_text:
+            right_controls = ""
         # Title and subtitle stay in the header. Freshness is a separate
         # report metadata strip so it remains visible in monitor mode.
         return (
@@ -104,9 +106,9 @@ class ReportHeader(Component):
             f'    <div class="fw-header-left">\n'
             f'        {nav_html}\n'
             f'        <div class="fw-titleblock">\n'
-            f'            <h1>{self.name}</h1>\n'
+            f'            <h1>{ctx.text(self.name)}</h1>\n'
             f'            <div class="fw-meta">\n'
-            f'                <span class="fw-subtitle">{self.subtitle}</span>\n'
+            f'                <span class="fw-subtitle">{ctx.text(self.subtitle)}</span>\n'
             f'            </div>\n'
             f'        </div>\n'
             f'    </div>\n'

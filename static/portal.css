@@ -2,7 +2,8 @@
 /* Scrollbar policy (html { overflow-y: scroll }) lives in ui.css: both
    surfaces must reserve it or the centred rails shift between pages. */
 body {
-    font-family: 'Inter', -apple-system, sans-serif;
+    font-family: 'DM Sans', 'Inter', -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; text-rendering: optimizeLegibility;
     background: var(--bg);
     color: var(--text);
     min-height: 100vh;

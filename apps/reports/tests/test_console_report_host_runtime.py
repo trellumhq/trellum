@@ -6,6 +6,9 @@ from urllib.parse import urlsplit
 
 import pytest
 from django.conf import settings
+from playwright.sync_api import expect
+
+from apps.assistant.views import _widget_bundle
 
 HOST_JS = (settings.BASE_DIR / "static" / "console-report-host.js").read_text(
     encoding="utf-8"
@@ -25,9 +28,7 @@ MENU_JS = (settings.BASE_DIR / "static" / "report_menu.js").read_text(
 SHARE_JS = (settings.BASE_DIR / "static" / "report_share.js").read_text(
     encoding="utf-8"
 )
-ASSISTANT_JS = (settings.BASE_DIR / "static" / "assistant.js").read_text(
-    encoding="utf-8"
-)
+ASSISTANT_JS = _widget_bundle()
 ASSISTANT_CSS = (settings.BASE_DIR / "static" / "assistant.css").read_text(
     encoding="utf-8"
 )
@@ -86,7 +87,7 @@ history.replaceState(null,'',location.pathname);</script>
 <script>{MENU_JS}</script><script>{SHARE_JS}</script><script>{ASSISTANT_JS}</script></body></html>"""
 
 
-@pytest.fixture(scope="module", params=("chromium", "webkit"))
+@pytest.fixture(scope="module", params=("chromium", pytest.param("webkit", marks=pytest.mark.heavy)))
 def report_browser(request):
     try:
         from playwright.sync_api import Error, sync_playwright
@@ -213,30 +214,39 @@ def _open(
     return context, page, errors, top_navigations, shell_requests, assistant_messages
 
 
-def test_assistant_unavailable_probe_can_retry_without_duplicate_entries(report_browser):
+def _open_assistant(page):
+    opener = page.locator("#assistantAsk:visible, #assistantPill:visible")
+    expect(opener).to_have_count(1)
+    opener.click()
+
+
+def test_assistant_unavailable_probe_recovers_without_duplicate_entries(report_browser):
     availability_state = {"available": None, "fail": True}
     context, page, errors, *_ = _open(
         report_browser, assistant_available=True, availability_state=availability_state
     )
     try:
-        entry = page.locator(".assistant-unavailable")
-        entry.wait_for(state="visible")
-        assert page.locator(".assistant-unavailable").count() == 1
-        assert "Could not check AI assistant availability" in entry.locator("summary").get_attribute("aria-label")
+        _open_assistant(page)
+        entry = page.locator("#assistantAvailability")
+        expect(entry).to_contain_text("Could not check AI availability")
+        expect(page.locator("#assistantSend")).to_be_disabled()
+        page.locator("#assistantInput").fill("Preserve this question")
 
         availability_state["fail"] = False
-        entry.locator("summary").click()
-        page.locator(".assistant-unavailable-retry").click()
-        page.locator("#assistantPill").wait_for(state="visible")
-        assert page.locator(".assistant-unavailable").count() == 0
+        page.evaluate("window.dispatchEvent(new Event('focus'))")
+        expect(entry).to_be_hidden()
+        expect(page.locator("#assistantSend")).to_be_enabled()
+        expect(page.locator("#assistantInput")).to_have_value("Preserve this question")
 
         availability_state["available"] = False
         page.evaluate(
             "window.dispatchEvent(new CustomEvent('trellum:assistant-context',"
             "{detail:{report:'blocked'}}))"
         )
-        page.locator(".assistant-unavailable").wait_for(state="visible")
-        assert page.locator(".assistant-unavailable").count() == 1
+        expect(entry).to_be_visible()
+        expect(page.locator("#assistantAvailability")).to_have_count(1)
+        expect(page.locator("#assistantSend")).to_be_disabled()
+        expect(page.locator(".assistant-unavailable")).to_have_count(0)
         assert errors == []
     finally:
         context.close()
@@ -268,8 +278,8 @@ def test_assistant_unavailable_entry_stays_hidden_in_report_monitor(report_brows
             "http://console.test/s/demo/casino/r/player-overview/index.html?display=monitor",
             wait_until="load",
         )
-        page.locator(".assistant-unavailable").wait_for(state="attached")
-        assert page.locator(".assistant-unavailable").is_hidden()
+        page.locator("#assistantAvailability").wait_for(state="attached")
+        assert page.locator("#assistantAvailability").is_hidden()
         assert page.locator("#assistantAsk").is_hidden()
     finally:
         context.close()
@@ -498,13 +508,16 @@ def test_assistant_header_and_setup_entry_fit_console(report_browser):
     try:
         ask = page.locator("#assistantAsk")
         ask.wait_for(state="visible")
-        assert ask.text_content().strip() == "AI assistant"
+        assert ask.text_content().strip() == "Portal assistant"
         page.locator("#report").click()
         page.frame_locator("iframe").locator("#reportBody").wait_for()
+        assert ask.text_content().strip() == "Report questions"
+        report_box = page.locator("[data-console-report-host]").bounding_box()
         ask.click()
         page.locator("#assistantPanel").wait_for(state="visible")
         host_box = page.locator("[data-console-report-host]").bounding_box()
-        assert host_box["x"] + host_box["width"] <= 860
+        assert host_box == report_box
+        assert page.evaluate("document.body.style.paddingRight") == ""
         assert errors == []
     finally:
         context.close()
@@ -512,18 +525,17 @@ def test_assistant_header_and_setup_entry_fit_console(report_browser):
     unavailable = _open(report_browser, assistant_available=False)
     context, page, errors, *_ = unavailable
     try:
-        unavailable_entry = page.locator(".assistant-unavailable")
-        unavailable_entry.wait_for(state="visible")
-        unavailable_entry.locator("summary").click()
+        _open_assistant(page)
         setup = page.locator(".assistant-setup")
         setup.wait_for(state="visible")
-        assert setup.text_content().strip() == "Set up AI →"
-        assert setup.get_attribute("aria-label") == "Set up AI"
+        expect(setup).to_have_accessible_name("Set up AI")
         setup_box = setup.bounding_box()
         assert setup_box["x"] + setup_box["width"] <= 390
+        assert setup_box["height"] >= 44
+        page.locator("#assistantClose").click()
         page.locator("#report").click()
         page.frame_locator("iframe").locator("#reportBody").wait_for()
-        page.locator(".assistant-unavailable").evaluate("e => { e.open = true; }")
+        _open_assistant(page)
         setup.wait_for(state="visible")
         assert page.locator("#assistantPanel").count() == 1
         assert page.locator("#assistantPill").is_hidden()
@@ -549,13 +561,11 @@ def test_assistant_header_entry_tracks_availability_changes(report_browser):
             "window.dispatchEvent(new CustomEvent('trellum:assistant-context',"
             "{detail:{report:'blocked'}}))"
         )
-        unavailable_entry = page.locator(".assistant-unavailable")
-        unavailable_entry.wait_for(state="visible")
-        unavailable_entry.locator("summary").click()
+        ask.click()
         settings = page.locator(".assistant-setup")
         settings.wait_for(state="visible")
-        assert settings.text_content().strip() == "AI settings →"
-        assert "claude-future-9" in settings.get_attribute("aria-label")
+        expect(settings).to_have_accessible_name("AI settings")
+        expect(page.locator("#assistantAvailability")).to_contain_text("Set input and output prices")
 
         availability_state["available"] = True
         page.evaluate(
@@ -567,7 +577,6 @@ def test_assistant_header_entry_tracks_availability_changes(report_browser):
 
         availability_state["available"] = False
         page.evaluate("window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}))")
-        page.locator(".assistant-unavailable > summary").click()
         page.locator(".assistant-setup").wait_for(state="visible")
         assert errors == []
     finally:
@@ -579,15 +588,11 @@ def test_assistant_header_entry_tracks_availability_changes(report_browser):
     )
     context, page, errors, *_ = configured_unavailable
     try:
-        page.locator(".assistant-unavailable").wait_for(state="visible")
-        page.locator(".assistant-unavailable > summary").click()
+        _open_assistant(page)
         settings = page.locator(".assistant-setup")
         settings.wait_for(state="visible")
-        assert settings.text_content().strip() == "AI settings →"
-        assert settings.get_attribute("aria-label") == (
-            "AI settings: Set input and output prices for model 'claude-future-9' in AI settings to enforce budgets, or leave both budgets blank."
-        )
-        assert settings.get_attribute("title") == "Set input and output prices for model 'claude-future-9' in AI settings to enforce budgets, or leave both budgets blank."
+        expect(settings).to_have_accessible_name("AI settings")
+        expect(page.locator("#assistantAvailability")).to_contain_text("Set input and output prices")
         assert errors == []
     finally:
         context.close()

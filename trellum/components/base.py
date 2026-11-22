@@ -107,8 +107,11 @@ class RenderContext:
     ``render_report()`` call (or per scope when scoped).
     """
 
-    def __init__(self, theme: Theme, live_queries: dict | None = None):
+    def __init__(self, theme: Theme, live_queries: dict | None = None, *,
+                 plain_text: bool = False, filter_factories: dict | None = None):
         self.theme = theme
+        self.plain_text = plain_text
+        self.filter_factories = filter_factories
         #: Declared live queries (``ReportContext.live_queries``), read by
         #: components whose ``live=`` config references a query id so the
         #: client-visible entry can carry the param schema — never the SQL.
@@ -170,6 +173,8 @@ class RenderContext:
     def render_child(self, child: Any) -> str:
         from trellum.rendering.redaction import component_output, framework_method, html_content
         if isinstance(child, str):
+            if self.plain_text:
+                raise ValueError("Plain-text rendering requires native components, not string children")
             return html_content(child, trusted_code=False)
         if isinstance(child, Component):
             self._seen_types.add(type(child))
@@ -182,6 +187,12 @@ class RenderContext:
                 self._trusted_renderer = previous
             return self._stamp_identity(child, rendered, before)
         return f"<!-- Unknown component: {type(child).__name__} -->"
+
+    def text(self, value: str) -> str:
+        """Escape authored text only in the restricted rendering profile."""
+        from html import escape
+
+        return escape(value, quote=True) if self.plain_text else value
 
     def _stamp_identity(self, child: "Component", rendered: str, before: int) -> str:
         """Stamp data-fw-* identity attributes onto a component's root element.

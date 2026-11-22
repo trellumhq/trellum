@@ -44,7 +44,7 @@ def _prefix(request) -> str:
 
 def _rule(request, rule_id) -> AlertRule:
     reports = visible_reports(
-        request.user, Report.objects.filter(studio=request.studio, present_in_scan=True, kind=Report.KIND_REPORT)
+        request.user, Report.objects.filter(studio=request.studio, present_in_scan=True, kind=Report.KIND_REPORT, native_artifact__isnull=True)
     )
     return get_object_or_404(
         AlertRule.objects.select_related("report__studio__org", "created_by").prefetch_related("recipients", "recipient_groups"),
@@ -83,7 +83,7 @@ def alerts_page(request, org_slug, studio_slug):  # noqa: ARG001
     last = (AlertRun.objects.filter(rule=OuterRef("pk"))
             .exclude(execution_mode=AlertRun.MODE_TEST).order_by("-started_at", "-pk"))
     reports = visible_reports(
-        request.user, Report.objects.filter(studio=request.studio, present_in_scan=True, kind=Report.KIND_REPORT)
+        request.user, Report.objects.filter(studio=request.studio, present_in_scan=True, kind=Report.KIND_REPORT, native_artifact__isnull=True)
     )
     rules = (
         AlertRule.objects.filter(studio=request.studio, report__in=reports)
@@ -134,7 +134,7 @@ def recipient_choices(request, org_slug, studio_slug):
 @require_GET
 def report_choices(request, org_slug, studio_slug):
     reports = visible_reports(request.user, Report.objects.filter(studio=request.studio,
-        present_in_scan=True, kind=Report.KIND_REPORT)).order_by('name', 'slug', 'pk')
+        present_in_scan=True, kind=Report.KIND_REPORT, native_artifact__isnull=True)).order_by('name', 'slug', 'pk')
     page = search_page(reports, request.GET.get('q', '')[:200], fields=('name', 'slug'), page=request.GET.get('page'))
 
     def item(report):

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import secrets
+import uuid
 from datetime import timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -981,3 +982,47 @@ class ReportMetricPreview(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["summary", "metric_name"], name="uniq_source_metric_preview")]
+
+
+class QuarantineQuerySet(models.QuerySet):
+    def update(self, **kwargs):
+        raise ValidationError("Quarantine identities are permanent.")
+
+    def delete(self):
+        raise ValidationError("Quarantine identities are permanent.")
+
+    def bulk_update(self, *args, **kwargs):
+        raise ValidationError("Quarantine identities are permanent.")
+
+
+class SourceQuarantine(models.Model):
+    """Content-free safety identity, independent of every content cascade.
+
+    Permanent even after source erasure, repository replacement or lease expiry.
+    Future native activation must retain this prohibition on legacy paths.
+    """
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    objects = QuarantineQuerySet.as_manager()
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError('Quarantine identities are permanent.')
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise ValidationError('Quarantine identities are permanent.')
+        return super().save(*args, **kwargs)
+
+    studio_identity = models.PositiveBigIntegerField()
+    slug = models.CharField(max_length=200)
+    generation = models.PositiveBigIntegerField(default=1)
+    repository_identity = models.CharField(max_length=64)
+    configuration_generation = models.PositiveBigIntegerField()
+    source_path = models.CharField(max_length=512)
+    attempt_identity = models.UUIDField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['studio_identity', 'slug'], name='reports_quarantine_target')]
+
+from .native_models import NativeReportArtifact  # noqa: F401,E402
+from .native_models import NativeReportArtifactHistory, NativeReplacementReceipt  # noqa: E402,F401

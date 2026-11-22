@@ -1,13 +1,25 @@
 # The AI assistant
 
-A panel in the corner of the portal that answers questions about your
-reports in plain language. Someone asks "why did revenue drop last week",
-and it points them at the report that covers it, names the chart, and gives
-them the number — read out of the report's own already-built output.
+Open **Chat** in the studio navigation to ask questions about reports and
+authorized data in a full-page conversation. Chat is available to users with
+full studio access. The contextual AI assistant panel remains available on
+other studio pages and reports; people with access to selected reports keep
+their report-bound assistant.
 
-It exists for the people who read reports rather than write them. The
-analyst who built the report knows which one answers the question; everyone
-else has to go looking, and mostly does not. That gap is the whole purpose.
+Conversations are private to the person who started them. The conversation list
+shows 25 chats per page and searches titles as you type. Choose **New chat** to
+start a separate conversation, or reopen an earlier chat from the list. The
+selected chat stays in the page URL so reloads and direct links reopen it after
+checking your access. Sharing that URL does not give someone else access.
+Answers and result tables stay inline in the conversation, including their
+source evidence and existing action approvals.
+
+Organization admins can configure the maximum stored chats per person in
+**AI settings → Storage & history**, independently of model setup. The default
+is 200 across the organization's studios and conversation purposes. Lowering
+the maximum preserves existing chats. At the limit, the composer keeps the
+draft and links to **Manage my chats** for reviewed deletion. See
+[Manage stored chats](chat-history.md) for counting, privacy and deletion rules.
 
 It is off until an organization admin turns it on, and it needs your own
 model provider key. Nothing about it runs, costs anything, or sends data
@@ -219,8 +231,8 @@ gives answers that are defensible from the data and wrong in the room.
 
 **Put it in `assistant.md` at the root of your analytics repository** —
 beside `config.yaml`, `events.yaml` and `metrics.yaml`, not inside
-`reports/`. Every question asked in that studio is answered with that file
-in front of the model. It syncs like any other file in the repository: push,
+`reports/`. Full-studio conversations automatically include that legacy
+briefing; report-bound conversations do not. It syncs like any other file in the repository: push,
 and the next sync picks it up.
 
 ```
@@ -234,12 +246,60 @@ your-analytics-repo/
     └── cart-funnel/
 ```
 
-> **The location is not a convention, it is a constraint.** The portal takes
-> a *sparse* checkout of your repository: only your reports directory and a
-> short list of named root files ever reach the machine. A context file
-> anywhere else — in a subdirectory, in `docs/`, next to a report — is never
-> read, and nothing will tell you so. It has to be `assistant.md` at the
-> root.
+### Shared repository notes on demand
+
+Use `context/` as the shared knowledge directory for local analysts and portal
+Chat: `context/README.md`, `context/warehouse.md` and `context/metrics.md` are
+created by local setup. Git sync and project import materialize eligible notes
+into one atomically replaced, content-identified snapshot. Notes beside a custom
+reports directory belong in its parent's `context/` directory. They are never
+executed or copied into a report build sandbox.
+
+Chat automatically receives the report catalog, a bounded metric summary and
+legacy root `assistant.md`. It receives only a pointer to the shared-note tools,
+not all note contents. `find_context` lists note paths or searches a literal
+substring; `read_context` reads a line range using the discovery snapshot identity.
+Results cite the path, line range (or search line), SHA-256 content hash and Git
+revision, or a content-derived import revision. A changed snapshot requires fresh
+discovery. No discovery cache survives a call. Repository text is evidence,
+never permission to widen tools or override system instructions.
+
+The shared-note tools require current **full studio access and organization
+source sharing**, including discovery of filenames or snippets. Conversations
+with a selected report cannot use them, even with full studio access.
+Account, organization, conversation and studio
+access are rechecked at disclosure. Private authoring inherits a trusted
+studio-source policy dependency before disclosure; reading notes does not disable
+otherwise authorized authoring. Content hashes identify evidence, not permission.
+Legacy `assistant.md` keeps its existing exposure rules: keep sensitive source
+knowledge in the source-gated `context/` notes instead.
+
+Only plain UTF-8 `.md` and `.txt` notes qualify. Hidden paths, traversal, symlinks,
+special files and named agent instruction/credential files are refused or excluded.
+Code, exports, credentials and agent configuration do not belong here; credentials
+or raw customer records must never be written into an eligible note. This is a
+location/type boundary, not a secret scanner. `AGENTS.md`, `CLAUDE.md` and Cursor
+configuration are not imported as Chat authority.
+
+Limits: 128 notes, 64 KiB per note, 2 MiB combined text, four components below
+`context/`, and 240 UTF-8 bytes per relative path. Enumeration is capped at 256
+entries (including excluded entries); Git tree output is capped at 128 KiB and
+each Git read has a 30-second deadline (60 seconds for the complete collection). Tool results are at most 8 KiB. Discovery
+returns at most 20 files per page, one search snippet per matching file; ranges
+contain at most 80 lines. A single line exceeding the response limit must be
+split in the source note. Returned bytes, including repeated metadata, count
+toward a conservative **64 KiB per conversation** disclosure budget, which
+survives durable continuations. Stateless MCP requests have an 8 KiB response
+limit; their external conversation lifetime is not tracked by the portal. Start
+another portal conversation at its disclosure limit. This
+bounds new shared-note disclosure, not the entire existing prompt or transcript.
+
+A sync removes or renames notes previously owned by that sync. Git absence does
+not erase unrelated imported notes. Reimport replaces the import-owned set. A
+refused unsafe or oversized tree removes its owner's earlier notes so they are
+not silently served as current. Only the current bounded snapshot is retained;
+root build files and legacy `assistant.md` keep their existing absence-preserves-
+seed behavior. Local source notes remain the editable canonical files.
 
 ### What to put in it
 
@@ -295,14 +355,16 @@ portal itself does — and only those:
 | Publish repository changes | Publishes what the studio has fetched but not yet applied (manual publish mode). | Developer |
 | Create or change an alert | Saves an alert rule — a report, plain-language instructions, a trigger, recipients, cooldown and notification policy — exactly as the studio's Alerts page would. | Developer |
 
-**The repository is never edited.** A report's `report.yaml`, its queries,
-validation suppressions and `metrics.yaml` stay a change you make in git.
+**Approved assistant tools do not edit the repository.** Changes to existing
+reports, validation suppressions and `metrics.yaml` stay changes you make in Git.
+New private report source has a separate explicit browser publication workflow
+described below.
 When the fix is in the repository, the assistant explains which file and
 which key; it does not make the change.
 
 If you want to change report source from a local browser preview, use the
 [coding-agent review workflow](/docs/latest/workflow/refine-reports/). The
-portal assistant remains a Q&A and approved portal-actions feature.
+local review workflow is separate from private Chat publication.
 
 The same actions reach your own coding agent over MCP, where there is no
 card: the agent asks you before each call instead, and the key it uses must
@@ -545,3 +607,413 @@ the endpoint's dialect (an Anthropic provider needs an endpoint speaking the
 Anthropic Messages API, not the OpenAI format), then run **Test connection**
 on the settings page: it fails the same way, with the same detail, without
 anyone having to ask a question.
+
+
+## Private source and run foundation
+
+`run_private_source` checks the exact source revision and returns
+`analysis_unavailable` without admitting a run or reserving capacity. There is no
+setting or model argument that activates execution through this tool. Durable
+Chat execution continuation and inline analysis delivery are not available yet.
+The internal controller remains a separate trusted worker service; request and
+status handlers do not call it. Local tests do not qualify runtime containment
+or establish compliance certification.
+
+Full-studio conversations provide private work storage. With organization actions
+enabled, a developer can ask the assistant to create or revise ordinary Trellum
+Python report source or root `analysis.py` with Python helpers. The assistant
+uses fixed package guidance and saves an immutable private revision. Saving source does not execute, validate or preview
+it. Keep, discard, sharing and publication are separate explicit actions; source
+tools cannot perform them. API keys, MCP and selected-report conversations cannot
+use these private tools.
+Plain retained source remains readable by its current owner with full studio
+access when an AI provider is unavailable. Source-bearing revisions additionally
+require the original governed source-read evidence and its current disclosure
+policy; revoked or deleted evidence makes their content unavailable.
+
+Source revisions are immutable, encrypted with the portal's existing rotating
+key mechanism and bounded to 128 UTF-8 text files, 512 KiB per file and 2 MiB per
+revision. Only normalized relative POSIX paths are accepted; Git metadata,
+credential filenames, ambiguous paths and binary/NUL content are excluded.
+No files are extracted or executed, and storing source creates no Git objects.
+The backend holds source text; binary artifacts and raw datasets need separate
+storage. Filename checks do not classify arbitrary secrets embedded in source:
+callers must never submit credentials as source content.
+
+Integration uses `apps.assistant.work`: `create_work` returns `(work, revision)`;
+`append_revision` requires the latest `parent_revision` and returns a new revision;
+`keep_revision` pins an explicit revision; `list_work` and `list_revisions` return
+SQL-paginated metadata (25 rows); `read_revision` returns bounded source JSON;
+`discard_work` deliberately erases the work and its lineage. Every operation
+requires `studio`, `actor` and the persisted originating `session`, and reloads
+authority from the database. Metadata lists expose only identifiers, dates,
+counts and hashes, without source paths, text or transcript blobs. Metadata delivery checks inherited report and source permissions in bulk, without
+decrypting source, candidate, output or transcript blobs. Revoked dependencies
+block metadata and content delivery. Deliberate discard remains available.
+
+Private authoring tracks conservative dependencies from report catalog, report,
+metric, document, source and earlier private-revision context supplied to the
+model. These dependencies bind stable report identities and source policy pins,
+survive transcript retention, and are inherited by edits, Keep, candidates and
+previews. At most 512 dependencies fit a lineage; a source operation still accepts
+at most 64 explicit query identities internally. Chat source tools accept at most
+16 selected query IDs; all inherited query inputs count toward 16 snapshots and
+256 KiB of serialized query results. The `snapshots` directory is reserved.
+Legacy context without durable identities, conflicting policies, excessive context or unrepresentable alert or
+repository context requires a new conversation for private authoring; ordinary
+assistant reads retain their existing contracts. The model cannot remove
+inherited dependencies or select their policy hashes.
+
+A private write binds the conversation generation, provider response/call,
+normalized arguments and exact expected parent revision. Source and its immutable
+acknowledgement commit together. A repeated authorized invocation returns that
+result; conflicting reuse, expired turns and replaced streams cannot repeat it.
+Conversation checkpoints and final saves use the same generation fence. An
+interrupted provider batch is not silently replayed. These are local application
+identity and authorization rules, not execution containment certification.
+
+Chat source tools may select `source_query_ids` from successful reads in the
+current actor/studio/conversation. Selected IDs provide no authority: the server
+resolves successful same-chat records and validates their current policy pins
+before saving the immutable revision. Provider arguments cannot supply policy
+hashes or remove inherited dependencies. Append inherits and unions earlier
+evidence automatically. The next runtime adapter must union **all** accessed input lineage, including other work
+revisions, into each output revision. It must use `read_revision` again before
+mounting or delivery; possession of an earlier model instance is not authority.
+Runtime outputs must use `finish_run(output_files=..., source_query_ids=...)`,
+which atomically appends and pins an output revision under the current execution
+identity, lease, cancellation and source-policy checks. Ordinary `append_revision`
+is for owner/orchestrator edits and must not be used to bypass runtime fencing.
+Completion conflicts if the work has been edited since its immutable input;
+it never overwrites the newer head.
+
+`apps.assistant.agent_runs` provides internal `admit_run`, `claim_run`,
+`renew_lease`, `run_status`, `request_cancel`, `finish_run`, `recover_expired`,
+`pending_stops` and `reconcile_stopped` interfaces. Admission returns
+`(run, created)` for supported kinds `analysis`, `report` and `repair`; the
+idempotency key pins the exact work/revision/hash/kind. Claim returns a run with
+its UUID execution identity and a fresh lease, or `None`. Renewal and completion
+require that same identity and lease and recheck source access. Accepted work
+expires after five minutes; leases last 30 seconds. Expired running work becomes
+unconfirmed, requests termination and is never automatically replayed.
+Claims check their own admission deadline even when fleet recovery is backlogged.
+Admission recovery commits separately from a rejected request, preserving its
+stop requests. Call admission and completion without an outer database transaction.
+Cancellation fences result admission immediately; a started run is labelled
+cancelled only after termination is confirmed. Unstarted cancellation can finish
+immediately. Successful `finish_run` may atomically append bounded `output_files`;
+`run_status` then identifies the exact output revision. Other outcomes admit no
+output.
+
+There is no public run POST or installed worker. The internal analysis controller
+keeps submission unavailable until its execution backend is verified and ready. It
+must retain session-only authentication, CSRF and existing studio decorators;
+API keys and MCP do not gain access to private chat work. HTTP content adapters
+must return bounded `application/json` with `Cache-Control: private, no-store`
+and `X-Content-Type-Options: nosniff`, and must never render source HTML as a page.
+The service response envelope is capped at 26 MiB, including JSON escaping;
+decoded source remains capped at 2 MiB.
+
+Only a trusted controller may call `finish_run` or `reconcile_stopped` with a
+`verify_stopped(execution_id)` function. That function must establish, through a
+bounded backend check, that the **exact** UUID cannot still execute or start,
+including uncertain launches. It must not accept a browser/model assertion or
+infer termination from a missing process record or lease expiry. `finish_run`
+returns a boolean and accepts only succeeded/failed outcomes under a live lease;
+it performs the backend check without database locks, then rechecks authority and
+the current lease before admitting output. Termination evidence must establish
+that the execution identity can never start again.
+`reconcile_stopped` also handles fenced runs and reservations whose private
+content has been erased. `pending_stops(after=...)` returns at most 100
+non-content identities with a UUID cursor; restart at the beginning after the
+last page. The controller must also call the bounded `recover_expired` scan on
+each maintenance tick. Reservations have no expiry and no cascading foreign keys.
+
+Operational storage defaults are 32 MiB / 512 revisions per chat and 256 MiB /
+8,192 revisions per organization. Configure `TRELLUM_WORK_CHAT_BYTES`,
+`TRELLUM_WORK_ORG_BYTES`, `TRELLUM_WORK_CHAT_REVISIONS` and
+`TRELLUM_WORK_ORG_REVISIONS` as Django settings. All revisions count, including
+empty files and unkept ancestors. Run defaults allow one outstanding execution
+per conversation, four per actor/organization and 32 instance-wide; configure
+`TRELLUM_AGENT_RUN_ACTOR_PENDING_LIMIT`, `TRELLUM_AGENT_RUN_ORG_PENDING_LIMIT`
+and `TRELLUM_AGENT_RUN_FLEET_PENDING_LIMIT` (1–1,024). The default organization
+run-record ceiling is 8,192 (`TRELLUM_AGENT_RUN_ORG_RECORD_LIMIT`); idempotency
+history lasts until deliberate work discard/erasure. Started reservations keep
+occupying their original scopes after erasure until termination is confirmed.
+These are storage and execution bounds, not edition gates.
+
+
+### Internal analysis controller and candidate storage
+
+`apps.assistant.analysis_controller.AnalysisController.run_once` connects a
+single claimed private run to the restricted adapter. It has no default runtime,
+HTTP route, assistant tool or scheduled consumer. It checks availability before
+dispatch and uses only the immutable authorized revision plus bounded successful
+governed query snapshots. The current output contract is `result.json` from the
+fixed Python entrypoint; there is no report-building or preview UI in this path.
+
+A versioned independent receipt records every mutation intent before remote IO.
+The receipt version and worker owner are checked alongside the live lease, so two
+instances with the same lease cannot dispatch a prepared write twice. Unknown
+writes are never replayed. `recover(after=...)` fences expired runs and processes
+a bounded page of cleanup identities, including after source/account/tenant
+erasure. Cleanup needs only the saved receipt and the original trusted backend
+configuration, with exact trusted termination observation before capacity release.
+Revoked execution conformance and source access do not prevent cleanup.
+
+Successful output is committed through `finish_run(candidate_output=...)` under
+the same atomic completion fence, after renewed authorization, unchanged work
+head and exact termination proof. It is stored separately from source as encrypted
+`AnalysisCandidate` bytes, with actual query-policy lineage and exact input/output
+hashes. Candidates count against the same per-chat/organization byte and record
+quotas as revisions, follow work retention/erasure, and use the shared key rotation.
+`list_candidates` returns metadata only. Candidates are always
+`candidate_unservable`: no browser/content route exposes them, they are not safe
+previews, and output JSON is never automatically appended as report source.
+
+No qualifying runtime deployment, approved analysis image or trusted conformance
+and termination observers are included. Configuration flags and fake tests cannot
+satisfy these prerequisites. See [Analysis sandboxing](../install/analysis-sandboxing.md)
+for the internal APIs and remaining deployment requirements.
+
+
+### Publish a report from Chat
+
+Open **Review publication** from the report or its work menu. The compact form
+shows the report name, studio and **Portal access**, without repeating the report
+preview. **Back to report** keeps your filters and unsent chat draft.
+Reopening a pending check keeps its selected audience. If a publication request
+reports that your access has changed, the portal clears the loaded private
+report and conversation and locks the composer.
+
+Use **Change** to choose who can open the report:
+
+- **Studio viewers** includes viewers with full studio access, administrators
+  and developers.
+- **Restricted** keeps administrator and developer access. An administrator can
+  also select existing permission groups here. Group membership determines which
+  people receive that access and can change later; publishing does not create
+  groups or add people to them.
+
+Read the sharing notice before approving. Everyone with repository access can
+read the saved report files and any data in them, regardless of the portal
+audience. Your conversation remains private. **Technical details** lets you
+inspect the files if wanted; opening them is optional for this new approval.
+
+**Publish report** requires a current check and explicit sharing approval. It
+stays disabled when publishing is unavailable. Your work remains in Chat;
+contact an administrator if setup is needed. Changing the report or audience
+requires renewed approval. This one action saves the approved files and makes
+the report available to the chosen portal audience. **Report published** appears
+only when both have succeeded. If the files were saved but the report could not
+be made available, the form says **Saved, but not available in the portal**.
+If a response is lost or the worker restarts, the portal checks the saved
+operation instead of repeating the repository save. The approval expires after
+five minutes or when the original report check expires, whichever comes first;
+recovery never extends that deadline. Closing the form keeps the work running.
+
+### Earlier exact-file reviews and report replacement
+
+Report work in a full-studio Chat has a **Review publication** action in its
+work overview and report toolbar, including source without a prepared preview.
+Analysis stays inline. Existing file-confirmed reviews and native report
+replacement keep their previous approval contract. The current author reviews the complete unchanged report
+directory, exact paths and plain-text source/diff, repository destination, branch,
+portal audience and current evidence. Only whole `reports/<slug>` directories
+with Python and `report.yaml` are supported; partial selection and relocation
+are unavailable.
+
+Everyone with repository access can read the selected source and any copied
+data independently of portal report visibility. After reviewing every exact
+file, the author explicitly acknowledges that boundary and chooses **Confirm
+repository access**. Keep and requests to the assistant do not grant consent.
+Another user or chat, API keys, MCP and operator impersonation cannot confirm on
+the author's behalf. Current developer/action/source permissions are required.
+
+Confirmation is saved for that exact private review and recovered from the
+server on reopening. Changed source, destination/configuration, authority,
+expiry or erasure invalidates effective consent. **Cancel review** erases its
+confirmation while preserving private work. Reviews expire after seven days.
+Interrupted review creation, confirmation and cancellation are checked through
+saved status without repeating the write. Source review is available from a
+new report tab even while its work overview is still loading.
+
+Confirmation does not publish a report. **Publish to repository** is a separate
+browser action, enabled only with current source-only native build/output
+validation, a fresh verified unused repository path, supported HTTPS credentials
+and current author/source/destination permission. Missing, stale or unsupported
+evidence keeps it disabled with a reason. Older unverified reviews stay readable
+without acquiring new authority. Reviewing, confirming and Keep make no Git write.
+
+Choose **Publish to repository** to queue the exact confirmed files for a runner.
+Queued, checking and publishing are progress states. Verified repository success
+shows **In repository · not live**. The report belongs to the studio; the author
+is recorded as audit provenance. Repository publication does not activate or run
+the report. After exact confirmed publication, **Make available in portal** is
+a separate explicit action for that frozen validated version.
+
+If a response is lost, Chat checks the exact saved operation automatically. It
+does not send another publication request. An uncertain repository write remains
+**unconfirmed** while bounded read-only history checks look for its exact result.
+No match is not proof of failure and never enables another write. Reopening or
+reloading recovers the same operation. There is no replacement or renewed attempt
+for a destination with an existing recorded publication operation.
+If the admission request is rejected and an authorized status check confirms
+that no operation was queued, Chat restores the current review. It preserves
+the selected file and your Chat draft; another publication requires your click.
+
+**Stop publication** prevents dispatch before its permit. After dispatch it is
+best-effort stopping and cannot undo a repository write; factual success or
+uncertainty remains visible. Status and stopping remain available for owned
+private work after review/intent expiry or source/action-policy revocation under
+current studio access. Erasing the private work, Chat or account erases this
+private operation access. Permanent content-free outcomes and the destination's
+legacy-execution quarantine remain independent of private content. API keys, MCP,
+report content and assistant requests cannot authorize this browser action.
+
+A source review may show that a native preview used the complete selected report
+at its original `reports/<slug>` directory. A source-only preview uses just those
+selected inputs. A snapshot-assisted preview also mounts private query snapshots
+and cannot show that the selected files alone work. Historical or relocated builds
+provide only exact-revision evidence. None of these statuses proves a full HTML
+build, correctness or dependency completeness. Publication additionally requires
+the exact server-validated native output for the same candidate and installed
+renderer. A preview label alone is insufficient, and unavailable execution or
+validation is never represented as ready. Historical review snapshots keep their
+original meaning.
+A new build requires a new review to change the recorded evidence; existing
+repository-access confirmation does not transfer to that new review.
+
+### Earlier publications: make a report available in the portal
+
+After **In repository · not live**, choose **Make available in portal** to
+register the exact validated report in the studio catalog. This uses the
+Private or Studio audience from the confirmed source review, without another
+audience selector. Private reports use the existing manager and explicit report
+grant rules. Hidden and expired reports retain their administrator-only access.
+Chat, private source evidence, query snapshots and execution sessions stay private.
+Portal registration copies only display metadata; it does not import source
+configuration into the active report.
+
+**Making report available…** is a short durable local action. Success shows
+**Available in portal** and **Open report**. A lost response is recovered by
+reading saved status; the browser does not replay publication or activation.
+Cancel availability before completion to stop promotion. Once available, use
+report removal or built-data retention to remove its output.
+
+The repository write intent and permit expire after five minutes and are never
+renewed. Separately staged private output can be made available only until the
+original source review expires (at most seven days). Cancellation, private
+work/review erasure, source changes, repository configuration changes or lost
+current author/source/action access prevent promotion. Unconfirmed publication
+cannot activate. Read-only reconciliation may establish exact publication
+success, after which a fresh explicit action is required within the original
+review window. Historical successes without staged validated output cannot be
+made available through this action.
+
+After promotion the report belongs to the studio. Deleting the author's Chat,
+private work or account does not delete it. Current report permissions govern
+all subsequent viewing, independently of the original author's source access.
+Report, studio or organization deletion removes the output. Built-data retention
+removes its encrypted payload while retaining its registration and expiry state;
+missing output never falls back to repository HTML.
+
+This is one frozen version, served through the installed Trellum native preview
+package in an isolated browser frame. A missing or changed installed renderer
+makes the version unavailable. No execution runtime is launched to view it.
+To replace expired output, use the [regeneration workflow](#regenerate-after-generated-data-expires)
+with a fresh source import, validated build and exact-file review. Expired
+review evidence is not renewed or reused. Public links, export, downloads, live
+queries, scheduling, alerts and email delivery remain unsupported for these
+reports. Ordinary repository reports keep their existing behavior. Runtime
+installation and containment qualification remain separate operator work;
+synthetic tests do not establish production runtime readiness.
+
+## Conversation purpose and context API
+
+New browser clients specify `purpose` when creating a conversation:
+`workspace` for private authoring, `report_qa` for questions about one published
+report, or `portal` for permitted Portal management assistance. Purpose, actor,
+organization, studio and report binding cannot be changed on a conversation.
+Report questions remain read-only and limited to the exact report, including for
+administrators. Portal tools cannot create private work; workspace conversations
+do not propose shared management changes. All existing role, action-policy,
+source-grant and report-access checks still apply.
+
+Send the same purpose on every assistant request using the `purpose` query
+parameter or `X-Trellum-Chat-Purpose` header. Turn requests may instead include
+it in JSON. Conflicting purposes are rejected. History for report questions also
+names the report with `report=<slug>`. Workspace history requires explicit
+workspace purpose and contains workspace conversations only. Private draft integrations must reuse the author's exact
+workspace conversation and purpose.
+
+Historical conversations have a serialized purpose of `legacy`; their stored
+purpose remains NULL. Requests that omit purpose access only that legacy
+partition. Creating a conversation without purpose preserves the legacy scope
+and report shape, with a read-only toolset: it grants no new private authoring
+or action-execution authority. Legacy source, work, receipts and consent remain
+stored and can be inspected under current permissions. Legacy pending work may
+be inspected or canceled, but provider continuations require an explicit
+workspace conversation; no history, admitted work or consent is transferred to
+another conversation. Start a new explicit conversation to use its toolset.
+
+`GET <assistant-base>/context?purpose=...&conversation=...&kind=report|source|work`
+returns authorized metadata choices. Optional `q` searches at most 200
+characters. Ordinary choice sets use the shared 500-choice inline bound; larger
+sets provide a bounded search preview without dropdown page controls. Work
+choices belong to this conversation only. Source choices require explicit
+current source grants. IDs are signed, opaque selectors bound to the actor,
+studio, conversation and kind; revisions identify the report snapshot, source
+policy or private revision. Neither IDs nor visible context grant access.
+
+A turn may attach at most eight `context_refs`, each containing `kind`, `id` and
+optional `revision`. Forward the picker revision to detect intervening changes.
+The server resolves them and checks current access before provider use and at
+delivery boundaries. Context metadata is a selector, not verified analytical
+evidence. Arbitrary file paths, SQL and caller-authored evidence are not accepted
+as references. Named analysis metadata in the selected conversation's work
+overview remains analysis, rather than a published report.
+
+For a full-studio actor, posting an authorized `report_ref` to
+`<assistant-base>/sessions/<id>/handoff?purpose=report_qa` creates a new, empty
+workspace conversation with server-resolved report context. It copies no
+transcript, private work, receipts or consent. The original report conversation
+keeps its identity, purpose and report binding.
+
+Storage & history also controls inactive-chat cleanup without requiring an AI
+provider or key. Blank inherits the current operator window and zero turns age
+cleanup off. Shorter windows require a bounded metadata impact preview, explicit
+confirmation and at least seven days' notice. Confirmation schedules cleanup;
+it does not delete chats. Cancel a pending change before it activates. Partial
+previews are lower bounds and bytes without accounting are shown as unknown.
+Keep preserves the whole work lineage, while transcripts can expire. Stored-chat
+count, logical byte accounting and inactivity are independent controls.
+
+Stored-chat byte capacity is separate from model spend and the number of stored
+chats. If a chat cannot reserve space for a response and its durable tool
+acknowledgement, it stops before admitting that work. Saved history remains
+readable. Removing unneeded owned chats can make room; lowering a policy never
+erases existing history or cancels admitted recovery. Operators can configure
+[serialized chat capacity](../operations/data-retention.md#serialized-chat-capacity)
+without configuring an AI provider. An unconfirmed action is fenced and is not
+replayed automatically. Connection checks use bounded outcome receipts; detailed
+source diagnostics remain on the data source management page.
+
+### Regenerate after generated data expires
+
+Keep saves source, not generated results under an explicitly enabled generated
+data policy. Expired private work says **Generated data expired. Your source is
+saved.** An owning developer can open it in Chat with a prepared, unsent request;
+existing unsent text is retained. Regeneration uses current data and creates new
+query, revision and run identities. Missing inputs require your selection or
+source repair. Revoked source permissions still block access.
+
+For an expired native studio report, an authorized full-studio developer can
+choose **Regenerate** to import current repository source into their private
+Chat. Viewers should ask a studio developer. Opening the report or handing off
+source does not run a model, query or report. Execution is unavailable by default.
+When a qualified runtime is available and an explicit source-only build succeeds,
+review each exact repository file and separately choose **Use repository source
+for replacement**. This preserves the report's existing identity and access and
+makes no repository write. Changed repository/access or stale evidence requires
+a new deliberate import and review; unsupported source requires repair.

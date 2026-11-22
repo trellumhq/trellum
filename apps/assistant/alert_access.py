@@ -12,7 +12,7 @@ def alert_id(value):
 
 
 def visible_alerts(studio, actor=None, report_id=None):
-    reports = Report.objects.filter(studio=studio, present_in_scan=True, kind=Report.KIND_REPORT)
+    reports = Report.objects.filter(studio=studio, present_in_scan=True, kind=Report.KIND_REPORT, native_artifact__isnull=True)
     if actor is not None:
         reports = visible_reports(actor, reports)
     if report_id is not None:

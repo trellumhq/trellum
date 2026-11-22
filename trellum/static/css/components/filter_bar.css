@@ -63,11 +63,13 @@
         padding-left: 8px; padding-right: 8px;
     }
 }
-.fw-filter-item { display: flex; flex-direction: column; gap: 2px; }
+.fw-filter-item { display: flex; flex-direction: column; gap: 2px; min-width: 0; max-width: 100%; }
 .fw-filter-label-row { display: flex; align-items: baseline; gap: 6px; }
+.fw-filter-label-row .fw-filter-label { min-width: 0; }
 .fw-filter-label {
     font-size: var(--font-size-label); text-transform: uppercase; letter-spacing: 0.5px;
     color: var(--text-secondary); font-weight: 600;
+    overflow-wrap: anywhere;
 }
 .fw-filter-bar .fw-toggle-group { margin-bottom: 0; margin-right: 0; }
 .fw-filter-bar .fw-dropdown { margin-bottom: 0; }
@@ -166,7 +168,7 @@
     color: var(--on-accent);
     background-color: var(--primary-fill);
 }
-.fw-filter-actions { display: flex; gap: 6px; margin-left: auto; }
+.fw-filter-actions { display: flex; gap: 6px; margin-left: auto; flex-shrink: 0; white-space: nowrap; }
 .fw-filter-action {
     font-size: var(--font-size-label); color: var(--text-secondary); cursor: pointer;
     text-decoration: none; opacity: 0.6;

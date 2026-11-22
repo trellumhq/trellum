@@ -480,7 +480,8 @@ class FilterBar(Component):
                 if derived is not None:
                     f_eff = derived
 
-            plugin = get_filter(ftype)
+            plugin = (ctx.filter_factories[ftype]() if ctx.filter_factories is not None
+                      else get_filter(ftype))
             filter_configs.append(plugin.build_config(fid, col, f_eff, self.df))
             control_html = plugin.render_html(fid, col, label, f_eff, self.df)
             if live_target:
@@ -522,6 +523,8 @@ class FilterBar(Component):
             'l1.71-1.71"/></svg></button>'
         )
 
+        if ctx.plain_text:
+            share_btn = ""
         if not live_target:
             return (
                 f'<div class="fw-filter-bar" id="{cid}" '

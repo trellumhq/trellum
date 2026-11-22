@@ -371,6 +371,27 @@ def run_checks(*, quick: bool = False) -> list[dict]:
         if not row.ok:
             failed = ", ".join((row.payload or {}).get("failures", {})) or "unknown"
             raise RuntimeError(f"last cleanup had failing target(s): {failed}")
+        from apps.assistant.retention import effective_retention_days
+        assistant_days = effective_retention_days()
+        from apps.orgs.models import Organization
+        assistant_enabled = bool(assistant_days) or Organization.objects.exclude(inactive_chat_days=None).exclude(inactive_chat_days=0).exists()
+        coordinator = OpsState.objects.filter(key='assistant_retention_coordinator').first()
+        if coordinator and not coordinator.ok:
+            raise RuntimeError('assistant policy coordinator failed; inspect assistant_retention_coordinator OpsState')
+        assistant = OpsState.objects.filter(key='cleanup_assistant').first()
+        if assistant_enabled and assistant is None:
+            raise RuntimeError('assistant cleanup has never run; other targets do not establish its progress')
+        if assistant and assistant_enabled:
+            facts = assistant.payload or {}
+            if not assistant.ok:
+                raise RuntimeError('assistant cleanup has failures or deferred work; inspect cleanup_assistant OpsState')
+            if (datetime.now(timezone.utc) - assistant.ran_at).total_seconds() > limit * 3600:
+                raise RuntimeError('assistant cleanup progress is stale')
+            completed = facts.get('last_completed_at')
+            started = facts.get('sweep_started_at')
+            stamp = completed or started
+            if stamp and (datetime.now(timezone.utc) - datetime.fromisoformat(stamp)).total_seconds() > limit * 3600:
+                raise RuntimeError('assistant cleanup has not completed a pass within the retention health window')
         detail = f"ran {age_h:.0f}h ago, removed {removed} item(s)"
         return detail if quick else f"{detail}, {_reclaimable_detail()} reclaimable"
 

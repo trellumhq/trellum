@@ -223,7 +223,7 @@ class TestVisibility:
         self, client, developer, org, url, actions_on, report_row
     ):
         _, secret = key_for(developer, org)
-        assert tool_names(client, url, secret) == DEVELOPER_READ_TOOLS
+        assert tool_names(client, url, secret) == DEVELOPER_READ_TOOLS + ["find_context", "read_context"]
         result = call(client, url, secret, "run_report", {"slug": report_row.slug})
         assert result["isError"] is True
         assert "write scope required" in result["content"][0]["text"]
@@ -234,7 +234,7 @@ class TestVisibility:
     ):
         make_assistant_config(org, actions_enabled=False)
         _, secret = key_for(developer, org, write=True)
-        assert tool_names(client, url, secret) == DEVELOPER_READ_TOOLS
+        assert tool_names(client, url, secret) == DEVELOPER_READ_TOOLS + ["find_context", "read_context"]
         result = call(client, url, secret, "run_report", {"slug": report_row.slug})
         assert result["isError"] is True and "not available" in result["content"][0]["text"]
         assert not Run.objects.exists()
@@ -248,7 +248,7 @@ class TestVisibility:
         self, client, viewer, org, url, actions_on, declared, report_row
     ):
         _, secret = key_for(viewer, org, write=True)
-        assert tool_names(client, url, secret) == READ_TOOLS
+        assert tool_names(client, url, secret) == READ_TOOLS + ["find_context", "read_context"]
         for name, args in (
             ("configure_data_source", {"name": "warehouse"}),
             ("run_report", {"slug": report_row.slug}),
@@ -408,3 +408,28 @@ class TestAlertDiscovery:
         assert read["isError"] is False
         ReportPermissionGrant.objects.filter(grant=grant).delete()
         assert call(client, url, secret, "get_alert", {"alert_id": visible.pk})["isError"] is True
+
+
+def test_shared_notes_mcp_requires_current_source_policy(client, viewer, org, url, assistant_config, studio_tree, tmp_path):
+    from trellum.repository_context import materialize
+    root = tmp_path / 'source'
+    (root / 'context').mkdir(parents=True)
+    (root / 'context/warehouse.md').write_text('Shared grain evidence')
+    materialize(root, studio_tree.project_root, owner='import')
+    _, secret = key_for(viewer, org)
+    found = call(client, url, secret, 'find_context')
+    assert not found['isError']
+    snapshot = json.loads(found['content'][0]['text'])['snapshot']
+    read = call(client, url, secret, 'read_context', {'path': 'context/warehouse.md', 'snapshot': snapshot})
+    assert 'Shared grain evidence' in read['content'][0]['text']
+    assistant_config.share_report_source = False
+    assistant_config.save()
+    assert 'find_context' not in tool_names(client, url, secret)
+    assert call(client, url, secret, 'read_context', {'path': 'context/warehouse.md', 'snapshot': snapshot})['isError']
+
+
+def test_shared_notes_mcp_does_not_discover_names_for_selected_viewers(client, selected_viewer, org, url, assistant_config):
+    _, secret = key_for(selected_viewer, org)
+    assert 'find_context' not in tool_names(client, url, secret)
+    assert 'read_context' not in tool_names(client, url, secret)
+    assert call(client, url, secret, 'find_context', {})['isError']

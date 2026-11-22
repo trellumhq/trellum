@@ -26,6 +26,52 @@
 </ul>
 <p class="muted">Report builds use this saved connection too. They do not require a successful Test connection.</p>
 
+  <section id="storage-history" class="ui-form-section" aria-labelledby="chat-storage-title">
+    <h2 id="chat-storage-title">Storage &amp; history</h2>
+    <form id="chatStorageForm" method="post" data-settings-form data-settings-save>
+      {% csrf_token %}<input type="hidden" name="section" value="storage">{{ storage_form.storage_revision }}
+      {{ storage_form.non_field_errors }}
+      <div class="ui-field"><label for="{{ storage_form.chat_limit.id_for_label }}">Maximum stored chats per person</label>
+      {{ storage_form.chat_limit }}{{ storage_form.chat_limit.errors }}<span class="ui-help">{{ storage_form.chat_limit.help_text }}</span></div>
+      <p>All stored chats count, including empty chats, legacy chats and chats with kept work.</p>
+      <button class="ui-btn primary" type="submit">Save storage settings</button>
+      <a class="ui-btn ghost" data-console-nav href="{% url 'org-my-chats' org.slug %}">Manage my chats</a>
+    </form>
+    <div id="chat-retention-summary" data-settings-refresh="chat-retention-summary">
+      {% if retention_error %}<p class="ui-flash error" role="alert">{{ retention_error }}</p>{% else %}
+      <p>Current inactivity cleanup: {% if chat_inactivity_days %}{{ chat_inactivity_days }} days{% else %}off{% endif %}{% if org.inactive_chat_days == None %} (inherits the current operator policy){% endif %}.</p>{% endif %}
+      {% if org.pending_chat_retention %}
+      <p>Pending policy: {% if org.pending_chat_retention.days == None %}inherit ({{ org.pending_chat_retention.operator }} days){% elif org.pending_chat_retention.days == 0 %}off{% else %}{{ org.pending_chat_retention.days }} days{% endif %}.
+      Effective no earlier than <time data-retention-time datetime="{{ org.pending_chat_retention.effective_at }}">{{ org.pending_chat_retention.effective_at }} UTC</time>. Cleanup runs in later batches.</p>
+      {% endif %}
+    </div>
+    <form id="retentionCancelForm" method="post" action="{% url 'org-chat-retention-cancel' org.slug %}" data-settings-form data-settings-save {% if not org.pending_chat_retention %}hidden{% endif %}>
+      {% csrf_token %}<input type="hidden" name="retention_version" value="{{ org.chat_retention_version|default:0 }}">
+      <button class="ui-btn" type="submit">Cancel pending inactivity change</button>
+    </form>
+    <form id="chatRetentionForm" method="post" action="{% url 'org-chat-retention-change' org.slug %}" data-settings-form data-settings-save data-retention-status-url="{{ retention_status_url }}">
+      {% csrf_token %}{{ retention_form.retention_version }}
+      <div class="ui-field"><label for="{{ retention_form.inactive_chat_days.id_for_label }}">Inactive chat cleanup (days)</label>
+      {{ retention_form.inactive_chat_days }}<span class="ui-help">{{ retention_form.inactive_chat_days.help_text }}</span></div>
+      <p>Sending messages, saving work and preparing previews extend a chat's activity. Opening history and checking progress do not.
+      Kept work and its revisions stay available; old messages and other drafts can still be removed. Published files and studio reports stay available.</p>
+      <p>A shorter cleanup window requires a preview, your confirmation and at least seven days' notice. Longer windows and turning cleanup off save immediately.</p>
+      <button class="ui-btn" type="submit">Save inactivity policy</button>
+    </form>
+    <div id="retentionImpact" hidden aria-live="polite">
+      <h3>Cleanup impact preview</h3><p id="retentionImpactStatus"></p>
+      <ul id="retentionImpactCounts" hidden></ul>
+      <p id="retentionImpactNotice" hidden></p>
+      <form id="retentionConfirmForm" class="chat-retention-confirmation" method="post" action="{% url 'org-chat-retention-confirm' org.slug %}" data-settings-form data-settings-save onsubmit="return confirm('Schedule this exact inactivity policy for the displayed future date? This does not start deletion.')">
+        {% csrf_token %}<input type="hidden" name="impact_id"><input type="hidden" name="retention_version">
+        <label class="ui-check-row"><input type="checkbox" name="acknowledge_partial" required> I reviewed these estimates and understand that additional eligible chats may be affected.</label>
+        <button class="ui-btn primary" type="submit" disabled>Schedule shorter retention</button>
+      </form>
+    </div>
+    <script src="{% static 'actions.js' %}" defer></script>
+    <script src="{% static 'chat-retention.js' %}" defer></script>
+  </section>
+
   <form id="orgAssistantForm" method="post" data-settings-form data-settings-save
         data-test-url="{% url 'org-assistant-test' org.slug %}"
         data-models-url="{% url 'org-assistant-models' org.slug %}"
@@ -67,6 +113,10 @@
       <label for="{{ form.service_account.id_for_label }}">Google service account JSON</label>{{ form.service_account }}{{ form.service_account.errors }}
     </div>
     <span class="helptext ui-field-wide" id="assistant-cloud-stored">{% if has_cloud_credentials %}Cloud credentials are stored; blank fields keep them only for the same connection identity.{% endif %}</span>
+    <div class="ui-field" data-provider-fields="openai">
+      <label for="{{ form.openai_api.id_for_label }}">OpenAI API</label>{{ form.openai_api }}{{ form.openai_api.errors }}
+      <span class="helptext">Chat Completions preserves existing integrations. Select Responses explicitly for direct OpenAI. After changing API, start a new conversation. There is no automatic fallback.</span>
+    </div>
     </section>
     <section class="ui-form-section" aria-labelledby="assistant-model-title">
     <h2 id="assistant-model-title">Model</h2>
@@ -74,7 +124,7 @@
     <datalist id="assistant-model-list"></datalist>
     <button type="button" class="ui-btn" id="assistant-models"{% if not cfg %} disabled{% endif %}>Discover models</button>
     <span class="helptext">For a new provider, save its connection with AI disabled, discover or enter a model, then enable AI and test the connection.</span>
-    <span class="helptext" role="status" id="assistant-model-status">Discovery uses saved credentials. You can always enter a model ID or Azure deployment manually.</span>
+    <span class="helptext" role="status" id="assistant-model-status">Discovery lists accessible IDs, not compatibility. Test the selected model and API with your saved connection.</span>
     <span class="helptext">{{ form.model.help_text }}</span>
     {# Shown only when the model name looks like the other vendor's; the server says the same after a save. #}
     <span class="helptext" id="model-hint"

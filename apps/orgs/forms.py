@@ -55,7 +55,7 @@ class AssistantConfigForm(forms.ModelForm):
     class Meta:
         model = OrgAssistantConfig
         fields = [
-            "enabled", "provider", "auth_mode", "api_key", "model", "base_url",
+            "enabled", "provider", "auth_mode", "openai_api", "api_key", "model", "base_url",
             "price_in_per_mtok", "price_out_per_mtok", "share_report_source",
             "actions_enabled", "monthly_budget_usd", "per_user_budget_usd",
         ]
@@ -71,20 +71,26 @@ class AssistantConfigForm(forms.ModelForm):
         self.org = org
         self.initial["config_revision"] = self.instance.config_revision or 1
         self.initial["auth_mode"] = self.instance.effective_auth_mode
+        self.initial["openai_api"] = self.instance.openai_api or "chat_completions"
         self._original = {
             name: copy.deepcopy(getattr(self.instance, name))
             for name in ("provider", "base_url", "auth_mode", "cloud_config", "api_key",
-                         "cloud_credentials", "model", "config_revision", "connection_check")
+                         "cloud_credentials", "model", "openai_api", "config_revision", "connection_check")
         }
         self._original["auth_mode"] = self.instance.effective_auth_mode
+        self._original["openai_api"] = self.instance.openai_api or "chat_completions"
         self._original["cloud_credentials"] = self.instance.cloud_credentials or {}
         for name, value in (self.instance.cloud_config or {}).items():
             if name in self.fields:
                 self.initial[name] = value
+        self.fields["openai_api"].choices = [choice for choice in self.fields["openai_api"].choices if choice[0]]
         self.fields["api_key"].help_text = "Blank keeps the stored key only when the provider, endpoint and authentication identity are unchanged."
         # Never render stored credentials, including an unbound textarea.
         for name in ("api_key", "access_key_id", "secret_access_key", "session_token", "client_secret", "service_account"):
             self.initial[name] = ""
+        if self.is_bound and "openai_api" not in self.data:
+            self.data = self.data.copy()
+            self.data["openai_api"] = self.instance.openai_api or "chat_completions"
         if self.is_bound and "auth_mode" not in self.data:
             self.data = self.data.copy()
             self.data["auth_mode"] = self._original["auth_mode"]
@@ -186,6 +192,21 @@ class AssistantConfigForm(forms.ModelForm):
                     ("type", "project_id", "private_key_id", "private_key", "client_email", "client_id", "token_uri") if k in account}}
         elif mode == "workload" and cleaned.get("enabled") and not workload_allowed(provider, self.org.pk):
             self.add_error("auth_mode", "The instance operator has not authorized this organization's workload identity for this provider.")
+        api = cleaned["openai_api"] = cleaned.get("openai_api") or "chat_completions"
+        if api == "responses" and (provider != "openai" or effective_base_url(provider, endpoint) != PROVIDERS["openai"]["base_url"]):
+            self.add_error("openai_api", "Responses is supported only for direct OpenAI. Use Chat Completions for gateways and other providers.")
+        from apps.assistant.openai_protocol import unsupported_model
+        if provider == "openai" and effective_base_url(provider, endpoint) == PROVIDERS["openai"]["base_url"]:
+            if unsupported_model(cleaned.get("model") or "gpt-4o", api):
+                self.add_error("model", "This model does not support the selected API with streaming function tools. Choose a compatible text model.")
+        from django.conf import settings
+        if getattr(settings, "TRELLUM_CHAT_LIVE_READ_ONLY", False):
+            if provider != "openai" or effective_base_url(provider, endpoint) != PROVIDERS["openai"]["base_url"] or mode != "api_key":
+                self.add_error("provider", "This review supports only the official direct OpenAI endpoint with an API key.")
+            if cleaned.get("actions_enabled"):
+                self.add_error("actions_enabled", "Live review tools are read-only; generated code and publication are disabled.")
+            if cleaned.get("share_report_source"):
+                self.add_error("share_report_source", "Only synthetic built report data is shared in this review.")
         cleaned["api_key"] = key
         cleaned["cloud_credentials"] = secrets
         if (cleaned.get("price_in_per_mtok") is None) != (cleaned.get("price_out_per_mtok") is None):
@@ -202,7 +223,7 @@ class AssistantConfigForm(forms.ModelForm):
         obj.cloud_credentials = self.cleaned_data["cloud_credentials"]
         changed = (self.identity(self.cleaned_data) != self.identity(self._original)
                    or any(getattr(obj, name) != self._original[name]
-                          for name in ("api_key", "model", "cloud_credentials")))
+                          for name in ("api_key", "model", "cloud_credentials", "openai_api")))
         obj.config_revision = self._original["config_revision"] or 1
         if changed:
             obj.config_revision += (1 if obj.pk else 0)
@@ -257,3 +278,23 @@ class InviteForm(forms.Form):
             if role:
                 grants.append({"studio_id": studio.pk, "role": role})
         return grants
+
+
+class ChatStorageForm(forms.Form):
+    chat_limit = forms.IntegerField(label="Maximum stored chats per person", min_value=1,
+        max_value=10000, widget=forms.NumberInput(attrs={"class": "ui-input", "min": 1, "max": 10000}),
+        help_text="Across every studio and chat purpose in this organization. Lowering this limit never deletes existing chats.")
+    storage_revision = forms.IntegerField(widget=forms.HiddenInput, min_value=1, max_value=10000)
+
+
+class ChatRetentionForm(forms.Form):
+    inactive_chat_days = forms.IntegerField(required=False, min_value=0, max_value=36500,
+        label='Inactive chat cleanup (days)',
+        widget=forms.NumberInput(attrs={'class': 'ui-input', 'min': 0, 'max': 36500}),
+        help_text='Blank inherits the current operator policy; 0 turns age cleanup off.')
+    retention_version = forms.IntegerField(min_value=0, widget=forms.HiddenInput)
+
+
+class GeneratedRetentionForm(forms.Form):
+    retention_built_days = forms.IntegerField(required=False, min_value=0, max_value=32767)
+    retention_version = forms.IntegerField(min_value=0)

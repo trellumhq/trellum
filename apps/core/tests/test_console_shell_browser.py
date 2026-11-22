@@ -179,7 +179,7 @@ def test_desktop_dark_prepaint_expanded_nav_and_reduced_motion(
         )
         assert page.locator("html").get_attribute("data-theme") == "dark"
         assert _box(page, ".tl-console-header")["height"] == 56
-        assert _box(page, ".tl-console-sidebar")["width"] == 240
+        assert _box(page, ".tl-console-sidebar")["width"] == 280
         assert page.locator("[data-console-nav-group='org-security']").is_visible()
         shell = page.locator("[data-console-shell]")
         shell.evaluate("e => e.dataset.consoleTheme = 'light'")
@@ -649,7 +649,9 @@ def test_header_items_hold_one_layout_across_pages_and_navigation(
                 page.locator(f'a.tl-console-nav-link[href="{path}"]').click()
                 page.wait_for_url("**" + path)
             if path.startswith("/s/"):
-                page.locator(".assistant-unavailable").wait_for()
+                # Unavailable AI keeps the ordinary launcher reachable; its
+                # explanation and editable draft now live in the composer.
+                page.locator('#assistantAsk[title="The AI assistant is disabled for this organization."]').wait_for()
             page.wait_for_timeout(250)  # room for any late shift to be sampled
             frames = [
                 items

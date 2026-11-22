@@ -31,6 +31,7 @@ import re
 import sys
 from pathlib import Path
 
+from trellum.agent import skills as _skills
 from trellum.agent.project_guidance import (
     BLOCK_END,
     BLOCK_START,
@@ -293,9 +294,8 @@ def write_project_files(root: str | os.PathLike[str]) -> list[tuple[str, str]]:
         results.append((name, "appended"))
 
     settings = root / ".claude" / "settings.json"
-    results.append((str(Path(".claude") / "settings.json"),
-                    _update_settings_file(settings, root)))
-    return results
+    results.append((str(Path(".claude") / "settings.json"), _update_settings_file(settings, root)))
+    return results + _skills.write_skill_files(root)
 
 
 def command_for(root: str | os.PathLike[str], tail: str) -> str:
@@ -328,6 +328,7 @@ def setup_summary(root: str | os.PathLike[str], rows: list[tuple[str, str]]) -> 
         lines.append(f"  guidance  {', '.join(guidance)}")
     if hooks:
         lines.append(f"  hooks     {', '.join(hooks)}  (SessionStart, PostToolUse)")
+    lines.extend(_skills.summary_lines(done))
     if len(lines) == 1:
         return []
     lines += [f"  check     {command_for(root, 'doctor')}",

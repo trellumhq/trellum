@@ -3,6 +3,15 @@ mounted reports. Both the current studio and its organization stay reachable.{% 
 {% with url_name=request.resolver_match.url_name studio=shell_nav_studio %}
 <nav class="tl-console-nav" aria-label="Console" data-console-nav>
   {% if studio %}
+  <div class="tl-console-areas" aria-label="Application area">
+    <a class="tl-console-nav-link{% if not assistant_workspace %} active{% endif %}" href="/s/{{ shell_org.slug }}/{{ studio.slug }}/"{% if not assistant_workspace %} aria-current="true"{% endif %}><span class="tl-console-nav-icon" aria-hidden="true"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M3.5 3.5h13v13h-13zM3.5 8h13M8 8v8.5"/></svg></span><span class="tl-console-label">Portal</span></a>
+    {% if shell_nav_full_studio_visibility %}<a class="tl-console-nav-link{% if assistant_workspace %} active{% endif %}" href="/s/{{ shell_org.slug }}/{{ studio.slug }}/chat"{% if assistant_workspace %} aria-current="page"{% endif %}><span class="tl-console-nav-icon" aria-hidden="true"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M3.5 3.5h13v10h-8l-4 3v-3h-1zM6.5 7h7M6.5 10h4"/></svg></span><span class="tl-console-label">AI workspace</span><span class="tl-console-nav-badge tl-console-label">Beta</span></a>{% endif %}
+  </div>
+  {% endif %}
+  {% if assistant_workspace %}
+    {% include "assistant/_workspace_tree.html" %}
+  {% else %}
+  {% if studio %}
   <div class="tl-console-nav-section" data-console-nav-group="studio-work">
     <span class="tl-console-nav-heading tl-console-label">Studio work</span>
     <a class="tl-console-nav-link{% if url_name == 'studio-dashboard' or console_active == 'report' %} active{% endif %}" href="/s/{{ shell_org.slug }}/{{ studio.slug }}/"{% if url_name == 'studio-dashboard' or console_active == 'report' %} aria-current="page"{% endif %}><span class="tl-console-nav-icon" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M4 3.5h8l4 4v9H4zM12 3.5v4h4M7 11h6M7 14h4"/></svg></span><span class="tl-console-label">Reports</span></a>
@@ -36,6 +45,7 @@ mounted reports. Both the current studio and its organization stay reachable.{% 
     <a class="tl-console-nav-link{% if url_name == 'instance-settings' %} active{% endif %}" href="{% url 'instance-settings' %}" title="Instance settings"{% if url_name == 'instance-settings' %} aria-current="page"{% endif %}><span class="tl-console-nav-icon" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M4 5h12M4 10h12M4 15h12"/><circle cx="7" cy="5" r="2"/><circle cx="13" cy="10" r="2"/><circle cx="9" cy="15" r="2"/></svg></span><span class="tl-console-label">Instance settings</span></a>
     <a class="tl-console-nav-link{% if url_name == 'operator-logs' %} active{% endif %}" href="{% url 'operator-logs' %}"{% if url_name == 'operator-logs' %} aria-current="page"{% endif %}><span class="tl-console-nav-icon" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M4 4h12M4 8h12M4 12h8M4 16h5"/></svg></span><span class="tl-console-label">Server logs</span></a>
   </div>
+  {% endif %}
   {% endif %}
 </nav>
 {% endwith %}

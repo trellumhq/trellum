@@ -1,48 +1,68 @@
 {% extends "settings_base.html" %}
+{% load static %}
 {% block title %}Data retention — {{ org.name }}{% endblock %}
 {% block settings %}
 <header class="page-head">
   <div class="ui-label page-kicker scope-org">Organization · {{ org.name }}</div>
   <h1>Data retention</h1>
-  <p class="muted page-sub">Your reports and the files you upload are kept for as long as you
-    use them. Nothing here expires data anyone is still working with: built output stays until
-    someone deletes the report, and an uploaded file stays as long as a data source points at
-    it. What these windows govern is what is left behind afterwards — a file nothing references
-    any more, or the output of a studio that was deleted. Reports, schedules and history are
-    never touched.</p>
+  <p class="muted page-sub">Choose how long to keep generated report data.
+  Report source and query recipes stay saved, so reports can be regenerated using current data.</p>
 </header>
 
+<div class="panel formrow generated-retention-settings">
+  <div id="retention-built" data-settings-refresh="retention-built">
+    <p>Current retention: <strong>{% if resolved_built %}{{ resolved_built }} days{% else %}off{% endif %}</strong>.</p>
+    <p>Cleanup of private results:
+    {% if org.pending_generated_retention %}<strong>scheduled</strong>; starts no earlier than <time data-retention-time datetime="{{ org.pending_generated_retention.effective_at }}">{{ org.pending_generated_retention.effective_at }} UTC</time>.
+    {% elif generated_active and generated_active.days %}<strong>active</strong>.
+    {% else %}<strong>inactive</strong>. Enable it below to include results saved in Chat.{% endif %}
+    {% if not cleanup_enabled %} Cleanup is paused by the instance operator.{% endif %}</p>
+    {% if org.generated_retention_activation and not generated_active %}<p>Retention settings changed. Review their impact before enabling private cleanup again.</p>{% endif %}
+    <p>{% if ceiling %}Instance ceiling: {{ ceiling }} days. Blank or 0 inherits that ceiling.{% else %}Instance default: off. Blank or 0 keeps generated data until report deletion.{% endif %}</p>
+  </div>
+  <form id="generatedRetentionForm" method="post" action="{% url 'org-generated-retention-change' org.slug %}" data-settings-form data-settings-save data-retention-status-url="{{ generated_status_url }}">
+    {% csrf_token %}<input type="hidden" name="retention_version" value="{{ generated_version }}">
+    <label for="retention-built-days">Generated report data (days)</label>
+    <input id="retention-built-days" type="number" min="0" max="32767" step="1" name="retention_built_days" class="ui-input"
+      value="{% if built_days is not None %}{{ built_days }}{% endif %}" placeholder="Suggested: {{ generated_offer }} days">
+    <p class="helptext">Suggested: <strong>7 days</strong>{% if ceiling and ceiling < 7 %} (this instance caps it at {{ ceiling }} days){% endif %}, counted from generation.
+      Enabling cleanup for private results or shortening retention requires your confirmation and at least seven days’ notice.
+      Saving does not delete data.</p>
+    <details>
+      <summary>What stays saved?</summary>
+      <p>Keep retains report source and query recipes. Once you enable cleanup, generated results can expire even if you kept the report.
+      Opening a report or preparing another preview does not restart its age.</p>
+      <p>Original uploads, external data sources, repository files, report access and history remain.
+      Values embedded in report source also remain. Regeneration uses current data, which can differ from the earlier result.</p>
+      <p>A longer retention window or switching cleanup off preserves data and cancels a pending reduction.</p>
+    </details>
+    <button class="ui-btn" type="submit">Save retention</button>
+  </form>
+  <form id="generatedCancelForm" method="post" action="{% url 'org-generated-retention-cancel' org.slug %}" data-settings-form data-settings-save {% if not org.pending_generated_retention %}hidden{% endif %}>
+    {% csrf_token %}<input type="hidden" name="retention_version" value="{{ generated_version }}">
+    <button class="ui-btn" type="submit">Cancel pending generated-data change</button>
+  </form>
+  <div id="generatedImpact" hidden aria-live="polite">
+    <h2>Review cleanup</h2><p id="generatedImpactStatus"></p>
+    <ul id="generatedImpactCounts" hidden></ul><p id="generatedImpactNotice" hidden></p>
+    <details id="generatedImpactDetails" hidden>
+      <summary>Estimate details</summary>
+      <ul id="generatedImpactDetailsCounts"></ul>
+      <p id="generatedImpactDetailsNotice"></p>
+    </details>
+    <form id="generatedConfirmForm" class="chat-retention-confirmation" method="post" action="{% url 'org-generated-retention-confirm' org.slug %}" data-settings-form data-settings-save>
+      {% csrf_token %}<input type="hidden" name="impact_id"><input type="hidden" name="retention_version">
+      <label class="ui-check-row"><input type="checkbox" name="acknowledge_partial" required>
+      I understand that generated results, including kept previews, may be removed. Report source and recipes stay saved for regeneration with current data.</label>
+      <button class="ui-btn primary" type="submit" disabled>Schedule cleanup</button>
+    </form>
+  </div>
+</div>
+<script src="{% static 'actions.js' %}" defer></script>
+<script src="{% static 'generated-retention.js' %}" defer></script>
 <div class="panel formrow">
   <form id="orgRetentionForm" method="post" data-settings-form data-settings-save>
     {% csrf_token %}
-    <label for="retention-built-days">Built report data</label>
-    <input id="retention-built-days" type="number" min="0" max="32767" step="1"
-           name="retention_built_days" class="ui-input"
-           value="{% if built_days is not None %}{{ built_days }}{% endif %}"
-           placeholder="{{ ceiling }} (instance default)">
-    <span class="helptext">
-      {% if ceiling %}
-        This instance keeps built output for at most <strong>{{ ceiling }} days</strong> — your
-        organization can set a shorter window, never a longer one. Leave it blank to use that
-        default, or enter <strong>0</strong> to mean the same thing: 0 is not “keep forever” here,
-        it is “as short as this instance allows.”
-      {% else %}
-        Built output is kept until someone deletes the report — that is the default and nothing
-        needs changing here. Set a number of days only if your own retention policy requires
-        built data to be removed on a schedule.
-      {% endif %}
-    </span>
-    <p class="muted" style="margin:4px 0 14px" data-settings-refresh="retention-built">
-      {% if resolved_built %}
-        Currently expires built output after <strong>{{ resolved_built }} day{{ resolved_built|pluralize }}</strong>
-        — <span class="ui-badge {% if built_inherited %}muted{% else %}accent{% endif %}">
-          {% if built_inherited %}using the instance default{% else %}set for this organization{% endif %}</span>.
-      {% else %}
-        Built output is <strong>kept until the report is deleted</strong>
-        — <span class="ui-badge muted">no expiry</span>.
-      {% endif %}
-    </p>
-
     <label for="retention-upload-days">Abandoned uploads</label>
     <input id="retention-upload-days" type="number" min="0" max="32767" step="1"
            name="retention_abandoned_upload_days" class="ui-input"
@@ -139,13 +159,12 @@ display name over email, one badge carrying its own meaning.{% endcomment %}
 
 <section data-settings-refresh="retention-preview">
 <h2>Preview tonight's sweep</h2>
-<p class="muted">See exactly what would be removed if cleanup ran right now, without removing
-  anything.</p>
+<p class="muted">Estimate ordinary report and abandoned-upload candidates without removing anything. This preview excludes private families; eligibility and protection are rechecked at cleanup. Logical bytes are not exact disk reclamation.</p>
 {% if preview %}
 <div class="panel">
   {% if preview.total_count %}
-  <p>Tonight's sweep would remove <strong>{{ preview.total_count }} item{{ preview.total_count|pluralize }}</strong>,
-    freeing <strong>{{ preview.total_freed|filesizeformat }}</strong>:</p>
+  <p>Current metadata identifies <strong>{{ preview.total_count }} item{{ preview.total_count|pluralize }}</strong>,
+    with <strong>{{ preview.total_freed|filesizeformat }}</strong>:</p>
   <ul>
     {% if preview.built_count %}<li>{{ preview.built_count }} built report output{{ preview.built_count|pluralize }}
       ({{ preview.built_freed|filesizeformat }})</li>{% endif %}
@@ -153,7 +172,7 @@ display name over email, one badge carrying its own meaning.{% endcomment %}
       ({{ preview.upload_freed|filesizeformat }})</li>{% endif %}
   </ul>
   {% else %}
-  <p class="muted">Nothing is past its window right now — tonight's sweep would remove nothing.</p>
+  <p class="muted">No ordinary candidates were found in this preview.</p>
   {% endif %}
   <a class="ui-btn ghost" data-console-nav href="?preview=1">Refresh preview</a>
 </div>
@@ -172,4 +191,5 @@ display name over email, one badge carrying its own meaning.{% endcomment %}
   {% if cleanup_ran_at %}The nightly job itself last ran {{ cleanup_ran_at|timesince }} ago.{% endif %}
   <a data-console-nav href="/orgs/{{ org.slug }}/settings/audit">See the audit log</a>.
 </footer>
+<p>Manage chat inactivity in <a data-console-nav href="{% url 'org-assistant' org.slug %}#storage-history">AI settings → Storage &amp; history</a>. Provider setup is not required.</p>
 {% endblock %}

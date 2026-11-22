@@ -128,3 +128,14 @@ def test_own_search_fields_are_marked_for_the_shortcut(client, login, org_admin,
         source = (settings.BASE_DIR / "templates" / template).read_text(encoding="utf-8")
         assert marker in source, template
         assert "Filter metrics" not in source and "Filter reports" not in source, template
+
+
+def test_portal_ctx_uses_json_script_and_external_bootstrap(client, login, org_admin, org, studio):
+    studio.name = "Ops </script><script>alert(1)</script>"
+    studio.save(update_fields=["name"])
+    login(org_admin)
+    html = client.get(f"/s/{org.slug}/{studio.slug}/").content.decode()
+    assert "</script><script>alert(1)</script>" not in html
+    assert 'id="portal-ctx" type="application/json"' in html
+    assert "portal-ctx.js" in html
+    assert "<script>window.PORTAL_CTX" not in html

@@ -196,12 +196,19 @@ class TestFromAlert:
 
         assert client.get(url).status_code == 404
         ReportPermissionGrant.objects.create(grant=grant, report=run.rule.report)
-        assert client.get(url).status_code == 302
+        assert client.get(url).status_code == 200
+        assert not AssistantSession.objects.exists()
+        assert client.post(url).status_code == 302
         session = AssistantSession.objects.get()
         assert session.scope == AssistantSession.SCOPE_REPORT
 
     def test_entry_binds_a_session_and_opens_the_report(self, login, viewer, org, studio_tree, run):
-        resp = login(viewer).get(f"/s/{org.slug}/{studio_tree.slug}/assistant/from-alert/{run.pk}")
+        client = login(viewer)
+        url = f"/s/{org.slug}/{studio_tree.slug}/assistant/from-alert/{run.pk}"
+        assert client.get(url).status_code == 200
+        assert not AssistantSession.objects.exists()
+        resp = client.post(url)
+        assert client.post(url)['Location'] == resp['Location']
         assert resp.status_code == 302
         session = AssistantSession.objects.get()
         assert resp["Location"] == f"/s/{org.slug}/{studio_tree.slug}/r/{run.rule.report.slug}/?assistant={session.pk}"

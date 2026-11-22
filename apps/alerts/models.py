@@ -111,6 +111,8 @@ class AlertRule(models.Model):
             errors["report"] = "The report must belong to the rule's studio."
         if self.report_id and Report.objects.filter(pk=self.report_id, kind=Report.KIND_ANALYSIS).exists():
             errors["report"] = "Analyses do not support alert rules."
+        if self.report_id and Report.objects.filter(pk=self.report_id, native_artifact__isnull=False).exists():
+            errors["report"] = "Frozen report versions do not support alert rules."
         if errors:
             raise ValidationError(errors)
 

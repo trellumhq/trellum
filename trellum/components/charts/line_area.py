@@ -169,9 +169,10 @@ class LineChart(_ChartBase):
         if problems:
             raise ValueError(problems[0][1])
 
-    def _container(self, cid: str, extra_before: str = "") -> str:
+    def _container(self, cid: str, extra_before: str = "", *, ctx: RenderContext) -> str:
         return _chart_container_html(
-            cid, self.title, extra_before=extra_before,
+            cid, ctx.text(self.title), extra_before=extra_before,
+            preview=ctx.plain_text,
             container_class=f"fw-line-chart fw-line-{self.height}",
             title_class="fw-line-chart-title",
             summary=self.header_summary is not None,
@@ -255,7 +256,7 @@ class LineChart(_ChartBase):
             toggle_html_r = _stack_toggle_html(
                 cid, self.stack_by_options, self.stack_toggle_id,
             )
-        return self._container(cid, toggle_html_r)
+        return self._container(cid, toggle_html_r, ctx=ctx)
 
     def render_html(self, ctx: RenderContext) -> str:
         month_config = {**_month_context_config(self), **_monthly_average_config(self)}
@@ -321,7 +322,7 @@ class LineChart(_ChartBase):
                     cid, self.stack_by_options, self.stack_toggle_id,
                 )
             if toggle_html_l:
-                return self._container(cid, toggle_html_l)
+                return self._container(cid, toggle_html_l, ctx=ctx)
         else:
             theme = ctx.theme
             datasets = []
@@ -367,7 +368,7 @@ class LineChart(_ChartBase):
                 **self._style_config(),
             })
 
-        return self._container(cid)
+        return self._container(cid, ctx=ctx)
 
 @dataclass
 class AreaChart(_ChartBase):
@@ -464,5 +465,5 @@ class AreaChart(_ChartBase):
                 "tickColor": theme.tick_color,
             })
 
-        return _chart_container_html(cid, self.title, summary=self.header_summary is not None,
-                                     header_context=self.header_context)
+        return _chart_container_html(cid, ctx.text(self.title), summary=self.header_summary is not None,
+                                     preview=ctx.plain_text, header_context=self.header_context)

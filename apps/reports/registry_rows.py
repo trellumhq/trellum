@@ -26,6 +26,7 @@ from types import SimpleNamespace
 
 from django.db.models import (
     BooleanField,
+    Exists,
     Case,
     F,
     Func,
@@ -88,7 +89,7 @@ SUMMARY_FIELDS = tuple(S + name for name in (
     "attempt_error", "has_output", "html_entry", "has_live_queries",
 ))
 ROW_FIELDS = (
-    "id", "slug", "kind", "catalog_favorite", "archived_in_scan", "expires_at", "display_name", "display_category", "description", "tags", "schedule_cron",
+    "is_native", "native_bytes", "id", "slug", "kind", "catalog_favorite", "archived_in_scan", "expires_at", "display_name", "display_category", "description", "tags", "schedule_cron",
     "schedule_timezone", "priority", "disabled", "refresh_suspended_at", "last_built_at", "data_expired_at",
     "studio__slug", "metrics_report", "references", "referenced_count", "blocked_preview", "blocked_count",
     "runtime_projection", *SUMMARY_FIELDS,
@@ -124,6 +125,9 @@ def annotate_rows(relation):
     """The columns one page of registry rows reads, all computed in SQL."""
     if "catalog_favorite" not in relation.query.annotations:
         relation = relation.annotate(catalog_favorite=Value(False, output_field=BooleanField()))
+    from .native_models import NativeReportArtifact
+    native = NativeReportArtifact.objects.filter(report_id=OuterRef("pk"))
+    relation = relation.annotate(is_native=Exists(native), native_bytes=Subquery(native.values("byte_count")[:1]))
     runtime = S + "runtime"
     projection = JSONObject(
         validation=KeyTransform("summary", KeyTransform("validation", runtime)),
@@ -134,7 +138,7 @@ def annotate_rows(relation):
     return relation.annotate(
         display_name=Coalesce(NullIf("name", Value("")), "slug"),
         display_category=Coalesce(NullIf("category", Value("")), Value("Uncategorized")),
-        metrics_report=Case(When(slug="metrics", tags__contains=["metrics"], then=Value(True)), default=Value(False), output_field=BooleanField()),
+        metrics_report=Case(When(is_native=False, slug="metrics", tags__contains=["metrics"], then=Value(True)), default=Value(False), output_field=BooleanField()),
         references=ReferenceNames(F("config__data_sources")),
         referenced_count=ReferenceNames(F("config__data_sources"), count=True),
         blocked_preview=ReferenceNames(F(S + "attempt_blocked_by")),
@@ -352,11 +356,16 @@ def serialize_row(raw, *, now, latest, done, sources, views_30d, last_viewed, li
         blocked_by = observed_blocks
     failing = next((sources[name] for name in refs if name in sources and sources[name].state == SourceState.FAILING), None)
     output = _output(raw, now)
+    if raw["is_native"]:
+        status.update(last_status='native', build_status='native', error='', last_run=None)
+        output.update(has_output=bool(raw['native_bytes']) and raw['data_expired_at'] is None, html_entry='', live=False)
+        blocked_by, failing = [], None
     last_run = status["last_run"]
     built_recently = status["last_status"] == "success" and last_run is not None and now - last_run <= STALE_BUILD_WINDOW
     return {
         "id": raw["id"], "kind": raw["kind"], "slug": raw["slug"], "name": raw["display_name"], "description": raw["description"] or "",
         "category": raw["display_category"], "studio": raw["studio__slug"], "tags": raw["tags"] if isinstance(raw["tags"], list) else [],
+        **({"native": True} if raw["is_native"] else {}),
         "favorite": raw["catalog_favorite"],
         "hidden": bool(raw["archived_in_scan"]),
         "expired": raw["expires_at"] is not None and raw["expires_at"] <= now,

@@ -337,6 +337,8 @@ def output_root(studio, slug: str) -> Path:
     output, and callers already handle that (it is how ``report_unbuilt`` is
     reached). Never raises for a missing report.
     """
+    from apps.reports.quarantine import deny
+    deny(studio, slug)
     if not is_remote():
         return studio.output_dir / slug
 

@@ -19,7 +19,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from apps.assistant.models import SourceQuery as Job, SourceExecutionReservation as Reservation
-from apps.assistant.source_access import DENIED, eligible_context, policy_fingerprint, resolve_grant
+from apps.assistant.source_access import DENIED, eligible_context, policy_fingerprint, resolve_grant, resolved_fields
 
 ACCEPTED_TTL = timedelta(minutes=5)
 KEY_RETENTION = timedelta(hours=24)
@@ -29,7 +29,11 @@ LEASE_SECONDS = 30
 UNCERTAINTY_HOLD = timedelta(seconds=30)
 ADMISSION_LOCK_NAMESPACE = 0x53524351
 MAX_SQL_BYTES = 16384
-MAX_RESULT_BYTES = 65536
+MAX_QUERY_ROWS = 5000
+MAX_DESCRIBE_ROWS = 2000
+MAX_RESULT_BYTES = 2 * 1024 * 1024
+PREVIEW_ROWS = 50
+PREVIEW_BYTES = 56 * 1024
 RECOVERY_BATCH = 100
 MSG_EXPIRED = "No worker picked up the source read in time."
 MSG_UNCONFIRMED = "The worker stopped before confirming the source read outcome."
@@ -52,6 +56,16 @@ def _executor():
     # The framework remains independent of Django and owns SQL parsing/IO.
     from trellum.data import assistant_query
     return assistant_query
+
+
+def _http_executor():
+    from trellum.data import assistant_http_api
+    return assistant_http_api
+
+
+def _tabular_executor():
+    from trellum.data import assistant_tabular
+    return assistant_tabular
 
 
 def _audit(job, event):
@@ -85,6 +99,8 @@ def recover_expired(now=None):
     now = now or timezone.now()
     completed = []
     with transaction.atomic():
+        from .work import lock_scope
+        lock_scope()
         expired = list(Reservation.objects.filter(expires_at__lte=now).values_list("pk", flat=True)[:RECOVERY_BATCH])
         Reservation.objects.filter(pk__in=expired).delete()
         rows = (Job.objects.select_for_update(skip_locked=True, of=("self",))
@@ -112,22 +128,53 @@ def recover_expired(now=None):
 
 def admit(*, studio, actor, session, grant_id, sql="", kind="query", idempotency_key):
     """Return (job, created), never perform external IO on the request thread."""
+    from .purposes import require_workspace
+    require_workspace(session)
     if (not isinstance(idempotency_key, str) or not 1 <= len(idempotency_key) <= 80
             or any(not (c.isascii() and (c.isalnum() or c in "-_.:")) for c in idempotency_key)):
         raise QueryAdmissionError("Provide a valid source query request key.")
-    if kind not in (Job.QUERY, Job.DESCRIBE) or not isinstance(sql, str) or len(sql.encode()) > MAX_SQL_BYTES:
+    if kind not in (Job.QUERY, Job.DESCRIBE, Job.API, Job.TABULAR) or not isinstance(sql, str) or len(sql.encode()) > MAX_SQL_BYTES:
         raise QueryAdmissionError("The source query request is invalid or too large.")
     if kind == Job.DESCRIBE and sql:
         raise QueryAdmissionError("Source description does not accept SQL.")
     with transaction.atomic():
+        from .work import lock_scope
+        lock_scope()
         if connection.vendor != "postgresql":
             raise QueryAdmissionError("Source query admission requires PostgreSQL.")
         with connection.cursor() as cursor:
             cursor.execute("SELECT pg_advisory_xact_lock(%s, 0)", [ADMISSION_LOCK_NAMESPACE])
         recover_expired()
+        from . import turns
+        if getattr(session, '_turn_token', None):
+            turns.check(session)
         current, user, conversation = eligible_context(studio, actor, session=session)
         grant = resolve_grant(current, user, grant_id, session=conversation)
-        normalized = _executor().validate_query(sql, grant.relations) if kind == Job.QUERY else ""
+        from apps.assistant.source_models import TABULAR_TYPES
+        if grant.datasource.type == "http_api":
+            if kind != Job.API:
+                raise QueryAdmissionError("HTTP API sources require fetch_api_source requests.")
+            fields = resolved_fields(grant.datasource, current)
+            http_exec = _http_executor()
+            normalized = http_exec.validate_request_spec(
+                sql, grant.relations,
+                allow_post=http_exec.parse_bool(fields.get("allow_post"), default=False),
+                auth_mode=str(fields.get("auth_mode") or "none"),
+                auth_param=str(fields.get("auth_param") or ""),
+            )
+        elif grant.datasource.type in TABULAR_TYPES:
+            if kind == Job.DESCRIBE:
+                normalized = ""
+            elif kind == Job.TABULAR:
+                normalized = _tabular_executor().validate_tabular_request(
+                    sql, grant.relations, max_rows=MAX_QUERY_ROWS,
+                )
+            else:
+                raise QueryAdmissionError("File, Google Sheets, and OneDrive sources require describe_source or read_tabular_source.")
+        else:
+            if kind in (Job.API, Job.TABULAR):
+                raise QueryAdmissionError("PostgreSQL sources require describe_source or query_source.")
+            normalized = _executor().validate_query(sql, grant.relations) if kind == Job.QUERY else ""
         if len(normalized.encode()) > MAX_SQL_BYTES:
             raise QueryAdmissionError("The source query request is invalid or too large.")
         fingerprint = policy_fingerprint(grant)
@@ -150,11 +197,17 @@ def admit(*, studio, actor, session, grant_id, sql="", kind="query", idempotency
             raise PendingLimitReached("org")
         if occupied.count() + reservations.count() >= _limit("TRELLUM_SOURCE_QUERY_FLEET_PENDING_LIMIT", 32):
             raise PendingLimitReached("fleet")
+        from . import storage
+        storage.preflight_effect(conversation, future_nodes=45000)
+        storage.source_admission(conversation, key=idempotency_key, grant_id=grant.pk,
+            kind=kind, sql=normalized, fingerprint=fingerprint)
         job = Job.objects.create(
             org_id=current.org_id, studio=current, user=user, session=conversation,
             grant=grant, kind=kind, sql=normalized, policy_fingerprint=fingerprint,
             idempotency_key=idempotency_key, message="Source read scheduled.",
         )
+        from .models import AssistantSession
+        AssistantSession.objects.filter(pk=conversation.pk).update(updated_at=now)
         _audit(job, "accepted")
         return job, True
 
@@ -163,7 +216,7 @@ def _authorized_job(job, *, actor, studio, session):
     """Never deliver fields from the caller's possibly stale model instance."""
     current, user, conversation = eligible_context(studio, actor, session=session)
     try:
-        fresh = Job.objects.select_related("studio__org", "user", "session", "org").get(
+        fresh = Job.objects.defer("result", "sql", "session__state", "session__authoring_context").select_related("studio__org", "user", "session", "org").get(
             pk=getattr(job, "pk", job), user=user, studio=current, session=conversation, org_id=current.org_id,
         )
     except (Job.DoesNotExist, ValueError, TypeError, ValidationError):
@@ -174,13 +227,60 @@ def _authorized_job(job, *, actor, studio, session):
     return fresh
 
 
+def _preview_result(result, *, kind):
+    """Build a bounded LLM/UI preview while preserving full snapshots in DB."""
+    if not isinstance(result, dict) or not isinstance(result.get("rows"), list):
+        return result
+    all_rows = result["rows"]
+    total_rows = len(all_rows)
+    row_cap = MAX_DESCRIBE_ROWS if kind == Job.DESCRIBE else PREVIEW_ROWS
+    base = {
+        "columns": result.get("columns", []),
+        "rows": [],
+        "truncated": bool(result.get("truncated", False)),
+        "elapsed_ms": result.get("elapsed_ms", 0),
+        "query": result.get("query", ""),
+        "executed_at": result.get("executed_at", ""),
+        "total_rows": total_rows,
+        "preview_truncated": False,
+        "snapshot_available": kind in (Job.QUERY, Job.API, Job.TABULAR),
+    }
+    used = len(json.dumps(base, allow_nan=False).encode("utf-8"))
+    preview_rows = []
+    for row in all_rows[:row_cap]:
+        row_size = len(json.dumps(row, allow_nan=False).encode("utf-8")) + (2 if preview_rows else 0)
+        if used + row_size > PREVIEW_BYTES:
+            break
+        used += row_size
+        preview_rows.append(row)
+    base["rows"] = preview_rows
+    base["preview_truncated"] = len(preview_rows) < total_rows
+    return base
+
+
 def public_result(job, *, actor, studio, session):
     recover_expired()
     fresh = _authorized_job(job, actor=actor, studio=studio, session=session)
     payload = {"id": str(fresh.pk), "state": fresh.state, "kind": fresh.kind,
                "message": fresh.message, "cancel_requested": fresh.cancel_requested}
     if fresh.state == Job.SUCCEEDED:
-        payload["result"] = fresh.result
+        if fresh.result_expired_at is None:
+            # Authority precedes payload hydration, but expiry can race the
+            # metadata read. Fetch the result and its tombstone in one snapshot.
+            try:
+                fresh.refresh_from_db(fields=['result', 'result_expired_at',
+                                              'result_digest', 'result_byte_count'])
+            except Job.DoesNotExist:
+                raise PermissionDenied(DENIED) from None
+        if fresh.result_expired_at is not None:
+            payload.update(data_expired=True, result_expired_at=fresh.result_expired_at.isoformat(),
+                           result_digest=fresh.result_digest, result_byte_count=fresh.result_byte_count,
+                           message='Generated query data expired. Its recipe is saved where referenced by source.')
+        else:
+            payload["result"] = _preview_result(fresh.result, kind=fresh.kind)
+    if fresh.state in (Job.SUCCEEDED, Job.FAILED, Job.CANCELLED):
+        from . import storage
+        storage.release(session)
     return payload
 
 
@@ -188,6 +288,8 @@ def request_cancel(job, *, actor, studio, session):
     fresh = _authorized_job(job, actor=actor, studio=studio, session=session)
     # Row locking serializes cancellation with result publication.
     with transaction.atomic():
+        from .work import lock_scope
+        lock_scope()
         fresh = Job.objects.select_for_update().select_related("org").get(pk=fresh.pk)
         if fresh.state == Job.ACCEPTED:
             fresh.state, fresh.finished_at = Job.CANCELLED, timezone.now()
@@ -210,6 +312,8 @@ def _current_grant(job):
 
 def _finish(job, state, message, result=None):
     with transaction.atomic():
+        from .work import lock_scope
+        lock_scope()
         # Remote completion is independent of whether the conversation/source
         # still exists. Unknown outcomes retain their fixed safety reservation.
         if state != Job.UNCONFIRMED:
@@ -244,7 +348,7 @@ def _bounded_result(result):
         raise ValueError("Invalid result")
     if (not isinstance(result["columns"], list) or len(result["columns"]) > 200
             or any(not isinstance(c, str) for c in result["columns"])
-            or not isinstance(result["rows"], list) or len(result["rows"]) > 200
+            or not isinstance(result["rows"], list) or len(result["rows"]) > MAX_QUERY_ROWS
             or type(result["truncated"]) is not bool
             or type(result["elapsed_ms"]) is not int
             or not isinstance(result["query"], str) or not isinstance(result["executed_at"], str)):
@@ -262,6 +366,8 @@ def process_next(*, worker_id, pools=None):
     """Claim one query under a lease, execute once, and fence publication."""
     recover_expired()
     with transaction.atomic():
+        from .work import lock_scope
+        lock_scope()
         candidates = Job.objects.select_for_update(skip_locked=True, of=("self",)).filter(
             state=Job.ACCEPTED, accepted_at__gte=timezone.now() - ACCEPTED_TTL,
         )
@@ -338,35 +444,111 @@ def process_next(*, worker_id, pools=None):
         if cancelled():
             _finish(job, Job.CANCELLED, "Source read cancelled before execution.")
             return True
-        executor = _executor()
-        if job.kind == Job.QUERY:
-            normalized = executor.validate_query(job.sql, grant.relations)
+        from apps.assistant.source_models import TABULAR_TYPES
+        fields = resolved_fields(grant.datasource, grant.studio)
+        if job.kind == Job.API:
+            if grant.datasource.type != "http_api":
+                raise PermissionDenied(DENIED)
+            http_exec = _http_executor()
+            allow_post = http_exec.parse_bool(fields.get("allow_post"), default=False)
+            normalized = http_exec.validate_request_spec(
+                job.sql, grant.relations,
+                allow_post=allow_post,
+                auth_mode=str(fields.get("auth_mode") or "none"),
+                auth_param=str(fields.get("auth_param") or ""),
+            )
             if normalized != job.sql:
                 raise PermissionDenied(MSG_REVOKED)
-        fields = grant.datasource.all_fields()
-        if grant.datasource.type != "postgres" or any(v for k, v in fields.items() if k.startswith("ssh_")):
-            raise PermissionDenied(DENIED)
-        info = {k: v for k, v in fields.items() if k in {"host", "port", "database", "user", "password", "sslmode"}}
-        kwargs = {"timeout_seconds": 10, "max_rows": 200, "max_bytes": MAX_RESULT_BYTES,
-                  "cancelled": cancelled, "on_started": on_started}
-        attempted = True
-        if job.kind == Job.DESCRIBE:
-            result = executor.describe_source(info, grant.relations, **kwargs)
+            info = {k: v for k, v in fields.items() if k in {
+                "base_url", "auth_mode", "auth_param", "allow_post", "access_token", "user", "password",
+            }}
+            info["allow_post"] = allow_post
+            attempted = True
+            result = http_exec.execute_api_request(
+                info, job.sql, grant.relations,
+                timeout_seconds=15, max_rows=MAX_QUERY_ROWS, max_bytes=MAX_RESULT_BYTES,
+                cancelled=cancelled,
+            )
+            completed = True
+            _finish(job, Job.SUCCEEDED, "Source read completed.", _bounded_result(result))
+        elif grant.datasource.type in TABULAR_TYPES:
+            if job.kind not in (Job.DESCRIBE, Job.TABULAR):
+                raise PermissionDenied(DENIED)
+            tab_exec = _tabular_executor()
+            if job.kind == Job.TABULAR:
+                normalized = tab_exec.validate_tabular_request(job.sql, grant.relations, max_rows=MAX_QUERY_ROWS)
+                if normalized != job.sql:
+                    raise PermissionDenied(MSG_REVOKED)
+            info = {}
+            if grant.datasource.type == "file":
+                from apps.datasources.materialize import resolve_path
+                try:
+                    info["resolved_path"] = str(resolve_path(grant.datasource, str(fields.get("path") or "")))
+                except ValueError:
+                    raise PermissionDenied(DENIED) from None
+            elif grant.datasource.type == "google_sheets":
+                # Portal workers NEVER read host credentials_path files or fall back to host ADC.
+                info = {k: v for k, v in fields.items() if k in {"path", "credentials_json"}}
+            elif grant.datasource.type == "onedrive":
+                info = {k: v for k, v in fields.items() if k in {"tenant_id", "client_id", "client_secret", "site_url", "path"}}
+            attempted = True
+            if job.kind == Job.DESCRIBE:
+                result = tab_exec.describe_tabular_source(
+                    grant.datasource.type, info, grant.relations,
+                    source_label=grant.datasource.name, timeout_seconds=30,
+                    max_bytes=MAX_RESULT_BYTES, cancelled=cancelled,
+                    allow_credentials_path=False, allow_adc=False,
+                )
+            else:
+                result = tab_exec.execute_tabular_request(
+                    grant.datasource.type, info, job.sql, grant.relations,
+                    source_label=grant.datasource.name, timeout_seconds=30,
+                    max_rows=MAX_QUERY_ROWS, max_bytes=MAX_RESULT_BYTES, cancelled=cancelled,
+                    allow_credentials_path=False, allow_adc=False,
+                )
+            completed = True
+            _finish(job, Job.SUCCEEDED, "Source read completed.", _bounded_result(result))
         else:
-            result = executor.execute_query(info, job.sql, grant.relations, **kwargs)
-        completed = True
-        _finish(job, Job.SUCCEEDED, "Source read completed.", _bounded_result(result))
+            if job.kind == Job.TABULAR:
+                raise PermissionDenied(DENIED)
+            executor = _executor()
+            if job.kind == Job.QUERY:
+                normalized = executor.validate_query(job.sql, grant.relations)
+                if normalized != job.sql:
+                    raise PermissionDenied(MSG_REVOKED)
+            if grant.datasource.type != "postgres" or any(v for k, v in fields.items() if k.startswith("ssh_")):
+                raise PermissionDenied(DENIED)
+            info = {k: v for k, v in fields.items() if k in {"host", "port", "database", "user", "password", "sslmode"}}
+            max_rows = MAX_DESCRIBE_ROWS if job.kind == Job.DESCRIBE else MAX_QUERY_ROWS
+            kwargs = {"timeout_seconds": 10, "max_rows": max_rows, "max_bytes": MAX_RESULT_BYTES,
+                      "cancelled": cancelled, "on_started": on_started}
+            attempted = True
+            if job.kind == Job.DESCRIBE:
+                result = executor.describe_source(info, grant.relations, **kwargs)
+            else:
+                result = executor.execute_query(info, job.sql, grant.relations, **kwargs)
+            completed = True
+            _finish(job, Job.SUCCEEDED, "Source read completed.", _bounded_result(result))
     except PermissionDenied:
         _finish(job, Job.FAILED, MSG_REVOKED)
     except Exception as exc:
-        from trellum.data.assistant_query import QueryExecutionError, QueryRejected
-
-        if isinstance(exc, QueryRejected):
+        from trellum.data.assistant_http_api import ApiExecutionError, ApiRequestRejected
+        from trellum.data.assistant_tabular import TabularExecutionError, TabularRequestRejected
+        if isinstance(exc, (ApiRequestRejected, TabularRequestRejected)):
             _finish(job, Job.FAILED, str(exc))
-        elif isinstance(exc, QueryExecutionError) and exc.confirmed:
+        elif isinstance(exc, (ApiExecutionError, TabularExecutionError)) and exc.confirmed:
             _finish(job, Job.CANCELLED if exc.cancelled else Job.FAILED, str(exc))
         else:
-            _finish(job, Job.UNCONFIRMED if attempted and not completed else Job.FAILED, MSG_FAILED)
+            try:
+                from trellum.data.assistant_query import QueryExecutionError, QueryRejected
+            except ImportError:
+                QueryExecutionError = QueryRejected = ()
+            if isinstance(exc, QueryRejected):
+                _finish(job, Job.FAILED, str(exc))
+            elif isinstance(exc, QueryExecutionError) and exc.confirmed:
+                _finish(job, Job.CANCELLED if exc.cancelled else Job.FAILED, str(exc))
+            else:
+                _finish(job, Job.UNCONFIRMED if attempted and not completed else Job.FAILED, MSG_FAILED)
         # An arbitrary executor/transport failure cannot prove remote completion.
         # No exception text (which can contain SQL, data or credentials) is logged.
     return True

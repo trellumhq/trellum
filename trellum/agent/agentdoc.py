@@ -35,6 +35,8 @@ PACKAGE_ROOT = Path(__file__).resolve().parent.parent
 #: Topics `trellum guide <topic>` advertises, in the order a report is built.
 #: Each must resolve to an anchored section in one of the documents below.
 TOPICS: dict[str, str] = {
+    "analyst": "Senior BI analyst workflow: sanity checks, root-cause decomposition, ratio rigor",
+    "design": "Report design and layout: inverted pyramid, crisp headers, visual curation",
     "answer": "A number, not a report: metric first, query the source by name, what to reply",
     "analysis": "Articles and presentations with captured evidence, Git history and report access",
     "data-sources": "Declared scalar values, secrets and text uploads",
@@ -101,10 +103,19 @@ def _sections_in(name: str) -> dict[str, Section]:
 
 @lru_cache(maxsize=1)
 def sections() -> dict[str, Section]:
-    """Every anchored section, with AGENTS.md taking precedence."""
+    """Every anchored section, with AGENTS.md taking precedence, plus bundled skills."""
+    from trellum.agent.skills import SKILL_TOPICS, read_skill, strip_frontmatter
+
     merged: dict[str, Section] = {}
     for name in reversed(_DOCS):          # later docs are overwritten by earlier
         merged.update(_sections_in(name))
+    for topic, (slug, _) in SKILL_TOPICS.items():
+        raw = read_skill(slug)
+        if not raw:
+            continue
+        body_text = strip_frontmatter(raw)
+        heading, _, body = body_text.partition("\n")
+        merged[topic] = Section(topic, f"skills/{slug}/SKILL.md", heading.strip(), body.strip())
     return merged
 
 

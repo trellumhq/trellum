@@ -86,7 +86,8 @@ class TestInheritedVsSetDisplay:
             **settings.RETENTION, "built_data_days": 30, "abandoned_upload_days": 90,
         }
         resp = login(org_admin).get(_url(org))
-        assert resp.content.count(b"using the instance default") == 2
+        assert b"Instance ceiling: 30 days" in resp.content
+        assert resp.content.count(b"using the instance default") == 1
         assert b"<strong>30 day" in resp.content
         assert b"<strong>90 day" in resp.content
 
@@ -95,8 +96,11 @@ class TestInheritedVsSetDisplay:
         org.retention_built_days = 7
         org.save(update_fields=["retention_built_days"])
         resp = login(org_admin).get(_url(org))
-        assert b"set for this organization" in resp.content
+        assert b"Cleanup of private results:" in resp.content
+        assert b"<strong>inactive</strong>" in resp.content
         assert b"<strong>7 day" in resp.content
+        assert resp.context["built_days"] == 7
+        assert resp.context["resolved_built"] == 7
 
     def test_an_explicit_upload_choice_shows_as_set(self, login, org_admin, org):
         org.retention_abandoned_upload_days = 400
@@ -115,42 +119,47 @@ class TestNoExpiryIsTheDefault:
     def test_the_default_install_says_data_is_kept(self, settings, login, org_admin, org):
         settings.RETENTION = {**settings.RETENTION, "built_data_days": 0}
         resp = login(org_admin).get(_url(org))
-        assert b"kept until the report is deleted" in resp.content
+        assert b"<strong>off</strong>" in resp.content
+        assert b"requires your confirmation and at least seven days" in resp.content
+        assert b"Saving does not delete data." in resp.content
+        assert b"<strong>inactive</strong>" in resp.content
         assert b"<strong>0 day" not in resp.content
 
     def test_an_org_can_still_opt_in_to_a_window(self, settings, login, org_admin, org):
         """Turning the cap off instance-wide must not take the control away
         from an organization with a retention obligation of its own."""
         settings.RETENTION = {**settings.RETENTION, "built_data_days": 0}
-        login(org_admin).post(_url(org), {"retention_built_days": "45"}, follow=True)
+        response = login(org_admin).post(f"/orgs/{org.slug}/settings/generated-retention/change", {"retention_built_days": "45", "retention_version": 0})
+        assert response.status_code == 202
         org.refresh_from_db()
-        assert org.retention_built_days == 45
-        assert retention.built_window(org) == 45
+        assert org.retention_built_days is None
+        assert retention.built_window(org) == 0
 
 
 class TestCeiling:
     def test_the_ceiling_is_shown_before_any_submission(self, settings, login, org_admin, org):
         settings.RETENTION = {**settings.RETENTION, "built_data_days": 21}
         resp = login(org_admin).get(_url(org))
-        assert b"at most <strong>21 days</strong>" in resp.content
+        assert b"Instance ceiling: 21 days" in resp.content
 
     def test_an_over_ceiling_submission_is_rejected_and_names_the_ceiling(
         self, settings, login, org_admin, org
     ):
         settings.RETENTION = {**settings.RETENTION, "built_data_days": 30}
         resp = login(org_admin).post(
-            _url(org), {"retention_built_days": "90"}, follow=True
+            f"/orgs/{org.slug}/settings/generated-retention/change", {"retention_built_days": "90", "retention_version": 0}, follow=True
         )
-        assert resp.status_code == 200
-        assert b"30 days" in resp.content  # the ceiling, named in the message
+        assert resp.status_code == 400
+        assert b"ceiling" in resp.content  # the ceiling, named in the message
         org.refresh_from_db()
         assert org.retention_built_days is None  # rejected, not saved
 
     def test_a_value_at_the_ceiling_is_accepted(self, settings, login, org_admin, org):
         settings.RETENTION = {**settings.RETENTION, "built_data_days": 30}
-        login(org_admin).post(_url(org), {"retention_built_days": "30"})
+        response = login(org_admin).post(f"/orgs/{org.slug}/settings/generated-retention/change", {"retention_built_days": "30", "retention_version": 0})
+        assert response.status_code == 202
         org.refresh_from_db()
-        assert org.retention_built_days == 30
+        assert org.retention_built_days is None
 
     def test_the_upload_window_has_no_ceiling_to_reject(self, login, org_admin, org):
         login(org_admin).post(_url(org), {"retention_abandoned_upload_days": "9000"})
@@ -159,7 +168,7 @@ class TestCeiling:
 
 
 class TestZeroTrap:
-    def test_zero_is_normalized_to_inherit_while_a_ceiling_is_on(
+    def test_zero_inherits_ceiling_and_private_activation_still_requires_notice(
         self, settings, login, org_admin, org
     ):
         settings.RETENTION = {**settings.RETENTION, "built_data_days": 30}
@@ -167,18 +176,20 @@ class TestZeroTrap:
         org.save(update_fields=["retention_built_days"])
 
         resp = login(org_admin).post(
-            _url(org), {"retention_built_days": "0"}, follow=True
+            f"/orgs/{org.slug}/settings/generated-retention/change", {"retention_built_days": "0", "retention_version": 0}, follow=True
         )
 
         org.refresh_from_db()
-        assert org.retention_built_days is None  # not stored as a literal 0
-        assert b"not" in resp.content and b"keep forever" in resp.content
+        assert resp.status_code == 202
+        assert org.retention_built_days == 0  # longer legacy window preserves data immediately
+        assert retention.built_window(org) == 30
+        assert org.generated_retention_activation is None
 
     def test_zero_really_means_forever_once_the_ceiling_is_off(
         self, settings, login, org_admin, org
     ):
         settings.RETENTION = {**settings.RETENTION, "built_data_days": 0}
-        login(org_admin).post(_url(org), {"retention_built_days": "0"})
+        login(org_admin).post(f"/orgs/{org.slug}/settings/generated-retention/change", {"retention_built_days": "0", "retention_version": 0})
         org.refresh_from_db()
         assert org.retention_built_days == 0
 
@@ -199,7 +210,7 @@ class TestZeroTrap:
         org.save(update_fields=["retention_built_days"])
         resp = login(org_admin).get(_url(org))
         assert b"<strong>30 day" in resp.content
-        assert b"using the instance default" in resp.content
+        assert b"Blank or 0 inherits that ceiling" in resp.content
         assert b"instance has no cap" not in resp.content
 
 
@@ -272,30 +283,30 @@ class TestSaveAndAudit:
             _url(org),
             {"retention_built_days": "10", "retention_abandoned_upload_days": "200"},
         )
-        assert resp.status_code == 302
+        assert resp.status_code == 400
         org.refresh_from_db()
-        assert org.retention_built_days == 10
-        assert org.retention_abandoned_upload_days == 200
+        assert org.retention_built_days is None
+        assert org.retention_abandoned_upload_days is None
 
     def test_a_non_numeric_value_is_rejected_without_saving(self, login, org_admin, org):
         resp = login(org_admin).post(_url(org), {"retention_built_days": "soon"})
-        assert resp.status_code == 302
+        assert resp.status_code == 400
         org.refresh_from_db()
         assert org.retention_built_days is None
 
     def test_is_audited(self, settings, login, org_admin, org):
         settings.RETENTION = {**settings.RETENTION, "built_data_days": 30}
-        login(org_admin).post(_url(org), {"retention_built_days": "10"})
+        login(org_admin).post(_url(org), {"retention_abandoned_upload_days": "10"})
         row = AuditLog.objects.get(action="org.retention_set")
         assert row.org_id == org.pk
-        assert row.metadata["retention_built_days"] == 10
+        assert row.metadata["retention_abandoned_upload_days"] == 10
 
 
 class TestPreview:
     def test_nothing_past_its_window_says_so(self, settings, login, org_admin, org):
         settings.RETENTION = {**settings.RETENTION, "built_data_days": 30}
         resp = login(org_admin).get(_url(org) + "?preview=1")
-        assert b"would remove nothing" in resp.content
+        assert b"No ordinary candidates were found" in resp.content
 
     def test_an_expired_report_shows_up_and_nothing_is_removed(
         self, settings, login, org_admin, org, studio_tree, built

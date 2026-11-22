@@ -296,6 +296,8 @@ def remove(root: str | os.PathLike[str]) -> list[Row]:
         rows.append(_remove_json(root / name, name,
                                  lambda c, n=name: strip_server(c, n)))
     from trellum.scaffold.context_ownership import remove as remove_context
+    from trellum.agent.skills import remove_skill_files
 
     rows.extend(Row(*row) for row in remove_context(root))
+    rows.extend(Row(*row) for row in remove_skill_files(root))
     return rows

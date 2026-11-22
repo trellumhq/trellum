@@ -982,7 +982,7 @@ _EDITOR_FIELD_GROUPS = (
         "host", "port", "database", "path", "upload", "mode", "project", "account",
         "warehouse", "schema", "catalog", "http_path", "secure",
         "new_connection_per_query", "tenant_id", "client_id", "site_url",
-        "credentials_path",
+        "credentials_path", "base_url", "auth_mode", "auth_param", "allow_post",
     )),
     ("Credentials", (
         "user", "password", "credentials_json", "access_token", "client_secret",
@@ -994,7 +994,7 @@ _EDITOR_FIELD_GROUPS = (
 )
 _WIDE_EDITOR_FIELDS = {
     "value", "description", "path", "credentials_json", "http_path", "site_url",
-    "ssh_private_key", "ssh_host_key",
+    "base_url", "ssh_private_key", "ssh_host_key",
 }
 _SECRET_EDITOR_FIELDS = {
     "password", "client_secret", "credentials_json", "access_token",

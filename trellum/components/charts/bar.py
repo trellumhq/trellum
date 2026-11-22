@@ -214,8 +214,8 @@ class BarChart(_ChartBase):
                 "tickColor": theme.tick_color,
             })
 
-        return _chart_container_html(cid, self.title, summary=self.header_summary is not None,
-                                     header_context=self.header_context)
+        return _chart_container_html(cid, ctx.text(self.title), summary=self.header_summary is not None,
+                                     preview=ctx.plain_text, header_context=self.header_context)
 
     def _apply_static_top_n(self, df: pd.DataFrame, cols: List[str]) -> pd.DataFrame:
         """Rank static bars and aggregate their remaining tail."""
@@ -377,8 +377,8 @@ class StackedBar(_ChartBase):
                     cid, self.normalize_toggle_id,
                 )
             controls_html = toggle_html + normalize_html
-            return _chart_container_html(cid, self.title, extra_before=controls_html,
-                                         summary=self.header_summary is not None,
+            return _chart_container_html(cid, ctx.text(self.title), extra_before=controls_html,
+                                         summary=self.header_summary is not None, preview=ctx.plain_text,
                                          header_context=self.header_context, **self._plot_container())
 
         if self.show_totals or self.show_percentages:
@@ -417,7 +417,8 @@ class StackedBar(_ChartBase):
             "yTickFormat": self.value_format,
         })
 
-        return _chart_container_html(cid, summary=self.header_summary is not None,
+        return _chart_container_html(cid, ctx.text(self.title) if self.title else "",
+                                     summary=self.header_summary is not None, preview=ctx.plain_text,
                                      header_context=self.header_context, **self._plot_container())
 
 
@@ -577,16 +578,16 @@ class ComboChart(_ChartBase):
 
         # Use custom height if provided
         if self.height:
-            dl_btn = (
+            dl_btn = "" if ctx.plain_text else (
                 f'<button class="fw-chart-dl" data-csv-chart="{cid}" '
                 f'title="Download CSV">{_DOWNLOAD_SVG}</button>'
             )
             return with_summary(
-                f'{_title_html(self.title)}'
+                f'{_title_html(ctx.text(self.title))}'
                 f'{_header_context_html(cid, self.header_context)}'
                 f'<div class="fw-chart-container" style="height: {self.height}px;">'
                 f'<canvas id="{cid}"{_context_description_attr(cid, self.header_context)}></canvas>{dl_btn}</div>'
             )
         return with_summary(
-            _chart_container_html(cid, self.title, header_context=self.header_context)
+            _chart_container_html(cid, ctx.text(self.title), preview=ctx.plain_text, header_context=self.header_context)
         )

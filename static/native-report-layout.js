@@ -1,0 +1,40 @@
+/* Fixed presentation bridge. No report data, network, storage or host actions. */
+(function () {
+    'use strict';
+    if (window.parent === window) return;
+    var port = null, observer = null, pending = 0, fallback = 0, lastHeight = 0;
+    function measure() {
+        pending = 0;
+        if (fallback) { clearTimeout(fallback); fallback = 0; }
+        if (!port || document.hidden) return;
+        var height = Math.ceil(document.body.getBoundingClientRect().height);
+        if (height > 0 && height !== lastHeight) {
+            lastHeight = height;
+            document.documentElement.style.overflowY = height > 1000000 ? 'auto' : 'hidden';
+            port.postMessage({ type: 'height', value: Math.min(1000000, height), scrollable: height > 1000000 });
+        } else if (!lastHeight) {
+            fallback = setTimeout(measure, 50);
+        }
+    }
+    function schedule() { if (!pending) pending = requestAnimationFrame(measure); }
+    window.addEventListener('message', function (event) {
+        if (port || event.source !== window.parent || !event.data ||
+            event.data.type !== 'trellum-native-layout' || event.data.version !== 1 || event.ports.length !== 1) return;
+        port = event.ports[0];
+        // Intrinsic height must be independent of the iframe viewport, including
+        // after filtering a long table down to a shorter result.
+        document.body.style.minHeight = '0';
+        document.body.style.display = 'flow-root';
+        observer = new ResizeObserver(schedule); observer.observe(document.body);
+        // Measure synchronously before scheduling rAF: hidden out-of-process
+        // sandboxed iframes (Chrome IsolateSandboxedIframes) throttle rAF and
+        // ResizeObserver until the parent reveals the frame.
+        measure();
+        schedule();
+    });
+    window.addEventListener('resize', schedule);
+    document.addEventListener('visibilitychange', schedule);
+    window.addEventListener('pagehide', function () {
+        cancelAnimationFrame(pending); clearTimeout(fallback); if (observer) observer.disconnect(); if (port) port.close();
+    });
+})();

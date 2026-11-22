@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Chat · Trellum{% endblock %}
+{% block content %}
+{{ native_frame_layout|json_script:"nativeFrameLayout" }}
+<script src="{% static 'actions.js' %}" defer></script>
+<section class="assistant-workspace" data-assistant-workspace data-publication-studio="{{ shell_studio.name }}" data-regeneration-author="{{ regeneration_author|yesno:'1,0' }}" data-assistant-user="{{ user.pk }}" aria-label="Chat workspace">
+  <div class="assistant-workspace-main">
+    <header class="assistant-workspace-heading"><div class="assistant-workspace-title"><h1 id="chatViewTitle">Conversation</h1><details class="assistant-privacy"><summary>Private chat</summary><p>Your conversation and temporary or kept drafts are not listed for other studio members. Keep preserves work in this chat. Repository publication and Portal activation are separate reviewed actions. Requests may be processed by the configured provider; operator access and retention policy still apply.</p></details></div><section id="privateWorkDetail" class="assistant-work-detail-bar" aria-label="Selected work details" aria-live="polite" hidden></section><p id="chatAvailability" role="status"></p><p id="chatStatus" role="status">Checking assistant availability…</p></header>
+    <div class="assistant-workspace-body">
+      <div id="privateReportLoading" class="assistant-report-loading" role="status" aria-live="polite" hidden>
+        <div class="assistant-report-loading-card">
+          <span class="assistant-spinner" aria-hidden="true"></span>
+          <span id="privateReportLoadingLabel">Opening report…</span>
+          <button type="button" class="ui-btn ghost" id="privateReportLoadingCancel">Cancel</button>
+        </div>
+      </div>
+      <div data-assistant-mount><div class="assistant-overlay-heading" hidden><strong>Authoring conversation</strong><button type="button" class="ui-btn ghost" id="privateOverlayClose" aria-label="Close authoring conversation">Close</button></div></div>
+      <section id="privateAnalysisPane" class="assistant-analysis-pane" aria-label="Analysis" hidden><button type="button" class="ui-btn ghost" id="privateAnalysisBack">Discuss in conversation</button><div id="privateAnalysisContent"></div></section>
+      <section class="assistant-private-report" id="privateReportPane" aria-label="Private report" hidden>
+        <div id="privateReportTabs" role="tablist" aria-label="Open reports"></div>
+        <div class="assistant-report-toolbar">
+          <span id="privateReportVersion"></span>
+          <button type="button" class="ui-btn primary" id="privateReportKeep" hidden>Keep this version</button>
+          <button type="button" class="ui-btn primary" id="privateReportPrepare" hidden>Prepare preview</button>
+          <button type="button" class="ui-btn ghost" id="privateReportCancel" hidden>Cancel preparation</button>
+          <button type="button" class="ui-btn ghost" id="publicationReviewOpen">Review publication</button>
+          <button type="button" class="ui-btn ghost" id="privateReportClose">Close report</button>
+        </div>
+        <div class="assistant-review-bar" id="privateReviewBar" role="toolbar" aria-label="Report review tools">
+          <button type="button" class="assistant-review-btn" id="privateReportSelect" aria-pressed="false" title="Select an element, chart point, or range (Esc exits)" disabled>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M4 4l7.5 16 2.2-6.3L20 11.5z"/></svg><span>Select</span>
+          </button>
+          <button type="button" class="assistant-review-btn" id="privateReportChat" aria-expanded="false" title="Message the assistant about this report">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M21 12a8 8 0 0 1-8 8H4l2.2-2.6A8 8 0 1 1 21 12z"/></svg><span>Chat</span>
+          </button>
+          <span class="assistant-review-sep" aria-hidden="true"></span>
+          <button type="button" class="assistant-review-btn" id="privateReportQueue" aria-expanded="false" title="Open queued review requests">
+            <span>Queue</span><span class="assistant-review-count zero" id="privateQueueCount">0</span>
+          </button>
+          <button type="button" class="assistant-review-btn assistant-review-send" id="privateReportSend" hidden title="Send queued review requests to the assistant"></button>
+        </div>
+        <p id="privateReportStatus" role="status"></p>
+        <section id="privateQueue" hidden aria-label="Pending report requests">
+          <h2>Queued requests</h2><p>Private drafts. Queued requests have not been sent.</p>
+          <ul id="privateQueueList"></ul>
+          <button type="button" class="ui-btn ghost" id="privateQueueUse">Move requests to composer</button>
+          <button type="button" class="ui-btn ghost" id="privateQueueClose">Close queue</button>
+        </section>
+        <section id="compactPublication" aria-label="Publish report" hidden>
+          <h2 tabindex="-1" id="compactHeading">Publish report</h2>
+          <p class="compact-subtle">Make this report available in your studio.</p>
+          <h3 id="compactReportName"></h3><p id="compactStudio" class="compact-subtle"></p>
+          <div id="compactForm">
+            <div class="compact-access">
+              <div class="compact-access-heading"><div><span class="compact-subtle">Portal access</span><p id="compactAccessSummary">Loading access…</p></div><button class="ui-btn ghost" type="button" id="compactChange" aria-expanded="false" aria-controls="compactAccessOptions" disabled>Change</button></div>
+              <p id="compactAccessDescription" class="compact-subtle"></p>
+              <div id="compactAccessOptions" hidden>
+                <label class="compact-choice"><input type="radio" name="compactAccess" value="studio"> <span>Studio viewers<small>Include viewers with full studio access.</small></span></label>
+                <label class="compact-choice"><input type="radio" name="compactAccess" value="private"> <span>Restricted<small>Administrators and developers retain access.</small></span></label>
+                <div id="compactGroups" hidden></div><p id="compactGroupHelp" class="compact-subtle"></p>
+              </div>
+            </div>
+            <section aria-label="Sharing the saved files" class="compact-notice"><strong>Report files are also saved to the repository</strong><p id="compactNotice">Checking sharing information…</p></section>
+            <label class="compact-choice"><input type="checkbox" id="compactApproval" disabled><span>I approve sharing this report and its saved files.</span></label>
+            <details id="compactTechnical"><summary>Technical details · optional</summary><p id="compactDestination"></p><ul id="compactFiles"></ul><pre id="compactSource" tabindex="0" aria-label="Report file"></pre></details>
+          </div>
+          <p id="compactStatus" role="status" aria-live="polite">Checking the report…</p>
+          <ol id="compactProgress" hidden><li>Check the report</li><li>Save report files</li><li>Make it available in the portal</li></ol>
+          <p id="compactCancelHelp" hidden>Stopping cannot undo report files already saved. Closing keeps running work available here.</p>
+          <div class="compact-footer"><button type="button" class="ui-btn ghost" id="compactBack">Back to report</button><button type="button" class="ui-btn ghost" id="compactCheck" hidden>Check report again</button><button type="button" class="ui-btn ghost" id="compactCancel" hidden>Stop publishing</button><a class="ui-btn ghost" id="compactOpen" hidden>Open report</a><button type="button" class="ui-btn primary" id="compactPublish" disabled>Publish report</button></div>
+        </section>
+        <section id="publicationReview" aria-label="Review publication" hidden>
+          <h2 id="publicationHeading">Review publication</h2>
+          <p>Review the complete unchanged report directory. Partial files and relocated dependencies are not supported.</p>
+          <div id="publicationSetup">
+          <label for="publicationAudience">Portal report audience</label>
+          <select id="publicationAudience" class="ui-select"><option value="private">Private · explicit grants unavailable</option><option value="studio">Studio</option></select>
+          <button type="button" class="ui-btn ghost" id="publicationNew">Review current source</button>
+          </div>
+          <p id="publicationStatus" role="status"></p>
+          <button type="button" class="ui-btn primary" id="publicationPublish" hidden disabled>Publish to repository</button>
+          <button type="button" class="ui-btn primary" id="publicationMakeAvailable" hidden disabled>Make available in portal</button>
+          <button type="button" class="ui-btn ghost" id="publicationCancelAvailability" hidden>Cancel availability</button>
+          <a class="ui-btn primary" id="publicationOpenReport" hidden>Open report</a>
+          <p id="publicationAvailability" hidden></p>
+          <p id="publicationIdentity"></p>
+          <p id="publicationDestination"></p>
+          <p id="publicationEvidence"></p>
+          <p id="publicationExplanation">Preview output validation and fresh repository checks are separate requirements. Both must pass before publication. Repository publication does not activate a report.</p>
+          <div id="publicationSourceReview">
+          <ul id="publicationFiles" aria-label="Exact selected files"></ul>
+          <h3 id="publicationFilePath">Selected source</h3>
+          <pre id="publicationSource" tabindex="0" aria-label="Selected source text"></pre>
+          <h3 id="publicationDiffHeading">Provisional additions · remote base unverified</h3>
+          <pre id="publicationDiff" tabindex="0" aria-label="Plain text source diff"></pre>
+          <p>Everyone with repository access can read the selected source and any copied data, independently of portal report visibility. Confirm only after reviewing every exact selected file.</p>
+          <label><input type="checkbox" id="publicationAcknowledgement"> I reviewed the exact files and confirm broader repository access.</label>
+          </div>
+          <div class="assistant-report-toolbar">
+            <button type="button" class="ui-btn primary" id="publicationConfirm" disabled>Confirm repository access</button>
+            <button type="button" class="ui-btn ghost" id="publicationCancel" disabled>Cancel review</button>
+            <button type="button" class="ui-btn ghost" id="publicationClose">Close review</button>
+          </div>
+        </section>
+        <div id="privateReportFrame"></div>
+        <footer id="privateReportLicence" hidden><a id="privateReportSource" target="_blank" rel="noopener noreferrer">Trellum source</a><details><summary>Licence · AGPL-3.0-only</summary><pre id="privateReportLicenceText"></pre></details></footer>
+      </section>
+    </div>
+  </div>
+</section>
+{% endblock %}

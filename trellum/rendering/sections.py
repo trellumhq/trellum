@@ -22,7 +22,7 @@ def _render_section_list(
     wrapper so that ``position: sticky`` works against the viewport.
     """
     parts: list[str] = []
-    for sec in sections:
+    for index, sec in enumerate(sections):
         title = sec["title"]
         components = sec["components"]
         components_html = render_ctx.render_children(components)
@@ -40,11 +40,13 @@ def _render_section_list(
         if skip_wrap:
             parts.append(components_html)
         elif title:
-            sec_id = title.lower().replace(" ", "-")
+            sec_id = (f"preview-{index}" if render_ctx.plain_text
+                      else title.lower().replace(" ", "-"))
             # data-fw-section-title carries the exact generator-side title so
             # review feedback (and other tooling) can name the section without
             # reversing the lossy id slug.
             title_attr = _html.escape(title, quote=True)
+            title = render_ctx.text(title)
             if sec.get("collapsible"):
                 collapsed_cls = " fw-collapsed" if sec.get("default_collapsed") else ""
                 parts.append(

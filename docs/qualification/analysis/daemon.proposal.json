@@ -1,0 +1,14 @@
+{
+  "runtimes": {
+    "runsc-trellum-qualification": {
+      "path": "/opt/trellum-qualification/gvisor-release-20261109.0/runsc",
+      "runtimeArgs": [
+        "--network=none",
+        "--overlay2=none",
+        "--host-settings=check",
+        "--host-uds=none",
+        "--host-fifo=none"
+      ]
+    }
+  }
+}

@@ -23,7 +23,6 @@ def test_form_errors_have_plain_field_and_non_field_messages():
 @pytest.mark.django_db
 @pytest.mark.parametrize("page,data", [
     ("appearance", {"default_mode": "light"}),
-    ("retention", {"retention_built_days": "", "retention_abandoned_upload_days": "20"}),
     ("security", {"mfa_grace_days": "7"}),
     ("api-keys", {"action": "toggle", "api_keys_enabled": "1"}),
 ])
@@ -39,7 +38,8 @@ def test_simple_settings_json_and_native_save_parity(login, org_admin, member, o
 @pytest.mark.django_db
 @pytest.mark.parametrize("page,data,field", [
     ("appearance", {"default_mode": "invalid"}, "default_mode"),
-    ("retention", {"retention_built_days": "tomorrow"}, "retention_built_days"),
+    ("retention", {"retention_abandoned_upload_days": "tomorrow"}, "retention_abandoned_upload_days"),
+    ("generated-retention/change", {"retention_built_days": "tomorrow", "retention_version": "0"}, "retention_built_days"),
     ("security", {"mfa_grace_days": "bad"}, "mfa_grace_days"),
     ("assistant", {"provider": "unknown"}, "provider"),
     ("sso", {"issuer_url": "http://example.test"}, "issuer_url"),
@@ -49,6 +49,30 @@ def test_invalid_settings_return_field_errors_without_redirect(login, org_admin,
     assert response.status_code == 400
     assert response.json()["ok"] is False
     assert field in response.json()["errors"]
+
+
+@pytest.mark.django_db
+def test_retention_forms_save_uploads_and_prepare_generated_cleanup_separately(login, org_admin, member, org, settings):
+    from apps.orgs.models import GeneratedRetentionImpact
+
+    settings.RETENTION = {**settings.RETENTION, "built_data_days": 0}
+    client = login(org_admin)
+    upload_url = f"/orgs/{org.slug}/settings/retention"
+    generated_url = f"/orgs/{org.slug}/settings/generated-retention/change"
+    response = client.post(upload_url, {"retention_abandoned_upload_days": "20"}, **HEADERS)
+    assert response.status_code == 200 and response.json()["ok"] is True
+    assert response.json()["values"]["retention_abandoned_upload_days"] == 20
+
+    response = client.post(generated_url, {"retention_built_days": "7", "retention_version": "0"}, **HEADERS)
+    assert response.status_code == 202 and response.json()["ok"] is True
+    assert client.get(response.json()["status_url"]).status_code == 200
+    assert GeneratedRetentionImpact.objects.filter(org=org, actor=org_admin).count() == 1
+    org.refresh_from_db()
+    assert org.retention_abandoned_upload_days == 20
+    assert org.retention_built_days is None and org.generated_retention_activation is None
+    assert not org.pending_generated_retention
+    assert login(member).post(upload_url, {"retention_abandoned_upload_days": "30"}, **HEADERS).status_code == 403
+    assert login(member).post(generated_url, {"retention_built_days": "7", "retention_version": "0"}, **HEADERS).status_code == 403
 
 
 @pytest.mark.django_db

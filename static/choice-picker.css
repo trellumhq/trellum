@@ -1,6 +1,6 @@
 /* Scoped controls can be loaded into a report without changing report content. */
 .ui-picker {
-  min-width:0; position:relative; font:14px/1.4 var(--font, Inter, sans-serif);
+  min-width:0; position:relative; font:14px/1.4 var(--font, 'DM Sans', Inter, sans-serif);
   color:var(--text, var(--text-main, #172126));
 }
 .ui-picker .ui-picker-trigger, .ui-picker .ui-picker-option, .ui-picker .ui-picker-done,
@@ -30,7 +30,7 @@
   display:flex; flex-direction:column; gap:8px; padding:12px;
   min-width:0; border:1px solid var(--border, var(--border-color, #e2e6ea)); border-radius:10px;
   background:var(--bg-card, var(--bg-main, #fff)); color:var(--text, var(--text-main, #172126));
-  font:14px/1.4 var(--font, Inter, sans-serif); box-shadow:0 8px 24px rgba(0,0,0,.16);
+  font:14px/1.4 var(--font, 'DM Sans', Inter, sans-serif); box-shadow:0 8px 24px rgba(0,0,0,.16);
 }
 .ui-picker [hidden] { display:none!important; }
 .ui-picker .ui-picker-search {

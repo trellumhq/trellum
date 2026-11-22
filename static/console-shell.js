@@ -322,7 +322,7 @@
         }
 
         function closeMenus(except) {
-            root.querySelectorAll('details[open]').forEach(function (item) {
+            root.querySelectorAll('details[open]:not([data-console-tree])').forEach(function (item) {
                 if (item !== except) item.open = false;
             });
         }
@@ -379,7 +379,8 @@
                 collapse.title = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
             }
             root.dispatchEvent(new CustomEvent('tl-console-resize', {
-                bubbles: true, detail: { width: collapsed ? 64 : 240 }
+                bubbles: true, detail: { width: parseFloat(getComputedStyle(root).getPropertyValue(
+                    collapsed ? '--tl-console-collapsed-width' : '--tl-console-width')) || (collapsed ? 64 : 280) }
             }));
         }
 
@@ -574,7 +575,7 @@
             if (input) filterScopeMenu(input.parentElement, input);
         });
         root.addEventListener('toggle', function (event) {
-            if (event.target.open) closeMenus(event.target);
+            if (event.target.open && !event.target.hasAttribute('data-console-tree')) closeMenus(event.target);
         }, true);
         document.addEventListener('click', function (event) {
             /* Choice pickers re-render (and detach) the clicked option before
@@ -590,7 +591,7 @@
         document.addEventListener('keydown', function (event) {
             if (event.key === 'Escape') {
                 if (root.classList.contains('is-open')) { event.preventDefault(); closeDrawer(); return; }
-                if (root.querySelector('details[open]')) { event.preventDefault(); closeMenus(); }
+                if (root.querySelector('details[open]:not([data-console-tree])')) { event.preventDefault(); closeMenus(); }
             }
             if (!root.classList.contains('is-open') || event.key !== 'Tab') return;
             var items = focusable(sidebar);
@@ -634,7 +635,7 @@
         var field = visiblePageSearch();
         if (field) {
             event.preventDefault();
-            document.querySelectorAll('[data-console-shell] details[open]').forEach(function (menu) { menu.open = false; });
+            document.querySelectorAll('[data-console-shell] details[open]:not([data-console-tree])').forEach(function (menu) { menu.open = false; });
             field.focus();
             if (field.select) field.select();
         } else if (window.TrellumConsoleShell.openJump && window.TrellumConsoleShell.openJump()) {

@@ -1,4 +1,4 @@
-"""AI assistant tools — strictly read-only, scoped to ONE studio.
+"""AI assistant tools — scoped reads, private source and shared proposals.
 
 Ported from the legacy single-tenant portal, which read the single
 project root the portal process was started in; here every tool is bound to
@@ -14,9 +14,10 @@ Read tools:
   list_alerts/get_alert  discover and inspect accessible alert settings
   check_repo_changes  what the portal would publish from git (developers)
 
-Six actions (``mutates: True``) that never run inside a turn: calling one
-writes a ``ProposedAction`` for the user to approve in the panel
-(:mod:`apps.assistant.actions`). Every catalogue entry carries ``mutates``
+Shared actions (``mutates: True``) write a ``ProposedAction`` for the user to
+approve in the panel (:mod:`apps.assistant.actions`). Private source writes
+are separately classified and atomically saved under the conversation lease.
+Every catalogue entry carries ``mutates``
 and the ``role`` it needs; :meth:`AssistantToolbox.allowed` is the one
 predicate that decides what a caller sees and may call.
 """
@@ -384,7 +385,11 @@ from apps.assistant.source_tools import SOURCE_SCHEMAS
 
 from apps.assistant.metric_tools import METRIC_SCHEMAS
 
-TOOL_SCHEMAS += SOURCE_SCHEMAS + METRIC_SCHEMAS
+from apps.assistant.authoring_tools import AUTHORING_SCHEMAS
+
+from .repository_context import SCHEMAS as CONTEXT_SCHEMAS
+
+TOOL_SCHEMAS += SOURCE_SCHEMAS + METRIC_SCHEMAS + AUTHORING_SCHEMAS + CONTEXT_SCHEMAS
 _MUTATING = {s["name"] for s in TOOL_SCHEMAS if s["mutates"]}
 _BY_NAME = {s["name"]: s for s in TOOL_SCHEMAS}
 #: The keys the model providers accept; ``mutates`` / ``role`` are ours.
@@ -419,7 +424,7 @@ def format_df_markdown(df, max_rows: int) -> str:
 # ---------------------------------------------------------------------------
 
 class AssistantToolbox:
-    """Read-only tool implementations bound to one studio.
+    """Read tools, private source writes and shared proposals for one studio.
 
     A toolbox lives for exactly one turn, which is what makes its caches safe:
     they are bounded by the request rather than the process, and they cannot
@@ -475,8 +480,17 @@ class AssistantToolbox:
     def is_report_bound(self) -> bool:
         return self.scope == "report"
 
-    def _access_error(self, slug: str | None = None) -> str | None:
+    def _access_error(self, slug: str | None = None, *, force: bool = False) -> str | None:
         """Re-resolve access at each data boundary so revocation takes effect."""
+        from .purposes import check_toolbox
+        from django.core.exceptions import PermissionDenied
+        try:
+            check_toolbox(self)
+            if getattr(self, 'context_refs', None):
+                from .context_refs import resolve
+                resolve(self.context_refs, studio=self.studio, actor=self.actor, session=self.session)
+        except PermissionDenied:
+            return "Conversation context is no longer available."
         if self.actor is not None and self.scope == "full" and slug:
             from apps.core.report_access import (
                 expiry_enforcement_block_reason, report_administrator,
@@ -496,7 +510,7 @@ class AssistantToolbox:
                     return "Report access is temporarily unavailable."
                 if report.audience == Report.AUDIENCE_PRIVATE and selected_report_access_block_reason():
                     return "Private report access is temporarily unavailable."
-        if self._executing_prechecked:
+        if self._executing_prechecked and not force:
             return None
         if self.actor is None:  # Trusted internal callers and existing unit tests.
             if self.is_report_bound and (not self.report_id or slug not in (None, self.report_slug)):
@@ -562,8 +576,17 @@ class AssistantToolbox:
         (viewer for all reads but ``check_repo_changes``); a mutating one also
         needs actions on. Checked when the catalogue is listed and again when
         a call arrives."""
+        from .purposes import tool_allowed
+        if not tool_allowed(self, schema):
+            return False
+        from apps.assistant.authoring_tools import AUTHORING_NAMES, available as authoring_available
+        if schema.get("name") in AUTHORING_NAMES and not authoring_available(self):
+            return False
         from apps.assistant.metric_tools import METRIC_NAMES, available as metrics_available
         if schema.get("name") in METRIC_NAMES and not metrics_available(self):
+            return False
+        from .repository_context import NAMES as CONTEXT_NAMES, available as context_available
+        if schema.get("name") in CONTEXT_NAMES and not context_available(self):
             return False
         from apps.assistant.source_tools import SOURCE_NAMES, available
         if schema.get("name") in SOURCE_NAMES and not available(self):
@@ -580,11 +603,23 @@ class AssistantToolbox:
 
     @property
     def schemas(self) -> list[dict]:
-        return [
-            {k: s[k] for k in _SCHEMA_KEYS}
-            for s in TOOL_SCHEMAS + [schema for schema, _ in self._extra.values()]
-            if self.allowed(s)
-        ]
+        from . import private_runtime
+        runtime_active = private_runtime.get_runtime() is not None
+        out = []
+        for s in TOOL_SCHEMAS + [schema for schema, _ in self._extra.values()]:
+            if not self.allowed(s):
+                continue
+            item = {k: s[k] for k in _SCHEMA_KEYS}
+            if runtime_active and item["name"] == "run_private_source":
+                item["description"] = (
+                    "Execute an exact saved private source revision in the isolated sandbox. "
+                    "For kind='report', runs trellum.preview.build and automatically prepares an "
+                    "interactive native preview in the Report pane. For kind='analysis', runs "
+                    "analysis.py and returns validated analysis_result evidence. Never claim a "
+                    "result before execution succeeds or retry an uncertain execution."
+                )
+            out.append(item)
+        return out
 
     # ── one parse per file per turn ──────────────────────────────────────
     def read_data(self, f: Path) -> dict | None:
@@ -684,6 +719,12 @@ class AssistantToolbox:
 
     # ── dispatch ─────────────────────────────────────────────────────────
     def execute(self, name: str, args: dict) -> str:
+        from .purposes import check_toolbox
+        from django.core.exceptions import PermissionDenied
+        try:
+            check_toolbox(self)
+        except PermissionDenied:
+            return "Error: Conversation authority changed."
         args = args or {}
         prechecked = self._access_prechecked
         self._access_prechecked = False
@@ -715,13 +756,30 @@ class AssistantToolbox:
         from apps.assistant.metric_tools import METRIC_NAMES, execute as execute_metric
         if name in METRIC_NAMES:
             fn = lambda a: execute_metric(self, name, a)
+        from apps.assistant.authoring_tools import AUTHORING_NAMES, execute as execute_authoring
+        if name in AUTHORING_NAMES:
+            fn = lambda a: execute_authoring(self, name, a)
+        from .repository_context import NAMES as CONTEXT_NAMES, execute as execute_context
+        if name in CONTEXT_NAMES:
+            fn = lambda a: execute_context(self, name, a)
         if fn is None:
             return f"Error: unknown tool '{name}'."
-        if name in _BY_NAME and not self.allowed(_BY_NAME[name]):
+        schema = _BY_NAME.get(name) or (self._extra.get(name) or (None,))[0]
+        if schema is not None and not self.allowed(schema):
             return f"Error: '{name}' is not available to you in this studio."
         self._executing_prechecked = prechecked
         try:
-            return fn(args)
+            from .turns import boundary
+            boundary(self)
+            result = fn(args)
+            if not result.startswith("Error") and name not in AUTHORING_NAMES:
+                from .authoring_access import reports_disclosed, remember
+                if args.get("slug"):
+                    reports_disclosed(self, [args["slug"]])
+                if name in ("list_alerts", "get_alert", "check_repo_changes"):
+                    remember(self, blocked="Private authoring cannot inherit this alert or repository context; use a new conversation.")
+            boundary(self)
+            return result
         except Exception as e:
             msg = f"{type(e).__name__}: {e}"
             return "Error: " + (msg[:600] + "…" if len(msg) > 600 else msg)
@@ -783,6 +841,10 @@ class AssistantToolbox:
         args = args or {}
         if name == "read_doc":
             source = f"file:{args.get('path') or ''}"
+        elif name in {"find_context", "read_context"}:
+            source = "repository-context"
+        elif name in {s["name"] for s in AUTHORING_SCHEMAS}:
+            source = "private-source"
         elif name == "list_reports":
             source = f"studio:{self.studio.slug}"
         elif name in ("list_alerts", "get_alert"):
@@ -805,13 +867,18 @@ class AssistantToolbox:
             from apps.reports.registry_rows import all_rows
             from apps.core.report_access import regular_reports
 
-            reports = all_rows(
-                regular_reports(Report.objects.filter(studio=self.studio, present_in_scan=True)), self.studio, self.studio.org, now=timezone.now()
-            )
+            rows = Report.objects.filter(studio=self.studio, present_in_scan=True)
+            if self.is_report_bound:
+                rows = rows.filter(pk=self.report_id)
+            reports = all_rows(regular_reports(rows), self.studio, self.studio.org, now=timezone.now())
             self._reports = (
                 [report for report in reports if report.get("slug") == self.report_slug]
                 if self.is_report_bound else reports
             )
+        if not getattr(self, "_authoring_inventory_recorded", False):
+            from .authoring_access import reports_disclosed
+            reports_disclosed(self, [r["slug"] for r in self._reports])
+            self._authoring_inventory_recorded = True
         return self._reports
 
     def capability_help(self) -> str:
@@ -1360,6 +1427,7 @@ class AssistantToolbox:
                 f"Readable prefixes: {readable}."
             )
         rel = p.relative_to(self.project_root.resolve()).as_posix()
+        source_report_slug = None
         if self.actor is not None and rel.startswith("reports/") and len(Path(rel).parts) > 2:
             # Source analyses can contain the report itself. Apply the same
             # availability boundary, including manifests whose slug differs
@@ -1378,6 +1446,7 @@ class AssistantToolbox:
             error = self._access_error(slug)
             if error:
                 return f"Error: {error}"
+            source_report_slug = slug
         if rel == "metrics.yaml":
             from apps.assistant.metric_context import registry_text
 
@@ -1391,6 +1460,11 @@ class AssistantToolbox:
             return f"Error: file not found: {raw}"
         if not p.is_file():
             return f"Error: not a file: {raw}"
+        if source_report_slug:
+            from apps.reports.quarantine import deny
+            deny(self.studio, source_report_slug)
+            from .authoring_access import reports_disclosed
+            reports_disclosed(self, [source_report_slug], source=True)
         content = p.read_text(encoding="utf-8", errors="replace")
         if len(content) > _READ_MAX_CHARS:
             return (

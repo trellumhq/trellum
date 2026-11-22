@@ -464,7 +464,7 @@ window._fwRenderers['table'] = function renderTable(id, cfg) {
         var note = '<div class="fw-table-note" role="status">Showing ' + visible.length
             + ' of ' + filtered.length + ' matching rows ('
             + (rows.length < totalRows ? rows.length + ' available of ' : '') + totalRows
-            + ' supplied) — CSV exports ' + filtered.length + ' rows</div>';
+            + ' supplied)' + (cfg.downloadable === false ? '' : ' — CSV exports ' + filtered.length + ' rows') + '</div>';
         if (_pageSize) {
             note = '<div class="fw-table-note" data-workspace-table-status tabindex="-1" role="status">' + filtered.length + ' of ' + totalRows + ' rows · Page ' + _page + ' of ' + pages
                 + ' · CSV exports ' + filtered.length + ' rows</div><div class="fw-metric-actions" data-workspace-table-pager>'
@@ -530,8 +530,8 @@ window._fwRenderers['table'] = function renderTable(id, cfg) {
             }
         }
         if (_countEl) {
-            _countEl.textContent = filtered.length + ' matching · CSV ' + filtered.length;
-            _countEl.title = 'CSV includes every matching row in table sort order';
+            _countEl.textContent = filtered.length + ' matching' + (cfg.downloadable === false ? '' : ' · CSV ' + filtered.length);
+            _countEl.title = cfg.downloadable === false ? '' : 'CSV includes every matching row in table sort order';
         }
         if (cfg.sortable) {
             el.querySelectorAll('th.fw-sortable').forEach(function(th) {

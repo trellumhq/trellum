@@ -148,10 +148,11 @@ def effective_fields(declaration, binding) -> dict:
     if binding is None:
         return dict(declaration.config or {})
     fields = {**(binding.config or {}), **(declaration.config or {}), **(binding.credentials or {})}
-    # This framework lifecycle option is operator-owned: keep a portal
-    # override (including False) ahead of the repository declaration.
-    if "new_connection_per_query" in (binding.config or {}):
-        fields["new_connection_per_query"] = binding.config["new_connection_per_query"]
+    # Operator-owned boolean options: keep a portal override (including False)
+    # ahead of the repository declaration.
+    for opt in ("new_connection_per_query", "allow_post"):
+        if opt in (binding.config or {}):
+            fields[opt] = binding.config[opt]
     if declaration.type in INLINE_TYPES and (
         (binding.config or {}).get("path")
         or ((binding.config or {}).get("upload") and "path" in binding.config)

@@ -33,7 +33,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.accounts.models import Invitation, RecoveryCode, TotpDevice, UserSession
-from apps.assistant.models import AssistantSession, LlmUsage
+from apps.assistant.models import AssistantSession, LlmUsage, PrivateWork
 from apps.core.audit import audit
 from apps.core.models import AuditLog
 from apps.datasources.models import DataSource
@@ -119,6 +119,7 @@ def footprint(user, org, *, full: bool = False) -> dict[str, object]:
         "Favourite reports": ReportFavorite.objects.filter(
             user=user, report__studio__org=org
         ),
+        "Private assistant work (with source revisions)": PrivateWork.objects.filter(user=user, org=org),
         "Assistant conversations (with their transcripts)": AssistantSession.objects.filter(
             user=user, org=org
         ),
@@ -157,13 +158,28 @@ def _rows(pairs) -> list[dict]:
     return [{"label": label, "count": count} for label, count in pairs]
 
 
+def _footprint_count(qs):
+    if qs.model is PrivateWork:
+        from apps.assistant.models import AgentRun, WorkRevision, AnalysisCandidate, PreviewPreparation, PreparedPreview
+        from apps.assistant.native_activation_models import PrivatePublicationOutput, NativeActivationOperation
+        # The private-work bucket is deliberately deleted as one lineage.
+        # Include its cascades in the erasure preview without loading content.
+        return (qs.count() + PrivatePublicationOutput.objects.filter(review__work__in=qs).count()
+                + NativeActivationOperation.objects.filter(output__review__work__in=qs).count() + WorkRevision.objects.filter(work__in=qs).count()
+                + AgentRun.objects.filter(work__in=qs).count()
+                + AnalysisCandidate.objects.filter(run__work__in=qs).count()
+                + PreviewPreparation.objects.filter(candidate__run__work__in=qs).count()
+                + PreparedPreview.objects.filter(candidate__run__work__in=qs).count())
+    return qs.count()
+
+
 def preview(user, org) -> dict:
     """Exactly what the button is about to do, for the confirmation screen."""
     others = other_org_count(user, org)
     full = others == 0
 
     deleted = _rows(
-        [(label, qs.count()) for label, qs in footprint(user, org, full=full).items()]
+        [(label, _footprint_count(qs)) for label, qs in footprint(user, org, full=full).items()]
         + [(_SUBSCRIPTIONS_LABEL, _subscriptions(user, org).count())]
     )
     if full:
@@ -515,6 +531,10 @@ def erase(request, user, org) -> dict:
     pseudonymous handle the tombstone leaves behind. Recording the address
     "for the record" would undo the erasure in the record.
     """
+    # Serialize erasure from its first mutation, before collecting source
+    # cascades. No concurrent work admission may recreate private content.
+    from apps.assistant.work import lock_scope
+    lock_scope()
     full = other_org_count(user, org) == 0
 
     removed = {

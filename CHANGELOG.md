@@ -12,6 +12,455 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Make the Operations report view more compact and eliminate layout shifts during live runs: expanding a report now updates in place without rebuilding the page, opens directly on the live or latest terminal inside a fixed-height tabbed panel with a one-line health summary, moves run history and validation checks into separate tabs with status badges and historical log selection, and opens per-run recovery and diagnostic evidence in a compact modal dialog instead of inline table rows.
 - Include run `id` in `/api/reports/<slug>/status` history entries so operators can open any historical run's log tail directly in the Operations terminal.
 
+- Add a `Beta` badge to the top-left `AI workspace` navigation item in the
+  console shell.
+
+- Add read-only tabular file (`file`: CSV, Excel, Parquet), Google Sheets
+  (`google_sheets`), and OneDrive/SharePoint (`onedrive`) support to Portal AI
+  Chat via `SourceReadGrant` sheet allowlists, `describe_source`, and the
+  `read_tabular_source` durable worker tool (5,000-row / 2 MiB snapshots,
+  50-row previews, 50 MiB file/download bound, secret scrubbing, and zero
+  credentials or network access in the sandbox).
+
+- Add read-only `http_api` Data Sources (HTTPS-only, encrypted Bearer, custom
+  header, query-parameter, or Basic auth injection, SSRF & redirect protection,
+  secret scrubbing, and automatic normalization of array, columnar, keyed-map,
+  and envelope JSON/CSV responses with optional `json_path`) across both
+  standalone framework reports (`ReportContext.read_source`) and Portal AI Chat
+  (`fetch_api_source` durable worker tool gated by `SourceReadGrant` path
+  prefixes, without exposing credentials or internet access to the sandbox).
+
+- Raise `submit_answer` per-check evidence reference limit from 8 to 32 (matching
+  the evidence catalog ceiling) so multi-table investigations citing more than 8
+  queries can complete cleanly, and include `Toggle.css()` in native private
+  report previews so toggle filters and normalization pills render with dark
+  theme styling.
+
+- Align private build-evidence snapshot verification with the 8 MiB snapshot
+  limit, raise the default assistant turn deadline to 240 seconds for
+  multi-table investigations, and allow valid extra intended-context entries in
+  `submit_answer` without false-positive rejections.
+
+- Expand native private report preview with `BarChart`, `StackedBar`,
+  `ComboChart`, `AreaChart`, `DoughnutChart`, `ComparisonTable`, toggle
+  filters, and `FilterBar.propagate_to` (with plain-text escaping, 250k cell
+  preview budget, 8 MiB sandbox output limit, read-only `snapshots/` mount for
+  `analysis.py`, and updated CSP script hashes).
+
+- Decouple exploratory `query_source` snapshots from chat previews: queries now
+  fetch up to 5,000 rows (2 MiB, 8 MiB cumulative per private run) into full
+  sandbox snapshots while returning a compact 50-row preview (with total row
+  count) to the chat transcript and evidence UI.
+
+- Move selected report/analysis version and retention details out of the left
+  sidebar into a compact expandable header bar above the report, add centered
+  workspace loading overlay and clicked-button spinner feedback when opening
+  reports, and fix floating review dock button alignment and contrast to match
+  the framework `.fwrv-bar` layout.
+
+- Collapse per-turn Chat tool steps and exploratory queries into a single
+  expandable `Worked for …` / `Working…` disclosure directly above each
+  assistant response, allow non-blocking switching between conversations while
+  a chat is active, remove the empty-state `No reports in this chat yet.` note
+  from the sidebar, and clarify scalar-only single-query rules on
+  `query_source` / `describe_source` to prevent `jsonb_agg` and parallel-call
+  errors.
+
+- Refine dark-mode typography and Chat layout: raise dark-mode Chat and shell
+  primary text weight to 500 (keeping metadata at 400 and emphasis at 700),
+  render assistant replies as unboxed full-width prose while keeping user
+  messages in right-aligned bubbles, turn collapsed exploratory query bars into
+  quiet inline rows, frame the active conversation and its nested work items as
+  one grouped card in the sidebar, widen the chat canvas, and keep the
+  conversation list and visible transcript intact across transient reconnects
+  and background tab revalidation.
+
+- Attach the Chat clarification prompt seamlessly to the top of the composer
+  as a unified tab, keep the latest assistant question scrolled cleanly into
+  view above it, and remove glossy bubble gradients in favor of clean neutral
+  surfaces.
+
+- Redesign in-chat report and analysis output cards as compact horizontal
+  artifact cards with icon tiles and compact Open buttons, using crisp solid
+  surfaces and quiet grounding shadows across Chat bubbles, query bars,
+  clarification cards, and the composer.
+
+- Bundle self-hosted DM Sans (weights 400–700, SIL OFL) as the portal console
+  typeface with clean font smoothing; add an interactive clarification prompt
+  card docked above the Chat composer supporting A/B/C/D choices and an open
+  custom answer field (backed by optional structured `questions` on
+  `submit_answer` clarification responses); and replace text Copy/Pin buttons
+  on assistant messages with compact icon buttons.
+
+- Format numeric `answer_review` cell values cleanly with thousands separators
+  and bounded decimals (eliminating raw floating-point tails like
+  `.400000000000`), smoothly scroll expanded `<details>` disclosures into view
+  in Chat, add subtle reduced-motion-safe Chat micro-animations (3-dot thinking
+  wave, pulsing activity indicator, rotating disclosure chevrons, and live
+  entrance motion), and tighten KPI label brevity in `trellum-design`.
+
+- Advance active `work` context references when `append_private_source` creates
+  a new revision within the same turn (and refresh composer `work` chips when
+  work metadata updates), fixing the false `Source access changed` abort when
+  editing a private report via the Review Dock or an attached draft reference.
+
+- Fix non-USD currency guidance (`format="number"` + currency code) and typed
+  `date` guidance for `FilterBar` `date_range` in `report-starter` and
+  `trellum-design`; allow negated verification/approval disclaimers (e.g.
+  "not independently verified", "no approved canonical metric") in
+  `answer_review`; surface a sanitized 1-line exception diagnostic on failed
+  private sandbox builds; and polish Chat UI by collapsing `answer_review`
+  audit notes into a disclosure, grouping consecutive exploratory queries into
+  one bar, and fixing "1 row returned" pluralization.
+
+- Set `VolumeOptions.NoCopy = True` on Docker sandbox volume subpath mounts so
+  empty `/analysis/output` directories stay writable by the non-root sandbox
+  user, log bounded container stderr/stdout on non-zero sandbox exits, allow
+  `AT TIME ZONE` in exploratory PostgreSQL reads, and include the native private
+  preview v1 component contract in `report-starter` guidance.
+
+- Report every offending field and lexical category together when `submit_answer`
+  rejects a draft, emit safe structured server logs for answer-review rejections,
+  allow standard `IS [NOT] DISTINCT FROM` predicates in read-only exploratory
+  PostgreSQL queries, and include the bundled `trellum-analyst` skill in Portal
+  Chat's cached system prompt for ordinary analytical questions as well as
+  report builds.
+
+- Ship built-in `trellum-analyst` and `trellum-design` agent skills in the
+  `trellum` package, installed into `.agents/skills/` and `.claude/skills/` by
+  `trellum init` / `trellum setup project` (and cleanly removable via
+  `trellum setup project --remove`), exposed via `trellum guide analyst design`,
+  and bundled into Portal Chat's `report-starter` guidance.
+
+- Reuse the Trellum framework's review overlay modules (`trellum.review.inject.native_overlay_js`)
+  inside portal private report previews, adding Chart.js point/range targeting,
+  inline element comment popovers, numbered pins, and a viewport-pinned floating
+  review bar wired to Chat.
+
+- Support an authenticated HTTPS gateway address for the isolated live Chat
+  review, with secure cookies and exact-origin CSRF settings while retaining
+  the loopback-only application listener.
+
+- Open private reports at their measured content height, keeping Chat visible
+  during loading and preserving drafts when navigation is cancelled.
+
+- Give report status messages room inside their panel, without leaving a gap
+  when no message is shown.
+
+- Widen the desktop sidebar to 280px, keeping report content and Chat overlays
+  aligned with the shared navigation width.
+
+- Let private and published native reports grow to their content height so the
+  page scrolls instead of a nested report frame. Keep report tools and the Chat
+  overlay reachable, and show the page scrollbar only when content overflows.
+
+- Add compact report publication approval with a visible sharing notice,
+  optional technical details and existing-group access selection. Keep the
+  report frame and chat draft when leaving the form, and reconcile uncertain
+  operations without repeating publication. One explicit approval queues the
+  repository save and portal activation; show published only after the report
+  is available. Preserve approval deadlines and resume local activation after
+  a worker restart without repeating the Git write. Clear private state and
+  lock the composer when current account access is refused, including during
+  publication checks. Restore the selected audience when reopening a pending check.
+  Hide cancellation controls after successful publication.
+
+- Let administrators select existing permission groups for a report before
+  publication. Bind the reviewed audience to current group grants and apply
+  assignments atomically when the report becomes available in the portal.
+  Refuse changed group mappings during audience lock acquisition and preserve
+  full-size grant identifiers in browser responses.
+
+- Offer seven-day generated-data retention in organization settings with bounded
+  impact estimates, explicit confirmation and a future start date. Preserve
+  existing policies until confirmed, allow cancellation, and recheck policy and
+  active work during cleanup. Slow report-file deletion does not block Chat
+  writes across the instance. Keep upload saves separate from generated-data
+  approval and defer native output cleanup while its studio has an open review.
+  Let the isolated Chat review worker prepare retention estimates without
+  activating cleanup or deleting data.
+
+- Connect expired private reports to retained source in Chat without sending
+  the draft. Add owned repository-source import, review and explicit native
+  report replacement, preserving report identity, permissions and links.
+  Admit the chat and source import atomically and protect pending replacement
+  preparation during generated-data cleanup.
+
+- Add native report regeneration from freshly verified, unchanged
+  repository source. Require new exact-file confirmation and preserve the
+  report identity, permissions and links during atomic output replacement.
+  Retain content-free generation history, reserve replacement capacity, and
+  recover expired source imports without releasing live reader slots.
+
+- Add bounded expiry of private generated data while retaining report
+  source, query recipes, Keep references and original generation evidence.
+  Clear candidate, preview and staged copies together, refuse expired output,
+  and preserve active or uncertain work and its capacity reservations.
+  Keep inactivity cleanup accounting for partial failed or cancelled queries.
+  Read query results and expiry markers together during concurrent cleanup.
+
+- Exercise repository quota warnings with bounded context reads and make
+  tool-deadline stream checks independent of prompt preparation time.
+
+- Retain encrypted query recipes with private report source and freeze each
+  revision's selected query snapshots. Fresh reads can replace execution inputs
+  without dropping inherited access restrictions or moving earlier Keep pins.
+  Preserve recipes before clearing original query SQL during Chat retention.
+
+- Share bounded repository `context/` notes between local analysts and studio
+  Chat through literal search and cited line ranges. Recheck source-sharing
+  permissions, preserve inherited authoring restrictions, and reconcile note
+  changes from Git and project imports without loading every note into Chat.
+
+- Bound serialized Chat content and reserve durable recovery space before
+  admitting model calls or tool actions. Account for existing history in
+  bounded, resumable batches without erasing over-limit content, and show
+  measured chat storage in inactivity-policy previews when accounting is ready.
+
+- Review and schedule shorter organization Chat inactivity policies with a
+  future effective date, cancellation and resumable impact estimates. Apply
+  policy changes atomically with their audit record and continue cleanup in
+  bounded worker batches while preserving active, uncertain and kept work.
+
+- Recheck Chat activity and operation state during bounded inactivity cleanup,
+  preserve kept work, and report deferred cleanup separately from completed
+  deletions. Expired proposal reads cannot replace an admitted approval, and
+  one chat cannot run overlapping management approvals.
+
+- Configure stored-chat limits independently of AI setup, reconcile repeated
+  chat creation, and review deletion of owned history with explicit kept-work
+  discard. Lower limits preserve existing chats and unsent drafts. Bound manual
+  deletion by related records, stored payload size and database work time.
+  Keep chat-deletion confirmation targets comfortably tappable on phones.
+
+- Distinguish You and Trellum messages with shared speaker labels and bubble
+  colors across Chat and report widgets. Keep drafts editable when AI is
+  unavailable, show role-aware setup guidance, and recover readiness through
+  bounded read-only checks without submitting the draft.
+
+- Reconcile private report titles and preview readiness after asynchronous
+  preparation without another chat message or repeated preparation.
+
+- Show conversations and their named reports and analyses directly in the Chat
+  sidebar, without nested collapsible headings.
+
+- Refine private Chat work rows with Draft, Kept and Changed badges, a continuous
+  selection background and selected source/output details below the list.
+
+- Compact the private conversation tree with outline icons and per-item action
+  menus, retaining readable names, work states and phone touch targets.
+
+- Use a shared Portal and AI workspace shell with private conversation trees,
+  named analysis and full-width report views. Native previews reuse framework
+  element selection in an optional authoring chat overlay with editable queued
+  requests. Context chips, message bubbles and activity feedback share one UI.
+
+- Separate Workspace authoring, published-report questions and Portal assistance
+  with immutable conversation purposes and server-enforced tool permissions.
+  Context pickers expose authorized report, source and current-chat work
+  references; report handoffs start empty Workspace chats. Historical sessions
+  retain their identity and read-only access without acquiring new permissions.
+
+- Add an opt-in local Chat review workspace with fabricated sales data, private
+  analysis, native report previews, Keep and simulated publication. Its dedicated
+  profile preserves normal installation behavior and performs no live model,
+  generated-code or GitHub execution. A second dedicated project can review a
+  newer build without replacing the first instance or its saved work.
+
+- Deliver private Chat analysis as authorized inline tables and notes, and prepare requested reports in the existing native pane. Reconcile private run continuations after reloads and lost responses; exploratory cells retain structured answer review.
+  Keep older results reachable in the chat while limiting hydrated tables to four results at a time.
+  Preserve focused tables after successful continuation and account for escaped data in provider evidence limits.
+
+- Add durable private Chat run admission, worker orchestration and session status, cancellation and candidate-reference continuation. Execution remains unavailable without a trusted runtime.
+
+### Fixed
+
+- Align Chat regression fixtures and status checks with storage accounting and
+  shared composer feedback; browser captures work without an artifact-path override.
+
+- Preserve the assistant launcher's header footprint while availability loads,
+  and exercise model qualification turns through durable Chat checkpoints.
+
+- Keep oversized tool-delivery errors consistent in history and live status,
+  and count compatibility-stream fragments without repeated SDK snapshots.
+
+- Distinguish recognized provider credit and quota failures from temporary rate
+  limits, stop without retrying quota failures, and show sanitized Chat error
+  messages while retaining the question draft.
+
+- Keep report date-range controls the same height as dropdown filters and keep
+  bulk-selection actions together beside wrapping filter labels.
+
+- Stop and remove private report frames when returning to Conversation, while
+  preserving the draft and restoring the report through its authorized preview.
+
+- Keep assistant lifecycle handlers in the owning studio document so hosted
+  report frames can navigate and unload without accessing an unmounted panel.
+
+- Preserve metering when function arguments exceed JSON nesting limits, and
+  discover paginated Anthropic model catalogs within the 500-entry bound and
+  shared request deadline.
+
+- Use temporary screenshot directories for Chat browser checks when no artifact
+  output path is configured.
+
+- Restore frozen report content after browser cache returns, recover timed-out
+  reads, exclude native registrations from source reconciliation queues, and
+  record cancellation atomically with private staging erasure.
+
+- Keep preview validation, fresh repository checks and report activation
+  distinct in private publication review.
+
+- Recover rejected publication admission through authorized saved status while
+  preserving reviewed files and Chat drafts. Briefly unavailable operation reads
+  retain the original identity and never repeat an uncertain publication request.
+
+- Parse audit call sites independently of quote style, excluding comments and
+  examples from audit-registry completeness checks.
+
+- Retain native validation when rendering finishes during private publication
+  review preparation, without waiting indefinitely on invalid finished output.
+
+- Cancel unfinished native preparation when its private source review is
+  canceled or fails, preserving running reservations until confirmed termination
+  and retaining completed private previews. Explain stale review evidence in
+  readable messages.
+
+- Synchronize private publication-review browser checks with completed background
+  results while retaining separate rendering and consent checks.
+
+- Recover brief local storage contention during private review admission,
+  confirmation and cancellation without repeating uncertain writes.
+  Keep earlier reviews reachable after a rejected new request, while recovering
+  any committed operation by its exact identity.
+
+- Prevent recursive repository copying from including quarantined source after
+  changing the report root to an ancestor directory.
+
+- Classify destination-quarantine audit events as mutations.
+
+- Identify namespace-creation denials in the operator preview readiness check
+  with a fixed reason code while retaining the failed state and withholding
+  raw process diagnostics.
+
+### Added
+
+- Add explicit direct OpenAI Responses selection with private stateless
+  continuation, protocol-specific connection checks and model catalog labels.
+  Existing providers retain their protocols. A separate opt-in, loopback-only
+  review profile starts without a key and limits live Chat to authorized reads
+  of fabricated report data; it does not enable generated-code execution.
+
+- Add opt-in qualification of multiple provider/model configurations through
+  the Chat answer workflow, with synthetic report evidence, follow-up checks
+  and separate answer-capability and usage observations.
+
+- Add disconnected input-sealing and read-only observation contracts with
+  bounded manifest and filesystem checks and explicit partial/unknown outcomes.
+  Public entry points refuse operation until trusted lifecycle admission exists;
+  this component does not enable execution or qualify a runtime.
+
+- Add bounded private input staging for the Linux qualification worker, with
+  exact byte and tree verification, exclusive file creation and explicit
+  partial-write and helper-stop uncertainty. Staged inputs require independent
+  read-only sealing and authorization before execution.
+
+- Add a disconnected Linux qualification collector for fixed stopped-output
+  files, with descriptor and mount checks, bounded immutable bytes and explicit
+  uncertain helper cleanup. It does not enable sandbox execution or admit output.
+
+- Add explicit **Make available in portal** for confirmed private Chat
+  publications. Preserve the reviewed audience and publish validated output as
+  a studio-owned report, with private Chat content kept separate. Activation
+  uses the original review window, independently of Git write expiry. Frozen
+  output follows report access and built-data retention; source quarantine and
+  execution restrictions remain in place.
+
+- Add explicit **Publish to repository** after exact-file disclosure confirmation
+  in private Chat. Queue the reviewed files atomically, recheck current browser
+  and source authority in the runner, and recover uncertain outcomes with bounded
+  read-only checks. Verified success shows **In repository · not live**; stopping
+  cannot undo an accepted write and publication never activates a report.
+
+- Add an internal single-attempt GitHub publisher for exact reviewed source,
+  with durable write permits, encrypted plans and read-only outcome recovery.
+  Uncertain writes cannot be replayed, and private erasure preserves permanent
+  outcome records and destination quarantine. Repository writes do not activate
+  reports.
+
+- Bind new private publication reviews to exact validated native output and
+  its installed renderer. Add internal atomic publication admission with
+  permanent destination quarantine and content-free receipts; earlier reviews
+  retain their meaning. Admission alone does not write to Git or activate reports.
+
+- Prepare private publication reviews with automatic background repository
+  checks. Recover the exact operation after interrupted responses or reloads,
+  and invalidate confirmation when its evidence expires or changes. Preparing
+  a review does not publish its source.
+
+- Add bounded read-only GitHub repository verification for new private source
+  reviews. Bind fresh branch and destination evidence to the exact source and
+  repository configuration, with private retention and cancellation. Earlier
+  reviews and consent retain their semantics; verification does not publish source.
+
+- Preserve eligible private report directories during restricted preview builds
+  and bind source review evidence to the executed files. Distinguish selected
+  source from private snapshot inputs; keep evidence encrypted and retain
+  metadata-only Chat history. Preview builds do not publish source.
+
+- Review exact private report files in Chat and explicitly confirm broader
+  repository access as their author. Bind confirmation to the current source,
+  destination and permissions; reconcile interrupted review requests without
+  repeating writes. Confirmation does not publish or activate a report.
+
+- Add encrypted immutable private source reviews and durable destination
+  quarantine across repository ingestion, legacy builds and report delivery.
+  Reviews do not authorize disclosure, Git publication or report activation.
+  Preserve queued build requests during synchronization and keep busy recovery
+  work from interrupting other studios.
+
+- Allow encrypted private analysis source and validated same-chat query selection,
+  with fixed result guidance and cumulative snapshot limits. Keep analysis work
+  outside report navigation; execution requests remain unavailable without admission.
+
+- Add a bounded v1 standalone analysis-data export and validation contract, with
+  an internal authorized reader for quarantined private analysis results.
+
+- Add an offline analysis-runtime qualification CLI with strict operator profiles,
+  an eleven-control evidence inventory and synthetic probe preparation. It cannot
+  launch probes, qualify a runtime or activate execution.
+- Build ordinary report generators into bounded native preview documents through
+  an explicit package command. Private report runs preserve relative helpers and
+  authorization dependencies, validate input layout before claiming execution,
+  and require separate validation and rendering of their output. Execution stays
+  unavailable without verified runtime controls.
+- Package the trusted preview renderer in a fixed read-only installation shared
+  by web and workers, with an operator check for installation identity and actual
+  rendering readiness. Restricted runtime policies report unavailable explicitly.
+- Let the existing chat agent create, read and revise private report source with
+  package guidance, exact revision checks and durable turn identities. Copied
+  report and source permissions remain attached through edits and retention.
+  Saving source does not execute it or publish it to Git.
+- Open private native reports beside Chat with named tabs, version-specific
+  Keep, private work history and mobile Chat/Report navigation. Preparation uses
+  the matching installed package in a restricted process and rechecks source
+  permissions before metadata or content delivery. Draft work stays outside Git.
+- Connect private analysis runs to versioned execution receipts, cleanup after
+  content erasure and encrypted output candidates. Output remains unservable,
+  and execution requires independent runtime and termination verification.
+- Add package-owned native private previews with bounded document validation,
+  embedded assets, linked filters, charts, KPIs and tables. Unsupported executable
+  content fails explicitly; execution and portal serving are separate integrations.
+- Add an optional OpenSandbox adapter with persisted mutation intents, bounded
+  output quarantine and separate conformance and termination evidence contracts.
+  Private analysis execution remains unavailable without verified runtime controls.
+- Add private conversation source storage with encrypted immutable revisions,
+  explicit retention pins, inherited source-policy evidence and bounded quotas.
+- Add internal durable agent-run admission, lease fencing, cancellation and
+  termination-confirmed reservations. No execution backend or run endpoint is enabled.
+- Add a full-page Chat workspace for users with full studio access, with private
+  paginated conversations, deep links and the existing inline answers and source evidence.
+
 ### Fixed
 
 - Give the login email field explicit mobile email-keyboard hints and disable
@@ -111,6 +560,16 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Report AI usage checks use recorded completions, not a guaranteed provider
   spending ceiling. Concurrent requests and provider work with unknown outcomes
   can exceed recorded spend; use provider-side limits for a hard billing cap.
+
+### Upgrade notes
+
+- Existing Chat history needs logical-byte accounting before new content can
+  grow. After migration, run `python manage.py backfill_chat_storage --organization ID`
+  for each organization with saved chats, repeating its bounded pages until
+  `complete` is true. Reads and deliberate erasure stay available. The command
+  retains oversized history and uncertain operations; see
+  [serialized chat capacity](docs/customer/operations/data-retention.md#serialized-chat-capacity)
+  for limits and cases that need operator attention.
 
 ## [0.10.1] — 2026-11-08
 

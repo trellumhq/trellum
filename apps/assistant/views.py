@@ -20,11 +20,12 @@ import logging
 import re
 import threading
 import time
-from datetime import timedelta
+import uuid
 from functools import wraps
 
 from django.conf import settings
 from django.core.exceptions import PermissionDenied
+from django.db import DatabaseError, transaction
 from django.db.models import Q
 from django.http import Http404, HttpResponse, JsonResponse, StreamingHttpResponse
 from django.shortcuts import get_object_or_404
@@ -34,6 +35,7 @@ from django.views.decorators.http import require_http_methods, require_POST
 from apps.assistant import actions
 from apps.assistant import budget as budget_mod
 from apps.assistant import llm
+from apps.assistant.storage import StorageError
 from apps.assistant.models import AssistantSession, ProposedAction, infer_title
 from apps.assistant.system_prompt import build_system_prompt
 from apps.assistant.tools import AssistantToolbox
@@ -63,7 +65,10 @@ def _widget_bundle() -> str:
         if _WIDGET_CACHE is None:
             static_dir = settings.BASE_DIR / "static"
             css = (static_dir / "assistant.css").read_text(encoding="utf-8")
-            js = (static_dir / "assistant.js").read_text(encoding="utf-8")
+            js = "\n".join(
+                (static_dir / name).read_text(encoding="utf-8")
+                for name in ("actions.js", "assistant.js")
+            )
             _WIDGET_CACHE = (
                 "(function(){var s=document.createElement('style');"
                 "s.textContent=" + json.dumps(css) + ";"
@@ -115,6 +120,42 @@ def _org_from_request(request):
     return None
 
 
+def _availability_reason(reason, *, can_configure):
+    """Readiness copy must never echo stored provider diagnostics."""
+    reason = reason if isinstance(reason, str) else ""
+    setup = "The AI assistant is not configured for this organization."
+    disabled = "The AI assistant is disabled for this organization."
+    report = "Open a report you can view to use the AI assistant."
+    if reason == report:
+        return report
+    if reason == setup:
+        return setup if can_configure else "The AI assistant is not configured. An organization admin must set up AI."
+    if reason == disabled:
+        return disabled if can_configure else "The AI assistant is disabled for this organization. Contact an organization admin."
+    credentials = any(word in reason.lower() for word in ("credential", "api key", "authentication"))
+    if not can_configure:
+        return (
+            "AI credentials are missing or invalid. Contact an organization admin."
+            if credentials else "AI model or connection setup needs attention. Contact an organization admin."
+        )
+    if reason in {
+        "The AI assistant needs an organization context.",
+        "Enter a model or deployment in AI settings.",
+        "Unsupported LLM provider.",
+        "Workload identity is not authorized for this organization.",
+        "Add cloud credentials in AI settings.",
+        "No LLM API key configured for this organization. An org admin can add one under AI settings.",
+    }:
+        return reason
+    if credentials:
+        return "AI credentials are missing or invalid. Review AI settings."
+    if reason.startswith("Set input and output prices"):
+        return "Set input and output prices in AI settings to enforce budgets, or leave both budgets blank."
+    if reason.startswith("Test the connection"):
+        return "Test the connection in AI settings to verify model/API support."
+    return "AI model/API compatibility needs verification in AI settings."
+
+
 def available(request):
     """Instance-level probe kept for backward compatibility.
 
@@ -132,6 +173,7 @@ def available(request):
             {"available": False, "reason": "No organization context for the AI assistant."}
         )
     ok, reason = llm.is_available_cached(org)
+    reason = "" if ok else _availability_reason(reason, can_configure=request_org_access(request, org).is_org_admin)
     return JsonResponse({"available": ok, "reason": reason})
 
 
@@ -178,6 +220,9 @@ def studio_available(request, org_slug, studio_slug):  # noqa: ARG001
     # report page (which renders no form). Minting the token here guarantees
     # the csrftoken cookie exists for the POSTs that follow.
     get_token(request)
+    actor = request.headers.get("X-Trellum-Chat-Actor")
+    if actor is not None and actor != str(request.user.pk):
+        return JsonResponse({"code": "identity_changed"}, status=403)
     ok, reason = llm.is_available_cached(request.org)
     restricted = not request.org_roles.has_full_studio_visibility(request.studio)
     report = None
@@ -194,10 +239,12 @@ def studio_available(request, org_slug, studio_slug):  # noqa: ARG001
         report=report,
     )
     can_configure = request.org_roles.is_org_admin
+    reason = "" if ok else _availability_reason(reason, can_configure=can_configure)
     return JsonResponse({
         "available": ok,
         "reason": reason,
         "studio_name": request.studio.name,
+        "actor_id": str(request.user.pk),
         "configured": OrgAssistantConfig.objects.filter(org=request.org).exists(),
         "can_configure": can_configure,
         "settings_url": f"/orgs/{request.org.slug}/settings/assistant" if can_configure else None,
@@ -223,6 +270,14 @@ def _session_only(view):
     def wrapper(request, *args, **kwargs):
         if getattr(request, "api_key", None) is not None:
             return JsonResponse({"error": "session_required"}, status=403)
+        # A long-lived Chat tab must not submit its draft under a different
+        # account after another tab changes the browser's session cookie.
+        actor = request.headers.get("X-Trellum-Chat-Actor")
+        if actor is not None and actor != str(request.user.pk):
+            return JsonResponse({
+                "code": "identity_changed",
+                "error": "Your signed-in account changed. Open Chat again to continue.",
+            }, status=403)
         return view(request, *args, **kwargs)
 
     return wrapper
@@ -234,9 +289,20 @@ SESSION_LIST_CAP = 200
 
 
 def _session_rows(request):
-    rows = AssistantSession.objects.filter(
+    from .purposes import requested, partition
+    purpose = requested(request)
+    rows = partition(AssistantSession.objects.filter(
         user=request.user, org=request.org, studio=request.studio
-    ).select_related("report", "alert_run__rule")
+    ), purpose).select_related("report", "alert_run__rule")
+    if purpose == 'report_qa':
+        from apps.reports.models import Report
+        permitted = visible_reports(request.user, Report.objects.filter(
+            studio=request.studio, present_in_scan=True, kind=Report.KIND_REPORT), request=request).order_by().values('pk')
+        rows = rows.filter(scope='report', report_id__in=permitted)
+        report_slug = request.GET.get('report')
+        if report_slug is not None:
+            rows = rows.filter(report__slug=report_slug)
+        return rows
     restricted = not request.org_roles.has_full_studio_visibility(request.studio)
     if not restricted:
         return rows.filter(Q(scope=AssistantSession.SCOPE_FULL) | Q(
@@ -261,9 +327,10 @@ def _session_rows(request):
     )
 
 
-def _get_session(request, session_id: int) -> AssistantSession:
+def _get_session(request, session_id: int, *, metadata_only=False) -> AssistantSession:
     """One of the requesting user's sessions in this studio, or 404."""
-    return get_object_or_404(_session_rows(request), pk=session_id)
+    rows = _session_rows(request)
+    return get_object_or_404(rows.defer("state") if metadata_only else rows, pk=session_id)
 
 
 def _report_for(studio, slug: str):
@@ -285,14 +352,28 @@ def caller_role(request) -> str:
 @_session_only
 def sessions(request, org_slug, studio_slug):  # noqa: ARG001
     if request.method == "GET":
+        from .purposes import requested
+        if requested(request) == 'report_qa' and not request.GET.get('report'):
+            return JsonResponse({'sessions': []})
         rows = _session_rows(request).order_by("-updated_at", "-pk")[:SESSION_LIST_CAP]
         return JsonResponse({"sessions": [s.to_summary() for s in rows]})
 
     body = json_body(request)
+    from .purposes import requested, LEGACY, REPORT_QA
+    purpose = requested(request)
+    if not isinstance(body.get('report', ''), str):
+        return JsonResponse({'error': 'Report must be a published report slug.'}, status=400)
     report_slug = (body.get("report") or "").strip()
     report = _report_for(request.studio, report_slug)
     full = request.org_roles.has_full_studio_visibility(request.studio)
-    if not full:
+    if purpose in ('workspace', 'portal'):
+        if not full:
+            raise Http404
+        if report_slug:
+            return JsonResponse({'error': 'Use a report reference to start workspace context.'}, status=400)
+    if purpose == REPORT_QA and report is not None and report.kind != 'report':
+        raise Http404
+    if purpose == REPORT_QA or not full:
         if not report_slug:
             return JsonResponse({"error": "A report is required for this conversation."}, status=400)
         from apps.reports.models import Report
@@ -305,41 +386,42 @@ def sessions(request, org_slug, studio_slug):  # noqa: ARG001
             return JsonResponse(
                 {"error": "Report access is unavailable. Contact your administrator."}, status=503
             )
-    session = AssistantSession.objects.create(
-        user=request.user,
-        org=request.org,
-        studio=request.studio,
-        report=report,
-        scope=AssistantSession.SCOPE_FULL if full else AssistantSession.SCOPE_REPORT,
-        title="New conversation",
-    )
-    return JsonResponse(session.to_full(), status=201)
+    from .admission import admit, request_key, ChatLimitReached
+    try:
+        session, created = admit(request, key=request_key(request), report=report,
+            scope=AssistantSession.SCOPE_REPORT if purpose == REPORT_QA or not full else AssistantSession.SCOPE_FULL,
+            purpose=None if purpose == LEGACY else purpose, title="New conversation")
+    except ValueError as exc:
+        if isinstance(exc, (ChatLimitReached, StorageError)):
+            return exc.response()
+        return JsonResponse({'error': str(exc)}, status=400)
+    return JsonResponse(session.to_full(), status=201 if created else 200)
 
 
 @require_studio_role(roles.VIEWER)
-@require_http_methods(["GET"])
+@require_http_methods(["GET", "POST"])
 @_session_only
 def from_alert(request, org_slug, studio_slug, run_id):
-    """The alert email's "open in the assistant" link: a new conversation
-    bound to that evaluation, opened on the report's page. The widget reads
-    ``?assistant=<id>`` at load (the ``?rdw=1`` deep-link shape), adopts the
-    session for this studio and opens the panel."""
-    from django.shortcuts import redirect
-
+    """Review an alert entry; POST intentionally opens one private chat per run."""
+    from django.shortcuts import redirect, render
     from apps.alerts.models import AlertRun
+    from .admission import admit, ChatLimitReached
 
-    run = get_object_or_404(
-        AlertRun.objects.select_related("rule__report"), pk=run_id, rule__studio=request.studio
-    )
-    full = request.org_roles.has_full_studio_visibility(request.studio)
+    run = get_object_or_404(AlertRun.objects.select_related("rule__report"),
+        pk=run_id, rule__studio=request.studio)
     if not can_view_report(request.user, run.rule.report, request=request):
         raise Http404
-    session = AssistantSession.objects.create(
-        user=request.user, org=request.org, studio=request.studio, report=run.rule.report,
-        alert_run=run,
-        scope=AssistantSession.SCOPE_FULL if full else AssistantSession.SCOPE_REPORT,
-        title=f"Alert: {run.title or run.rule.name}"[:200],
-    )
+    if request.method == 'GET':
+        return render(request, 'assistant/alert_entry.html', {'run': run})
+    try:
+        session, _ = admit(request, key=f'alert:{run.pk}', report=run.rule.report,
+            alert_run=run, scope='report', purpose='report_qa',
+            title=f"Alert: {run.title or run.rule.name}"[:200])
+    except ChatLimitReached as exc:
+        return render(request, 'assistant/alert_entry.html', {'run': run, 'limit': exc.payload}, status=409)
+    except StorageError as exc:
+        return render(request, 'assistant/alert_entry.html', {'run': run, 'limit': {
+            'error': str(exc), 'manage_url': f'/orgs/{org_slug}/my-chats'}}, status=409)
     return redirect(f"/s/{org_slug}/{studio_slug}/r/{run.rule.report.slug}/?assistant={session.pk}")
 
 
@@ -351,10 +433,24 @@ def session_detail(request, org_slug, studio_slug, session_id):  # noqa: ARG001
     if request.method == "DELETE":
         from apps.core.audit import audit
 
-        # A deleted transcript is gone for good; the trail keeps that it was.
-        audit(request, "assistant.session.delete", target=session, title=session.title,
-              message_count=session.to_summary()["message_count"])
-        session.delete()
+        from copy import copy
+        from django.db import DatabaseError, transaction
+        from .work import KeptWorkError, lock_scope
+
+        # Record success only after the kept-work guard permits deletion. Keep
+        # audit metadata to identifiers/counts, without conversation text.
+        target = copy(session)
+        message_count = session.to_summary()["message_count"]
+        try:
+            with transaction.atomic():
+                lock_scope()
+                session.delete()
+                if audit(request, "assistant.session.delete", target=target, message_count=message_count) is None:
+                    raise DatabaseError("Conversation deletion audit could not be recorded.")
+        except KeptWorkError as exc:
+            return JsonResponse({"error": str(exc), "code": "kept_work"}, status=409)
+        except DatabaseError:
+            return JsonResponse({"error": "The conversation could not be deleted. It is still saved."}, status=503)
         return JsonResponse({"ok": True})
     from apps.assistant.source_tools import check_history
     try:
@@ -396,11 +492,46 @@ def _page_context(page) -> str | None:
 @_session_only
 def session_message(request, org_slug, studio_slug, session_id):  # noqa: ARG001
     session = _get_session(request, session_id)
+    from . import storage
+    if int(request.META.get('CONTENT_LENGTH') or 0) > storage.BODY_BYTES:
+        return JsonResponse({'code': 'chat_payload_too_large', 'error': 'This chat request exceeds 64 KiB.'}, status=413)
+    if not hasattr(request, '_body'):
+        from io import BytesIO
+        request._body = request.read(storage.BODY_BYTES + 1)
+        request._stream = BytesIO(request._body)
+    if len(request.body) > storage.BODY_BYTES:
+        return JsonResponse({'code': 'chat_payload_too_large', 'error': 'This chat request exceeds 64 KiB. Your saved history is unchanged.'}, status=413)
     body = json_body(request)
+    from . import context_refs
+    continuing = bool(body.get('resume_source_query') or body.get('resume_private_run'))
+    try:
+        supplied_refs = context_refs.validate(body.get('context_refs', []))
+        if continuing and supplied_refs:
+            return JsonResponse({'error': 'Continuations cannot replace their context.'}, status=400)
+        refs = session.state.get('_turn_context_refs', []) if continuing else supplied_refs
+        resolved = context_refs.resolve(refs, studio=request.studio, actor=request.user, session=session)
+        # Missing client revisions mean "pin now", never "follow latest" at
+        # later tool/delivery boundaries or a durable continuation.
+        refs = [{key: item[key] for key in ('kind', 'id', 'revision')} for item in resolved]
+    except ValueError as exc:
+        return JsonResponse({'error': str(exc)}, status=400)
+    except PermissionDenied:
+        return JsonResponse({'error': 'Conversation context is unavailable or changed.'}, status=403)
+    if session.purpose != 'workspace' and continuing:
+        return JsonResponse({'error': 'Continue admitted private work from its workspace conversation.'}, status=403)
     message = (body.get("message") or "").strip()
     resume_id = body.get("resume_source_query")
-    if not message and not resume_id:
-        return JsonResponse({"error": "missing 'message'"}, status=400)
+    private_resume = body.get('resume_private_run')
+    if not message and not resume_id and not private_resume:
+        return JsonResponse({'error': "missing 'message'"}, status=400)
+    if sum(bool(v) for v in (message, resume_id, private_resume)) != 1:
+        return JsonResponse({'error': 'Supply exactly one message or continuation identity.'}, status=400)
+    if session.state.get('_private_run_continuing'):
+        return JsonResponse({'error': 'The provider continuation has an unconfirmed outcome; it cannot be replayed.',
+            'code': 'continuation_unconfirmed'}, status=409)
+    if session.state.get('_private_run_pending') and not private_resume:
+        return JsonResponse({'error': 'A private run continuation is outstanding.',
+            'private_run_pending': session.state['_private_run_pending']}, status=409)
     from apps.assistant.source_tools import check_history, resume
     try:
         check_history(session, actor=request.user, studio=request.studio)
@@ -418,10 +549,13 @@ def session_message(request, org_slug, studio_slug, session_id):  # noqa: ARG001
                 status=409,
             )
     page_context = _page_context(page)
+    if resolved:
+        # Labels and IDs are quoted data, never caller-authored evidence/instructions.
+        page_context = (page_context or '') + '\nAttached context references (metadata only): ' + json.dumps(resolved)
 
     ok, reason = llm.is_available(request.org)
     if not ok:
-        return JsonResponse({"error": reason}, status=503)
+        return JsonResponse({"error": _availability_reason(reason, can_configure=request.org_roles.is_org_admin)}, status=503)
 
     allowed, reason = budget_mod.precheck(request.org, request.user)
     if not allowed:
@@ -456,27 +590,54 @@ def session_message(request, org_slug, studio_slug, session_id):  # noqa: ARG001
     # One reply at a time per conversation. A conditional UPDATE is the
     # whole lock: it succeeds only when no other turn holds the row, and the
     # claim expires with the deadline so a dead worker cannot wedge it.
-    now = timezone.now()
-    claimed = (
-        AssistantSession.objects.filter(pk=session.pk)
-        .filter(Q(in_flight_until__isnull=True) | Q(in_flight_until__lt=now))
-        .update(in_flight_until=now + timedelta(seconds=deadline_s + 10))
-    )
+    from . import turns
+    from .authoring_access import remember
+    try:
+        claimed = turns.claim(session, deadline_s + 10)
+    except storage.StorageError as exc:
+        return JsonResponse({'code': exc.code, 'error': str(exc)}, status=409)
     if not claimed:
         return JsonResponse(
             {"error": "A reply is still streaming in another tab.", "code": "busy"}, status=409
         )
-    # Reload after claiming: another completed turn may have changed the state
-    # between the initial access check and this conditional update.
-    session.refresh_from_db(fields=["state", "title"])
+    if not continuing:
+        session.state['_turn_context_refs'] = refs
+    toolbox.context_refs = refs
+    toolbox.checkpoint = lambda: turns.checkpoint(session)
     try:
+        # Attachments become durable authorization dependencies before disclosure.
+        context_refs.remember(toolbox, refs)
+        remember(toolbox)
         check_history(session, actor=user, studio=request.studio)
+    except storage.StorageError as exc:
+        turns.release(session)
+        return exc.response()
     except PermissionDenied:
-        AssistantSession.objects.filter(pk=session.pk).update(in_flight_until=None)
+        turns.release(session)
         return JsonResponse({"error": "Source access changed. Start a new conversation."}, status=403)
-    if not resume_id:
+    if session.state.get('_private_run_continuing'):
+        turns.release(session)
+        return JsonResponse({'error': 'The provider continuation cannot be replayed.',
+            'code': 'continuation_unconfirmed'}, status=409)
+    if session.state.get('_private_run_pending') and not private_resume:
+        turns.release(session)
+        return JsonResponse({'error': 'A private run continuation is outstanding.'}, status=409)
+    if private_resume:
+        from .private_runs import resume as resume_private
+        try:
+            if not resume_private(session, actor=user, studio=request.studio,
+                    run_uuid=private_resume, provider_identity=llm._connection_identity(config)):
+                turns.release(session)
+                return JsonResponse({'error': 'The private run is still running.'}, status=409)
+            message = None
+            toolbox.private_resume = True
+        except Exception as exc:
+            turns.release(session)
+            return JsonResponse({'error': 'This private run cannot resume this conversation.'},
+                status=403 if isinstance(exc, PermissionDenied) else 400)
+    if not resume_id and not private_resume:
         if session.state.get("_source_pending"):
-            AssistantSession.objects.filter(pk=session.pk).update(in_flight_until=None)
+            turns.release(session)
             return JsonResponse({"error": "A source read is still in progress.", "source_pending": session.state["_source_pending"]}, status=409)
         session.state["_source_steps"] = 0
         session.state["_question_clock"] = timezone.now().isoformat()
@@ -486,13 +647,13 @@ def session_message(request, org_slug, studio_slug, session_id):  # noqa: ARG001
     if resume_id:
         try:
             if not resume(session, actor=user, studio=request.studio, query_id=resume_id):
-                AssistantSession.objects.filter(pk=session.pk).update(in_flight_until=None)
+                turns.release(session)
                 return JsonResponse({"error": "The source read is still running."}, status=409)
             message = None
             resumed_evidence = next((e.get("provenance") for e in reversed(session.transcript)
                                      if e.get("role") == "tool" and (e.get("provenance") or {}).get("query_id") == str(resume_id)), None)
         except Exception as exc:
-            AssistantSession.objects.filter(pk=session.pk).update(in_flight_until=None)
+            turns.release(session)
             # Never expose UUID parsing, SQL, or driver exceptions.
             return JsonResponse({"error": "This source read cannot resume this conversation."}, status=403 if isinstance(exc, PermissionDenied) else 400)
 
@@ -503,6 +664,11 @@ def session_message(request, org_slug, studio_slug, session_id):  # noqa: ARG001
         # an idle connection and no way to show that anything was happening.
         yield _frame({"type": "turn_start", "session_id": session.pk, "model": config.model})
         try:
+            if private_resume:
+                check_history(session, actor=user, studio=request.studio)
+                result = getattr(session, '_private_result_delivery', None)
+                if result:
+                    yield _frame({'type': 'private_result', **result})
             if resumed_evidence:
                 check_history(session, actor=user, studio=request.studio)
                 yield _frame({"type": "source_evidence", "evidence": resumed_evidence})
@@ -511,6 +677,8 @@ def session_message(request, org_slug, studio_slug, session_id):  # noqa: ARG001
             from datetime import datetime
             question_clock = session.state.get("_question_clock")
             system_blocks = build_system_prompt(toolbox, now=datetime.fromisoformat(question_clock) if question_clock else None)
+            turns.check(session)
+            next_turn_check = time.monotonic() + 1.0
             for event in llm.stream_turn(
                 config,
                 session.state,
@@ -518,9 +686,19 @@ def session_message(request, org_slug, studio_slug, session_id):  # noqa: ARG001
                 toolbox=toolbox,
                 system_blocks=system_blocks,
                 page_context=page_context,
+                max_tokens=settings.ASSISTANT_MAX_OUTPUT_TOKENS,
                 remaining=remaining,
                 deadline_s=deadline_s,
             ):
+                # Draft text is buffered, and keepalives disclose no content.
+                # Bound progress checks by time, while checking every delivery
+                # or tool boundary immediately. Tools and saves also fence
+                # independently against the persisted generation.
+                now = time.monotonic()
+                if event.get("type") not in ("text_delta", "keepalive") or now >= next_turn_check:
+                    turns.check(session)
+                    context_refs.resolve(refs, studio=request.studio, actor=user, session=session)
+                    next_turn_check = now + 1.0
                 # Publish a complete server-rendered answer only at done.
                 # Usage, source pauses and errors cannot flush partial text.
                 if event.get("type") == "text_delta":
@@ -529,14 +707,14 @@ def session_message(request, org_slug, studio_slug, session_id):  # noqa: ARG001
                         raise ValueError("Answer exceeds the delivery bound.")
                     answer_text.append(event)
                     continue
-                if event.get("type") in ("usage", "done", "tool_use", "tool_result", "source_wait"):
+                if event.get("type") in ("usage", "done", "tool_use", "tool_result", "source_wait", "private_run_wait"):
                     check_history(session, actor=user, studio=request.studio)
                 if event.get("type") == "done":
                     for buffered in answer_text:
                         yield _frame(buffered)
                     answer_text.clear()
                     answer_bytes = 0
-                elif event.get("type") in ("error", "source_wait", "tool_use", "tool_result"):
+                elif event.get("type") in ("error", "source_wait", "private_run_wait", "tool_use", "tool_result"):
                     answer_text.clear()
                     answer_bytes = 0
                 if event.get("type") == "keepalive":
@@ -557,6 +735,13 @@ def session_message(request, org_slug, studio_slug, session_id):  # noqa: ARG001
                     if not still_ok:
                         yield _frame({"type": "error", "code": "budget", "message": why})
                         break
+        except storage.StorageError as exc:
+            yield _frame({'type': 'error', 'code': exc.code, 'message': str(exc)})
+        except PermissionDenied:
+            yield _frame({
+                "type": "error", "code": "access_changed",
+                "message": "Source access changed. Start a new conversation with your current permissions.",
+            })
         except Exception:  # provider exceptions can contain credentials or prompts
             logger.warning("assistant: turn failed (session %s)", session.pk)
             yield _frame({
@@ -564,11 +749,10 @@ def session_message(request, org_slug, studio_slug, session_id):  # noqa: ARG001
                 "message": "The assistant hit an unexpected error. Try again.",
             })
         finally:
-            session.in_flight_until = None  # release the claim with the same write
             try:
-                session.save()
+                turns.checkpoint(session, release=True)
             except Exception:
-                pass
+                turns.release(session)
         yield _frame({
             "type": "turn_end",
             "session_id": session.pk,
@@ -602,14 +786,19 @@ def _open_proposal(request, proposal_id: int):
     now = timezone.now()
     if proposal.status != ProposedAction.PROPOSED:
         return None, JsonResponse(
-            {"error": f"This action was already {proposal.status}.", "status": proposal.status},
+            {"error": f"This action was already {proposal.status}.", "status": proposal.status,
+             "result": proposal.result, "code": "action_unconfirmed" if proposal.status == "approved" else "action_decided"},
             status=409,
         )
     if proposal.expires_at < now:
-        proposal.status = ProposedAction.EXPIRED
-        proposal.save(update_fields=["status"])
+        expired = ProposedAction.objects.filter(pk=proposal.pk,
+            status=ProposedAction.PROPOSED, expires_at__lt=now).update(status=ProposedAction.EXPIRED)
+        if not expired:
+            proposal.refresh_from_db(fields=['status'])
+            return None, JsonResponse(
+                {'error': 'This action was already decided.', 'status': proposal.status}, status=409)
         return None, JsonResponse(
-            {"error": "This proposal has expired. Ask again.", "status": proposal.status}, status=410
+            {"error": "This proposal has expired. Ask again.", "status": ProposedAction.EXPIRED}, status=410
         )
     until = proposal.session.in_flight_until
     if until and until > now:
@@ -619,15 +808,25 @@ def _open_proposal(request, proposal_id: int):
     return proposal, None
 
 
+@transaction.atomic
 def _close_proposal(proposal: ProposedAction, status: str, result: str) -> JsonResponse:
     """Record the decision on the row, on the card's transcript copy and as a
     tool entry, then answer with the line the panel sends back as the next
     user turn."""
+    from .work import lock_scope
+    lock_scope()
+    session = AssistantSession.objects.select_for_update().filter(pk=proposal.session_id).first()
+    if session is None or session.turn_token or session.in_flight_until:
+        return JsonResponse({'error': 'This conversation is busy or unavailable.'}, status=409)
+    # An admitted approval owns its acknowledgement until closed; a concurrent
+    # reject must not replace that ownership while external work is running.
+    fresh = ProposedAction.objects.get(pk=proposal.pk)
+    if status == ProposedAction.REJECTED and fresh.status != ProposedAction.PROPOSED:
+        return JsonResponse({'error': 'This action was already decided.'}, status=409)
     proposal.status, proposal.result, proposal.decided_at = status, result, timezone.now()
     proposal.save(update_fields=["status", "result", "decided_at"])
     verb = "rejected" if status == ProposedAction.REJECTED else "approved"
     line = f"Action #{proposal.pk} {verb}" + (f": {result}" if result else ".")
-    session = proposal.session
     for entry in session.transcript:
         if (entry.get("proposal") or {}).get("id") == proposal.pk:
             entry["proposal"].update(status=status, result=result)
@@ -640,8 +839,31 @@ def _close_proposal(proposal: ProposedAction, status: str, result: str) -> JsonR
         "is_error": status == ProposedAction.FAILED,
         "ts": time.time(),
     })
-    session.save(update_fields=["state", "updated_at"])
+    session._storage_recovery = True
+    session.save(update_fields=["state", "updated_at", "turn_token", "in_flight_until"])
+    from . import storage
+    storage.release(session)
     return JsonResponse({"id": proposal.pk, "status": status, "result": result, "message": line})
+
+
+@transaction.atomic
+def _claim_proposal(proposal):
+    """Persist admission before external action; uncertain approval stays fenced."""
+    from .work import lock_scope
+    lock_scope()
+    session = AssistantSession.objects.select_for_update().filter(pk=proposal.session_id).first()
+    if (session is None or session.turn_token or session.in_flight_until
+            or session.proposals.filter(status=ProposedAction.APPROVED).exists()):
+        return False
+    from . import storage
+    storage.reserve(session, key='proposal:' + str(proposal.pk),
+        binding=[proposal.tool, proposal.arguments], recovery=storage.FRAME_BYTES + 524288,
+        call_id='proposal:' + str(proposal.pk))
+    changed = ProposedAction.objects.filter(pk=proposal.pk, status=ProposedAction.PROPOSED,
+        expires_at__gt=timezone.now()).update(status=ProposedAction.APPROVED)
+    if changed:
+        AssistantSession.objects.filter(pk=session.pk).update(updated_at=timezone.now())
+    return bool(changed)
 
 
 @require_studio_role(roles.VIEWER)
@@ -654,34 +876,76 @@ def proposal_approve(request, org_slug, studio_slug, proposal_id):  # noqa: ARG0
     proposal, refusal = _open_proposal(request, proposal_id)
     if refusal is not None:
         return refusal
+    if proposal.session.purpose != 'portal':
+        return JsonResponse({'error': 'Management actions require a Portal conversation.'}, status=403)
     if proposal.session.scope == AssistantSession.SCOPE_REPORT and (
         proposal.tool != "run_report"
         or proposal.arguments.get("slug") != proposal.session.report.slug
     ):
         return JsonResponse({"error": "You can no longer approve this action."}, status=403)
+    from . import storage
     config = llm.LLMConfig.for_org(request.org)
     if (
         config is None or not config.actions_enabled
         or actions.rank(caller_role(request)) < actions.rank(proposal.required_role)
     ):
         return JsonResponse({"error": "You can no longer approve this action."}, status=403)
+    if proposal.tool not in {'run_report', 'publish_repo_changes', 'create_alert', 'update_alert', 'configure_data_source', 'test_data_source'}:
+        return JsonResponse({'code': 'chat_action_receipt_unavailable',
+            'error': 'This action cannot guarantee a bounded durable acknowledgement. Use its management page.'}, status=409)
+    try:
+        claimed = _claim_proposal(proposal)
+    except storage.StorageError as exc:
+        return JsonResponse({'code': exc.code, 'error': str(exc)}, status=409)
+    if not claimed:
+        return JsonResponse({'error': 'This action is busy or was already decided.'}, status=409)
     body = json_body(request)
     secrets = {k: body[k] for k in proposal.secret_fields if body.get(k)}
+    if proposal.tool in ('configure_data_source', 'test_data_source'):
+        # IO happens after committed admission and outside every DB lock. The
+        # credential adapter commits a bounded factual save receipt atomically.
+        try:
+            result = actions.execute(request, proposal.tool, proposal.arguments, secrets,
+                proposal_id=proposal.pk, receipt_protocol=True)
+            status = ProposedAction.EXECUTED
+        except actions.ActionFailed as exc:
+            result, status = str(exc), ProposedAction.FAILED
+        except Exception:
+            return JsonResponse({'code': 'action_unconfirmed', 'error':
+                'The action outcome is unconfirmed. Saved operation facts are retained; it will not be replayed.'}, status=409)
+        audit(request, 'assistant.proposal.approve', target=proposal,
+            tool=proposal.tool, proposal_id=proposal.pk, status=status)
+        return _close_proposal(proposal, status, result)
+    # These adapters only enqueue database intent or mutate database rows. Their
+    # effect and full acknowledgement share this transaction; no provider/network
+    # call occurs under the locks. Unexpected outcomes roll the mutation back.
     try:
-        result = actions.execute(
-            request, proposal.tool, proposal.arguments, secrets, proposal_id=proposal.pk
-        )
-        status = ProposedAction.EXECUTED
-    except actions.ActionFailed as e:
-        result, status = str(e), ProposedAction.FAILED
-    except Exception:  # noqa: BLE001 -- the card must get an answer
-        logger.exception("assistant: proposal %s failed", proposal.pk)
-        result, status = "Error: the action failed unexpectedly.", ProposedAction.FAILED
-    audit(
-        request, "assistant.proposal.approve", target=proposal,
-        tool=proposal.tool, proposal_id=proposal.pk, status=status,
-    )
-    return _close_proposal(proposal, status, result)
+        with transaction.atomic():
+            from .work import lock_scope
+            lock_scope()
+            result = actions.execute(request, proposal.tool, proposal.arguments, secrets, proposal_id=proposal.pk)
+            storage.serialized(result, maximum=16384)
+            response = _close_proposal(proposal, ProposedAction.EXECUTED, result)
+            if response.status_code >= 400:
+                raise storage.StorageError()
+            audit(request, 'assistant.proposal.approve', target=proposal,
+                tool=proposal.tool, proposal_id=proposal.pk, status=ProposedAction.EXECUTED)
+            return response
+    except DatabaseError:
+        return JsonResponse({'code': 'action_unconfirmed',
+            'error': 'The action outcome is unconfirmed. It will not be replayed.'}, status=409)
+    except actions.ActionFailed as exc:
+        result = str(exc)
+        try:
+            storage.serialized(result, maximum=16384)
+        except storage.StorageError:
+            result = 'The action was refused. See its management page.'
+        return _close_proposal(proposal, ProposedAction.FAILED, result)
+    except Exception:
+        logger.exception('assistant: proposal %s rolled back', proposal.pk)
+        return _close_proposal(proposal, ProposedAction.FAILED,
+            'The action transaction was rolled back; no management change was committed.')
+
 
 
 @require_studio_role(roles.VIEWER)

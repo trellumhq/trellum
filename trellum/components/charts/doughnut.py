@@ -119,7 +119,7 @@ class DoughnutChart(Component):
                                       for v in self.df[self.label].tolist()]
         ctx.register(cid, cfg_d)
 
-        dl_btn = (
+        dl_btn = "" if ctx.plain_text else (
             f'<button class="fw-chart-dl" data-csv-chart="{cid}" '
             f'title="Download CSV">{_DOWNLOAD_SVG}</button>'
         )

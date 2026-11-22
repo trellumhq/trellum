@@ -1,0 +1,35 @@
+<div class="assistant-workspace-history tl-console-label" aria-label="Private conversation history">
+      <div class="assistant-workspace-history-body">
+        <button type="button" class="ui-btn primary" id="chatNew"><svg class="assistant-tree-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M10 4v12M4 10h12"/></svg><span>New chat</span></button>
+        <label for="chatSearch" class="sr-only">Search conversations</label>
+        <input type="search" id="chatSearch" class="ui-input" placeholder="Search conversations…" maxlength="200" data-page-search>
+        <p id="chatHistoryStatus" role="status">Loading conversations…</p>
+        <div id="chatSelectedTree">
+    <nav class="assistant-report-navigation" aria-label="Chat and report">
+      <button type="button" class="ui-btn ghost" id="privateChatView" aria-pressed="true"><svg class="assistant-tree-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M3.5 3.5h13v10h-8l-4 3v-3h-1zM6.5 7h7M6.5 10h4"/></svg><span>Conversation</span></button>
+      <button type="button" class="ui-btn ghost" id="privateReportView" aria-pressed="false" disabled>Report</button>
+    </nav>
+    <div class="assistant-private-work" id="privateWorkOverview">
+      <p id="privateWorkStatus" role="status"></p>
+      <ul id="privateWorkList" aria-label="Reports and analyses in this conversation"></ul>
+      <div class="assistant-workspace-pager">
+        <button type="button" class="ui-btn ghost" id="workPrevious" disabled>Previous</button>
+        <button type="button" class="ui-btn ghost" id="workNext" disabled>Next</button>
+      </div>
+    </div>
+
+</div>
+        <ul id="chatHistoryList" aria-label="Conversations"></ul>
+        <div class="assistant-workspace-pager" aria-label="Conversation pages">
+          <button type="button" class="ui-btn" id="chatPrevious" disabled>Previous</button>
+          <span id="chatPage"></span>
+          <button type="button" class="ui-btn" id="chatNext" disabled>Next</button>
+        </div>
+      </div>
+</div>
+
+{% comment %}Constant shell glyphs cloned by the two workspace controllers.{% endcomment %}
+<template id="chatTreeIcon-conversation"><svg class="assistant-tree-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M3.5 3.5h13v10h-8l-4 3v-3h-1zM6.5 7h7M6.5 10h4"/></svg></template>
+<template id="chatTreeIcon-report"><svg class="assistant-tree-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M4 3.5h8l4 4v9H4zM12 3.5v4h4M7 11h6M7 14h4"/></svg></template>
+<template id="chatTreeIcon-analysis"><svg class="assistant-tree-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M4 3.5h12v13H4zM7 7h6M7 10h6M7 13h4"/></svg></template>
+<template id="chatTreeIcon-more"><svg class="assistant-tree-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M5 10h.01M10 10h.01M15 10h.01"/></svg></template>

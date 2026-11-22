@@ -159,3 +159,12 @@ inputs, ratio denominator failure and fixed-versus-reactive scope. Inspect the
 rendered report on desktop and mobile, including wrapped context and controls.
 Use native report/section capture when context outside the canvas must travel
 with an image. For a human preview, follow `python -m trellum guide review`.
+
+## Restricted private previews
+
+For a bounded private interactive preview, author the ordinary native report
+objects, then call `trellum.preview.export_preview(ctx)` after adding the sections.
+The [version 1 profile](native-private-preview.md) lists supported components,
+options, limits and the trusted reconstruction API shared by local agents and
+embedding applications. Unsupported content fails explicitly. Ordinary builds
+retain their existing output.

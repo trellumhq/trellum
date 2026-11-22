@@ -1,0 +1,140 @@
+"""Native preview Chromium journey, with synthetic input and no review server."""
+import pytest
+from playwright.sync_api import expect, sync_playwright
+
+from trellum.components import Section
+from trellum.preview import export_preview, render_preview
+from trellum.testing.test_native_preview import HOSTILE, synthetic_context
+
+
+def _open(browser, width=1600, height=900):
+    page = browser.new_page(viewport={'width': width, 'height': height})
+    errors, requests = [], []
+    page.on('pageerror', lambda exc: errors.append(str(exc)))
+    page.on('request', lambda request: requests.append(request.url))
+    page.route('**/*', lambda route: route.abort())
+    page.set_content(render_preview(export_preview(synthetic_context())), wait_until='load')
+    page.wait_for_function('window._fwPreviewReady === true')
+    return page, errors, requests
+
+
+def _values(page):
+    return page.evaluate('Object.values(window._chartInstances)[0].data.datasets[0].data')
+
+
+def test_native_linked_filter_chart_table_and_hostile_text(tmp_path):
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page, errors, requests = _open(browser)
+        expect(page.locator('.fw-kpi-value')).to_have_text('100')
+        assert _values(page) == [30, 70]
+        expect(page.locator('.fw-data-table tbody tr')).to_have_count(4)
+        assert page.locator('img,iframe,object,embed,script[src],link[href]').count() == 0
+        expect(page.locator('a[href^="http"]')).to_have_count(1)
+        expect(page.locator('.trellum-source a')).to_have_attribute('rel', 'noopener noreferrer')
+        assert page.evaluate('window.pwned') is None
+        assert HOSTILE in page.locator('.fw-data-table').inner_text()
+        # Use the real searchable native dropdown's visible options.
+        page.locator('.ss-main').click()
+        page.locator('.ss-option').filter(has_text='A').filter(has_not_text='B').click()
+        expect(page.locator('.fw-kpi-value')).to_have_text('40')
+        assert _values(page) == [10, 30]
+        expect(page.locator('.fw-data-table tbody tr')).to_have_count(2)
+        page.keyboard.press('Escape')
+        # Date range uses the native picker and the same filter engine.
+        page.locator('.fw-date-trigger').click()
+        page.locator('input[data-edge="max"]').fill('2026-01-01')
+        page.locator('input[data-edge="max"]').dispatch_event('change')
+        expect(page.locator('.fw-kpi-value')).to_have_text('10')
+        assert _values(page) == [10]
+        expect(page.locator('.fw-data-table tbody tr')).to_have_count(1)
+        page.get_by_role('button', name='All', exact=True).click()
+        page.keyboard.press('Escape')
+        page.locator('select.fw-dropdown').evaluate('el => el._fwSlimSelect.setSelected([])')
+        expect(page.locator('.fw-kpi-value')).to_have_text('100')
+        # Sort and search operate on native delivered rows.
+        page.locator('th').filter(has_text='value').click()
+        expect(page.locator('tbody tr').first.locator('td').nth(2)).to_have_text('40')
+        page.locator('th').filter(has_text='value').click()
+        expect(page.locator('tbody tr').first.locator('td').nth(2)).to_have_text('10')
+        page.locator('.fw-table-search').fill('alpha')
+        expect(page.locator('tbody tr')).to_have_count(1)
+        expect(page.locator('tbody tr td').nth(2)).to_have_text('30')
+        page.locator('.fw-table-search').fill('')
+        expect(page.locator('tbody tr')).to_have_count(4)
+        # Ordinary chart pointer interaction produces a native tooltip.
+        page.evaluate("""() => {
+            const c = Object.values(window._chartInstances)[0];
+            c.options.animation = false; c.update();
+        }""")
+        point = page.evaluate("""() => {
+            const c=Object.values(window._chartInstances)[0], p=c.getDatasetMeta(0).data[0];
+            const r=c.canvas.getBoundingClientRect(); return {x:r.x+p.x,y:r.y+p.y};
+        }""")
+        page.mouse.move(point['x'], point['y'])
+        expect(page.locator('.fw-chart-tooltip')).to_be_visible()
+        expect(page.locator('.fw-chart-tooltip')).to_contain_text('2026-01-01')
+        page.mouse.move(0, 0)
+        page.locator('.fw-table-search').blur()
+        page.evaluate('scrollTo(0, 0)')
+        page.screenshot(path=str(tmp_path / 'desktop-1600x900.png'), full_page=True)
+        assert requests == [] and errors == []
+        browser.close()
+
+
+@pytest.mark.heavy
+def test_native_preview_mobile_layout(tmp_path):
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page, errors, requests = _open(browser, 390, 844)
+        expect(page.locator('.fw-kpi-value')).to_have_text('100')
+        boxes = page.locator('.fw-panel').evaluate_all('els => els.map(e=>{let r=e.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width}})')
+        assert boxes[1]['y'] > boxes[0]['y']
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        page.screenshot(path=str(tmp_path / 'mobile-390x844.png'), full_page=True)
+        assert requests == [] and errors == []
+        browser.close()
+
+
+def test_hostile_native_field_sinks_and_prototype_categories():
+    ctx = synthetic_context()
+    ctx.config['name'] = HOSTILE
+    ctx.set_header(subtitle=HOSTILE)
+    ctx.sections[1]['title'] = HOSTILE
+    grid = ctx.sections[1]['components'][1]
+    grid.children[0].title = HOSTILE
+    chart = grid.children[0].children[0]
+    chart.title = HOSTILE
+    chart.header_context = HOSTILE
+    column = 'note\" onfocus=\"window.pwned=1'
+    chart.df.rename(columns={'note': column}, inplace=True)
+    chart.x = column
+    grid.children[1].children[0].columns = ['day', 'group', 'value', column]
+    ctx.sections[1]['components'][0].kpis[0]['label'] = HOSTILE
+    ctx.add_section('', [Section(HOSTILE, [], collapsible=True)])
+    bar = ctx.sections[0]['components'][1]
+    bar.filters = [{'column':column, 'label':HOSTILE},
+                   {'column':'day', 'type':'date_range', 'label':HOSTILE}]
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page()
+        errors, requests = [], []
+        page.on('pageerror', lambda exc: errors.append(str(exc)))
+        page.on('request', lambda request: requests.append(request.url))
+        page.route('**/*', lambda route: route.abort())
+        page.set_content(render_preview(export_preview(ctx)), wait_until='load')
+        page.wait_for_function('window._fwPreviewReady')
+        assert page.locator('h1').inner_text() == HOSTILE
+        assert page.locator('h2').first.inner_text() == HOSTILE
+        assert page.locator('h3').first.inner_text() == HOSTILE
+        assert page.locator('.fw-chart-title').inner_text() == HOSTILE
+        assert page.locator('.fw-filter-label').first.text_content() == HOSTILE
+        assert page.locator('img,iframe,object,embed,script[src],style:not(head > style)').count() == 0
+        page.locator('select.fw-dropdown').evaluate('el => el._fwSlimSelect.setSelected(["__proto__"])')
+        expect(page.locator('.fw-kpi-value')).to_have_text('40')
+        assert _values(page) == [40]
+        assert page.evaluate('Object.values(window._chartInstances)[0].data.labels') == ['__proto__']
+        assert page.evaluate('window.pwned') is None
+        assert page.locator('[onfocus],[onerror]').count() == 0
+        assert requests == [] and errors == []
+        browser.close()

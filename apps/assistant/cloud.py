@@ -249,11 +249,18 @@ def stream_bedrock(config, messages, system_blocks, schemas, *, max_tokens, forc
                 request["toolConfig"]["toolChoice"] = {"tool": {"name": force_tool}}
         elif force_tool:
             raise TransportError("unsupported", "A forced tool requires a tool schema.")
+        from .storage import serialized, INPUT_BYTES, FRAME_BYTES
+        from .transport import event_payload, event_size
+        serialized(event_payload(request, maximum=INPUT_BYTES), maximum=INPUT_BYTES)
+        streamed_bytes = 0
         stream = client.converse_stream(**request)["stream"]
         parts = {}
         stop = None
         usage = None
         for event in stream:
+            streamed_bytes += event_size(event, FRAME_BYTES - streamed_bytes)
+            if streamed_bytes > FRAME_BYTES:
+                raise TransportError('protocol', 'The provider response exceeds its byte limit.')
             yield {"type": "keepalive"}
             for name in event:
                 if name.endswith("Exception"):
@@ -362,11 +369,19 @@ def stream_vertex(config, messages, system_blocks, schemas, *, max_tokens, force
             if not schemas:
                 raise TransportError("unsupported", "A forced tool requires a tool schema.")
             options["tool_config"]["function_calling_config"].update(mode="ANY", allowed_function_names=[force_tool])
-        chunks = client.models.generate_content_stream(model=config.model, contents=_vertex_messages(config, messages), config=types.GenerateContentConfig(**options))
+        from .storage import serialized, INPUT_BYTES, FRAME_BYTES
+        from .transport import event_payload, event_size
+        contents = _vertex_messages(config, messages)
+        serialized(event_payload({'model': config.model, 'contents': contents, 'config': options}, maximum=INPUT_BYTES), maximum=INPUT_BYTES)
+        streamed_bytes = 0
+        chunks = client.models.generate_content_stream(model=config.model, contents=contents, config=types.GenerateContentConfig(**options))
         blocks, content = [], []
         usage = None
         stop = None
         for chunk in chunks:
+            streamed_bytes += event_size(chunk, FRAME_BYTES - streamed_bytes)
+            if streamed_bytes > FRAME_BYTES:
+                raise TransportError('protocol', 'The provider response exceeds its byte limit.')
             yield {"type": "keepalive"}
             if chunk.usage_metadata is not None:
                 raw = chunk.usage_metadata

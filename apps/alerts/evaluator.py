@@ -275,6 +275,8 @@ def _evaluate(rule: RuleSnapshot, run: AlertRun, actor, billing_user, now) -> No
 
     report = Report.objects.select_related("studio__org").get(pk=rule.report_id)
     studio, org = report.studio, report.studio.org
+    from apps.reports.quarantine import deny
+    deny(studio, report.slug, (report.config or {}).get("slug"))
     deliver = run.execution_mode == AlertRun.MODE_LIVE
     if report.kind == "analysis":
         run.status, run.error = AlertRun.STATUS_ERROR, "Analyses do not support alert rules."

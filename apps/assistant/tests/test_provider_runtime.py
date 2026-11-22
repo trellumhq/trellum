@@ -17,6 +17,108 @@ SCHEMA = {"name": "echo", "description": "Synthetic echo", "input_schema": {
 CONFIG = llm.LLMConfig("openai", api_key="synthetic", model="gpt-4o")
 
 
+@pytest.mark.parametrize('over_limit', [False, True])
+def test_compatibility_stream_counts_each_wire_event_once(monkeypatch, over_limit):
+    from apps.assistant import storage
+    from apps.assistant.transport import event_payload
+
+    events = [SimpleNamespace(type='content.delta', delta='x' * 80) for _ in range(10)]
+    wire_bytes = sum(len(storage.serialized(event_payload(event))) for event in events)
+    monkeypatch.setattr(storage, 'FRAME_BYTES', wire_bytes - int(over_limit))
+
+    class Stream:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def __iter__(self):
+            return iter(events)
+
+        def get_final_completion(self):
+            return SimpleNamespace(id='synthetic', usage=None, choices=[SimpleNamespace(
+                finish_reason='stop', message=SimpleNamespace(content='x' * 800, tool_calls=[]))])
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(stream=lambda **kw: Stream())))
+    monkeypatch.setattr(llm, '_openai_client', lambda config: client)
+    if over_limit:
+        with pytest.raises(TransportError, match='byte or structural limit'):
+            list(stream_openai(CONFIG, [], [], [], max_tokens=100))
+    else:
+        result = list(stream_openai(CONFIG, [], [], [], max_tokens=100))
+        assert result[-1]['blocks'] == [{'type': 'text', 'text': 'x' * 800}]
+
+
+@pytest.mark.parametrize('over_limit', [False, True])
+def test_sdk_compatibility_stream_charges_chunks_without_repeated_snapshots(monkeypatch, over_limit):
+    from apps.assistant import storage
+    from apps.assistant.transport import event_size
+    from openai.types.chat import ChatCompletionChunk
+
+    chunks = [{'id': 'synthetic', 'object': 'chat.completion.chunk', 'created': 1,
+               'model': 'synthetic', 'choices': [{'index': 0,
+                   'delta': {'role': 'assistant', 'content': 'x' * 80},
+                   'finish_reason': 'stop' if i == 29 else None}]} for i in range(30)]
+    budget = sum(event_size(ChatCompletionChunk.model_validate(chunk), storage.FRAME_BYTES) for chunk in chunks)
+    monkeypatch.setattr(storage, 'FRAME_BYTES', budget - int(over_limit))
+    body = ''.join('data: ' + json.dumps(chunk) + '\n\n' for chunk in chunks) + 'data: [DONE]\n\n'
+    sdk = openai.OpenAI(api_key='synthetic', base_url='https://synthetic.invalid/v1', max_retries=0,
+        http_client=httpx.Client(transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, headers={'Content-Type': 'text/event-stream'}, text=body))))
+    # Exercise the compatibility seam with the installed SDK's real accumulator.
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(stream=sdk.chat.completions.stream)),
+                             close=sdk.close)
+    monkeypatch.setattr(llm, '_openai_client', lambda config: client)
+    if over_limit:
+        with pytest.raises(TransportError, match='byte or structural limit'):
+            list(stream_openai(CONFIG, [], [], [], max_tokens=100))
+    else:
+        events = list(stream_openai(CONFIG, [], [], [], max_tokens=100))
+        assert ''.join(event['text'] for event in events if event['type'] == 'text_delta') == 'x' * 2400
+        assert events[-1]['blocks'] == [{'type': 'text', 'text': 'x' * 2400}]
+    assert sdk.is_closed()
+
+
+def test_compatibility_final_snapshot_is_independently_bounded(monkeypatch):
+    from apps.assistant import storage
+    from contextlib import nullcontext
+
+    monkeypatch.setattr(storage, 'FRAME_BYTES', 1024)
+    class Stream:
+        def __iter__(self):
+            return iter(())
+
+        def get_final_completion(self):
+            return SimpleNamespace(id='synthetic', usage=None, choices=[SimpleNamespace(
+                finish_reason='stop', message=SimpleNamespace(content='x' * 2048, tool_calls=[]))])
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(stream=lambda **kw: nullcontext(Stream()))))
+    monkeypatch.setattr(llm, '_openai_client', lambda config: client)
+    with pytest.raises(TransportError, match='byte or structural limit'):
+        list(stream_openai(CONFIG, [], [], [], max_tokens=100))
+
+
+def test_sdk_event_budget_precedes_recursive_dump_and_binary_expansion(monkeypatch):
+    import base64
+    from pydantic import BaseModel, ConfigDict
+    from apps.assistant.transport import event_payload, event_size
+
+    class Event(BaseModel):
+        model_config = ConfigDict(extra='allow')
+        text: str
+
+        def model_dump(self, *args, **kwargs):
+            pytest.fail('event normalization must not copy an unchecked model')
+
+    assert event_payload(Event(text='ok', reasoning='metadata')) == {'text': 'ok', 'reasoning': 'metadata'}
+    with pytest.raises(TransportError):
+        event_size(Event(text='x' * 1000), 100)
+    monkeypatch.setattr(base64, 'b64encode', lambda value: pytest.fail('must reject before binary expansion'))
+    with pytest.raises(TransportError):
+        event_size({'bytes': b'x' * 1000}, 100)
+
+
 class Toolbox:
     schemas = [SCHEMA]
     actor = None
@@ -52,6 +154,21 @@ def run(monkeypatch, responses, *, config=CONFIG, state=None, toolbox=None, **kw
     state, toolbox = state if state is not None else {}, toolbox or Toolbox()
     events = list(llm.stream_turn(config, state, "synthetic", toolbox=toolbox, system_blocks=[], **kwargs))
     return events, state, toolbox
+
+
+def test_oversized_tool_delivery_is_an_error_in_history_and_events(monkeypatch):
+    from apps.assistant import storage
+
+    monkeypatch.setattr(storage, 'FRAME_BYTES', 4096)
+    class LargeRead(Toolbox):
+        def execute(self, name, args):
+            return 'x' * 5000
+
+    events, state, _ = run(monkeypatch, [[response([tool()])], [response()]], toolbox=LargeRead())
+    entry = next(item for item in state['transcript'] if item['role'] == 'tool')
+    delivered = next(item for item in events if item['type'] == 'tool_result')
+    assert entry['is_error'] is True and delivered['is_error'] is True
+    assert entry['result'] == delivered['excerpt'] == 'Error: Tool result exceeds the chat frame limit.'
 
 
 @pytest.mark.parametrize("bad", [tool("{broken"), tool([]), tool({}), tool({"value": 5}),
@@ -314,10 +431,66 @@ def test_discovery_uses_saved_client_and_closes_it(monkeypatch):
         return [SimpleNamespace(id="synthetic-model")]
     client = SimpleNamespace(models=SimpleNamespace(list=listing), close=lambda: closed.append(True))
     monkeypatch.setattr(llm, "_openai_client", lambda config: client)
-    assert llm.list_models(CONFIG) == [{"id": "synthetic-model", "label": "synthetic-model"}]
+    assert llm.list_models(CONFIG) == [{"id": "synthetic-model", "label": "synthetic-model · chat_completions · not tested",
+                                      "protocol": "chat_completions", "tested": False}]
     assert calls == [{"timeout": 10.0}] and closed == [True]
     with pytest.raises(TransportError, match="deployment name manually"):
         llm.list_models(replace(CONFIG, provider="azure"))
+
+
+@pytest.mark.parametrize("first_size,second_size,expected_count", [(2, 3, 5), (499, 2, 500), (500, 1, 500)])
+def test_anthropic_discovery_reads_sdk_pages_without_overfetch(monkeypatch, first_size, second_size, expected_count):
+    import anthropic
+    import httpx
+    if not issubclass(anthropic.DefaultHttpxClient, httpx.Client):
+        import httpx2 as httpx
+    calls = []
+
+    def handle(request):
+        calls.append(request)
+        second = len(calls) == 2
+        assert len(calls) <= 2 and request.url.params["limit"] == "500"
+        if second:
+            assert request.url.params["after_id"] == f"model-{first_size - 1}"
+        count, offset = (second_size, first_size) if second else (first_size, 0)
+        rows = [{"id": f"model-{i}", "type": "model", "display_name": f"Model {i}",
+                 "created_at": "2026-01-01T00:00:00Z"} for i in range(offset, offset + count)]
+        return httpx.Response(200, json={"data": rows, "has_more": not second,
+                                        "first_id": rows[0]["id"], "last_id": rows[-1]["id"]})
+
+    client = anthropic.Anthropic(api_key="synthetic", max_retries=0,
+        http_client=httpx.Client(transport=httpx.MockTransport(handle)))
+    monkeypatch.setattr(llm, "_anthropic_client", lambda config: client)
+    entries = llm.list_models(replace(CONFIG, provider="anthropic"))
+    assert [entry["id"] for entry in entries] == [f"model-{i}" for i in range(expected_count)]
+    assert len(calls) == (1 if first_size == 500 else 2)
+    assert client.is_closed()
+    if len(calls) == 2:
+        assert 0 < calls[1].extensions["timeout"]["read"] < calls[0].extensions["timeout"]["read"]
+
+
+@pytest.mark.parametrize("fault", ["repeated_cursor", "deadline"])
+def test_anthropic_discovery_stops_invalid_or_expired_pagination(monkeypatch, fault):
+    import anthropic
+    import httpx
+    if not issubclass(anthropic.DefaultHttpxClient, httpx.Client):
+        import httpx2 as httpx
+    calls = []
+    clock = iter([100.0, 111.0] if fault == "deadline" else [100.0, 101.0, 102.0])
+    monkeypatch.setattr(llm, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+
+    def handle(request):
+        calls.append(request)
+        return httpx.Response(200, json={"data": [{"id": "model-a", "type": "model",
+            "display_name": "Model A", "created_at": "2026-01-01T00:00:00Z"}],
+            "has_more": True, "first_id": "model-a", "last_id": "model-a"})
+
+    client = anthropic.Anthropic(api_key="synthetic", max_retries=0,
+        http_client=httpx.Client(transport=httpx.MockTransport(handle)))
+    monkeypatch.setattr(llm, "_anthropic_client", lambda config: client)
+    with pytest.raises(TransportError, match="timed out" if fault == "deadline" else "catalog page"):
+        llm.list_models(replace(CONFIG, provider="anthropic"))
+    assert len(calls) == (1 if fault == "deadline" else 2) and client.is_closed()
 
 
 def test_missing_direct_credentials_never_use_ambient_keys(monkeypatch):

@@ -133,3 +133,11 @@ document.addEventListener('click', function (ev) {
     document.body.removeChild(ta);
   }
 });
+
+/* Delegated confirmation for destructive forms (CSP-safe replacement for inline onsubmit). */
+document.addEventListener('submit', function (ev) {
+  var form = ev.target && ev.target.closest ? ev.target.closest('form[data-confirm]') : null;
+  if (!form) return;
+  var msg = form.getAttribute('data-confirm');
+  if (msg && !window.confirm(msg)) ev.preventDefault();
+});

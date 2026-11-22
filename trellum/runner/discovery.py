@@ -34,23 +34,30 @@ def discover_report(report_dir: str) -> type[BaseReport]:
     pkg_name = f"{parent_name}.{slug}"
     module_name = f"{pkg_name}.generator"
 
+    # Replacing only the package leaves helpers from an earlier report with the
+    # same name cached, even when this build points at a different directory.
+    for name in tuple(sys.modules):
+        if name == pkg_name or name.startswith(pkg_name + "."):
+            del sys.modules[name]
+    importlib.invalidate_caches()
+
     project_root = get_project_root()
     if project_root not in sys.path:
         sys.path.insert(0, project_root)
 
+    # Both package forms need the parent for ``from . import helper``.
+    if parent_name not in sys.modules:
+        parent_init = os.path.join(parent_dir, "__init__.py")
+        if not os.path.exists(parent_init):
+            import types
+            parent_pkg = types.ModuleType(parent_name)
+            parent_pkg.__path__ = [parent_dir]
+            parent_pkg.__package__ = parent_name
+            sys.modules[parent_name] = parent_pkg
+
     # Import the package __init__.py first (creates the package in sys.modules)
     init_path = os.path.join(report_dir, "__init__.py")
     if os.path.exists(init_path):
-        if parent_name not in sys.modules:
-            parent_init = os.path.join(parent_dir, "__init__.py")
-            if not os.path.exists(parent_init):
-                # Create a virtual parent package
-                import types
-                parent_pkg = types.ModuleType(parent_name)
-                parent_pkg.__path__ = [parent_dir]
-                parent_pkg.__package__ = parent_name
-                sys.modules[parent_name] = parent_pkg
-
         pkg_spec = importlib.util.spec_from_file_location(
             pkg_name, init_path,
             submodule_search_locations=[report_dir],
@@ -59,6 +66,14 @@ def discover_report(report_dir: str) -> type[BaseReport]:
         pkg_module.__package__ = pkg_name
         sys.modules[pkg_name] = pkg_module
         pkg_spec.loader.exec_module(pkg_module)
+
+    else:
+        # Namespace report packages also support ordinary relative helpers.
+        import types
+        pkg_module = types.ModuleType(pkg_name)
+        pkg_module.__path__ = [report_dir]
+        pkg_module.__package__ = pkg_name
+        sys.modules[pkg_name] = pkg_module
 
     # Import generator.py as a submodule of the package
     spec = importlib.util.spec_from_file_location(module_name, gen_path)

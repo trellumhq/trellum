@@ -5,7 +5,7 @@ import json
 import pytest
 
 from apps.assistant import answer_review as review
-from apps.assistant import llm, source_queries
+from apps.assistant import llm, source_queries, turns
 from apps.assistant.models import AssistantSession
 from apps.assistant.tests.test_answer_review import (
     rendered,
@@ -46,8 +46,14 @@ def test_real_report_executor_reconciles_before_answer(kind, canonical, built, s
         args = submission(entry)
         args["claims"][0].update(expected=expected, column=column, scope="complete_total")
         return submit_response(args)
-    events, state, _, _ = run(monkeypatch, [[response([tool(args, name=name, id="real-read")])], final],
-                              state=session.state, box=box)
+    assert turns.claim(session, 60)
+    box.checkpoint = lambda: turns.checkpoint(session)
+    try:
+        events, state, _, _ = run(monkeypatch, [[response([tool(args, name=name, id="real-read")])], final],
+                                  state=session.state, box=box)
+        turns.checkpoint(session, release=True)
+    finally:
+        turns.release(session)
     assert f'{column}: {expected}' in rendered(events), state["transcript"]
     assert state["_answer_review"]["status"] == "accepted"
     assert state["_metric_reports"] == ["player-overview"]

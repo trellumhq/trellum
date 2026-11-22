@@ -285,3 +285,57 @@ def test_previous_release_insert_survives_current_schema(org, login, org_admin, 
         stored_key, stored_cloud = cursor.fetchone()
     assert not key or (stored_key.startswith("enc$1$") and key not in stored_key)
     assert stored_cloud.startswith("enc$1$")
+
+
+def test_responses_is_explicit_preserves_key_and_invalidates_checks(org):
+    from apps.assistant.llm import LLMConfig, _connection_identity
+    cfg = OrgAssistantConfig.objects.create(org=org, provider='openai', api_key='stored', model='gpt-4o',
+        connection_check={'revision': 1, 'checks': {'chat': {'ok': True}}})
+    previous = LLMConfig.from_config(cfg)
+    assert previous.openai_api == 'chat_completions'
+    f = form(org, cfg, openai_api='responses', api_key='')
+    assert f.is_valid(), f.errors
+    cfg = f.save()
+    assert cfg.openai_api == 'responses' and cfg.api_key == 'stored'
+    assert cfg.config_revision == 2 and cfg.connection_check == {}
+    assert _connection_identity(previous) != _connection_identity(LLMConfig.from_config(cfg))
+    # A client from an earlier version omitting this field must preserve the
+    # saved selection rather than silently downgrading on an unrelated save.
+    f = form(org, cfg, api_key='', config_revision=2)
+    assert f.is_valid(), f.errors
+    assert f.save().openai_api == 'responses'
+
+
+@pytest.mark.parametrize('provider,endpoint,model', [
+    ('openai', 'https://gateway.example/v1', 'gpt-4o'),
+    ('custom', 'https://gateway.example/v1', 'alias'),
+    ('azure', 'https://resource.openai.azure.com', 'deployment'),
+])
+def test_responses_rejects_other_protocols_without_changing_aliases(org, provider, endpoint, model):
+    cfg = OrgAssistantConfig(org=org)
+    f = form(org, cfg, provider=provider, base_url=endpoint, model=model, openai_api='responses')
+    assert not f.is_valid() and 'openai_api' in f.errors
+    f = form(org, cfg, provider=provider, base_url=endpoint, model=model, openai_api='chat_completions')
+    assert f.is_valid(), f.errors
+    assert f.save().model == model
+
+
+def test_direct_known_incompatible_rejected_unknown_alias_not_inferred(org):
+    f = form(org, None, model='text-embedding-3-small', openai_api='responses')
+    assert not f.is_valid() and 'model' in f.errors
+    f = form(org, None, model='private-model-alias', openai_api='responses')
+    assert f.is_valid(), f.errors
+
+
+def test_responses_availability_requires_saved_connection_qualification(org):
+    from apps.assistant.llm import is_available
+    cfg = OrgAssistantConfig.objects.create(org=org, enabled=True, provider='openai', openai_api='responses',
+        api_key='synthetic-test-key', model='gpt-4o')
+    assert not is_available(org)[0]
+    assert 'Test the connection' in is_available(org)[1]
+    cfg.connection_check = {'revision': cfg.config_revision, 'checks': {'chat': {'ok': True}}}
+    cfg.save()
+    assert is_available(org)[0]
+    cfg.monthly_budget_usd = '1.00'
+    cfg.save()
+    assert not is_available(org)[0]  # Missing usage qualification fails closed.

@@ -45,8 +45,8 @@ _NODES = frozenset("""
 Select Union Intersect Except Subquery With CTE From Join Table TableAlias
 Identifier Column Star Alias Literal Null Boolean Paren Tuple Distinct
 Where Group Having Order Ordered Limit Offset Window WindowSpec Filter WithinGroup
-And Or Not EQ NEQ GT GTE LT LTE Is In Between Like ILike Escape Exists
-Add Sub Mul Div Mod Neg Case If Cast DataType DataTypeParam Interval Var
+And Or Not EQ NEQ NullSafeEQ NullSafeNEQ GT GTE LT LTE Is In Between Like ILike Escape Exists
+Add Sub Mul Div Mod Neg Case If Cast DataType DataTypeParam Interval Var AtTimeZone
 """.split())
 _FUNCTIONS = frozenset("""
 Count Sum Avg Min Max Abs Round Ceil Floor Sqrt Pow Sign Coalesce Nullif
@@ -60,9 +60,10 @@ _ANONYMOUS = frozenset({"date_bin", "to_char", "btrim", "char_length"})
 _TYPES = frozenset({"BOOLEAN", "SMALLINT", "INT", "BIGINT", "DECIMAL", "FLOAT",
                     "DOUBLE", "TEXT", "VARCHAR", "CHAR", "DATE", "TIME",
                     "TIMESTAMP", "TIMESTAMPTZ", "TIMETZ", "INTERVAL"})
-_UNITS = frozenset("""year quarter month week day hour minute second millisecond
-microsecond decade century millennium dow isodow doy epoch isoyear timezone
- timezone_hour timezone_minute""".split())
+_UNITS = frozenset("""year years quarter quarters month months week weeks day days
+hour hours minute minutes second seconds millisecond milliseconds
+microsecond microseconds decade decades century centuries millennium millennia
+dow isodow doy epoch isoyear timezone timezone_hour timezone_minute""".split())
 # Only built-in scalar output types: domains, composites, arrays and extension
 # types could execute administrator-defined casts/operators/output routines.
 _UDT = frozenset({"bool", "int2", "int4", "int8", "numeric", "float4", "float8",
@@ -379,8 +380,8 @@ def _dispatch(conn_info, query, allowed, *, timeout_seconds=10, max_rows=200,
               max_bytes=65536, cancelled=None, on_started=None, metadata=False):
     if (isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, (int, float))
             or not 0.05 <= timeout_seconds <= 60
-            or type(max_rows) is not int or not 1 <= max_rows <= 1000
-            or type(max_bytes) is not int or not 1024 <= max_bytes <= 1048576):
+            or type(max_rows) is not int or not 1 <= max_rows <= 10000
+            or type(max_bytes) is not int or not 1024 <= max_bytes <= 4 * 1024 * 1024):
         raise QueryRejected("Execution bounds are unsupported.")
     # Record the effective output cap in evidence. The extra row only detects
     # truncation; the cap makes no promise about work scanned by PostgreSQL.

@@ -19,6 +19,8 @@
    Report documents may load the shared shell stylesheet, whose `.tl-console-*`
    variables are locally scoped and never inherit the report palette. */
 :where(html[data-theme="light"]) body.mgmt, body.mgmt {
+    -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; text-rendering: optimizeLegibility;
+    --body-weight: 400;
     --bg: #F6F7F8; --bg-card: #ffffff; --bg-hover: #EEF1F3;
     --text: #172126; --text2: #475569; --text3: #64748b;
     --accent: #0F766E; --accent-soft: rgba(15,118,110,0.10); --accent-ink: #0F766E; --on-accent: #ffffff;
@@ -32,8 +34,9 @@
     --scope-studio: #7468d2; --scope-studio-soft: rgba(116,104,210,0.10);
 }
 :where(html[data-theme="dark"]) body.mgmt {
+    --body-weight: 500;
     --bg: #111315; --bg-card: #181B1F; --bg-hover: #23272D;
-    --text: #F3F4F6; --text2: #A7ADB8; --text3: #8f96a3;
+    --text: #F0F2F5; --text2: #A7ADB8; --text3: #8f96a3;
     --accent: #0F766E; --accent-soft: rgba(45,212,191,0.12); --accent-ink: #2DD4BF; --on-accent: #ffffff;
     --primary: #0F766E; --primary-hover: #115E59;
     --green: #00c48c; --red: #F87171; --blue: #4C8BF5; --warn: #fbbf24;
@@ -44,6 +47,8 @@
     --scope-org: #2DD4BF; --scope-org-soft: rgba(45,212,191,0.12);
     --scope-studio: #9D8FF2; --scope-studio-soft: rgba(157,143,242,0.12);
 }
+:where(html[data-theme="dark"]) body.mgmt :is(small, .muted, .subtitle) { font-weight: 400; }
+:where(html[data-theme="dark"]) body.mgmt :is(strong, b, th) { font-weight: 700; }
 
 /* ── Non-color tokens ────────────────────────────────────────────────────── */
 :root {
@@ -53,11 +58,13 @@
        the defaults every other surface inherits. */
     --scope-org: #0D9488; --scope-org-soft: rgba(13,148,136,0.10);
     --scope-studio: #7C6FE0; --scope-studio-soft: rgba(124,111,224,0.10);
-    --font: 'Inter', -apple-system, 'Segoe UI', sans-serif;
+    --font: 'DM Sans', 'Inter', -apple-system, 'Segoe UI', sans-serif;
     --mono: 'SF Mono', 'Cascadia Code', 'Consolas', monospace;
     --fs-xs: 12px; --fs-sm: 12px; --fs-md: 13px; --fs-base: 14px;
     --fs-lg: 16px; --fs-xl: 24px;
     --r-sm: 8px; --r-md: 8px; --r-lg: 10px;
+    --r-result: 12px; --r-overlay: 16px;
+    --shadow-overlay: 0 8px 24px rgba(0,0,0,.18);
     --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px; --sp-6: 32px;
     --speed: 0.15s;
     --z-nav: 50; --z-menu: 60; --z-toast: 100; --z-overlay: 200; --z-drawer: 201;
@@ -434,9 +441,9 @@ body.mgmt main .shell-menu form.inline > select { flex: 1 1 0; }
    that stay inside the portal.) */
 
 /* ── Base ────────────────────────────────────────────────────────────────── */
-.ui body, body.ui {
+.ui body, body.ui, body.mgmt {
     margin: 0;
-    font: var(--fs-base)/1.5 var(--font);
+    font: var(--body-weight, 400) var(--fs-base)/1.5 var(--font);
     background: var(--bg);
     color: var(--text);
 }
@@ -1010,11 +1017,11 @@ details.ui-panel[open] > summary { margin-bottom: 12px; }
 .ui-panel.flush { padding: 0; }
 .ui-card {
     background: var(--bg-card); border: 1px solid var(--border);
-    border-radius: var(--r-lg); padding: 16px; box-shadow: var(--shadow);
+    border-radius: var(--r-lg); padding: 16px; box-shadow: none;
     transition: box-shadow var(--speed), transform var(--speed);
 }
 a.ui-card { display: block; color: inherit; text-decoration: none; }
-.ui-card.interactive:hover { box-shadow: var(--shadow-hover); transform: translateY(-2px); }
+.ui-card.interactive:hover { border-color: var(--accent); }
 
 /* ── Stat tiles (overview KPI row) ─────────────────────────────────────────
    Promoted verbatim from the page-local copies pasted into Experiments and
@@ -1377,6 +1384,12 @@ code.copy {
 .impersonation-banner button {
     background: #fff; color: #000; border-color: #fff; padding: 4px 10px;
 }
+[data-theme="dark"] .impersonation-banner {
+    color: #111827;
+}
+[data-theme="dark"] .impersonation-banner button {
+    background: #111827; color: #fff; border-color: #111827;
+}
 
 @media (max-width: 768px) {
     :root { --page-gutter: 16px; }
@@ -1384,6 +1397,8 @@ code.copy {
     .panel { overflow-x: auto; }
     .impersonation-banner { padding: 8px 12px; }
 }
+
+.generated-retention-settings summary { cursor: pointer; padding-block: 8px; }
 
 @media (max-width: 767px) {
     /* The record-card table is already width-contained; the surrounding
@@ -1398,6 +1413,9 @@ code.copy {
     body.mgmt main select:not([hidden]) { min-height: 44px; }
     body.mgmt main input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
     body.mgmt main textarea { min-height: 44px; }
+    body.mgmt .chat-delete-confirmation .ui-check-row,
+    body.mgmt .chat-retention-confirmation .ui-check-row { min-height: 44px; }
+    .generated-retention-settings summary { min-height: 44px; padding-block: 12px; box-sizing: border-box; }
 }
 
 .settings-form-status{display:inline-block;margin-left:10px;font-size:.875rem}.settings-form-error{display:block;color:var(--danger,#b42318);font-size:.875rem;margin-top:4px}form[data-settings-state="error"] .settings-form-status{color:var(--danger,#b42318)}
@@ -1416,3 +1434,10 @@ body.mgmt .invitation-resend .settings-form-status { display: block; margin: 8px
 .auth-brand-mark g { stroke: var(--text2); }
 .auth-brand-mark circle { fill: var(--accent-ink); }
 .auth-brand-mark .studio { fill: var(--scope-studio); }
+
+/* Frozen report host uses the package-owned opaque frame. */
+.assistant-native-frame iframe { display: block; width: 100%; height: 75vh; min-height: 420px; border: 0; }
+.assistant-native-frame[data-native-fit] iframe { min-height: 0; }
+html:has([data-native-report]) { overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+[data-native-licence] { margin-top: 16px; }
+[data-native-licence] pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow: auto; }

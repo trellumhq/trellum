@@ -23,7 +23,12 @@ def enqueue(report, *, cache_mode: str = "normal", trigger: str = "manual", user
         from apps.reports.models import Report
         from apps.runner.recovery import replay_safe
 
+        from apps.reports.quarantine import deny
         report = Report.objects.select_for_update().select_related("studio").get(pk=report.pk)
+        deny(report.studio, report.slug, (report.config or {}).get("slug"))
+        # Persist intent even during synchronization. This existing registry
+        # row already prevents new-target quarantine installation; the worker
+        # takes the safety lock and rechecks before starting any execution.
         active = (
             Run.objects.select_for_update()
             .filter(report=report, status__in=Run.ACTIVE_STATUSES)

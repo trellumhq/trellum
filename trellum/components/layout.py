@@ -50,11 +50,11 @@ class Section(Component):
             return (
                 f'<div class="fw-section fw-collapsible{collapsed_cls}"{id_attr}>'
                 f'<h2 class="fw-collapsible-toggle">'
-                f'{self.title}'
+                f'{ctx.text(self.title)}'
                 f'<span class="fw-chevron"></span></h2>'
                 f'<div class="fw-collapsible-body">{inner}</div></div>'
             )
-        title_html = f"<h2>{self.title}</h2>" if self.title else ""
+        title_html = f"<h2>{ctx.text(self.title)}</h2>" if self.title else ""
         return f'<div class="fw-section"{id_attr}>{title_html}{inner}</div>'
 
     @classmethod
@@ -78,7 +78,7 @@ class Panel(Component):
     def render_html(self, ctx: RenderContext) -> str:
         inner = ctx.render_children(self.children)
         title_html = (
-            f'<h3 style="margin-bottom: 12px;">{self.title}</h3>'
+            f'<h3 style="margin-bottom: 12px;">{ctx.text(self.title)}</h3>'
         ) if self.title else ""
         return f'<div class="fw-panel">{title_html}{inner}</div>'
 

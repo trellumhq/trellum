@@ -44,6 +44,19 @@ die()  { printf '\n\033[1;31mERROR:\033[0m %s\n\n' "$*" >&2; exit 1; }
 
 DEV_LOGIN="${TRELLUM_DEV_LOGIN:-0}"
 for arg in "$@"; do [ "$arg" = "--dev-login" ] && DEV_LOGIN=1; done
+if [[ " $* " == *" --chat-review "* && " $* " == *" --chat-live-review "* ]]; then
+  die 'Choose one review profile; synthetic and live review are separate projects.'
+fi
+for arg in "$@"; do
+  if [ "$arg" = "--chat-live-review" ]; then
+    source scripts/demo/chat-live-review.sh
+    exit 0
+  fi
+  if [ "$arg" = "--chat-review" ]; then
+    source scripts/demo/chat-review.sh
+    exit 0
+  fi
+done
 COMPOSE_FILES=(-f docker-compose.yml -f docker-compose.demo.yml)
 if [ "$DEV_LOGIN" = "1" ]; then COMPOSE_FILES+=(-f docker-compose.devlogin.yml); fi
 

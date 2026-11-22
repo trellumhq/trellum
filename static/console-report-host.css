@@ -1,7 +1,7 @@
 .tl-console-report-host {
     position: fixed;
     z-index: 40;
-    inset: 56px var(--assistant-w, 0px) 0 240px;
+    inset: 56px var(--assistant-w, 0px) 0 var(--tl-console-width, 280px);
     overflow: hidden;
     background: var(--bg, #f6f7fb);
 }

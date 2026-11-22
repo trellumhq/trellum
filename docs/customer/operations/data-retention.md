@@ -6,7 +6,7 @@ studio data; in a multi-host deployment, the database and persistent studio
 storage are shared across the hosts. Cleanup keeps these stores within the
 configured retention policy.
 
-Cleanup runs nightly on the coordinator. There is nothing to enable.
+Cleanup runs on the coordinator when `CLEANUP_ENABLED` is true. Private generated-data coverage additionally needs explicit organization activation.
 
 ## See what it would remove
 
@@ -14,8 +14,8 @@ Cleanup runs nightly on the coordinator. There is nothing to enable.
 docker compose exec web python manage.py cleanup --dry-run
 ```
 
-Changes nothing, reports exactly what a real run would delete. Worth doing once
-after you change any of the windows below.
+Changes nothing and estimates what an invocation could remove. Assistant
+cleanup reports bounded pages and rechecks activity before any real change.
 
 ## The policy
 
@@ -51,25 +51,52 @@ be disabled.
 settable per organization, and they behave differently from each other on
 purpose. The dormancy windows below are instance-wide only.
 
-**`RETENTION_BUILT_DATA_DAYS` is off out of the box, and that is deliberate.**
-A report's data belongs to whoever made it and stays until they delete the
-report — the same way a document stays in a document editor. Expiring it on a
-clock would be data loss with a schedule: a report somebody opens every week
-would lose its data because the *build* aged, which is not what "no longer
-needed" means. Storage limitation is about purpose, and a report in use is
-still serving its purpose.
+**Generated report data is offered as a seven-day choice in Organization → Data retention.**
+It is not automatically enabled on upgrade or new organization setup.
+`RETENTION_BUILT_DATA_DAYS` still defaults to `0`. Existing explicit organization
+and operator settings keep their legacy behavior and do not enable expiry of
+private Keep previews. A positive operator setting remains a ceiling: blank or
+organization `0` inherits it. With operator `0`, organization `0` means off;
+a positive organization value remains an explicit choice. Operator zero alone
+is neither private activation nor evidence of an intentional global hold.
+Use `CLEANUP_ENABLED=false` to pause automated cleanup.
 
-Trellum builds, then serves what it built — there is no live query behind a
-report page. So removing that output does not make the next view slower, it
-makes the report unavailable until someone rebuilds it. The rebuild needs the
-source system to still be reachable and to still hold the same rows, which for
-a quarterly snapshot it often will not.
+An admin prepares a bounded metadata impact estimate in that same settings
+surface. Enabling private coverage or shortening the effective window requires
+an unchecked informed confirmation and at least seven days' future notice.
+Confirmation schedules a policy; neither saving nor reading its status deletes
+data. Uploads save independently and cannot activate generated-data expiry.
+Longer/off changes preserve data and cancel pending reductions; extending a
+legacy window applies that preservation immediately while private activation
+still waits for its separate confirmation. Operator ceilings remain in force.
 
-**If your own policy does require built data to expire, set a number of days.**
-It then acts as both the default and a ceiling: an organization may choose a
-shorter window, never a longer one, and an organization setting its own value
-to `0` inherits the ceiling rather than meaning "keep forever". Turning it back
-off instance-wide restores "keep until deleted" everywhere.
+Once explicitly activated, results/previews expire N days after successful
+generation. Reading, Keep and preparing a copy do not renew the clock. Keep
+retains source and query recipes, not generated results. Report identity,
+parameters, original uploads, external source tables, repository files and
+permanent receipts remain. Embedded values in retained source may remain.
+Regeneration uses current data and requires available inputs, current authority
+and an execution runtime; historical reproducibility is not promised. The
+ordinary private execution runtime is unavailable by default.
+
+Estimates visit bounded pages of report generations, private families and query
+results. They show affected kept previews, known logical bytes, unknown ages,
+unknown byte measurements, unverified reconstruction gaps and unevaluated
+protection outcomes. Counts overlap. Partial estimates disclose that additional
+data may be affected. No encrypted graph is scanned to prepare the estimate,
+and logical bytes do not predict physical disk/backup reclamation. Cleanup
+rechecks policy and active/uncertain work; a date never releases held capacity.
+An age-based report estimate can include native output that cleanup must defer
+while a source review remains open. Cleanup checks again on a later pass after
+the review expires; it never removes that protection to match the estimate.
+
+Any operator change invalidates an estimate. After explicit activation, an
+operator change or out-of-band organization setting change pauses the activated
+policy until fresh informed confirmation; it cannot silently shorten its window.
+Use the settings form for policy changes. Existing unactivated legacy policies
+continue to resolve their existing operator ceiling. Cancellation and lost admin
+authority prevent a pending activation. Scheduled activation is separate from
+later bounded cleanup; a stopped coordinator resumes durable progress.
 
 Turning it off never means bytes pile up forever. Data whose owner is gone — a
 deleted studio's output, an upload nothing points at — is swept on
@@ -151,6 +178,18 @@ cannot get back:
   Shortening `RETENTION_RUN_DAYS` below a month does not change this.
 - **LLM spend records.** That is a billing ledger, not a log. Assistant
   *transcripts* age out; what they cost does not.
+- **Explicitly kept private source work.** The storage foundation keeps the
+  selected immutable revision and its lineage inside its originating private
+  conversation. Transcript expiration clears messages while preserving a minimal
+  conversation and source-policy evidence. Unkept work in that conversation still
+  expires. Source edits and Keep refresh the conversation's activity timestamp.
+  Deleting that conversation requires
+  deliberately discarding its kept work first. Account or organization erasure
+  still removes private source content.
+- **Unconfirmed agent execution reservations.** Non-content capacity records
+  survive content/account deletion. A started execution occupies capacity until
+  a trusted controller confirms termination of its exact execution identity;
+  an expired lease does not release it. This foundation starts no executions.
 - **An uploaded file a data source still points at.** At any age. Uploads are
   yours, not ours to expire; only a file nothing references any more is
   eventually tidied away, and `RETENTION_ABANDONED_UPLOAD_DAYS` counts from the
@@ -280,3 +319,128 @@ docker compose run --rm --user root web rm -rf /data/studios/<org>/<studio>
 !!! warning
     There is no undo. Check the path twice — the directory above it holds every
     other studio in that organization.
+
+## Assistant age cleanup
+
+Assistant chats inherit `RETENTION_ASSISTANT_SESSION_DAYS` (180 by default)
+unless an organization selects its own window in Storage & history. Zero
+disables age cleanup; invalid operator or persisted values refuse cleanup.
+Shorter organization windows require the scheduled confirmation flow below.
+
+Inactivity uses meaningful writes to `updated_at`: turn claims/checkpoints,
+trusted authoring context writes, source/run/review/publication admission and
+private work edits.
+History reads and polling do not renew it. Cleanup rechecks activity and current
+work under the shared work lock followed by the conversation row lock.
+
+Each assistant page examines at most 100 chats with a two-second monotonic
+work budget and a one-second maximum per SQL statement. The command also reads
+and writes bounded target-progress metadata in separate short transactions. Lock waits are capped at 100 ms and busy work is deferred. A durable
+cursor resumes the next page and a new pass revisits deferred rows. Large legacy
+graphs are deferred intact: the collector guard limits graph rows/edges to 512
+and stored content to 32 MiB. No dependent revision is deleted to fit that bound.
+
+Active or uncertain turns, source reads, private continuations, runs, previews,
+review/publication operations and independent started reservations defer age
+cleanup, including expired leases without confirmed stops. Approval already
+admitted for a management action also defers it; an obsolete unapproved proposal
+does not. Age cleanup never releases uncertain execution capacity.
+
+Keep preserves the entire kept work lineage, trusted authoring context and
+source-policy evidence. Only expired transcript state and inactive source SQL/
+result snapshots are cleared; unrelated unkept work can be removed. An empty
+kept shell is reported unchanged on later passes. Explicit erasure retains its
+stronger content-removal and stop-request behavior. Billing, audit, permanent
+publication facts and independently held capacity retain their existing rules.
+
+`cleanup --dry-run` reports a read-only, bounded concurrent estimate. Assistant
+outcomes distinguish chat deletion, transcript clearing, unrelated work removal,
+kept protection, unchanged shells and active/uncertain/busy/oversized deferrals.
+These categories overlap and must not be summed as deleted items. Partial pages
+are not complete totals. Transcript logical byte totals remain unknown; stored
+content bounds are not a promise about physical disk space reclaimed or backups.
+
+### Organization chat inactivity policy
+
+Organization settings → AI → Storage & history manages inactivity independently
+of provider configuration and stored-chat count. Blank inherits the current
+validated operator default (normally 180 days); zero disables age cleanup;
+1–36500 selects an organization window. Invalid operator or persisted policy
+values pause chat maintenance with failed cleanup health rather than selecting
+a destructive fallback.
+
+Meaningful writes, saved work and previews extend activity. History reads and
+status polls do not. Keep preserves the entire work lineage, including later
+revisions, runs and previews; an eligible kept chat can still lose its transcript
+and unrelated drafts. Active or uncertain work is deferred. Published files,
+studio-owned reports and independent execution reservations retain their existing
+protections. Explicit erasure and backup retention are separate policies.
+
+Equal, longer and disabled windows apply directly. Every shorter effective
+window, including off-to-finite and a return to shorter inherited settings,
+requires a read-only impact preparation and current-admin confirmation. The
+confirmation schedules a future effective date at least seven days away; it
+never starts deletion. A pending change can be canceled before activation.
+
+Impact preparations freeze a cutoff and session high-watermark, read metadata
+only, and expire after 24 hours. Each worker tick examines at most 100 sessions
+for at most two seconds. After 10000 sessions or 30 cumulative seconds it reports
+partial lower-bound counts; additional eligible chats may be affected and require
+explicit acknowledgement. Once organization accounting is complete, the preview
+shows measured chat bytes for the checked sessions, including stored messages,
+trusted context and recovery records. It excludes report files and unused
+reserved capacity; recovery transcript bytes are counted once. Incomplete
+accounting remains unknown. Estimates
+are concurrent snapshots, never disk-reclamation promises or exact future
+deletion totals. Actual cleanup rechecks policy, activity and protection state.
+
+Reopening AI settings restores your latest unexpired preparation for the current
+organization and policy. It resumes read-only progress checks without starting
+another estimate or confirming a policy. A new estimate requires fresh
+acknowledgement. Saving a different policy clears the previous preview and any
+pending change. Policy saves, confirmation, cancellation and activation commit
+with their audit record; an unconfirmed save must be checked before retrying.
+
+An operator changing the inherited default affects organizations that inherit
+it. Treat a shorter default as an explicit operator retention decision with
+appropriate notice; the organization confirmation workflow cannot authorize an
+operator setting change. Any operator, policy-version or confirming-admin context
+change conservatively invalidates preparation or cancels pending activation.
+Automatic cancellation records a reason in the audit log with the policy change.
+The coordinator continues bounded pages every 30 seconds when cleanup is enabled,
+rotating activation, preparation and sweep work; activation occupies a separate tick.
+
+### Serialized chat capacity
+
+Chat capacity measures logical serialized UTF-8 bytes, including JSON escaping,
+provider continuation data, trusted authoring context, titles, fixed metadata
+allowances and durable recovery receipts. It does not measure PostgreSQL disk,
+indexes, WAL, backups or independently bounded private outputs.
+
+The operator settings `TRELLUM_CHAT_SESSION_BYTES` and `TRELLUM_CHAT_ORG_BYTES`
+default to 24 MiB per chat and 512 MiB per organization. Separate recovery pools
+(`TRELLUM_CHAT_SESSION_RECOVERY_BYTES`, `TRELLUM_CHAT_ORG_RECOVERY_BYTES`) default
+to 8 MiB and 128 MiB. These settings use integer bytes, accept 64 KiB through
+1 TiB, and require no AI key. Count, byte, inactivity and private-output limits
+are independent. Lower limits preserve existing content and admitted recovery.
+
+Upgrades add nullable measurements. Before allowing new growth in an existing
+organization, run `python manage.py backfill_chat_storage --organization ID`
+repeatedly until its bounded, restartable pages report complete. Existing debt
+is retained, including over-limit history. Reads and erasure remain available;
+there is no automatic history truncation. Outstanding uncertain operations keep
+their reservations even after erasure or a lease deadline. A timeout alone is
+not proof that their effects stopped.
+
+New requests stop before model calls or tool mutations when required response
+and acknowledgement space cannot be reserved. A rejected request preserves
+saved history; reduce its size or remove unneeded owned chats. Chat request
+bodies are limited to 64 KiB, provider inputs to 8 MiB, response/tool frames to
+4 MiB, and trusted authoring context to 64 KiB. Existing narrower protocol and
+private-output limits still apply. Provider and tool inputs also have structural
+limits; saved arguments and provider lineage are never truncated to fit.
+
+A legacy item above the backfill worker's 64 MiB inspection ceiling, or outside
+its structural inspection bounds, is reported for operator attention and remains
+unmeasured. The worker does not erase it or declare that organization complete.
+These safeguards do not establish retroactive hard bounds for old content.

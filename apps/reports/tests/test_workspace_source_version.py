@@ -135,6 +135,7 @@ def test_remote_layout_comes_from_served_pointer_and_pointer_race_retains_it(stu
 def test_binding_and_summary_upgrade_preserves_released_data(studio_tree):
     """Upgrading from the last release adds the source-summary tables and the nullable binding."""
     from django.db.migrations.executor import MigrationExecutor
+    latest = MigrationExecutor(connection).loader.graph.leaf_nodes()
     row = report(studio_tree, 'migration-history')
     previous = [('reports', '0026_report_idle_refresh')]
     try:
@@ -153,4 +154,5 @@ def test_binding_and_summary_upgrade_preserves_released_data(studio_tree):
         assert 'reports_reportsourcesummary' not in connection.introspection.table_names()
         assert old.get_model('reports', 'MetricDefinition').objects.filter(name='historical').exists()
     finally:
-        executor = MigrationExecutor(connection); executor.migrate(executor.loader.graph.leaf_nodes('reports'))
+        MigrationExecutor(connection).migrate(latest)
+    assert MigrationExecutor(connection).migration_plan(latest) == []

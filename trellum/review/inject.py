@@ -42,11 +42,20 @@ WORKSPACE_OVERLAY_MODULES: tuple[str, ...] = (
     "workspace_adapter",
 )
 
+# Native private previews embed the same element-selection, chart-targeting,
+# inline popover and pin modules with a MessageChannel adapter and no HTTP,
+# storage or review-server hooks.
+NATIVE_OVERLAY_MODULES: tuple[str, ...] = (
+    "state", "dom", "identify", "select", "chart_target",
+    "popover", "queue", "keyboard", "native_adapter",
+)
+
 # ``workspace.js`` is loaded directly by analysis-workspace.html; the other
 # review assets are concatenated by one of the overlay assemblers above.
 WORKSPACE_SCRIPT_MODULE = "workspace"
 REVIEW_MODULES: tuple[str, ...] = tuple(dict.fromkeys((
-    *OVERLAY_MODULES, *WORKSPACE_OVERLAY_MODULES, WORKSPACE_SCRIPT_MODULE,
+    *OVERLAY_MODULES, *WORKSPACE_OVERLAY_MODULES, *NATIVE_OVERLAY_MODULES,
+    WORKSPACE_SCRIPT_MODULE,
 )))
 
 _OVERLAY_TAG = b'<script src="/_fw/review.js" defer></script>'
@@ -92,6 +101,12 @@ def workspace_overlay_js() -> str:
         f"{body}\n"
         "})();\n"
     )
+
+
+def native_overlay_js() -> str:
+    """Assemble the shared review widget for sandboxed native previews."""
+    body = "\n".join(load_js(f"review/{name}.js") for name in NATIVE_OVERLAY_MODULES)
+    return f"(function(){{\n'use strict';\n{body}\n}})();"
 
 
 def _js_string(text: str) -> str:

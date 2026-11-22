@@ -38,7 +38,7 @@ def inline_definition_choices(studio, selected=()):
 
 
 def workspace_projection(studio, *, legacy=False):
-    report = regular_reports(Report.objects.filter(studio=studio, present_in_scan=True, kind=Report.KIND_REPORT,
+    report = regular_reports(Report.objects.filter(studio=studio, present_in_scan=True, kind=Report.KIND_REPORT, native_artifact__isnull=True,
         slug='metrics', tags__contains=['metrics'], data_expired_at__isnull=True)).select_related('source_summary').only(
             'pk', 'slug', 'source_summary__id', 'source_summary__report_id', 'source_summary__state',
             'source_summary__quality', 'source_summary__observed_at', 'source_summary__served_at',

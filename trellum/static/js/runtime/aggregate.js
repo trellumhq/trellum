@@ -36,7 +36,7 @@
         },
 
         pivot: function(rows, xCol, stackCol, valueCols, stackSort) {
-            var map = {}, xlabels = [], xset = {}, stackSet = {};
+            var map = Object.create(null), xlabels = [], xset = Object.create(null), stackSet = Object.create(null);
             for (var i = 0; i < rows.length; i++) {
                 var r = rows[i];
                 var x = String(r[xCol] != null ? r[xCol] : '');
@@ -45,20 +45,20 @@
                 if (!stackSet[s]) stackSet[s] = true;
                 var key = x + '||' + s;
                 if (!map[key]) {
-                    map[key] = {};
+                    map[key] = Object.create(null);
                     for (var j = 0; j < valueCols.length; j++) map[key][valueCols[j]] = 0;
                 }
                 for (var j = 0; j < valueCols.length; j++) map[key][valueCols[j]] += (r[valueCols[j]] || 0);
             }
             this._sortLabels(xlabels);
             var stackNames = Object.keys(stackSet);
-            var datasets = {}, totals = {};
+            var datasets = Object.create(null), totals = Object.create(null);
             for (var si = 0; si < stackNames.length; si++) {
-                var sn = stackNames[si]; datasets[sn] = {}; var total = 0;
+                var sn = stackNames[si]; datasets[sn] = Object.create(null); var total = 0;
                 for (var ci = 0; ci < valueCols.length; ci++) {
                     var col = valueCols[ci], data = [];
                     for (var xi = 0; xi < xlabels.length; xi++) {
-                        var val = (map[xlabels[xi] + '||' + sn] || {})[col] || 0;
+                        var val = (map[xlabels[xi] + '||' + sn] || Object.create(null))[col] || 0;
                         data.push(val); total += Math.abs(val);
                     }
                     datasets[sn][col] = data;
@@ -84,12 +84,12 @@
         },
 
         groupBy: function(rows, xCol, valueCols) {
-            var map = {}, xlabels = [], xset = {};
+            var map = Object.create(null), xlabels = [], xset = Object.create(null);
             for (var i = 0; i < rows.length; i++) {
                 var r = rows[i], x = String(r[xCol] != null ? r[xCol] : '');
                 if (!xset[x]) { xset[x] = true; xlabels.push(x); }
                 if (!map[x]) {
-                    map[x] = {};
+                    map[x] = Object.create(null);
                     for (var j = 0; j < valueCols.length; j++) map[x][valueCols[j]] = 0;
                 }
                 for (var j = 0; j < valueCols.length; j++) map[x][valueCols[j]] += (r[valueCols[j]] || 0);

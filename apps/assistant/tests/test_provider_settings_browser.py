@@ -83,16 +83,20 @@ def test_enhanced_save_preserves_scroll_focus_neighbor_draft_and_newer_edits(pag
     page.locator('#neighbor input').fill('neighbor draft')
     model = page.locator('[name="model"]')
     model.fill('submitted-model')
-    page.evaluate("document.querySelector('[name=model]').focus({preventScroll:true}); scrollTo(0, 400);")
+    model.evaluate("field => {field.focus({preventScroll:true}); scrollTo(0, scrollY + field.getBoundingClientRect().top - 200);}")
     position = page.evaluate('scrollY')
+    assert position > 0
     page.locator('#orgAssistantForm').evaluate('form => {form.requestSubmit(); form.requestSubmit();}')
     expect(page.locator('#orgAssistantForm')).to_have_attribute('aria-busy', 'true')
     assert page.evaluate('requests.length') == 1
     model.fill('newer-model')
+    assert page.evaluate('scrollY') == position
     resolve(page, 0, {"ok": True, "message": "Saved.", "config_revision": 2,
                      "saved_connection": connection(model="submitted-model"), "assistant_ready": False,
                      "values": {"api_key": ""}, "updates": {"assistant-readiness-reason": "Needs test"}})
-    expect(page.locator('[data-settings-dirty-status]').first).to_contain_text('Newer changes are still unsaved')
+    expect(page.locator('#orgAssistantForm [data-settings-dirty-status]')).to_contain_text('Newer changes are still unsaved')
+    expect(page.locator('#neighbor [data-settings-dirty-status]')).to_have_text('Unsaved changes')
+    expect(page.locator('#chatStorageForm [data-settings-dirty-status]')).to_be_empty()
     assert model.input_value() == 'newer-model'
     assert page.locator('#neighbor input').input_value() == 'neighbor draft'
     assert page.evaluate('document.activeElement.name') == 'model'
@@ -140,3 +144,48 @@ def test_late_test_and_discovery_ignored_and_current_check_updates_readiness(pag
     resolve(page, 2, {"ok": True, "message": "OBSOLETE", "config_revision": 1, "models": [{"id": "old-provider-model"}]})
     expect(page.locator('#assistant-model-list option')).to_have_count(0)
     expect(page.locator('#assistant-model-status')).not_to_contain_text('OBSOLETE')
+
+
+def test_explicit_responses_selection_requires_save_and_invalidates_probe(page):
+    fake_fetch(page)
+    expect(page.locator('[name="openai_api"]')).to_be_visible()
+    assert page.locator('[name="openai_api"]').input_value() == 'chat_completions'
+    page.locator('#assistant-test').click()
+    page.select_option('[name="openai_api"]', 'responses')
+    expect(page.locator('#assistant-test')).to_be_disabled()
+    expect(page.locator('#assistant-models')).to_be_disabled()
+    resolve(page, 0, {"ok": True, "message": "OLD PROTOCOL", "config_revision": 1})
+    expect(page.locator('#assistant-test-result')).to_be_hidden()
+    page.locator('#orgAssistantForm').evaluate('form => form.requestSubmit()')
+    resolve(page, 1, {"ok": True, "message": "Saved", "config_revision": 2,
+                     "saved_connection": connection(openai_api='responses'), "assistant_ready": True})
+    expect(page.locator('#assistant-test')).to_be_enabled()
+    assert page.locator('[name="openai_api"]').input_value() == 'responses'
+    page.select_option('[name="provider"]', 'litellm')
+    expect(page.locator('[name="openai_api"]')).to_be_hidden()
+    assert page.locator('[name="openai_api"]').input_value() == 'chat_completions'
+    page.select_option('[name="provider"]', 'openai')
+    assert page.locator('[name="openai_api"]').input_value() == 'responses'
+
+
+def test_responses_settings_desktop_visual(page):
+    import os
+    artifact = os.environ.get('TRELLUM_REVIEW_ARTIFACTS')
+    if artifact:
+        page.select_option('[name="openai_api"]', 'responses')
+        page.locator('[name="openai_api"]').scroll_into_view_if_needed()
+        page.screenshot(path=str(Path(artifact) / 'provider-desktop.png'))
+    expect(page.locator('[name="openai_api"]')).to_be_visible()
+
+
+@pytest.mark.heavy
+def test_responses_settings_mobile_visual(page):
+    import os
+    page.set_viewport_size({'width': 390, 'height': 844})
+    page.select_option('[name="openai_api"]', 'responses')
+    expect(page.locator('[name="openai_api"]')).to_be_visible()
+    artifact = os.environ.get('TRELLUM_REVIEW_ARTIFACTS')
+    if artifact:
+        page.locator('[name="openai_api"]').scroll_into_view_if_needed()
+        page.screenshot(path=str(Path(artifact) / 'provider-mobile.png'))
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')

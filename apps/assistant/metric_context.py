@@ -94,6 +94,10 @@ def registry_text(toolbox, *, detail=False):
     except (OSError, ValueError, UnicodeError, yaml.YAMLError):
         # Do not echo parser errors: they may quote private file contents.
         return "Error: " + UNAVAILABLE + " File absent, invalid, unsafe or over the registry limits."
+    if detail and toolbox.session is not None and toolbox.actor is not None:
+        from .authoring_access import remember
+        from .work import digest
+        remember(toolbox, [{"id": "studio-source", "policy": digest([toolbox.studio.pk, toolbox.studio.org_id])}])
     fields = DETAIL_FIELDS if detail else SUMMARY_FIELDS
     lines = []
     size = 0

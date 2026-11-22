@@ -314,7 +314,7 @@ def _authorize_action(request, tool: str, args: dict) -> None:
             raise ActionFailed("A current write API key is required.")
 
 
-def execute(request, tool: str, args: dict, secrets: dict, **meta) -> str:
+def execute(request, tool: str, args: dict, secrets: dict, *, receipt_protocol=False, **meta) -> str:
     """Run ``tool`` with the cleaned ``args`` :func:`describe` produced, as
     ``request.user`` (rechecking current authorization here), and return the
     sentence to relay. Raises :class:`ActionFailed` when the action ran but
@@ -326,6 +326,16 @@ def execute(request, tool: str, args: dict, secrets: dict, **meta) -> str:
     """
     from apps.core.audit import audit
 
+    if meta.get('proposal_id') is not None:
+        from .models import ProposedAction
+        from .views import _session_rows
+        # The execution service fences purpose again, even if an adapter is
+        # bypassed or its request/session object became stale.
+        if not ProposedAction.objects.filter(pk=meta['proposal_id'], tool=tool,
+                user=request.user, org=request.org, studio=request.studio,
+                arguments=args, session__purpose='portal',
+                session__in=_session_rows(request)).exists():
+            raise ActionFailed('This action is unavailable in the current conversation purpose.')
     _authorize_action(request, tool, args)
     studio = request.studio
     if tool == "configure_data_source":
@@ -335,6 +345,27 @@ def execute(request, tool: str, args: dict, secrets: dict, **meta) -> str:
         decl = RepoDataSource.objects.filter(studio=studio, name=args["name"], present=True).first()
         if decl is None:
             raise ActionFailed(f"Data source '{args['name']}' is no longer declared.")
+        if receipt_protocol:
+            from django.db import transaction
+            from .work import lock_scope
+            from .models import ProposedAction, AssistantSession
+            from apps.datasources.views import persist_credentials, binding_state, run_state_check
+            with transaction.atomic():
+                lock_scope()
+                proposal = ProposedAction.objects.get(pk=meta['proposal_id'], status='approved')
+                AssistantSession.objects.select_for_update().get(pk=proposal.session_id)
+                ds = persist_credentials(request, decl, secrets,
+                    org_level=bool(args.get('org_level')), **meta)
+                # This factual receipt and the credentials commit together. A
+                # lost connection-check result must never repeat the save.
+                proposal.result = 'Credentials saved. Connection check outcome pending.'
+                proposal.save(update_fields=['result'])
+            ds._check_studio = studio
+            ds._admit_unblock = True
+            ok, _ = run_state_check(binding_state(ds, studio))
+            if not ok:
+                raise ActionFailed('Credentials saved; connection test failed. See the data source management page.')
+            return f'“{decl.name}” connected.'
         ok, text = save_credentials(
             request, decl, secrets, org_level=bool(args.get("org_level")), **meta
         )
@@ -349,6 +380,10 @@ def execute(request, tool: str, args: dict, secrets: dict, **meta) -> str:
             raise ActionFailed(f"No credentials are bound for '{args['name']}'.")
         ok, detail = check_binding(ds, studio)
         audit(request, "datasource.test", target=ds, name=ds.name, ok=ok, **meta)
+        if receipt_protocol:
+            if not ok:
+                raise ActionFailed('Connection test failed. See the data source management page.')
+            return 'Connection OK.'
         if not ok:
             raise ActionFailed(f"Connection test failed: {detail}")
         return f"Connection OK: {detail}" if detail else "Connection OK."

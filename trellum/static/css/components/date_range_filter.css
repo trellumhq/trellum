@@ -6,7 +6,7 @@
     background: var(--bg-card); color: var(--text-main);
     border: 1px solid var(--border-color); border-radius: var(--radius-control);
     cursor: pointer; white-space: nowrap; transition: all 0.15s;
-    font-family: inherit; max-width: 100%; box-sizing: border-box;
+    font-family: inherit; max-width: 100%; box-sizing: border-box; min-height: 34px;
 }
 .fw-date-trigger-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .fw-date-trigger:hover { border-color: var(--accent-red); }

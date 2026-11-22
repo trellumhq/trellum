@@ -161,6 +161,11 @@
     }
     var requestVersion = ++version;
     var active = new AbortController();
+    var timedOut = false;
+    var deadline = setTimeout(function () {
+      timedOut = true;
+      active.abort();
+    }, 30000);
     controller = active;
     previewRunning = true;
     interactionAtStart = interaction;
@@ -185,10 +190,15 @@
         if (requestVersion === version && controller === active) show(data);
       });
     }).catch(function (error) {
-      if (requestVersion === version && controller === active && error.name !== 'AbortError') {
-        status(error instanceof TypeError ? 'Connection interrupted. Your draft is still here; test again when connected.' : error.message);
+      if (requestVersion === version && controller === active) {
+        if (timedOut) {
+          status('Preview timed out. Your draft is still here; try testing again.');
+        } else if (error.name !== 'AbortError') {
+          status(error instanceof TypeError ? 'Connection interrupted. Your draft is still here; test again when connected.' : error.message);
+        }
       }
     }).finally(function () {
+      clearTimeout(deadline);
       if (controller === active) {
         controller = null;
         previewRunning = false;
@@ -207,4 +217,16 @@
       }
     });
   });
+  function abortOnLeave() {
+    if (controller) {
+      version++;
+      controller.abort();
+      controller = null;
+      previewRunning = false;
+      button.disabled = false;
+      result.setAttribute('aria-busy', 'false');
+    }
+  }
+  window.addEventListener('pagehide', abortOnLeave);
+  document.addEventListener('console:native-start', abortOnLeave);
 })();

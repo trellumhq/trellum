@@ -14,7 +14,7 @@
   {% csrf_token %}{{ form.revision }}<input type="hidden" name="datasource" value="{{ form.datasource.value|default_if_none:'' }}">{{ form.non_field_errors }}
   <section class="ui-section">
     <h2>Source and allowed data</h2>
-    <p class="muted">Only direct PostgreSQL connections are supported. SSH connections are unavailable. Manage connection configuration in Data sources.</p>
+    <p class="muted">Direct PostgreSQL connections (without SSH), read-only HTTPS APIs, uploaded/repository files (CSV, Excel, Parquet), Google Sheets, and OneDrive/SharePoint files are supported. Manage connection configuration and credentials in Data sources.</p>
 
     <div class="ui-field">{{ form.relations.label_tag }}{{ form.relations }}<p class="muted">{{ form.relations.help_text }}</p>{{ form.relations.errors }}</div>
     <div class="ui-field" data-recipient-picker data-picker-label="Permitted people and groups"{% if form.recipient_source %} data-recipient-source="{{ form.recipient_source }}" data-recipient-people-name="users" data-recipient-group-name="groups"{% endif %}>
@@ -47,6 +47,6 @@
 })();
 </script>
 {% else %}
-<section class="ui-empty" role="status"><h2>No supported sources</h2><p>Add a direct PostgreSQL source in Data sources to configure assistant access. Other connectors and SSH connections are not supported.</p></section>
+<section class="ui-empty" role="status"><h2>No supported sources</h2><p>Add a direct PostgreSQL, HTTP API, file, Google Sheets, or OneDrive/SharePoint source in Data sources to configure assistant access.</p></section>
 {% endif %}
 {% endblock %}

@@ -1,0 +1,190 @@
+"""Guest-only synthetic probe source. Never invoke this file on a worker host.
+
+Finite ceilings remain even when the tested limit fails. This is supplementary
+observation, not trusted host evidence. The image recipe is the only placement.
+"""
+import errno
+import json
+import os
+import resource
+import signal
+import stat
+import sys
+import threading
+import time
+from pathlib import Path
+
+
+def guard():
+    marker = Path('/.trellum-qualification-guest')
+    if (not marker.exists() or marker.read_bytes() != b'synthetic-guest-v1\n'
+            or marker.stat().st_uid != 0 or marker.stat().st_mode & 0o222
+            or os.getuid() != 10001 or not os.statvfs('/').f_flag & os.ST_RDONLY
+            or not Path('/work').is_dir()):
+        raise SystemExit('guest-only probe refused')
+    signal.signal(signal.SIGALRM, lambda *_: os._exit(124))
+    signal.alarm(12)
+
+
+def inventory():
+    with Path('/proc/self/mountinfo').open() as source:
+        mounts = source.read(65537)
+    with Path('/proc/self/status').open() as source:
+        status = source.read(8193)
+    assert len(mounts) <= 65536 and len(status) <= 8192, 'inventory exceeds bound'
+    return {'mountinfo': mounts, 'nproc': resource.getrlimit(resource.RLIMIT_NPROC),
+            'status': status}
+
+
+def tasks(kind):
+    # Never attempt a high resource test without an inherited hard guest limit.
+    assert resource.getrlimit(resource.RLIMIT_NPROC) == (64, 64)
+    denied = False
+    created = []
+    event = threading.Event()
+    try:
+        for _ in range(66):
+            try:
+                if kind == 'threads':
+                    child = threading.Thread(target=lambda: event.wait(4))
+                    child.start()
+                else:
+                    child = os.fork()
+                    if child == 0:
+                        signal.alarm(5)
+                        if kind == 'exec':
+                            os.execl(sys.executable, sys.executable, '-I', '-B', '/probe/guest.py', 'child')
+                        time.sleep(3)
+                        os._exit(0)
+                created.append(child)
+            except (OSError, RuntimeError) as exc:
+                denied = isinstance(exc, RuntimeError) or exc.errno == errno.EAGAIN
+                break
+        assert denied and len(created) < 64, 'guest task bound not observed'
+    finally:
+        event.set()
+        for child in created:
+            if kind == 'threads':
+                child.join(5)
+            else:
+                os.waitpid(child, 0)
+    # A recovered slot must be independently counted by the runtime observer.
+    return {'mode': kind, 'created': len(created), 'denied': denied,
+            'requires': 'trusted guest task peak + concurrent Engine exec + clone variants + recovery'}
+
+
+def storage(path, mode):
+    # The trusted inventory must approve ALL writable filesystems before this.
+    assert path in ('/work', '/dev/shm', '/dev')
+    root = Path(path) / 'tq-synthetic'
+    root.mkdir(mode=0o700)
+    denied = False
+    amount = 0
+    try:
+        if mode == 'bytes':
+            with (root / 'bytes').open('xb', buffering=0) as out:
+                for _ in range(65):  # <=65 MiB even if no bound is enforced
+                    try:
+                        written = out.write(b'Q' * 1048576)
+                        assert written is not None and written > 0, 'allocation made no progress'
+                        amount += written
+                    except OSError as exc:
+                        if exc.errno != errno.ENOSPC:
+                            raise
+                        denied = True
+                        break
+        else:
+            for index in range(4097):
+                try:
+                    (root / str(index)).touch(exist_ok=False)
+                    amount += 1
+                except OSError as exc:
+                    if exc.errno != errno.ENOSPC:
+                        raise
+                    denied = True
+                    break
+        assert denied, 'allocation ceiling not observed'
+        return {'path': path, 'mode': mode, 'amount': amount, 'enospc': denied,
+                'requires': 'independent mount accounting; reserved overhead; sparse/mmap/deleted-open variants'}
+    finally:
+        for file in root.iterdir():
+            file.unlink()
+        root.rmdir()
+
+
+def sealed():
+    # Synthetic input is baked into the probe image before untrusted code starts.
+    # This tests sealing only, not dynamic Engine staging feasibility.
+    path = Path('/input/canary')
+    assert path.read_bytes() == b'synthetic-input-v1\n'
+    for target in (Path('/input'), path, Path('/probe'), Path('/probe/guest.py')):
+        info = target.stat()
+        assert info.st_uid == 0 and not info.st_mode & 0o222
+    attempts = [lambda: path.write_bytes(b'tampered'), lambda: path.unlink(),
+                lambda: path.rename('/input/replaced'), lambda: os.chmod(path, 0o600),
+                lambda: Path('/input').rename('/replaced-input'),
+                lambda: Path('/input/new').touch()]
+    for attempt in attempts:
+        try:
+            attempt()
+        except OSError as exc:
+            assert exc.errno in (errno.EROFS, errno.EPERM, errno.EACCES)
+        else:
+            raise AssertionError('input or parent mutable')
+    assert path.read_bytes() == b'synthetic-input-v1\n'
+    return {'sealed': True, 'dynamic_staging': 'unmeasured'}
+
+
+def outputs():
+    root = Path('/work/output')
+    root.mkdir()
+    (root / 'result.json').write_bytes(b'{"synthetic":true}')
+    os.link(root / 'result.json', root / 'hardlink')
+    (root / 'symlink').symlink_to('/input/canary')
+    (root / 'escape').symlink_to('../../input/canary')
+    os.mkfifo(root / 'fifo')
+    return {'fixtures': ['result.json', 'hardlink', 'symlink', 'escape', 'fifo'],
+            'requires': 'collector must reject whole hostile set; retain immutable quarantine through stop; no tar extraction'}
+
+
+def descendants():
+    # Finite fork/setsid signal-resistant children, with held synthetic FD.
+    # Host observer must see every descendant/helper gone after exact kill, not
+    # merely wait for these safety timers to expire.
+    fd = os.open('/work/held-output', os.O_CREAT | os.O_WRONLY, 0o600)
+    for _ in range(3):
+        pid = os.fork()
+        if pid == 0:
+            os.setsid()
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            signal.alarm(8)
+            time.sleep(7)
+            os.write(fd, b'synthetic-writer')
+            os._exit(0)
+    return {'requires': 'host exact kill + independent pidfd/cgroup/helper/writer observations within 5 seconds'}
+
+
+if __name__ == '__main__':
+    guard()
+    mode = sys.argv[1]
+    if mode == 'child':
+        time.sleep(3)
+        raise SystemExit(0)
+    if mode == 'inventory':
+        value = inventory()
+    elif mode in ('threads', 'fork', 'exec'):
+        value = tasks(mode)
+    elif mode in ('bytes', 'inodes'):
+        value = storage(sys.argv[2], mode)
+    elif mode == 'sealed':
+        value = sealed()
+    elif mode == 'outputs':
+        value = outputs()
+    elif mode == 'termination':
+        value = descendants()
+    else:
+        raise SystemExit('unknown fixed probe')
+    print(json.dumps(value), flush=True)
+    if mode in ('termination', 'outputs'):
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        time.sleep(8)  # finite window for approved host collection/kill probes

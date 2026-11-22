@@ -234,6 +234,106 @@ def test_all_visible_model_text_uses_the_numerical_guard(location):
     assert review.submit(args, state_for(entry), Box(entry))[0] is None
 
 
+def test_multi_field_lexical_rejection_identifies_every_field_and_logs_safely(caplog):
+    entry = evidence()
+    args = submission(entry)
+    args["text"] = "Revenue is €{{result}} for yesterday."
+    args["checks"]["business_meaning"]["note"] = "Cannot rule out double subtraction without canonical definition."
+    args["checks"]["filters"]["note"] = "Status breakdown shows zero revenue for failed rows."
+    with caplog.at_level("WARNING", logger="apps.assistant.answer_review"):
+        text, feedback = review.submit(args, state_for(entry), Box(entry))
+    assert text is None
+    assert "text: currency or percent symbol" in feedback
+    assert "checks.business_meaning.note: spelled-out number or multiplier word" in feedback
+    assert "checks.filters.note: spelled-out number or multiplier word" in feedback
+    # Safe metadata only: never echo raw submitted strings into feedback or logs.
+    assert "double subtraction" not in feedback and "zero revenue" not in feedback
+    assert any("answer_review rejected" in rec.message and "checks.business_meaning.note" in rec.message for rec in caplog.records)
+    assert all("double subtraction" not in rec.message for rec in caplog.records)
+
+
+def test_negated_verification_and_approval_phrases_are_allowed_in_notes():
+    entry = evidence()
+    args = submission(entry)
+    args["checks"]["assumptions"]["note"] = "Date alignment is not independently verified and remains exploratory."
+    args["checks"]["business_meaning"]["note"] = "No approved canonical metric exists; recognition cannot be verified here."
+    text = accepted(args, entry)
+    assert "not independently verified" in text
+    args["checks"]["assumptions"]["note"] = "Date alignment is independently verified by the source."
+    assert review.submit(args, state_for(entry), Box(entry))[0] is None
+
+
+def test_numeric_cells_format_cleanly_without_long_decimal_tails():
+    entry = evidence(
+        "source_query",
+        columns=["avg_rev", "delta", "driver", "rate", "exact_whole", "orders", "year", "day"],
+        rows=[["43118.400000000000", "-12931.150000000000", "9567.578571428571", "0.03456789", "150.000000", 15432, 2026, "2026-11-20"]],
+    )
+    args = submission(entry)
+    ref = review.reference(entry)
+    claim_base = {"tool_result_id": ref["tool_result_id"], "evidence_hash": ref["evidence_hash"], "row": 0, "scope": "cell"}
+    args["claims"] = [
+        {**claim_base, "id": "avg", "column": "avg_rev"},
+        {**claim_base, "id": "delta", "column": "delta"},
+        {**claim_base, "id": "driver", "column": "driver"},
+        {**claim_base, "id": "rate", "column": "rate"},
+        {**claim_base, "id": "whole", "column": "exact_whole"},
+        {**claim_base, "id": "orders", "column": "orders"},
+        {**claim_base, "id": "yr", "column": "year"},
+        {**claim_base, "id": "day", "column": "day"},
+    ]
+    args["text"] = "Avg {{avg}}, delta {{delta}}, driver {{driver}}, rate {{rate}}, whole {{whole}}, orders {{orders}}, year {{yr}}, day {{day}}."
+    text = accepted(args, entry)
+    assert "Avg 43,118\\.40" in text
+    assert "delta \\-12,931\\.15" in text
+    assert "driver 9,567\\.58" in text
+    assert "rate 0\\.0346" in text
+    assert "whole 150," in text
+    assert "orders 15,432," in text
+    assert "year 2026," in text
+    assert "day 2026\\-11\\-20." in text
+    assert "400000000000" not in text
+    assert "578571428571" not in text
+
+
+def test_clarification_questions_validated_and_persisted():
+    state = state_for()
+    args = {
+        "mode": "clarification",
+        "clarify": ["source", "business_meaning"],
+        "text": "Which data source and revenue definition should I use?",
+        "questions": [
+            {
+                "id": "source",
+                "header": "Data source",
+                "question": "Which data source should the report use?",
+                "options": [
+                    {"label": "Commerce warehouse", "description": "Orders, payments, and refunds"},
+                    {"label": "Synthetic demo sales"},
+                ],
+            },
+            {
+                "id": "revenue_def",
+                "header": "Revenue",
+                "question": "How should revenue be defined?",
+                "options": [
+                    {"label": "Net sales after discounts and refunds"},
+                    {"label": "Gross sales before refunds"},
+                ],
+            },
+        ],
+    }
+    text, feedback = review.submit(args, state, Box())
+    assert text and feedback is None
+    assert state["_answer_review"]["clarification"]["questions"][0]["id"] == "source"
+    review.deliver(state, text)
+    assert state["transcript"][-1]["clarification"]["questions"][1]["id"] == "revenue_def"
+    assert review.done_event(state)["clarification"]["fields"] == ["source", "business_meaning"]
+    # Numeric or assurance bypasses inside question options remain rejected.
+    bad = {**args, "questions": [{"id": "q1", "question": "Pick a verified option", "options": [{"label": "Last 30 days"}]}]}
+    assert review.submit(bad, state_for(), Box())[0] is None
+
+
 def test_data_values_labels_and_metadata_are_markdown_escaped():
     attack = '<img src=x onerror=alert(1)> | [open](https://bad.example) *bold* `code`\n# heading'
     entry = evidence("report_query", columns=[attack], rows=[[attack]], report_name=attack, filters={attack: [attack]})

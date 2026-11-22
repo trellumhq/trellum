@@ -586,7 +586,7 @@ function availabilityBadgesHtml(r) {
 function cardHtml(r) {
     const disabled = !canOpen(r);
     const entry = r.html_entry || 'index.html';
-    const href = disabled ? '#' : consoleReportUrl(apiUrl('/r/' + r.slug + '/' + entry));
+    const href = disabled ? '#' : consoleReportUrl(apiUrl('/r/' + r.slug + '/' + (r.native ? '' : entry)));
     const cls = disabled ? ' disabled' : '';
     const tags = (r.tags || []).map(function(t) {
         return '<span class="tag" data-tag="' + esc(t) + '">' + esc(t) + '</span>';
@@ -602,7 +602,7 @@ function cardHtml(r) {
         +   '<div class="card-name">' + esc(r.name) + '</div>'
         +   '<div class="card-actions">'
         +     runBtn
-        +     emailBtnHtml(r.slug)
+        +     (r.native ? '' : emailBtnHtml(r.slug))
         +     favBtnHtml(r.slug)
         +     '<div class="card-status ' + dot.cls + '"' + (dot.title ? ' title="' + escAttr(dot.title) + '"' : '') + '></div>'
         +   '</div>'
@@ -617,7 +617,7 @@ function cardHtml(r) {
         +   refreshPausedBadgeHtml(r)
         + '</div>'
         + '<div class="card-footer">'
-        +   '<span>' + (r.last_run ? 'Updated ' + relativeTime(r.last_run) : 'Not yet run') + '</span>'
+        +   '<span>' + (r.native ? 'Frozen report version' : r.last_run ? 'Updated ' + relativeTime(r.last_run) : 'Not yet run') + '</span>'
         +   '<span>' + cronLabel(r.schedule) + '</span>'
         + '</div>'
         + '<div class="card-views">' + esc(viewsMetaText(r)) + '</div>'
@@ -626,7 +626,7 @@ function cardHtml(r) {
 
 /* ── List / table HTML ── */
 function statusLabel(s) {
-    var labels = { success: 'Success', error: 'Error', not_run: 'Not run', waiting: 'Needs setup' };
+    var labels = { native: 'Available in portal', success: 'Success', error: 'Error', not_run: 'Not run', waiting: 'Needs setup' };
     return labels[s] || s;
 }
 
@@ -641,6 +641,7 @@ function sourceFailure(text) {
    on a data source, or is built but its source fails now (the build still
    serves); red for a failure of the build itself; grey never built; green. */
 function statusDot(r) {
+    if (r.native) return {cls: r.has_output ? 'success' : 'not_run', label: r.has_output ? 'Available in portal' : 'Report version unavailable', title: 'Frozen report version'};
     var status = r.last_status || 'not_run';
     if (r.waiting) {
         return { cls: 'waiting', label: 'Needs setup',
@@ -726,7 +727,7 @@ function listTableHtml(groups) {
         group.items.forEach(function(r) {
         var disabled = !canOpen(r);
         var entry = r.html_entry || 'index.html';
-        var href = disabled ? '' : consoleReportUrl(apiUrl('/r/' + r.slug + '/' + entry));
+        var href = disabled ? '' : consoleReportUrl(apiUrl('/r/' + r.slug + '/' + (r.native ? '' : entry)));
         var cls = disabled ? ' class="disabled"' : '';
         var rowTarget = disabled ? '' : ' data-console-report-url="' + escAttr(href) + '"'
             + ' data-console-report-title="' + escAttr(r.name) + '"';
@@ -739,7 +740,7 @@ function listTableHtml(groups) {
         }).join('<wbr>');
         html += '<tr' + cls + rowTarget + ' data-slug="' + r.slug + '">';
         html += '<td class="list-fav" data-label="Favorite">' + favBtnHtml(r.slug) + '</td>';
-        html += '<td class="list-email" data-label="Deliveries">' + emailBtnHtml(r.slug) + '</td>';
+        html += '<td class="list-email" data-label="Deliveries">' + (r.native ? '' : emailBtnHtml(r.slug)) + '</td>';
         html += '<td class="list-report" data-label="' + (IS_ANALYSES_PAGE ? 'Analysis' : 'Report') + '"><div class="list-name">'
             + (disabled ? '<span class="list-title">' + esc(r.name) + '</span>'
                 : '<a class="list-title" href="' + escAttr(href) + '" data-console-report-title="'
@@ -751,7 +752,7 @@ function listTableHtml(groups) {
         html += '<td data-label="Status"><span class="list-status ' + dot.cls + '"' + (dot.title ? ' title="' + escAttr(dot.title) + '"' : '') + '></span><span class="list-status-label">' + esc(dot.label) + '</span> ' + availabilityBadgesHtml(r) + '</td>';
         if (!IS_ANALYSES_PAGE) html += '<td data-label="Schedule">' + cronLabel(r.schedule)
             + (r.refresh_suspended_at ? ' ' + refreshPausedBadgeHtml(r) : '') + '</td>';
-        html += '<td data-label="Last updated">' + (r.last_run ? relativeTime(r.last_run) : '<span style="color:var(--text3)">Never</span>') + '</td>';
+        html += '<td data-label="Last updated">' + (r.native ? 'Available ' + relativeTime(r.last_built_at) : r.last_run ? relativeTime(r.last_run) : '<span style="color:var(--text3)">Never</span>') + '</td>';
         html += '</tr>';
         });
     });
@@ -1137,6 +1138,7 @@ function clearSearch() {
     document.getElementById('searchInput').value = '';
     searchQuery = '';
     clearTimeout(_opsSearchTimer);
+    clearTimeout(_localSearchTimer);
     render();
 }
 document.addEventListener('click', function(e) {
@@ -1155,7 +1157,8 @@ document.getElementById('searchInput').addEventListener('input', function(e) {
         _opsSearchTimer = setTimeout(render, 400);
         return;
     }
-    render();
+    clearTimeout(_localSearchTimer);
+    _localSearchTimer = setTimeout(render, 150);
     if (_catalogPartial()) {
         clearTimeout(_catalogSearchTimer);
         _catalogSearchTimer = setTimeout(function() { _catalogServerSearch(searchQuery); }, 400);
@@ -1883,6 +1886,7 @@ document.addEventListener('keydown', function(e) {
    ══════════════════════════════════════════════════ */
 var _opsFilter = 'all';
 var _opsSearchTimer = null;
+var _localSearchTimer = null;
 var _opsCatalogController = null;
 var _opsCatalog = null;
 /* The page lists every report the server returns in one read (up to
@@ -2379,6 +2383,7 @@ function _opsDetailsCell(r) {
     return html;
 }
 function _opsActionsCell(r, isRunning, isQueued) {
+    if (r.native) return '<span class="muted">Frozen version · rebuild and delivery unavailable</span>';
     if (!opsHasRole('developer', 'admin')) return '';
     var h = '<div class="ops-row-actions">';
     if ((window._opsRunPending || {})[r.slug]) {
@@ -2404,7 +2409,7 @@ function _opsActionsCell(r, isRunning, isQueued) {
         + '<summary class="ops-row-btn">More</summary><div class="ops-secondary-menu">';
     if (canOpen(r)) {
         var entry = r.html_entry || 'index.html';
-        var href = consoleReportUrl(apiUrl('/r/' + r.slug + '/' + entry));
+        var href = consoleReportUrl(apiUrl('/r/' + r.slug + '/' + (r.native ? '' : entry)));
         h += '<a class="ops-row-btn" href="' + escAttr(href) + '" data-console-report-title="'
             + escAttr(r.name) + '" onclick="return openConsoleReport(this.href,event,this.dataset.consoleReportTitle)"'
             + ' title="Open report">Open</a>';

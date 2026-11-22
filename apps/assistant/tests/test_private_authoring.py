@@ -1,0 +1,727 @@
+"""Private source identity, inherited authorization and real PostgreSQL fences."""
+import copy
+import json
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
+import threading
+import uuid
+
+import pytest
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import connection, connections
+from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
+
+from apps.assistant import authoring_access as access, authoring_tools as tools, llm, turns, work
+from apps.assistant.authoring_models import PrivateInvocation
+from apps.assistant.models import AssistantSession, PrivateWork, ProposedAction, WorkRevision, default_state
+from apps.assistant.private_preview import overview
+from apps.assistant.source_access import policy_fingerprint
+from apps.assistant.tools import AssistantToolbox, _MUTATING
+from apps.assistant.tests.test_source_access import source_context  # noqa: F401
+from apps.assistant.tests.test_metric_tools import canonical  # noqa: F401
+from apps.assistant.tests.test_message_sse import frames
+from apps.core.retention import purge_assistant_sessions
+from apps.orgs.models import OrgAssistantConfig, OrgMembership
+from apps.reports.models import Report
+from apps.studios.models import StudioMembership
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+SOURCE = '''from trellum import BaseReport
+from trellum.components import Text
+
+class ExampleReport(BaseReport):
+    def generate(self, ctx):
+        ctx.add_section("Overview", [Text("A private draft")])
+'''
+FILES = [{"path": "reports/example/generator.py", "content": SOURCE},
+         {"path": "reports/example/report.yaml", "content": "name: Example\nslug: example\n"}]
+
+
+def make_box(studio, user, session=None):
+    session = session or AssistantSession.objects.create(studio=studio, org=studio.org, user=user, purpose='workspace')
+    assert turns.claim(session, 300)
+    box = AssistantToolbox(studio, actor=user, session=session, role="org_admin", may_write=True)
+    box.response_identity, box.call_identity = work.digest(["server-response", uuid.uuid4().hex]), "call-1"
+    box.checkpoint = lambda: turns.checkpoint(session)
+    access.remember(box)
+    return box
+
+
+@pytest.fixture
+def box(studio_tree, org_admin, assistant_config, client):
+    client.defaults['HTTP_X_TRELLUM_CHAT_PURPOSE'] = 'workspace'
+    OrgAssistantConfig.objects.filter(pk=assistant_config.pk).update(actions_enabled=True)
+    return make_box(studio_tree, org_admin)
+
+
+def ctx(box):
+    return dict(studio=box.studio, actor=box.actor, session=box.session)
+
+
+def create(box, files=FILES):
+    return tools.mutate(box, "create_private_source", {"files": files})
+
+
+def edit(box, saved, files=FILES):
+    box.call_identity = uuid.uuid4().hex
+    return tools.mutate(box, "append_private_source", dict(work_id=saved["work_id"],
+                        expected_revision=saved["revision_id"], files=files))
+
+
+def test_ordinary_create_edit_read_exact_parent_and_no_execution(box):
+    result = json.loads(box.execute("create_private_source", {"files": FILES}))
+    assert result["executed"] is False and result["status"] == "saved_privately"
+    saved = json.loads(box.execute("read_private_revision", dict(work_id=result["work_id"], revision_id=result["revision_id"])))
+    assert saved["files"] == FILES
+    changed = [{**item, "content": item["content"].replace("private draft", "revised draft")} for item in FILES]
+    revised = edit(box, result, changed)
+    assert revised["number"] == 2
+    assert work.read_revision(result["work_id"], revised["revision_id"], **ctx(box))["files"] == changed
+    with pytest.raises(work.WorkError, match="latest revision"):
+        edit(box, result)
+    assert WorkRevision.objects.count() == 2
+    assert ProposedAction.objects.count() == 0
+    from apps.assistant.models import AgentRun, AnalysisCandidate
+    assert not AgentRun.objects.exists() and not AnalysisCandidate.objects.exists()
+
+
+def test_same_invocation_recovers_committed_write_without_ack(box):
+    result = create(box)  # simulated lost SSE acknowledgement after transaction commit
+    reconstructed = AssistantSession.objects.get(pk=box.session.pk)
+    reconstructed._turn_token = box.session._turn_token
+    retry = AssistantToolbox(box.studio, actor=box.actor, session=reconstructed, role="org_admin", may_write=True)
+    retry.response_identity, retry.call_identity = box.response_identity, box.call_identity
+    assert create(retry, list(reversed(FILES))) == result  # canonical file order
+    assert PrivateWork.objects.count() == WorkRevision.objects.count() == PrivateInvocation.objects.count() == 1
+    row = PrivateInvocation.objects.get()
+    assert row.generation == box.session._turn_token and row.expected_revision is None
+    with pytest.raises(ValidationError, match="immutable"):
+        row.save()
+
+
+def test_identity_argument_conflict_does_not_write(box):
+    create(box)
+    changed = [{**FILES[0], "content": SOURCE + "# changed\n"}, FILES[1]]
+    with pytest.raises(work.WorkError, match="different arguments"):
+        create(box, changed)
+    assert WorkRevision.objects.count() == 1
+
+
+def test_call_ids_can_repeat_in_different_responses(box):
+    first = create(box)
+    box.response_identity = work.digest("another-provider-response")
+    second = create(box)
+    assert first["work_id"] != second["work_id"]
+    assert PrivateInvocation.objects.count() == 2
+
+
+def test_identity_insert_failure_rolls_source_back(box, monkeypatch):
+    def failed(*args, **kwargs):
+        raise RuntimeError("simulated database interruption")
+    monkeypatch.setattr(PrivateInvocation.objects, "create", failed)
+    with pytest.raises(RuntimeError):
+        create(box)
+    assert not WorkRevision.objects.exists() and not PrivateWork.objects.exists()
+
+
+@pytest.mark.parametrize("change", ["actor_none", "other_user", "other_chat", "report_scope", "selected_report", "inactive", "policy", "role", "no_lease"])
+def test_fresh_full_private_write_authority(box, viewer, report_row, change):
+    if change == "actor_none":
+        box.actor = None
+    elif change == "other_user":
+        box.actor = viewer
+    elif change == "other_chat":
+        other = AssistantSession.objects.create(studio=box.studio, org=box.studio.org, user=viewer)
+        other._turn_token = box.session._turn_token
+        box.session = other
+    elif change == "report_scope":
+        AssistantSession.objects.filter(pk=box.session.pk).update(scope="report")
+    elif change == "selected_report":
+        box.report_id = report_row.pk
+    elif change == "inactive":
+        type(box.actor).objects.filter(pk=box.actor.pk).update(is_active=False)
+    elif change == "policy":
+        OrgAssistantConfig.objects.filter(org=box.studio.org).update(actions_enabled=False)
+    elif change == "role":
+        OrgMembership.objects.filter(user=box.actor).update(role="member")
+        StudioMembership.objects.update_or_create(user=box.actor, studio=box.studio, defaults={"role": "viewer"})
+    else:
+        AssistantSession.objects.filter(pk=box.session.pk).update(in_flight_until=None)
+    result = box.execute("create_private_source", {"files": FILES})
+    assert result.startswith("Error"), result
+    assert not WorkRevision.objects.exists()
+
+
+def test_private_classification_and_actor_none_read_compatibility(box):
+    assert tools.PRIVATE_WRITES <= _MUTATING
+    schemas = {s["name"]: s for s in tools.AUTHORING_SCHEMAS}
+    assert schemas["create_private_source"]["mutation_scope"] == "private"
+    assert "create_private_source" in {s["name"] for s in box.schemas}
+    no_actor = AssistantToolbox(box.studio)
+    assert tools.AUTHORING_NAMES.isdisjoint(s["name"] for s in no_actor.schemas)
+    assert not no_actor.execute("list_reports", {}).startswith("Error")
+
+
+def test_fixed_guidance_and_source_format(box, monkeypatch):
+    from trellum.agent import agentdoc
+    monkeypatch.chdir("/tmp")
+    result = json.loads(box.execute("private_source_guidance", {"topic": "generator"}))
+    assert result["guidance"] == agentdoc.guide("generator").render()[:24000]
+    starter = json.loads(box.execute("private_source_guidance", {"topic": "report-starter"}))
+    assert "# analyst" in starter["guidance"] and "# design" in starter["guidance"]
+    assert "# generator" in starter["guidance"] and "# snapshots" in starter["guidance"]
+    assert len(starter["guidance"]) < 24000
+    for skill_topic in ("analyst", "design"):
+        skill_res = json.loads(box.execute("private_source_guidance", {"topic": skill_topic}))
+        assert skill_res["guidance"] == agentdoc.guide(skill_topic).render()[:24000]
+    for args in ({"topic": "../../etc/passwd"}, {"topic": "generator", "path": "/etc/passwd"}):
+        assert box.execute("private_source_guidance", args).startswith("Error")
+    assert box.execute("create_private_source", {"files": FILES + [{"path": "pyproject.toml", "content": ""}]}).startswith("Error")
+    assert box.execute("create_private_source", {"files": FILES, "source_policies": []}).startswith("Error")
+
+
+def test_legacy_context_fails_private_only(box):
+    AssistantSession.objects.filter(pk=box.session.pk).update(authoring_context=None,
+        state={"transcript": [{"role": "assistant", "content": [{"type": "text", "text": "old copied data"}]}]})
+    access.remember(box)
+    with pytest.raises(PermissionDenied, match="earlier context"):
+        create(box)
+    assert not box.execute("list_reports", {}).startswith("Error")
+
+
+def test_report_dependencies_survive_copy_edit_keep_and_retention(box, report_row, settings):
+    access.reports_disclosed(box, [report_row.slug], source=True)
+    first = create(box)
+    revised = edit(box, first)
+    rows = list(WorkRevision.objects.order_by("number"))
+    assert rows[0].provenance == rows[1].provenance == [access.report_pin(report_row, source=True)]
+    work.keep_revision(first["work_id"], revised["revision_id"], **ctx(box))
+    turns.release(box.session)  # finished owner; active/uncertain owners defer age cleanup
+    settings.RETENTION = {**settings.RETENTION, "assistant_session_days": 1}
+    AssistantSession.objects.filter(pk=box.session.pk).update(updated_at=timezone.now() - timedelta(days=2))
+    # An already-empty transcript shell is not a new clear on every pass.
+    assert purge_assistant_sessions()[1] == 0
+    box.session.refresh_from_db()
+    assert box.session.transcript == [] and box.session.authoring_context["pins"]
+    OrgAssistantConfig.objects.filter(org=box.studio.org).update(share_report_source=False)
+    for call in (lambda: work.read_revision(first["work_id"], revised["revision_id"], **ctx(box)),
+                 lambda: work.keep_revision(first["work_id"], revised["revision_id"], **ctx(box)),
+                 lambda: work.list_work(**ctx(box)), lambda: overview(**ctx(box))):
+        with pytest.raises(PermissionDenied):
+            call()
+
+
+def test_report_deleted_slug_cannot_be_rebound(box, report_row):
+    access.reports_disclosed(box, [report_row.slug])
+    saved = create(box)
+    slug = report_row.slug
+    report_row.delete()
+    Report.objects.create(studio=box.studio, slug=slug, name="Replacement")
+    with pytest.raises(PermissionDenied):
+        work.read_revision(saved["work_id"], saved["revision_id"], **ctx(box))
+    assert box.execute("list_private_work", {}).startswith("Error")
+
+
+def test_source_policy_dependencies_independent_of_queries_and_transcript(source_context, assistant_config):
+    studio, user, session, grant = source_context
+    OrgAssistantConfig.objects.filter(pk=assistant_config.pk).update(actions_enabled=True)
+    box = make_box(studio, user, session)
+    from apps.assistant import source_tools
+    assert not source_tools.execute(box, "list_data_sources", {}).startswith("Error")
+    first = create(box)
+    second = edit(box, first)
+    row = WorkRevision.objects.get(pk=second["revision_id"])
+    assert row.provenance == [{"id": "grant:" + str(grant.pk), "policy": policy_fingerprint(grant)}]
+    AssistantSession.objects.filter(pk=session.pk).update(state=default_state())
+    grant.users.clear()
+    with pytest.raises(PermissionDenied):
+        work.read_revision(first["work_id"], second["revision_id"], **ctx(box))
+    with pytest.raises(PermissionDenied):
+        create(box)
+
+
+def test_reading_work_inherits_prior_lineage_into_new_work(box, report_row):
+    source, revision = work.create_work(**ctx(box), files=FILES, dependencies=[access.report_pin(report_row)])
+    assert not box.execute("read_private_revision", {"work_id": str(source.pk), "revision_id": str(revision.pk)}).startswith("Error")
+    saved = create(box)
+    assert WorkRevision.objects.get(pk=saved["revision_id"]).provenance == revision.provenance
+    Report.objects.filter(pk=report_row.pk).update(present_in_scan=False)
+    with pytest.raises(PermissionDenied):
+        work.read_revision(saved["work_id"], saved["revision_id"], **ctx(box))
+
+
+def test_quota_rejection_commits_neither_source_nor_identity(box, settings):
+    settings.TRELLUM_WORK_CHAT_BYTES = 1
+    with pytest.raises(work.WorkLimitReached):
+        create(box)
+    assert not PrivateInvocation.objects.exists() and not PrivateWork.objects.exists()
+
+
+def test_dependency_bounds(box):
+    access.remember(box, [{"id": "report:" + str(n), "policy": "a" * 64} for n in range(access.MAX_PINS + 1)])
+    with pytest.raises(PermissionDenied, match="limit"):
+        create(box)
+    assert len(box.session.authoring_context["pins"]) <= access.MAX_PINS
+
+
+@pytest.mark.heavy
+def test_metadata_page_is_sql_25_without_blob_decryption_or_n_plus_one(box, report_row):
+    pins = [access.report_pin(report_row)]
+    for _ in range(26):
+        source, revision = work.create_work(**ctx(box), files=FILES, dependencies=pins)
+    with CaptureQueriesContext(connection) as captured:
+        page = work.list_work(**ctx(box))
+        assert len(page.object_list) == 25 and page.has_next()
+    assert len(captured) <= 14
+    assert all('"content"' not in q["sql"].lower() and '"state"' not in q["sql"].lower() for q in captured)
+    assert not any("pins" in key for row in page for key in row)
+
+
+@pytest.mark.heavy
+def test_stale_turn_cannot_save_release_or_replay(box):
+    first = create(box)
+    old_token = box.session._turn_token
+    AssistantSession.objects.filter(pk=box.session.pk).update(in_flight_until=timezone.now() - timedelta(seconds=1))
+    replacement = AssistantSession.objects.get(pk=box.session.pk)
+    assert turns.claim(replacement, 300)
+    replacement.state["transcript"] = [{"role": "user", "content": "new generation"}]
+    turns.checkpoint(replacement)
+    box.session.state["transcript"] = [{"role": "user", "content": "stale overwrite"}]
+    with pytest.raises(PermissionDenied, match="expired"):
+        turns.checkpoint(box.session, release=True)
+    with pytest.raises(PermissionDenied):
+        create(box)
+    turns.release(box.session)
+    current = AssistantSession.objects.get(pk=box.session.pk)
+    assert current.turn_token == replacement._turn_token != old_token
+    assert current.state == replacement.state
+    assert WorkRevision.objects.count() == 1
+
+
+@pytest.mark.heavy
+def test_duplicate_invocations_serialize_in_postgresql(box):
+    barrier = threading.Barrier(2)
+    def invoke():
+        try:
+            barrier.wait(timeout=10)
+            return create(box)
+        finally:
+            connections.close_all()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, second = [future.result(timeout=20) for future in [pool.submit(invoke), pool.submit(invoke)]]
+    assert first == second
+    assert WorkRevision.objects.count() == PrivateInvocation.objects.count() == 1
+
+
+@pytest.mark.heavy
+def test_provider_tool_boundary_fences_replaced_turn(box, monkeypatch):
+    def adapter(*args, **kwargs):
+        AssistantSession.objects.filter(pk=box.session.pk).update(turn_token=uuid.uuid4())
+        yield {"type": "response", "blocks": [{"type": "tool_use", "id": "same", "name": "create_private_source", "input": {"files": FILES}}],
+               "stop_reason": "tool_use", "usage": {"input_tokens": 1, "output_tokens": 1}}
+    monkeypatch.setattr(llm, "_adapter", lambda provider: adapter)
+    with pytest.raises(PermissionDenied):
+        list(llm.stream_turn(llm.LLMConfig(provider="anthropic", api_key="synthetic"), box.session.state,
+                             "Create a report", toolbox=box, system_blocks=[]))
+    assert not PrivateInvocation.objects.exists()
+
+
+def test_report_document_alias_is_pinned_before_copied_text(box, report_row):
+    directory = box.studio.project_root / "reports" / "source-directory"
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "report.yaml").write_text("slug: " + report_row.slug + "\nname: Alias\n")
+    (directory / "queries.py").write_text("# copied private metric definition\n")
+    assert "copied private" in box.execute("read_doc", {"path": "reports/source-directory/queries.py"})
+    saved = create(box)
+    assert access.report_pin(report_row, source=True) in WorkRevision.objects.get(pk=saved["revision_id"]).provenance
+
+
+def test_catalog_context_binds_stable_report_identity(box, report_row):
+    # Use the actual project catalog disclosure site, including cached inventories.
+    reports = box.reports()
+    assert reports and access.report_pin(report_row) in access.inherited(box)
+    create(box)
+    # Even a matching slug and manually reused primary key cannot revive an old identity.
+    Report.objects.filter(pk=report_row.pk).update(first_seen_at=timezone.now() + timedelta(seconds=1))
+    with pytest.raises(PermissionDenied):
+        work.list_work(**ctx(box))
+
+
+def test_candidate_and_preview_lineage_do_not_drop_report_dependencies(box, report_row):
+    from apps.assistant.tests.private_preview_fixtures import synthetic_candidate
+    from apps.assistant import analysis_candidates, private_preview
+    access.reports_disclosed(box, [report_row.slug])
+    saved = create(box)
+    revision = WorkRevision.objects.get(pk=saved["revision_id"])
+    source, revision, candidate = synthetic_candidate(ctx(box), revision=revision)
+    assert candidate.provenance == revision.provenance
+    assert private_preview._candidate(candidate.pk, **ctx(box))[0].pk == candidate.pk
+    assert analysis_candidates.list_candidates(source.pk, **ctx(box)).object_list[0]["id"] == candidate.pk
+    Report.objects.filter(pk=report_row.pk).update(present_in_scan=False)
+    for call in (lambda: private_preview._candidate(candidate.pk, **ctx(box)),
+                 lambda: analysis_candidates.list_candidates(source.pk, **ctx(box)),
+                 lambda: private_preview.overview(**ctx(box))):
+        with pytest.raises(PermissionDenied):
+            call()
+
+
+def test_real_metric_tool_result_adds_durable_report_dependency(box, report_row, canonical):
+    from apps.assistant.tests.test_metric_tools import args
+    result = json.loads(box.execute("query_metric", args()))
+    assert result["status"] == "answered"
+    saved = create(box)
+    assert access.report_pin(report_row) in WorkRevision.objects.get(pk=saved["revision_id"]).provenance
+
+
+@pytest.mark.heavy
+def test_source_pause_completes_batch_and_resume_preserves_private_identity(source_context, assistant_config, login, monkeypatch):
+    from apps.assistant import source_queries
+    studio, user, session, grant = source_context
+    OrgAssistantConfig.objects.filter(pk=assistant_config.pk).update(actions_enabled=True)
+    # Source admission validates SQL only; no external connection or worker runs here.
+    from types import SimpleNamespace
+    monkeypatch.setattr(source_queries, "_executor", lambda: SimpleNamespace(validate_query=lambda sql, relations: sql))
+    calls = []
+    def adapter(*args, **kwargs):
+        calls.append(copy.deepcopy(args[1]))
+        blocks = ([{"type": "tool_use", "id": "save", "name": "create_private_source", "input": {"files": FILES}},
+                   {"type": "tool_use", "id": "query", "name": "query_source", "input": {"source_id": grant.pk, "sql": "SELECT count(*) FROM analytics.sales"}},
+                   {"type": "tool_use", "id": "deferred", "name": "create_private_source", "input": {"files": FILES}}] if len(calls) == 1 else
+                  [{"type": "tool_use", "id": "finish", "name": "submit_answer", "input": {"mode": "help", "text": "The private source revision was saved. It has not been run."}}])
+        yield {"type": "response", "response_id": "provider-response", "blocks": blocks, "stop_reason": "tool_use",
+               "usage": {"input_tokens": 1, "output_tokens": 1}}
+    monkeypatch.setattr(llm, "_adapter", lambda provider: adapter)
+    base = f"/s/{studio.org.slug}/{studio.slug}/api/assistant/sessions/{session.pk}"
+    client = login(user)
+    events = frames(client.post(base + "/message", data=json.dumps({"message": "Create a private report, then inspect sales"}), content_type="application/json"))
+    pending = next(data for name, data in events if name == "source_wait")
+    session.refresh_from_db()
+    assert not session.state.get("_continuation_error")
+    assistant = next(e for e in session.transcript if e["role"] == "assistant")
+    results = [e for e in session.transcript if e["role"] == "tool"]
+    assert {e["tool_use_id"] for e in results} == {b["id"] for b in assistant["content"]}
+    invocation = PrivateInvocation.objects.get(session=session)
+    assert invocation.response_identity == assistant["_response_identity"] and invocation.call_identity == "save"
+    assert "Not executed" in results[-1]["result"] and WorkRevision.objects.count() == 1
+    from apps.assistant.models import SourceQuery
+    SourceQuery.objects.filter(pk=pending["id"]).update(state="succeeded", result={"columns": ["count"], "rows": [[1]], "truncated": False, "query": "SELECT count(*) FROM analytics.sales", "executed_at": timezone.now().isoformat(), "elapsed_ms": 1})
+    resumed = frames(client.post(base + "/message", data=json.dumps({"resume_source_query": pending["id"]}), content_type="application/json"))
+    assert any(name == "done" for name, _ in resumed)
+    assert len(calls) == 2 and WorkRevision.objects.count() == 1
+    assert PrivateInvocation.objects.get().pk == invocation.pk
+
+
+@pytest.mark.heavy
+def test_old_stream_finally_cannot_overwrite_new_view_turn(box, login, monkeypatch):
+    def stream(config, state, message, **kwargs):
+        yield {"type": "text_delta", "text": "stale buffered content"}
+        AssistantSession.objects.filter(pk=box.session.pk).update(in_flight_until=timezone.now() - timedelta(seconds=1))
+        replacement = AssistantSession.objects.get(pk=box.session.pk)
+        assert turns.claim(replacement, 300)
+        replacement.state["transcript"] = [{"role": "user", "content": "replacement turn"}]
+        turns.checkpoint(replacement)
+        state["transcript"] = [{"role": "assistant", "content": [{"type": "text", "text": "stale final save"}]}]
+        yield {"type": "done"}
+    turns.release(box.session)
+    monkeypatch.setattr(llm, "stream_turn", stream)
+    base = f"/s/{box.studio.org.slug}/{box.studio.slug}/api/assistant/sessions/{box.session.pk}"
+    events = frames(login(box.actor).post(base + "/message", data=json.dumps({"message": "Explain"}), content_type="application/json"))
+    assert not any(name in ("text_delta", "done") for name, _ in events)
+    current = AssistantSession.objects.get(pk=box.session.pk)
+    assert current.transcript == [{"role": "user", "content": "replacement turn"}]
+    assert current.turn_token is not None and current.in_flight_until is not None
+
+
+@pytest.mark.heavy
+def test_invocation_history_has_a_finite_admission_limit(box):
+    PrivateInvocation.objects.bulk_create([
+        PrivateInvocation(session=box.session, generation=box.session._turn_token,
+                          response_identity=box.response_identity, call_identity=f"prior-{number}",
+                          argument_hash="a" * 64, tool="create_private_source", result={})
+        for number in range(512)])
+    with pytest.raises(work.WorkLimitReached, match="history is full"):
+        create(box)
+    assert not WorkRevision.objects.exists()
+
+
+def test_cross_chat_and_actor_reads_do_not_disclose_private_source(box, viewer):
+    saved = create(box)
+    for override in ({"actor": viewer}, {"session": AssistantSession.objects.create(
+            studio=box.studio, org=box.studio.org, user=box.actor)}):
+        with pytest.raises(PermissionDenied):
+            work.read_revision(saved["work_id"], saved["revision_id"], **(ctx(box) | override))
+
+
+def test_selected_report_toolbox_excludes_all_private_operations(studio_tree, selected_viewer, report_row):
+    session = AssistantSession.objects.create(studio=studio_tree, org=studio_tree.org,
+        user=selected_viewer, scope="report", report=report_row)
+    assert turns.claim(session, 300)
+    box = AssistantToolbox(studio_tree, actor=selected_viewer, session=session, scope="report", report=report_row)
+    assert tools.AUTHORING_NAMES.isdisjoint(s["name"] for s in box.schemas)
+    assert box.execute("list_private_work", {}).startswith("Error")
+
+
+def test_legacy_work_after_retention_cannot_reenter_model_context(box):
+    saved = create(box)
+    AssistantSession.objects.filter(pk=box.session.pk).update(authoring_context=None, state=default_state())
+    access.remember(box)
+    assert "earlier context" in box.execute("read_private_revision", {
+        "work_id": saved["work_id"], "revision_id": saved["revision_id"]})
+    # Existing owner source delivery has its independent original lineage gate.
+    assert work.read_revision(saved["work_id"], saved["revision_id"], **ctx(box))["files"] == FILES
+
+
+def test_unrepresentable_context_still_checks_its_known_dependencies(box, report_row):
+    from apps.assistant.source_tools import check_history
+    access.reports_disclosed(box, [report_row.slug])
+    access.remember(box, blocked="Private authoring cannot represent historical alert context.")
+    Report.objects.filter(pk=report_row.pk).update(present_in_scan=False)
+    with pytest.raises(PermissionDenied):
+        check_history(box.session, actor=box.actor, studio=box.studio)
+
+
+def test_preview_guidance_is_fixed_package_resource(box):
+    result = json.loads(box.execute("private_source_guidance", {"topic": "private-preview"}))
+    assert "export_preview(ctx)" in result["guidance"]
+    from trellum import __version__
+    from trellum.validation.private_preview import VERSION
+    assert result["package_version"] == __version__ and result["private_preview_version"] == VERSION
+    assert "Saving does not execute" in result["compatibility"]
+
+
+@pytest.mark.heavy
+def test_provider_chunk_count_does_not_multiply_lease_queries(box, monkeypatch):
+    def adapter(*args, **kwargs):
+        for _ in range(100):
+            yield {"type": "text_delta", "text": "draft"}
+        yield {"type": "response", "blocks": [{"type": "text", "text": "draft"}], "stop_reason": "end_turn",
+               "usage": {"input_tokens": 1, "output_tokens": 1}}
+    monkeypatch.setattr(llm, "_adapter", lambda provider: adapter)
+    with CaptureQueriesContext(connection) as queries:
+        list(llm.stream_turn(llm.LLMConfig(provider="anthropic", api_key="synthetic"), box.session.state,
+             "Explain", toolbox=box, system_blocks=[], max_turns=1))
+    checks = [q for q in queries if q["sql"].startswith("SELECT 1 AS") and '"turn_token"' in q["sql"]]
+    assert 3 <= len(checks) <= 10
+
+
+@pytest.mark.heavy
+def test_view_progress_queries_depend_on_elapsed_time_not_chunk_count(box, login, monkeypatch):
+    from types import SimpleNamespace
+    from apps.assistant import views
+    clock = [100.0]
+    monkeypatch.setattr(views, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    counts = []
+    client = login(box.actor)
+    url = f"/s/{box.studio.org.slug}/{box.studio.slug}/api/assistant/sessions/{box.session.pk}/message"
+    turns.release(box.session)
+    for chunks in (10, 1000):
+        def stream(*args, **kwargs):
+            for _ in range(chunks):
+                yield {"type": "text_delta", "text": "x"}
+                yield {"type": "keepalive"}
+            clock[0] += 2
+            yield {"type": "keepalive"}
+            yield {"type": "done"}
+        monkeypatch.setattr(llm, "stream_turn", stream)
+        with CaptureQueriesContext(connection) as queries:
+            events = frames(client.post(url, data=json.dumps({"message": "Explain"}), content_type="application/json"))
+        assert sum(len(data["text"]) for name, data in events if name == "text_delta") == chunks
+        counts.append(sum(q["sql"].startswith("SELECT 1 AS") and '"turn_token"' in q["sql"] for q in queries))
+    assert counts[0] == counts[1]
+    assert 3 <= counts[0] <= 8
+
+
+@pytest.mark.heavy
+def test_hundreds_of_catalog_reports_allow_private_authoring_and_bulk_revocation(box):
+    counts = []
+    for size in (20, 300):
+        Report.objects.bulk_create([Report(studio=box.studio, slug=f"catalog-{n}", name=f"Catalog {n}")
+                                    for n in range(20 if size == 300 else 0, size)])
+        box._reports = None
+        box._authoring_inventory_recorded = False
+        box.reports()
+        box.call_identity = uuid.uuid4().hex
+        saved = create(box)
+        assert len(WorkRevision.objects.get(pk=saved["revision_id"]).provenance) >= size
+        with CaptureQueriesContext(connection) as queries:
+            assert work.list_work(**ctx(box)).object_list
+            assert overview(**ctx(box)).object_list
+        counts.append(len(queries))
+    assert counts[0] == counts[1]
+    assert counts[1] <= 30
+    Report.objects.filter(studio=box.studio, slug="catalog-299").update(present_in_scan=False)
+    for read in (lambda: work.read_revision(saved["work_id"], saved["revision_id"], **ctx(box)),
+                 lambda: work.list_work(**ctx(box)), lambda: overview(**ctx(box))):
+        with pytest.raises(PermissionDenied):
+            read()
+
+
+def test_denied_report_source_read_does_not_poison_ordinary_chat(box, report_row):
+    from apps.assistant.source_tools import check_history
+    directory = box.studio.project_root / "reports" / report_row.slug
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "queries.py").write_text("# private report source\n")
+    box.share_report_source = False
+    OrgAssistantConfig.objects.filter(org=box.studio.org).update(share_report_source=False)
+    assert box.execute("read_doc", {"path": f"reports/{report_row.slug}/queries.py"}).startswith("Error")
+    assert not any(p["id"].startswith("report-source:") for p in box.session.authoring_context["pins"])
+    check_history(box.session, actor=box.actor, studio=box.studio)
+
+
+ANALYSIS_FILES = [{"path": "analysis.py", "content": "# Source is stored, never run on the host.\n"},
+                  {"path": "helpers/math.py", "content": "def calculate(value): return value\n"}]
+
+
+def test_analysis_authoring_identity_kind_and_report_navigation(box):
+    saved = create(box, ANALYSIS_FILES)
+    assert create(box, list(reversed(ANALYSIS_FILES))) == saved
+    revision = WorkRevision.objects.get(pk=saved['revision_id'])
+    assert revision.source_kind == 'analysis'
+    outputs = list(overview(**ctx(box)))
+    assert len(outputs) == 1 and outputs[0]['output_kind'] == 'analysis'
+    assert outputs[0]['preparation'] is None and outputs[0]['result_url'] is None
+    revised = edit(box, saved, ANALYSIS_FILES)
+    assert WorkRevision.objects.get(pk=revised['revision_id']).source_kind == 'analysis'
+    assert work.read_revision(saved['work_id'], revised['revision_id'], **ctx(box))['files'] == ANALYSIS_FILES
+    with pytest.raises(work.WorkError, match='separate private work'):
+        edit(box, revised, FILES)
+    from apps.assistant.models import AgentRun, AgentExecutionReservation
+    assert not AgentRun.objects.exists() and not AgentExecutionReservation.objects.exists()
+
+
+@pytest.mark.parametrize('files', [
+    ANALYSIS_FILES + FILES,
+    ANALYSIS_FILES + [{'path': 'report.yaml', 'content': 'kind: report'}],
+    ANALYSIS_FILES + [{'path': 'snapshots/input.py', 'content': ''}],
+    ANALYSIS_FILES + [{'path': 'Snapshots/input.py', 'content': ''}],
+    ANALYSIS_FILES + [{'path': 'requirements.txt', 'content': ''}],
+    [{'path': 'nested/analysis.py', 'content': ''}],
+])
+def test_analysis_rejects_mixed_reserved_and_installation_inputs(box, files):
+    with pytest.raises(work.WorkError):
+        create(box, files)
+    assert not PrivateInvocation.objects.exists() and not WorkRevision.objects.exists()
+
+
+@pytest.mark.parametrize('topic', ['analysis-results', 'snapshots'])
+def test_fixed_analysis_guidance(box, topic):
+    payload = json.loads(box.execute('private_source_guidance', {'topic': topic}))
+    assert payload['topic'] == topic and 'analysis' in payload['guidance'].lower()
+
+
+def test_untrusted_selected_query_does_not_create_revision(box):
+    with pytest.raises(PermissionDenied):
+        tools.mutate(box, 'create_private_source', {'files': ANALYSIS_FILES, 'source_query_ids': [str(uuid.uuid4())]})
+    assert not WorkRevision.objects.exists() and not PrivateInvocation.objects.exists()
+
+
+@pytest.mark.parametrize('change', ['none', 'cross_chat', 'failed', 'revoked', 'bytes', 'count'])
+def test_selected_queries_resolve_authority_and_cumulative_bounds(source_context, assistant_config, change):
+    from apps.assistant.models import SourceQuery
+    studio, user, session, grant = source_context
+    OrgAssistantConfig.objects.filter(pk=assistant_config.pk).update(actions_enabled=True)
+    box = make_box(studio, user, session)
+    # Synthetic stored observations; no source connection or generated execution.
+    other = AssistantSession.objects.create(studio=studio, org=studio.org, user=user) if change == 'cross_chat' else None
+    queries = [SourceQuery.objects.create(studio=studio, org=studio.org, user=user,
+        session=other if change == 'cross_chat' and n == 0 else session,
+        grant=grant, state='succeeded', kind='query', sql="SELECT 1 FROM analytics.sales", policy_fingerprint=policy_fingerprint(grant),
+        result={'columns': ['value'], 'rows': [[n]], 'truncated': False, 'elapsed_ms': 1, 'query': 'SELECT 1', 'executed_at': timezone.now().isoformat()}) for n in range(17 if change == 'count' else 2)]
+    if change == 'failed':
+        SourceQuery.objects.filter(pk=queries[0].pk).update(state='failed')
+    elif change == 'revoked':
+        grant.users.clear()
+    elif change == 'bytes':
+        from django.db.models import QuerySet
+        QuerySet.update(SourceQuery.objects.filter(pk=queries[0].pk), result={'text': 'x' * 262144})
+    if change in ('cross_chat', 'failed', 'revoked', 'bytes'):
+        with pytest.raises((PermissionDenied, work.WorkError)):
+            tools.mutate(box, 'create_private_source', {'files': ANALYSIS_FILES, 'source_query_ids': [str(queries[0].pk)]})
+        assert not WorkRevision.objects.exists() and not PrivateInvocation.objects.exists()
+        return
+    access.remember(box, [{'id': str(q.pk), 'policy': q.policy_fingerprint} for q in queries[1:]])
+    args = {'files': ANALYSIS_FILES, 'source_query_ids': [str(queries[0].pk)]}
+    saved = tools.mutate(box, 'create_private_source', args)
+    assert tools.mutate(box, 'create_private_source', args) == saved
+    row = WorkRevision.objects.get(pk=saved['revision_id'])
+    assert row.provenance == access.merge([{'id': str(q.pk), 'policy': q.policy_fingerprint} for q in queries])
+    box.call_identity = 'explicit-source-only-edit'
+    edited = tools.mutate(box, 'append_private_source', {'work_id': saved['work_id'], 'expected_revision': saved['revision_id'], 'files': ANALYSIS_FILES, 'source_query_ids': []})
+    assert WorkRevision.objects.get(pk=edited['revision_id']).provenance == row.provenance
+    grant.users.clear()
+    with pytest.raises(PermissionDenied):
+        work.read_revision(saved['work_id'], edited['revision_id'], **ctx(box))
+
+
+def test_execution_tool_is_default_unavailable_without_admission(box, monkeypatch, settings):
+    from apps.assistant import agent_runs, analysis_controller
+    from apps.assistant.models import AgentRun, AgentExecutionReservation
+    saved = create(box, ANALYSIS_FILES)
+    def forbidden(*args, **kwargs):
+        pytest.fail('Unavailable execution must not admit, reserve or dispatch')
+    monkeypatch.setattr(agent_runs, 'admit_run', forbidden)
+    monkeypatch.setattr(analysis_controller.AnalysisController, 'run_once', forbidden)
+    settings.TRELLUM_ANALYSIS_ENABLED = True
+    args = {'work_id': saved['work_id'], 'revision_id': saved['revision_id'], 'kind': 'analysis'}
+    first = json.loads(box.execute('run_private_source', args))
+    assert first == json.loads(box.execute('run_private_source', args))
+    assert first['status'] == 'analysis_unavailable' and not first['accepted'] and not first['executed']
+    assert not AgentRun.objects.exists() and not AgentExecutionReservation.objects.exists()
+    assert PrivateInvocation.objects.count() == 1  # only the source save
+    assert box.execute('run_private_source', {**args, 'enabled': True}).startswith('Error')
+    assert box.execute('run_private_source', {**args, 'kind': 'report'}).startswith('Error')
+    revised = edit(box, saved, ANALYSIS_FILES)
+    assert revised['revision_id'] != saved['revision_id']
+    assert box.execute('run_private_source', args).startswith('Error')
+
+
+def test_analysis_source_refuses_report_preparation_even_with_report_kind(box):
+    from apps.assistant import private_preview as previews
+    from apps.assistant.tests.private_preview_fixtures import synthetic_candidate
+    from apps.assistant.preview_models import PreviewPreparation, PreviewReservation
+    saved = create(box, ANALYSIS_FILES)
+    revision = WorkRevision.objects.get(pk=saved['revision_id'])
+    candidate = synthetic_candidate(ctx(box), revision=revision)[2]
+    # Test-only inconsistent kind is not a renderer admission authority.
+    with pytest.raises(PermissionDenied):
+        previews._candidate(candidate.pk, **ctx(box))
+    assert not PreviewPreparation.objects.exists() and not PreviewReservation.objects.exists()
+
+
+def test_recipe_disclosure_records_full_pins_and_allows_later_authoring(source_context, assistant_config):
+    from apps.assistant.tests.test_private_work import succeeded_query, expire_query_result
+    studio, actor, session, grant = source_context
+    OrgAssistantConfig.objects.filter(pk=assistant_config.pk).update(actions_enabled=True)
+    box = make_box(studio, actor, session)
+    query = succeeded_query(ctx(box), grant)
+    source, revision = work.create_work(files=ANALYSIS_FILES, source_query_ids=[query.pk], **ctx(box))
+    expire_query_result(query)
+    payload = json.loads(box.execute('read_private_recipes', {'work_id': str(source.pk), 'revision_id': str(revision.pk)}))
+    assert payload['recipes'][0]['sql']
+    assert access.inherited(box) == revision.provenance
+    args = {'work_id': str(source.pk), 'expected_revision': str(revision.pk), 'files': ANALYSIS_FILES, 'source_query_ids': []}
+    saved = tools.mutate(box, 'append_private_source', args)
+    assert saved['snapshot_query_ids'] == []
+    assert WorkRevision.objects.get(pk=saved['revision_id']).provenance == revision.provenance
+    # [] and omission are different invocation arguments, even when source matches.
+    with pytest.raises(work.WorkError, match='different arguments'):
+        tools.mutate(box, 'append_private_source', {k: v for k, v in args.items() if k != 'source_query_ids'})
+    grant.users.clear()
+    assert box.execute('read_private_recipes', {'work_id': str(source.pk), 'revision_id': str(revision.pk)}).startswith('Error:')
+
+
+def test_selected_snapshot_cumulative_bytes_are_bounded(source_context, assistant_config):
+    from apps.assistant import storage
+    from apps.assistant.tests.test_private_work import succeeded_query
+    studio, actor, session, grant = source_context
+    OrgAssistantConfig.objects.filter(pk=assistant_config.pk).update(actions_enabled=True)
+    box = make_box(studio, actor, session)
+    queries = []
+    for _ in range(5):
+        queries.append(succeeded_query(ctx(box), grant, rows=[['x' * (1800 * 1024)]]))
+        storage.release(session)
+    with pytest.raises(work.WorkError, match='8 MiB'):
+        tools.mutate(box, 'create_private_source', {'files': ANALYSIS_FILES, 'source_query_ids': [str(q.pk) for q in queries]})
+    assert not WorkRevision.objects.exists() and not PrivateInvocation.objects.exists()

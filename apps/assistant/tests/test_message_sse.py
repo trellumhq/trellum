@@ -7,7 +7,8 @@ import pytest
 from apps.assistant import answer_review, llm
 from apps.assistant.models import AssistantSession, LlmUsage
 
-pytestmark = pytest.mark.django_db
+# Tool workers now verify the persisted turn lease on their own connection.
+pytestmark = pytest.mark.django_db(transaction=True)
 
 
 # ── Fake Anthropic client ───────────────────────────────────────────────────
@@ -343,21 +344,41 @@ class TestDeadline:
     def test_slow_tool_hits_the_deadline_and_the_partial_transcript_survives(
         self, login, viewer, prefix, session, assistant_config, fake_llm, settings, monkeypatch
     ):
-        import time as _time
+        from threading import Event
+        from types import SimpleNamespace
 
-        from apps.assistant import tools
+        from django.db import connections
+        from apps.assistant import tools, views
 
         settings.ASSISTANT_TURN_DEADLINE_S = 1
-        monkeypatch.setattr(
-            tools.AssistantToolbox, "execute",
-            lambda self, name, args: _time.sleep(1.5) or "slow result",
-        )
-        fake_llm(
+        clock = [100.0]
+        monkeypatch.setattr(views, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+        entered, release, finished = Event(), Event(), Event()
+
+        def slow_tool(self, name, args):
+            # Expire only after this tool starts, independent of prompt/DB time.
+            clock[0] += 2
+            entered.set()
+            try:
+                assert release.wait(10), "SSE request did not return at its deadline"
+                return "slow result"
+            finally:
+                connections.close_all()
+                finished.set()
+
+        monkeypatch.setattr(tools.AssistantToolbox, "execute", slow_tool)
+        calls = fake_llm(
             FakeResponse([ToolUseBlock("tu_1", "list_reports", {})], stop_reason="tool_use"),
             FakeResponse([TextBlock("never reached")]),
         )
-        events = frames(post_message(login(viewer), prefix, session))
+        try:
+            events = frames(post_message(login(viewer), prefix, session))
+            assert entered.is_set() and not finished.is_set()
+        finally:
+            release.set()
+            assert finished.wait(10), "Test tool did not stop"
         assert [n for n, _ in events] == ["turn_start", "usage", "tool_use", "error", "turn_end"]
+        assert len(calls) == 1
         err = dict(events)["error"]
         assert err["code"] == "deadline"
         assert err["message"] == "Stopped after 1 seconds. Ask a narrower question."
@@ -374,11 +395,8 @@ class TestDeadline:
     def test_sdk_clients_leave_retrying_to_the_turn_loop(self):
         # With SDK retries on, one 8 s timeout becomes three and overruns the
         # deadline; the loops already retry rate limits and 5xx themselves.
-        from types import SimpleNamespace
-
-        cfg = SimpleNamespace(api_key="k", base_url="")
-        assert llm._openai_client(cfg).max_retries == 0
-        assert llm._anthropic_client(cfg).max_retries == 0
+        assert llm._openai_client(llm.LLMConfig(provider="openai", api_key="k")).max_retries == 0
+        assert llm._anthropic_client(llm.LLMConfig(provider="anthropic", api_key="k")).max_retries == 0
 
 
 class TestPersistenceAndSpend:

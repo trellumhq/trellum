@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from html import escape
 from typing import Any, Dict
 
 import pandas as pd
@@ -53,11 +54,12 @@ class ToggleFilter(BaseFilter):
             btns.append(f'<button aria-pressed="{str(bool(active)).lower()}" class="fw-toggle-btn{active}">All</button>')
         for opt in options:
             active = " active" if str(default) == opt else ""
-            btns.append(f'<button aria-pressed="{str(bool(active)).lower()}" class="fw-toggle-btn{active}">{opt}</button>')
+            btns.append(f'<button aria-pressed="{str(bool(active)).lower()}" class="fw-toggle-btn{active}">{escape(str(opt))}</button>')
+        fid_esc = escape(str(fid), quote=True)
         return (
             f'<div class="fw-filter-item">'
-            f'<span class="fw-filter-label" id="{fid}_label">{label}</span>'
-            f'<div class="fw-toggle-group" role="group" aria-labelledby="{fid}_label" data-filter-id="{fid}">'
+            f'<span class="fw-filter-label" id="{fid_esc}_label">{escape(str(label))}</span>'
+            f'<div class="fw-toggle-group" role="group" aria-labelledby="{fid_esc}_label" data-filter-id="{fid_esc}">'
             f'{"".join(btns)}</div></div>'
         )
 

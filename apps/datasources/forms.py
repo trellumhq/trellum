@@ -60,6 +60,29 @@ _CONFIG_FIELDS = [
     ("client_id", forms.CharField(required=False)),
     ("site_url", forms.CharField(required=False, label="Site URL (SharePoint)")),
     ("credentials_path", forms.CharField(required=False)),
+    ("base_url", forms.CharField(
+        required=False, label="Base URL (HTTPS)",
+        help_text="HTTPS API root without query string (e.g. https://api.example.com/v1).",
+    )),
+    ("auth_mode", forms.ChoiceField(
+        required=False, label="Authentication mode",
+        choices=[
+            ("none", "None (public read-only API)"),
+            ("bearer", "Bearer token (Authorization: Bearer)"),
+            ("header", "Custom header (e.g. X-API-Key)"),
+            ("query_param", "Query parameter (e.g. auth_token)"),
+            ("basic", "HTTP Basic (username + password)"),
+        ],
+        initial="bearer",
+    )),
+    ("auth_param", forms.CharField(
+        required=False, label="Header or query parameter name",
+        help_text="Required for Custom header (e.g. X-API-Key) or Query parameter (e.g. auth_token).",
+    )),
+    ("allow_post", forms.BooleanField(
+        required=False, label="Allow read-only JSON POST queries",
+        help_text="Leave unticked for GET-only APIs. Enable only for query endpoints that take a JSON request body.",
+    )),
     ("ssh_host", forms.CharField(required=False, label="SSH host")),
     ("ssh_port", forms.IntegerField(required=False, label="SSH port")),
     ("ssh_user", forms.CharField(required=False, label="SSH user")),
@@ -72,7 +95,7 @@ _SECRET_FIELDS = [
     ("client_secret", forms.CharField(required=False, widget=forms.PasswordInput(render_value=False))),
     ("access_token", forms.CharField(
         required=False, widget=forms.PasswordInput(render_value=False),
-        label="Access token (Databricks)",
+        label="Access token / API key",
     )),
     ("credentials_json", forms.CharField(
         required=False, widget=forms.Textarea(attrs={"rows": 3}),
@@ -225,6 +248,41 @@ class DataSourceForm(forms.Form):
                     "Give the path of the file, or allow replacing it from the "
                     "portal so an upload can create it.",
                 )
+        if ds_type == "http_api":
+            from trellum.data.assistant_http_api import ApiRequestRejected, validate_auth, validate_base_url
+            base = (cleaned.get("base_url") or "").strip()
+            if base:
+                try:
+                    cleaned["base_url"] = validate_base_url(base)
+                except ApiRequestRejected as exc:
+                    self.add_error("base_url", str(exc))
+            auth_mode = (cleaned.get("auth_mode") or "none").strip().lower()
+            try:
+                validate_auth({"auth_mode": auth_mode, "auth_param": cleaned.get("auth_param") or ""})
+            except ApiRequestRejected as exc:
+                self.add_error("auth_param", str(exc))
+            existing_creds = (self.instance.credentials or {}) if self.instance else {}
+            if auth_mode in ("bearer", "header", "query_param"):
+                has_tok = bool((cleaned.get("access_token") or "").strip() or existing_creds.get("access_token"))
+                if not has_tok:
+                    self.add_error("access_token", "Enter an access token / API key for this authentication mode.")
+            elif auth_mode == "basic":
+                has_basic = bool(
+                    (cleaned.get("user") or "").strip()
+                    or (cleaned.get("password") or "").strip()
+                    or existing_creds.get("user")
+                    or existing_creds.get("password")
+                )
+                if not has_basic:
+                    self.add_error("user", "Enter a username or password for HTTP Basic authentication.")
+        if ds_type == "onedrive":
+            site = (cleaned.get("site_url") or "").strip()
+            if site:
+                from trellum.data.assistant_tabular import TabularRequestRejected, normalize_sharepoint_site_ref
+                try:
+                    normalize_sharepoint_site_ref(site)
+                except TabularRequestRejected as exc:
+                    self.add_error("site_url", str(exc))
         if scope == "studio" and self.studio is None:
             raise forms.ValidationError("Pick a studio scope from a studio's settings page.")
         # Name unique within the TARGET scope.
@@ -253,13 +311,14 @@ class DataSourceForm(forms.Form):
         }
         # New/default-off forms omit False, while an existing explicit false
         # must keep overriding a repository declaration during an edit.
-        if (
-            self.instance is not None
-            and "new_connection_per_query" in relevant
-            and "new_connection_per_query" in (self.instance.config or {})
-            and not data.get("new_connection_per_query")
-        ):
-            config["new_connection_per_query"] = False
+        for opt in ("new_connection_per_query", "allow_post"):
+            if (
+                self.instance is not None
+                and opt in relevant
+                and (opt in (self.instance.config or {}) or opt == "allow_post")
+                and not data.get(opt)
+            ):
+                config[opt] = False
         if data.get("upload") and "upload" in relevant:
             config["upload"] = True
 

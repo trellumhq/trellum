@@ -13,7 +13,7 @@ organization is active, including while working inside a studio.
 Report display includes `_shell.html`, so it does not copy navigation or
 permission logic.
 
-The desktop sidebar is 240px and may collapse to 64px. The header is 56px.
+The desktop sidebar is 280px and may collapse to 64px. The header is 56px.
 At widths below 1024px the sidebar is a closed drawer. The shared
 `static/console-shell.js` handles its expanded state, Escape, focus trapping,
 focus return, `aria-expanded`, and `inert` content. Shell controls must retain
@@ -35,7 +35,8 @@ without resetting or recoloring report content. The shell root exposes:
 - `data-console-css` and `data-console-script` asset URLs;
 - `data-console-default-mode` for the organization default;
 - `data-console-theme="light|dark"` after runtime resolution;
-- `--tl-console-width` (240px) and `--tl-console-collapsed-width` (64px).
+- `--tl-console-width` (280px) and `--tl-console-collapsed-width` (64px), also
+  shared by the console page and mounted-report containers for aligned content.
 
 Collapsing applies `body.tl-console-collapsed` and root `.is-collapsed`, and
 emits `tl-console-resize` with the effective width. `data-html2canvas-ignore`
@@ -43,7 +44,10 @@ keeps shell chrome out of report captures.
 
 ## Navigation
 
-Studio navigation includes Reports, Analyses, Deliveries, Metrics, Experiments,
+Below the organization/studio selectors, Portal and AI workspace identify the
+application area. AI workspace retains its full-studio visibility gate and
+replaces the sidebar contents with its private conversation tree; it does not
+add a second history column. Portal navigation includes Reports, Analyses, Deliveries, Metrics, Experiments,
 Annotations and Alerts. Operations and Report Analytics retain their
 developer/admin checks; limited studio visibility still restricts workspace links. The admin-only
 Studio settings group contains Repository, Data sources, Members and Report
@@ -62,6 +66,11 @@ own search field (`#searchInput`) in the folder bar before Sort; on phones it is
 the first, full-width row. Category, studio filter, sorting, view and error-log
 controls remain local to the report catalog. Their existing event IDs are
 stable.
+
+The header launcher uses Portal assistant for studio help and Report questions
+for the current report. Its initial placeholder uses the same label as the
+loaded control; availability updates keep the header footprint stable. When AI
+is unavailable, the launcher still opens saved history and the editable draft.
 
 Ctrl+K (Cmd+K on macOS) is bound once, in `console-shell.js`. A page marks its
 own search field `data-page-search`, and the shortcut focuses it; a page with
@@ -114,9 +123,11 @@ ports, counts and intervals. Authentication and notice cards, modal/drawer
 surfaces, picker popups and report content keep their own documented sizing
 boundaries.
 
-Inter is the console font. Body and controls are 14px, table content 13px,
+DM Sans (with Inter fallback) is the console font. Body and controls are 14px, table content 13px,
 metadata 12px, section headings 16px, and page titles 24px. Controls use an
-8px radius and panels use 10px.
+8px radius and ordinary panels use 10px. Rich result panels use 12px and floating
+dialogs/overlays use 16px. These are `--r-md`, `--r-lg`, `--r-result` and
+`--r-overlay` in `ui.css`.
 
 Built-in report components use the same Inter family and semantic type scale:
 14px body and controls, 13px tables, 12px labels and metadata, 16px section
@@ -132,6 +143,17 @@ Use the shared `.ui-*` components from `static/ui.css`. Primary actions use
 `.ui-btn.primary`; neutral actions use `.ui-btn.ghost`; destructive actions
 use `.ui-btn.danger`. Filter pills use `.ui-pill` and status uses `.ui-badge`.
 Bare buttons are neutral. A form has at most one primary action.
+
+Use the shared 4/8/12/16/24/32px spacing scale. Thin neutral borders organize
+ordinary forms, cards and tables; routine cards do not float or lift on hover.
+Reserve `--shadow-overlay` for menus, pickers, dialogs and conversation overlays.
+Selection, focus, disabled, loading, error and unconfirmed states retain their
+existing text and behavior. Named report themes remain scoped to their content.
+
+[Chat interactions](chat-interactions.md) documents the conversation tree,
+message bubbles, shared composer, context, named outputs and report adapters.
+Conversation and report overlays use the existing assistant renderer, not a
+second form or message implementation.
 
 Inline forms align single-line fields and buttons at the same height. Dropdowns
 reserve space for their arrow; crowded rows wrap whole controls instead of
@@ -351,3 +373,13 @@ neutral borders and 24px padding (16px on mobile); `.ui-form-row` is a
 two-column row collapsing below 768px, with `.ui-field-wide` spanning it. Keep
 operational lists and tables outside the rail when they do not belong to the
 form.
+
+### Chat speaker semantics
+
+Shared chat messages include real text labels: You on right-aligned soft teal
+surfaces and Trellum on left-aligned neutral surfaces. Color supplements identity.
+The same renderer handles streamed and restored history across Chat, the report
+authoring overlay, Portal assistance and report questions. Message bodies retain
+escaped text, wrapping and horizontally scrollable data tables. System progress,
+availability and application failures belong above the composer. Unavailable AI
+prevents sending while preserving editable drafts and authorized history.

@@ -31,7 +31,7 @@ trellum checks             every validator check id and its level
 trellum validate <dir>     the current validation state of a built report
 ```
 
-`trellum guide` topics: `answer`, `data-sources`, `queries`, `format`, `generator`, `ai`,
+`trellum guide` topics: `analyst`, `design`, `answer`, `data-sources`, `queries`, `format`, `generator`, `ai`,
 `components`, `header`, `metrics`, `filters`, `live-queries`, `rawhtml`, `validation`,
 `report-yaml`, `themes`, `review`, `portal`, `analysis`.
 
@@ -47,6 +47,8 @@ without upgrading automatically. Offline, CI and opted-out checks stay quiet.
 
 | Question | Answer |
 |---|---|
+| How should I investigate data, verify ratios and isolate root causes? | `trellum guide analyst` (installed as `.agents/skills/trellum-analyst/SKILL.md`) |
+| How should I structure and lay out a report for executives? | `trellum guide design` (installed as `.agents/skills/trellum-design/SKILL.md`) |
 | The user wants a number, not a report | `trellum guide answer` — query the source by name, reply with the number |
 | What components exist? | `trellum` — the bare command lists all of them |
 | Which components and options suit this report? | `trellum guide components` and [the report authoring decisions](docs/report-authoring.md) — choose by question, grain and interaction |

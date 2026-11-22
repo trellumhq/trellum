@@ -136,6 +136,9 @@ def acquire(report_id):
     with transaction.atomic():
         if not _lock_report(report_id, skip_locked=True):
             return None
+        from .native_models import NativeReportArtifact
+        if NativeReportArtifact.objects.filter(report_id=report_id).exists():
+            return None
         summary, _ = ReportSourceSummary.objects.get_or_create(report_id=report_id, defaults={"next_check_at": now})
         summary = ReportSourceSummary.objects.select_for_update(skip_locked=True).filter(pk=summary.pk).first()
         # Not due yet, unless a healthy schedule was written under an older,

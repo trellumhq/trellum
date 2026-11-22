@@ -50,6 +50,10 @@ ENV_SUFFIXES = {
     "ssh_password": "SSH_PASSWORD",
     "ssh_host_key": "SSH_HOST_KEY",
     "new_connection_per_query": "NEW_CONNECTION_PER_QUERY",
+    "base_url": "BASE_URL",
+    "auth_mode": "AUTH_MODE",
+    "auth_param": "AUTH_PARAM",
+    "allow_post": "ALLOW_POST",
 }
 
 
@@ -64,6 +68,7 @@ CONFIG_KEYS = {
     "tenant_id", "client_id", "site_url", "credentials_path",
     "ssh_host", "ssh_port", "ssh_user", "ssh_host_key",
     "new_connection_per_query",
+    "base_url", "auth_mode", "auth_param", "allow_post",
 }
 CREDENTIAL_KEYS = {
     "value",
@@ -98,6 +103,7 @@ REQUIRED_FIELDS = {
     "duckdb": ["path"],
     "file": ["path"],
     "image": ["path"],
+    "http_api": ["base_url"],
 }
 
 #: ALL fields that are relevant per type — the settings form shows exactly
@@ -133,6 +139,7 @@ TYPE_FIELDS = {
     "file": ["path", "upload", "mode"],
     "image": ["path", "upload"],
     "onedrive": ["tenant_id", "client_id", "client_secret", "site_url", "path"],
+    "http_api": ["base_url", "auth_mode", "auth_param", "allow_post", "access_token", "user", "password"],
 }
 
 TYPE_FIELDS.update({kind: ["value", "secret", "secret_reference"] for kind in SCALAR_TYPES})
@@ -156,7 +163,7 @@ GIT_MANAGED_PREFIX = "reports/"
 ORG_ALLOWED_TYPES = (
     "postgres", "mysql", "vertica", "clickhouse", "sqlserver", "redshift",
     "trino", "databricks", "snowflake", "bigquery", "google_sheets",
-    "onedrive", "sqlite", "duckdb", "file", "image", *SCALAR_TYPES,
+    "onedrive", "sqlite", "duckdb", "file", "image", "http_api", *SCALAR_TYPES,
 )
 
 
@@ -187,6 +194,7 @@ class DataSource(models.Model):
         ("file", "Data file (CSV/Excel)"),
         ("image", "Image (logo, background, asset)"),
         ("onedrive", "OneDrive / SharePoint"),
+        ("http_api", "HTTP API (read-only)"),
     ]
 
     # Exactly one of (studio, org) is set. Studio sources belong to one
@@ -257,9 +265,31 @@ class DataSource(models.Model):
     def scrub(self, text: str) -> str:
         """``text`` with every stored secret replaced -- for driver errors,
         which may echo their connection arguments. The user name stays."""
+        import json
+        from urllib.parse import quote, quote_plus
+
+        variants: list[str] = []
         for key, secret in (self.credentials or {}).items():
-            if key != "user" and secret:
-                text = text.replace(str(secret), "***")
+            if key == "user" or not secret:
+                continue
+            s = str(secret)
+            variants.append(s)
+            if len(s) >= 4:
+                variants.append(quote(s, safe=""))
+                variants.append(quote_plus(s))
+            if key == "credentials_json":
+                try:
+                    parsed = json.loads(s)
+                    if isinstance(parsed, dict):
+                        for k in ("private_key", "private_key_id", "client_secret"):
+                            v = str(parsed.get(k) or "")
+                            if len(v) >= 4:
+                                variants.append(v)
+                except ValueError:
+                    pass
+        for v in variants:
+            if v and v in text:
+                text = text.replace(v, "***")
         return text
 
     @property

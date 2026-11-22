@@ -279,7 +279,13 @@ ASSISTANT_WORKLOAD_IDENTITY_ORGS = env.json("ASSISTANT_WORKLOAD_IDENTITY_ORGS", 
 # Wall-clock ceiling on one AI assistant turn (all model calls and tool
 # iterations for a single user message). Past it the stream ends with a
 # `deadline` error and the partial transcript is kept.
-ASSISTANT_TURN_DEADLINE_S = env.int("ASSISTANT_TURN_DEADLINE_S", default=120)
+ASSISTANT_TURN_DEADLINE_S = env.int("ASSISTANT_TURN_DEADLINE_S", default=240)
+
+# Per-response output token ceiling for assistant chat turns. Reasoning models
+# count thinking tokens plus tool call JSON (such as report generator source)
+# against max_output_tokens; legacy models with smaller ceilings are clamped
+# automatically in apps.assistant.llm.
+ASSISTANT_MAX_OUTPUT_TOKENS = env.int("ASSISTANT_MAX_OUTPUT_TOKENS", default=32768)
 
 # Operational policy switches. Product features are available in every
 # installation; these settings control deployment policy rather than a tier.
@@ -644,3 +650,17 @@ LOGGING = {
         "django.security": {"handlers": ["console", "server_logs"], "level": "WARNING", "propagate": False},
     },
 }
+
+
+# Logical serialized chat bytes; independent of model credentials and private
+# output quotas. Lowering policy preserves existing data and admitted recovery.
+for _chat_name, _chat_default in (
+    ('SESSION_BYTES', 24 * 1024 * 1024), ('SESSION_RECOVERY_BYTES', 16 * 1024 * 1024),
+    ('ORG_BYTES', 512 * 1024 * 1024), ('ORG_RECOVERY_BYTES', 128 * 1024 * 1024),
+):
+    _chat_setting = 'TRELLUM_CHAT_' + _chat_name
+    _chat_value = env.int(_chat_setting, default=_chat_default)
+    if not 65536 <= _chat_value <= 1024 ** 4:
+        raise ImproperlyConfigured(_chat_setting + ' must be between 65536 bytes and 1 TiB.')
+    globals()[_chat_setting] = _chat_value
+del _chat_name, _chat_default, _chat_setting, _chat_value

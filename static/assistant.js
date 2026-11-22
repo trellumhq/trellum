@@ -1,11 +1,10 @@
 /* ── AI assistant widget ───────────────────────────────────────────────────
  * Self-initializing: injects an "Ask" button into the page header (report
  * pages: .fw-header-right, in front of the Options menu; dashboard: the
- * .shell-tools or .tl-console-header cluster beside Search) plus a chat panel. The panel docks to
- * the right edge at >= 1024px (pushing the page over so charts reflow),
- * floats as an overlay between 640 and 1024, and becomes a bottom sheet on
- * phones, where a full-width pill replaces the header button. Hides itself
- * when the assistant is unavailable.
+ * .shell-tools or .tl-console-header cluster beside Search) plus a chat panel. It uses
+ * a non-resizing overlay on larger screens and becomes a bottom sheet on
+ * phones, where a full-width pill replaces the header button. Saved history
+ * and an editable draft remain reachable when AI is unavailable.
  *
  * Auth is the portal session cookie — every request goes out with
  * credentials:'same-origin' plus the CSRF token when it mutates state.
@@ -34,6 +33,10 @@
             && !!window.parent.TrellumConsoleReportHost.contextFor(window);
     } catch (e) {}
 
+    // Only the owning studio document installs the widget and its lifecycle
+    // handlers. Hosted report frames have no panel to clean up on departure.
+    if (!API_BASE || HOSTED_BY_CONSOLE) return;
+
     function getCookie(name) {
         var match = ('; ' + document.cookie).split('; ' + name + '=');
         if (match.length !== 2) return null;
@@ -44,6 +47,10 @@
         options = options || {};
         options.credentials = 'same-origin';
         options.headers = options.headers || {};
+        options.headers['X-Trellum-Chat-Purpose'] = purpose();
+        var actor = workspace || document.querySelector('[data-console-actor]');
+        if (actor) options.headers['X-Trellum-Chat-Actor'] = availabilityActor || (workspace ? workspace.dataset.assistantUser : actor.dataset.consoleActor);
+        if (!actor && availabilityActor) options.headers['X-Trellum-Chat-Actor'] = availabilityActor;
         var method = (options.method || 'GET').toUpperCase();
         if (method !== 'GET' && method !== 'HEAD') {
             var token = getCookie('csrftoken');
@@ -52,9 +59,15 @@
         return fetch(url, options);
     }
 
+    var workspace = document.querySelector('[data-assistant-workspace]');
+    function purpose() { return workspace ? 'workspace' : _contextReport ? 'report_qa' : 'portal'; }
+    var workspaceUI = null, sessionLoading = false, decisionPending = false;
+    var _sessionAbort = null, _decisionAbort = null;
+    var workspacePins = {};
     var sessionId = null;
     var busy = false;
     var available = false;
+    var availabilityActor = null;
     var _deadline = null;  // seconds a reply may take, from the probe
     var _chart = null;     // section the next question is about (report pages)
     var _hostedDocument = null;
@@ -74,31 +87,17 @@
     function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
     function lsJson(k) { try { return JSON.parse(lsGet(k)) || {}; } catch (e) { return {}; } }
 
-    // One session pointer per studio, kept as a JSON map under the old key.
-    // A bare id left by the previous single-value format is adopted for the
-    // studio it is read on.
+    // Purpose and report identities never share a transcript pointer.
     var STUDIO_KEY = _ctx ? _ctx[1] + '/' + _ctx[2] : '';
-    function sessionMap() {
-        var raw = lsGet(LS_SESSION);
-        if (!raw) return {};
-        try {
-            var m = JSON.parse(raw);
-            if (m && typeof m === 'object') return m;
-        } catch (e) { /* legacy bare id */ }
-        var legacy = {};
-        legacy[STUDIO_KEY] = raw;
-        return legacy;
-    }
-    function reportKey(slug) { return STUDIO_KEY + '/r/' + slug; }
-    function storedSession() {
-        var m = sessionMap();
-        return (_contextReport && m[reportKey(_contextReport)]) || m[STUDIO_KEY] || null;
-    }
-    function storeSession(id, scope, report) {
-        var m = sessionMap();
-        var key = scope === 'report' && report ? reportKey(report) : STUDIO_KEY;
+    function sessionMap() { return lsJson(LS_SESSION + '_v2'); }
+    function reportKey(slug) { return STUDIO_KEY + '/report_qa/' + slug; }
+    function purposeKey() { return _contextReport ? reportKey(_contextReport) : STUDIO_KEY + '/' + purpose(); }
+    function storedSession() { return sessionMap()[purposeKey()] || null; }
+    function storeSession(id) {
+        if (workspace) return;
+        var m = sessionMap(), key = purposeKey();
         if (id) m[key] = id; else delete m[key];
-        lsSet(LS_SESSION, JSON.stringify(m));
+        lsSet(LS_SESSION + '_v2', JSON.stringify(m));
     }
 
     // A deep link from an alert email (?assistant=<session id>, minted by
@@ -107,7 +106,7 @@
     // stripped so a refresh does not repeat it -- the ?rdw=1 shape.
     var _deep = _ctx && /(?:^|[?&])assistant=(\d+)(?:&|$)/.exec(window.location.search);
     var _openRequested = _ctx && /(?:^|[?&])assistant=open(?:&|$)/.test(window.location.search);
-    if (_deep) {
+    if (_deep && !workspace) {
         storeSession(parseInt(_deep[1], 10));
         lsSet(LS_OPEN, '1');
         try {
@@ -117,7 +116,7 @@
             history.replaceState(history.state, '', window.location.pathname + (_qs ? '?' + _qs : '') + window.location.hash);
         } catch (e) {}
     }
-    if (_openRequested) {
+    if (_openRequested && !workspace) {
         lsSet(LS_OPEN, '1');
         try {
             var _openSp = new URLSearchParams(window.location.search);
@@ -188,16 +187,156 @@
         '</details>' +
         '<div class="assistant-about" id="assistantAbout" hidden></div>' +
         '<div class="assistant-messages" id="assistantMessages" aria-live="polite"></div>' +
+        '<div class="assistant-activity" id="assistantActivity" role="status" hidden></div>' +
+        '<div id="assistantSystemStatus" class="assistant-activity" role="status" hidden></div>' +
+        '<div id="assistantAvailability" class="assistant-activity" role="status" hidden></div>' +
+        '<section class="assistant-clarify" id="assistantClarify" aria-label="Clarification needed" hidden></section>' +
         '<div class="assistant-input-row">' +
+        '  <div class="assistant-context-chips" id="assistantContextChips" aria-label="Context for your next message"></div>' +
         '  <textarea id="assistantInput" rows="1" placeholder="Ask the AI assistant…" aria-label="Your question"></textarea>' +
-        '  <button id="assistantSend" aria-label="Send">Send</button>' +
+        '  <div class="assistant-composer-actions"><button type="button" id="assistantAddContext" aria-expanded="false" aria-controls="assistantContextPicker">+ Add context</button><button id="assistantSend" aria-label="Send">Send</button></div>' +
         '</div>';
+
+    var contextRefs = [], contextAbort = null, contextSerial = 0, contextTimer = null;
+    function wireRef(r) { var ref = { kind: r.kind, id: r.id }; if (r.revision) ref.revision = r.revision; return ref; }
+    function validRef(r) { return r && ['report', 'source', 'work'].indexOf(r.kind) >= 0 && typeof r.id === 'string' && r.id.length <= 2048 && (!r.revision || typeof r.revision === 'string' && r.revision.length <= 256); }
+    function paintContext() {
+        var chips = byId('assistantContextChips'); chips.replaceChildren();
+        contextRefs.forEach(function (ref, i) {
+            var chip = el('button', 'assistant-context-chip', (ref.label || ref.id).slice(0, 200) + ' ×'); chip.type = 'button';
+            chip.setAttribute('aria-label', 'Remove context: ' + (ref.label || ref.id));
+            chip.addEventListener('click', function () { if (ref.chart) _chart = null; contextRefs.splice(i, 1); paintContext(); input().dispatchEvent(new Event('input')); input().focus({ preventScroll: true }); });
+            chips.appendChild(chip);
+        });
+    }
+    function addContext(ref) {
+        if (!validRef(ref)) return false;
+        var existing = contextRefs.find(function (r) { return r.kind === ref.kind && r.id === ref.id && r.revision === ref.revision; });
+        if (existing) { existing.label = ref.label; existing.chart = ref.chart || null; if (!ref.chart) _chart = null; } else {
+            if (contextRefs.length >= 8) { byId('assistantContextStatus').textContent = 'Up to eight references per message. Remove one to add another.'; return false; }
+            contextRefs.push(ref);
+        }
+        paintContext(); input().dispatchEvent(new Event('input')); return true;
+    }
+    function invalidateContext() {
+        ++contextSerial; clearTimeout(contextTimer); if (contextAbort) contextAbort.abort(); contextAbort = null;
+        var picker = byId('assistantContextPicker'); if (picker) picker.hidden = true;
+        byId('assistantAddContext').setAttribute('aria-expanded', 'false');
+    }
+    function mountContextPicker() {
+        var picker = el('div', 'assistant-context-picker'); picker.id = 'assistantContextPicker'; picker.hidden = true;
+        picker.setAttribute('role', 'dialog'); picker.setAttribute('aria-label', 'Add context from this studio');
+        var label = el('label', '', 'Add context · ' + (_ctx ? _ctx[2] : 'This studio')); label.htmlFor = 'assistantContextSearch';
+        var search = el('input'); search.id = 'assistantContextSearch'; search.type = 'search'; search.placeholder = 'Search context…'; search.maxLength = 200;
+        var kinds = el('select'); kinds.id = 'assistantContextKind'; kinds.setAttribute('aria-label', 'Context type');
+        [['report', 'Reports'], ['source', 'Data sources'], ['work', 'This chat']].forEach(function (v) { var o = el('option', '', v[1]); o.value = v[0]; kinds.appendChild(o); });
+        var status = el('p'); status.id = 'assistantContextStatus'; status.setAttribute('role', 'status');
+        var choices = el('div', 'assistant-context-choices');
+        var close = el('button', '', 'Close'); close.type = 'button'; close.addEventListener('click', function () { invalidateContext(); byId('assistantAddContext').focus(); });
+        picker.append(label, search, kinds, status, choices, close); panel.querySelector('.assistant-input-row').appendChild(picker);
+        function load() {
+            ++contextSerial; if (contextAbort) contextAbort.abort();
+            if (picker.hidden || document.hidden) return;
+            if (kinds.value === 'work' && !sessionId) { choices.replaceChildren(); status.textContent = 'Start a conversation to select its work.'; return; }
+            var serial = contextSerial, controller = contextAbort = new AbortController();
+            var params = new URLSearchParams({ purpose: purpose(), conversation: sessionId || '', kind: kinds.value, q: search.value });
+            var timer = setTimeout(function () { controller.abort(); }, 15000);
+            choices.replaceChildren(); status.textContent = 'Loading choices…';
+            ensureSession(controller.signal).then(function (sid) { params.set('conversation', sid); return _fetch(API_BASE + '/context?' + params, { signal: controller.signal, cache: 'no-store' }); }).then(function (r) { if (!r.ok) throw new Error('unavailable'); return r.json(); }).then(function (j) {
+                if (serial !== contextSerial || controller.signal.aborted || picker.hidden) return;
+                var rows = Array.isArray(j.results) ? j.results.slice(0, 500) : [];
+                status.textContent = rows.length ? j.pagination && (j.pagination.more || j.pagination.has_next) ? 'Keep typing to narrow the choices.' : '' : 'No matching context.';
+                rows.forEach(function (r) {
+                    var ref = { kind: r.kind || kinds.value, id: String(r.id || ''), revision: r.revision };
+                    if (r.work_id) ref.work_id = r.work_id;
+                    if (!validRef(ref) || !ref.id) return;
+                    var button = el('button', '', (r.label || r.title || ref.id) + (r.detail ? ' · ' + r.detail : '')); button.type = 'button';
+                    ref.label = r.label || r.title || ref.id;
+                    button.addEventListener('click', function () { if (addContext(ref)) { invalidateContext(); input().focus(); } }); choices.appendChild(button);
+                });
+            }).catch(function (e) {
+                if (serial !== contextSerial || picker.hidden) return;
+                if (e.code === 'chat_limit_reached') { status.textContent = ''; appendCapacityBanner(e.message); }
+                else status.textContent = 'Context is unavailable. Your message and existing references are preserved.';
+            }).finally(function () { clearTimeout(timer); if (contextAbort === controller) contextAbort = null; });
+        }
+        byId('assistantAddContext').addEventListener('click', function () {
+            if (!picker.hidden) { invalidateContext(); return; }
+            picker.hidden = false; this.setAttribute('aria-expanded', 'true'); search.focus(); load();
+        });
+        search.addEventListener('input', function () { ++contextSerial; if (contextAbort) contextAbort.abort(); clearTimeout(contextTimer); contextTimer = setTimeout(load, 400); });
+        kinds.addEventListener('change', load);
+        picker.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); invalidateContext(); byId('assistantAddContext').focus(); } });
+        document.addEventListener('visibilitychange', function () { if (document.hidden) invalidateContext(); });
+    }
+    function workReference(workId, revision, label, chart, isCurrent) {
+        invalidateContext();
+        var serial = contextSerial, sid = sessionId, controller = contextAbort = new AbortController();
+        var timer = setTimeout(function () { controller.abort(); }, 15000);
+        var params = new URLSearchParams({ purpose: purpose(), conversation: sid, kind: 'work', q: workId });
+        return _fetch(API_BASE + '/context?' + params, { signal: controller.signal, cache: 'no-store' }).then(function (r) {
+            if (!r.ok) throw new Error('Selected work context is unavailable.'); return r.json();
+        }).then(function (j) {
+            if (serial !== contextSerial || sid !== sessionId || controller.signal.aborted || isCurrent && !isCurrent()) throw new Error('Selection changed.');
+            var row = (j.results || []).find(function (r) { return r.kind === 'work' && r.work_id === workId && (r.revision === revision || r.work_revision === revision); });
+            if (!row || !validRef(row)) throw new Error('This preview is not the current authorized work revision. Open the current version before attaching an element.');
+            var ref = Object.assign(wireRef(row), { label: label, chart: chart, work_id: row.work_id }); if (!addContext(ref)) throw new Error('Remove a context reference before selecting another work item.'); if (chart) _chart = chart;
+            return ref;
+        }).finally(function () { clearTimeout(timer); if (contextAbort === controller) contextAbort = null; });
+    }
+    function widgetDraftKey() { var actor = document.querySelector('[data-console-actor]'); return 'trellum-assistant-draft:' + (availabilityActor || (actor ? actor.dataset.consoleActor : 'report')) + ':' + purposeKey() + ':' + (sessionId || storedSession() || 'new'); }
+    function saveWidgetDraft() { if (workspace || !document.querySelector('[data-console-actor]')) return; try { sessionStorage.setItem(widgetDraftKey(), JSON.stringify({ text: input().value.slice(0, 16000), refs: contextRefs })); } catch (e) {} }
+    function restoreWidgetDraft() { if (!document.querySelector('[data-console-actor]')) return; try { var d = JSON.parse(sessionStorage.getItem(widgetDraftKey()) || '{}'); input().value = d.text || ''; contextRefs = (d.refs || []).filter(validRef).slice(0, 8); paintContext(); autosize(); } catch (e) {} }
+    function setPurposeLabel() {
+        if (workspace) return;
+        var text = purpose() === 'report_qa' ? 'Report questions' : 'Portal assistant';
+        panel.setAttribute('aria-label', text); panel.querySelector('.assistant-title').textContent = text;
+        panel.querySelector('.assistant-sub').textContent = purpose() === 'report_qa' ? 'Private questions about this report · read only' : 'Studio and page help';
+        ask.querySelector('span').textContent = text;
+        var kinds = byId('assistantContextKind');
+        Array.from(kinds.options).forEach(function (o) { o.hidden = o.value === 'work' && purpose() !== 'workspace' || o.value === 'source' && purpose() === 'report_qa'; });
+        if (kinds.selectedOptions[0].hidden) kinds.value = 'report';
+        var shell = document.querySelector('[data-console-workspace-url]'), edit = byId('assistantEditWorkspace');
+        if (!edit && shell) {
+            edit = el('button', '', 'Edit in AI workspace'); edit.id = 'assistantEditWorkspace'; edit.type = 'button';
+            panel.querySelector('.assistant-header').appendChild(edit);
+            edit.addEventListener('click', handoff);
+        }
+        if (edit) edit.hidden = purpose() !== 'report_qa';
+    }
+
+    function handoff() {
+        var button = byId('assistantEditWorkspace'), shell = document.querySelector('[data-console-workspace-url]');
+        if (!shell || purpose() !== 'report_qa' || !available || button.disabled) return;
+        button.disabled = true;
+        var controller = new AbortController(), serial = _sessionSerial, expectedReport = _contextReport, written = false;
+        var timer = setTimeout(function () { controller.abort(); }, 15000);
+        ensureSession(controller.signal).then(function (sid) {
+            var params = new URLSearchParams({ purpose: 'report_qa', conversation: sid, kind: 'report', q: expectedReport });
+            return _fetch(API_BASE + '/context?' + params, { signal: controller.signal, cache: 'no-store' }).then(function (r) { if (!r.ok) throw new Error('unavailable'); return r.json(); }).then(function (j) {
+                if (serial !== _sessionSerial || expectedReport !== _contextReport || controller.signal.aborted) throw new Error('changed');
+                var ref = (j.results || []).find(function (r) { return r.kind === 'report' && r.report === expectedReport; });
+                if (!ref || !validRef(ref)) throw new Error('unavailable');
+                written = true;
+                return _fetch(API_BASE + '/sessions/' + sid + '/handoff', { method: 'POST', signal: controller.signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ report_ref: wireRef(ref) }) });
+            });
+        }).then(function (r) { if (!r.ok) return r.json().then(function (j) { throw httpError(r.status, j); }); return r.json(); }).then(function (s) {
+            if (serial !== _sessionSerial || expectedReport !== _contextReport || controller.signal.aborted || s.purpose !== 'workspace' || !s.id) return;
+            saveWidgetDraft();
+            var target = new URL(shell.dataset.consoleWorkspaceUrl, location.origin); target.searchParams.set('conversation', s.id); location.assign(target.pathname + target.search);
+        }).catch(function (e) {
+            if (serial !== _sessionSerial || expectedReport !== _contextReport) return;
+            if (e.code === 'chat_limit_reached') appendCapacityBanner(e.message);
+            else appendErrorBanner(written ? 'Workspace handoff outcome unconfirmed. Check AI workspace before starting another handoff.' : 'This report cannot be opened for authoring with your current access. Your question draft is preserved.');
+        })
+            .finally(function () { clearTimeout(timer); button.disabled = false; });
+    }
 
     // ── Layout: dock / overlay / sheet ─────────────────────────────────
 
     function mode() {
         var w = window.innerWidth;
-        return w <= BP_SHEET ? 'sheet' : (w >= BP_DOCK ? 'dock' : 'overlay');
+        return w <= BP_SHEET ? 'sheet' : 'overlay';
     }
     function isOpen() { return panel.classList.contains('assistant-open'); }
     function clampW(w) { return Math.max(W_MIN, Math.min(W_MAX, w)); }
@@ -208,6 +347,7 @@
     // changed so charts (Chart.js responsive) reflow into the new canvas.
     // Skipped during a drag; the pointerup applies it once.
     function applyLayout(notify) {
+        if (workspace) return;
         var m = mode(), open = isOpen();
         panel.classList.toggle('assistant-dock', m === 'dock');
         panel.classList.toggle('assistant-sheet', m === 'sheet');
@@ -217,7 +357,7 @@
         document.body.style.setProperty('--assistant-w', pad || '0px');
         // Body scroll is locked while the sheet is up (CSS on this class).
         document.body.classList.toggle('assistant-sheet-open', open && m === 'sheet');
-        pill.classList.toggle('assistant-hidden', !available || open);
+        pill.classList.toggle('assistant-hidden', open);
         if (notify && pad !== _notifiedPad) {
             _notifiedPad = pad;
             window.dispatchEvent(new Event('resize'));
@@ -231,7 +371,7 @@
     }
 
     function openPanel(opener) {
-        if (!available || isOpen()) return;
+        if (isOpen()) return;
         _opener = opener || document.activeElement;
         panel.classList.add('assistant-open');
         lsSet(LS_OPEN, '1');
@@ -248,7 +388,7 @@
         applyLayout(true);
         setExpanded(true);
         input().focus();
-        pollSourceSoon();
+        pollSourceSoon(); readVisiblePrivateResults();
     }
 
     // getClientRects, not offsetParent: the latter is null for the fixed pill
@@ -256,8 +396,10 @@
     function visible(e) { return !!(e && e.isConnected && e.getClientRects().length); }
 
     function closePanel(fromPop) {
+        if (workspace) return;
         if (!isOpen()) return;
         pauseSource();
+        if (_resultAbort) _resultAbort.abort();
         panel.classList.remove('assistant-open', 'assistant-tall');
         lsSet(LS_OPEN, '0');
         applyLayout(true);
@@ -309,9 +451,24 @@
     }
 
     function mount() {
+        if (workspace) {
+            panel.setAttribute('role', 'region');
+            panel.setAttribute('aria-label', 'Conversation');
+            panel.classList.add('assistant-open');
+            panel.querySelectorAll('.assistant-resize, .assistant-grab, .assistant-header, .assistant-history').forEach(function (node) { node.remove(); });
+            workspace.querySelector('[data-assistant-mount]').appendChild(panel);
+            mountContextPicker();
+            byId('assistantSend').addEventListener('click', send);
+            input().addEventListener('keydown', function (ev) {
+                if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); send(); }
+            });
+            input().addEventListener('input', autosize);
+            return;
+        }
         placeAsk();
         document.body.appendChild(pill);
         document.body.appendChild(panel);
+        mountContextPicker();
 
         window.addEventListener('trellum:assistant-context', function (ev) {
             var detail = ev.detail || {};
@@ -320,15 +477,15 @@
             if (label) label.textContent = detail.report
                 ? 'Ask about this report' : 'Ask about this studio';
             if (changed) {
+                saveWidgetDraft();
                 _chart = null;
-                if (sessionScope === 'report' && sessionReport !== (detail.report || null)) {
-                    resetSession('This report uses a separate conversation. What would you like to know?');
-                }
+                resetSession();
+                contextRefs = []; paintContext();
             }
             _contextReport = detail.report || null;
             _hostedDocument = detail.document || null;
             if (available && _hostedDocument) mountSectionAsks(_hostedDocument);
-            if (changed) refreshAvailability();
+            if (changed) { restoreWidgetDraft(); restoreSession(); refreshAvailability(); setPurposeLabel(); }
         });
 
         ask.addEventListener('click', function () { togglePanel(ask); });
@@ -347,7 +504,7 @@
         });
         byId('assistantSend').addEventListener('click', send);
         input().addEventListener('keydown', function (ev) {
-            if (ev.key === 'Enter' && !ev.shiftKey) {
+            if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing && ev.keyCode !== 229) {
                 ev.preventDefault();
                 send();
             }
@@ -415,9 +572,8 @@
     // Empty state: intro line plus the server's page-aware suggestions as
     // chips (click = send); the two generic hints when it sent none.
     var _suggestions = [];
-    var _suggestionSerial = 0;
     function pageQuery() {
-        return '?path=' + encodeURIComponent(contextPath())
+        return '?purpose=' + purpose() + '&path=' + encodeURIComponent(contextPath())
             + '&title=' + encodeURIComponent((_hostedDocument && _hostedDocument.title) || document.title || '');
     }
     function contextPath() {
@@ -425,55 +581,102 @@
             && _hostedDocument.location.pathname;
         return hostedPath || window.location.pathname;
     }
-    function refreshSuggestions() {
-        var serial = ++_suggestionSerial;
-        _fetch(API_BASE + '/available' + pageQuery())
-            .then(function (r) { return r.ok ? r.json() : null; })
-            .then(function (j) {
-                if (serial !== _suggestionSerial || !j || !j.available) return;
-                _suggestions = Array.isArray(j.suggestions) ? j.suggestions : [];
-                var hint = messages().querySelector('.assistant-empty');
-                if (hint) { hint.remove(); appendEmptyHint(); }
-            })
-            .catch(function () {});
-    }
+    var availabilityPoller = null;
+    function refreshSuggestions() { refreshAvailability(); }
     function refreshAvailability() {
-        var serial = ++_suggestionSerial;
-        _fetch(API_BASE + '/available' + pageQuery())
-            .then(function (r) { return r.ok ? r.json() : null; })
-            .then(function (j) {
-                if (serial !== _suggestionSerial) return;
-                if (j) setStudioLabel(j);
-                if (!j || !j.available) {
-                    available = false;
-                    ask.classList.add('assistant-hidden');
-                    syncUnavailableEntry(j ? Object.assign({}, j, {
-                        reason: j.reason || 'AI assistant is unavailable for this context.'
-                    }) : { reason: 'Could not check AI assistant availability. Check your connection and retry.', retry: true });
-                    closePanel();
-                    return;
+        if (availabilityPoller && document.hidden) { availabilityPoller.pause(); return; }
+        if (availabilityPoller) { availabilityPoller.pause(); availabilityPoller.resume(); }
+    }
+    function startAvailability() {
+        var actor = workspace || document.querySelector('[data-console-actor]');
+        var identity = actor && (workspace ? actor.dataset.assistantUser : actor.dataset.consoleActor);
+        var availabilityView = null;
+        availabilityActor = identity || null;
+        function current() {
+            if (!panel.isConnected) { availabilityPoller.stop(); return false; }
+            if (!actor) return true;
+            if (!actor.isConnected) { availabilityPoller.stop(); return false; }
+            if (identity !== (workspace ? actor.dataset.assistantUser : actor.dataset.consoleActor)) {
+                available = false; revokeVisible(); availabilityPoller.stop(); return false;
+            }
+            return true;
+        }
+        function apply(j) {
+            if (j.actor_id) availabilityActor = String(j.actor_id);
+            available = !!j.available;
+            if (typeof j.deadline_s === 'number') _deadline = j.deadline_s;
+            setSessionLoading(sessionLoading);
+            var region = byId('assistantAvailability');
+            var reason = available ? '' : j.reason || 'AI is unavailable. Your draft is preserved.';
+            var settingsUrl = !available && j.can_configure && j.settings_url === '/orgs/' + _ctx[1] + '/settings/assistant' ? j.settings_url : '';
+            var setupLabel = settingsUrl ? j.configured ? 'AI settings' : 'Set up AI' : '';
+            var view = JSON.stringify([reason, settingsUrl, setupLabel]);
+            region.hidden = available;
+            if (view !== availabilityView) {
+                var setupFocused = region.contains(document.activeElement), link = null;
+                region.replaceChildren();
+                if (!available) region.appendChild(el('span', '', reason));
+                if (settingsUrl) {
+                    link = el('a', 'assistant-setup', setupLabel);
+                    link.href = settingsUrl; region.appendChild(link);
                 }
-                available = true;
-                syncUnavailableEntry(null);
-                _suggestions = Array.isArray(j.suggestions) ? j.suggestions : [];
-                if (typeof j.deadline_s === 'number') _deadline = j.deadline_s;
-                ask.classList.remove('assistant-hidden');
-                if (_hostedDocument) mountSectionAsks(_hostedDocument);
-                var hint = messages().querySelector('.assistant-empty');
-                if (hint) { hint.remove(); appendEmptyHint(); }
-                if (!sessionId) restoreSession();
-                applyLayout(true);
-            })
-            .catch(function () {
-                if (serial !== _suggestionSerial) return;
-                available = false;
-                ask.classList.add('assistant-hidden');
-                closePanel();
-                syncUnavailableEntry({ reason: 'Could not check AI assistant availability. Check your connection and retry.', retry: true });
-            });
+                availabilityView = view;
+                if (setupFocused) (link || input()).focus({ preventScroll: true });
+            }
+            if (workspace) return;
+            setStudioLabel(j);
+            ask.title = available ? 'Ask the AI assistant (Ctrl+/)' : j.reason || 'AI is unavailable; open your saved conversation';
+            // History and the editable composer remain reachable during outages.
+            ask.classList.remove('assistant-hidden');
+            applyLayout(true);
+            if (!available) return;
+            var suggestions = Array.isArray(j.suggestions) ? j.suggestions.filter(function (q) { return typeof q === 'string'; }).slice(0, 3) : [];
+            var suggestionsChanged = JSON.stringify(suggestions) !== JSON.stringify(_suggestions);
+            _suggestions = suggestions;
+            if (typeof j.deadline_s === 'number') _deadline = j.deadline_s;
+            var hint = messages().querySelector('.assistant-empty');
+            if (hint && suggestionsChanged) {
+                var focusedQuestion = hint.contains(document.activeElement) ? document.activeElement.textContent : null;
+                hint.remove(); appendEmptyHint();
+                if (focusedQuestion !== null) {
+                    var replacement = Array.from(messages().querySelectorAll('.assistant-chip')).find(function (chip) { return chip.textContent === focusedQuestion; });
+                    (replacement || input()).focus({ preventScroll: true });
+                }
+            }
+            else if (!messages().children.length) appendEmptyHint();
+            mountSectionAsks();
+            if (_hostedDocument) mountSectionAsks(_hostedDocument);
+            applyLayout(true);
+        }
+        availabilityPoller = window.TrellumActions.createPoller({
+            intervalMs: 15000, maxIntervalMs: 60000, timeoutMs: 10000,
+            isCurrent: current,
+            read: function (observation) {
+                if (!current()) return Promise.reject(new Error('Chat surface changed'));
+                return _fetch(API_BASE + '/available' + pageQuery(), { signal: observation.signal, cache: 'no-store' }).then(function (r) {
+                    if (!r.ok) { var e = new Error('Availability read failed'); e.status = r.status; throw e; }
+                    return r.json();
+                }).then(function (j) { if (!j || typeof j.available !== 'boolean') throw new Error('Invalid availability'); return j; });
+            },
+            onStatus: apply,
+            onError: function (e) {
+                if ([401, 403, 404].indexOf(e.status) >= 0) revokeVisible();
+                apply({ available: false, reason: [401, 403, 404].indexOf(e.status) >= 0 ? 'Your access changed. Open Chat again to continue.' : 'Could not check AI availability. Reconnecting automatically; your draft is preserved.' });
+            }
+        });
+        document.addEventListener('visibilitychange', function () {
+            if (document.hidden) { availabilityPoller.pause(); available = false; setSessionLoading(sessionLoading); }
+            else refreshAvailability();
+        });
+        window.addEventListener('focus', refreshAvailability);
+        window.addEventListener('pagehide', function () { availabilityPoller.pause(); });
+        window.addEventListener('pageshow', refreshAvailability);
+        availabilityPoller.start();
+        if (document.hidden) availabilityPoller.pause();
     }
     function appendEmptyHint(intro) {
         var hint = el('div', 'assistant-empty');
+        if (workspace) { hint.textContent = intro || 'What would you like to do?'; messages().appendChild(hint); return; }
         hint.innerHTML = intro || ('Hi! I can help you find the right report, ' +
             'explain what a chart shows, or pull numbers from the data.');
         if (_suggestions.length) {
@@ -492,8 +695,13 @@
         messages().appendChild(hint);
     }
 
-    function scrollDown() {
+    function isNearBottom(m) {
+        if (!m) m = messages();
+        return !m || (m.scrollHeight - m.scrollTop - m.clientHeight) <= 80;
+    }
+    function scrollDown(force) {
         var m = messages();
+        if (force === false && !isNearBottom(m)) return;
         m.scrollTop = m.scrollHeight;
     }
 
@@ -514,20 +722,29 @@
     function inlineMd(s) {
         // Protect literal Markdown punctuation before interpreting formatting.
         // Answer evidence uses these escapes for source values and labels.
-        var literals = [];
-        s = s.replace(/\u0000/g, '\uFFFD').replace(/\\([\\`*_{}\[\]()#+.!|~><&-])/g, function (_, ch) {
+        var literals = [], tokens = [];
+        s = s.replace(/[\u0000\u0001]/g, '\uFFFD').replace(/\\([\\`*_{}\[\]()#+.!|~><&-])/g, function (_, ch) {
             literals.push(escapeHtml(ch));
             return '\u0000' + (literals.length - 1) + '\u0000';
         });
-        s = escapeHtml(s);
-        s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
-        s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-        s = s.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
-        // Markdown links — internal report links open in a new tab.
+        // Protect inline code spans first so URL syntax inside backticks stays literal.
+        s = s.replace(/`([^`]+)`/g, function (_, code) {
+            tokens.push('<code>' + escapeHtml(code) + '</code>');
+            return '\u0001' + (tokens.length - 1) + '\u0001';
+        });
+        // Parse and validate Markdown links on raw URLs so query ampersands are escaped once.
         s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, function (_, label, href) {
             if (!/^(https?:)?\//.test(href) || !sameOrigin(href)) return label;
-            return '<a href="' + attr(href) + '" target="_blank" rel="noopener">' + label + '</a>';
+            var safeLabel = escapeHtml(label)
+                .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+                .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+            tokens.push('<a href="' + attr(href) + '" target="_blank" rel="noopener">' + safeLabel + '</a>');
+            return '\u0001' + (tokens.length - 1) + '\u0001';
         });
+        s = escapeHtml(s);
+        s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+        s = s.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+        s = s.replace(/\u0001(\d+)\u0001/g, function (_, index) { return tokens[Number(index)]; });
         return s.replace(/\u0000(\d+)\u0000/g, function (_, index) { return literals[Number(index)]; });
     }
 
@@ -620,6 +837,24 @@
         get_report_details: 'Inspecting a report',
         query_report_data: 'Reading report data',
         read_doc: 'Reading documentation',
+        list_data_sources: 'Checking available data sources',
+        describe_source: 'Inspecting data source schema',
+        query_source: 'Running an exploratory query',
+        fetch_api_source: 'Reading API data source',
+        read_tabular_source: 'Reading tabular data source',
+        list_metrics: 'Checking approved metrics',
+        get_metric_definition: 'Reading metric definition',
+        query_metric: 'Running an approved calculation',
+        list_alerts: 'Checking alerts',
+        get_alert: 'Inspecting an alert',
+        check_repo_changes: 'Checking repository changes',
+        private_source_guidance: 'Reading report guidance',
+        list_private_work: 'Reading work in this chat',
+        list_private_revisions: 'Reading private versions',
+        read_private_revision: 'Reading a private draft',
+        create_private_source: 'Saving a private draft',
+        append_private_source: 'Updating a private draft',
+        run_private_source: 'Building private work',
         configure_data_source: 'Proposing a data source change',
         test_data_source: 'Proposing a connection test',
         run_report: 'Proposing a build',
@@ -633,21 +868,48 @@
         hints.forEach(function (h) { h.remove(); });
     }
 
-    function appendUser(text) {
-        clearEmptyHint();
-        var d = el('div', 'assistant-msg user', text);
-        messages().appendChild(d);
-        scrollDown();
-        return d;
+    var _REVIEW_PREFIX = 'Assistant analysis (model assessment; referenced values rendered from evidence):\n\n';
+    var _REVIEW_SPLIT = '\n\nInterpretation (model assessment): ';
+    var _CLARIFY_PREFIX = 'Clarification (assistant-authored):\n\n';
+
+    function renderAssistantHtml(text) {
+        if (typeof text === 'string' && text.indexOf(_CLARIFY_PREFIX) === 0) {
+            return '<div class="assistant-clarify-tag">Clarification needed</div>'
+                + renderMarkdown(text.slice(_CLARIFY_PREFIX.length));
+        }
+        if (typeof text === 'string' && text.indexOf(_REVIEW_PREFIX) === 0) {
+            var splitAt = text.indexOf(_REVIEW_SPLIT, _REVIEW_PREFIX.length);
+            if (splitAt > _REVIEW_PREFIX.length) {
+                var mainBody = text.slice(_REVIEW_PREFIX.length, splitAt);
+                var trailer = text.slice(splitAt + 2);
+                return renderMarkdown(mainBody)
+                    + '<details class="assistant-review-details">'
+                    + '<summary class="assistant-review-summary">Analysis notes &amp; checks</summary>'
+                    + '<div class="assistant-review-body">' + renderMarkdown(trailer) + '</div>'
+                    + '</details>';
+            }
+        }
+        return renderMarkdown(text);
     }
 
-    function appendAssistant(mdText) {
-        var d = el('div', 'assistant-msg assistant');
-        d.innerHTML = renderMarkdown(mdText);
-        messages().appendChild(d);
-        decorate(d, mdText);
-        scrollDown();
+    function speakerMessage(role, text) {
+        var d = el('div', 'assistant-msg ' + role);
+        d.appendChild(el('div', 'assistant-speaker', role === 'user' ? 'You' : 'Trellum'));
+        var body = el('div', 'assistant-message-body');
+        if (role === 'user') body.textContent = text;
+        else body.innerHTML = renderAssistantHtml(text);
+        d.appendChild(body);
         return d;
+    }
+    function appendUser(text) {
+        clearEmptyHint();
+        var d = speakerMessage('user', text);
+        d.dataset.live = '1';
+        messages().appendChild(d); scrollDown(); return d;
+    }
+    function appendAssistant(mdText) {
+        var d = speakerMessage('assistant', mdText);
+        messages().appendChild(d); decorate(d, mdText); scrollDown(); return d;
     }
 
     // The server forwards the model's text in chunks as it is produced. They
@@ -655,36 +917,193 @@
     // as it grows -- appending a bubble per chunk would shred a sentence into
     // dozens of blocks. closeAssistant() ends the bubble at every boundary
     // that starts new prose: a tool call, the end of the turn, an error.
-    var _live = null, _liveMd = '';
+    var _live = null, _liveMd = '', _liveRaf = 0;
+
+    function _flushAssistantDelta() {
+        _liveRaf = 0;
+        if (!_live) return;
+        var stick = isNearBottom();
+        _live.querySelector('.assistant-message-body').innerHTML = renderAssistantHtml(_liveMd);
+        if (stick) scrollDown(true);
+    }
 
     function appendAssistantDelta(text) {
         if (!_live) {
-            _live = el('div', 'assistant-msg assistant');
+            var stick = isNearBottom();
+            _live = speakerMessage('assistant', '');
+            _live.dataset.live = '1';
+            _live.setAttribute('aria-busy', 'true');
             _liveMd = '';
             messages().appendChild(_live);
+            if (stick) scrollDown(true);
         }
         _liveMd += text;
-        // ponytail: re-renders the whole message per chunk. Fine at chat
-        // length; batch into an animation frame if a very long reply ever
-        // feels sluggish while streaming.
-        _live.innerHTML = renderMarkdown(_liveMd);
-        scrollDown();
+        if (typeof window.requestAnimationFrame === 'function') {
+            if (!_liveRaf) _liveRaf = window.requestAnimationFrame(_flushAssistantDelta);
+        } else {
+            _flushAssistantDelta();
+        }
     }
 
     function closeAssistant() {
-        if (_live && _liveMd) decorate(_live, _liveMd);
+        if (_liveRaf && typeof window.cancelAnimationFrame === 'function') {
+            window.cancelAnimationFrame(_liveRaf);
+            _liveRaf = 0;
+        }
+        if (_live) {
+            var stick = isNearBottom();
+            if (_liveMd) {
+                _live.querySelector('.assistant-message-body').innerHTML = renderAssistantHtml(_liveMd);
+                decorate(_live, _liveMd);
+            }
+            _live.removeAttribute('aria-busy');
+            if (stick) scrollDown(true);
+        }
         _live = null;
         _liveMd = '';
     }
 
-    function appendTool(name, id) {
-        var d = el('div', 'assistant-tool');
+    var _activeWork = null, _workTickTimer = null;
+
+    function formatWorkDuration(seconds) {
+        if (seconds == null || !isFinite(seconds) || seconds < 0) return '';
+        if (seconds < 1) return '<1s';
+        var total = Math.round(seconds);
+        if (total < 60) return total + 's';
+        var mins = Math.floor(total / 60);
+        var secs = total % 60;
+        return secs ? mins + 'm ' + secs + 's' : mins + 'm';
+    }
+
+    function stopWorkTicker() {
+        if (_workTickTimer) { clearInterval(_workTickTimer); _workTickTimer = null; }
+    }
+
+    function updateWorkSummary(work, working) {
+        if (!work) return;
+        var label = work.querySelector('.assistant-turn-work-label');
+        var meta = work.querySelector('.assistant-turn-work-meta');
+        var body = work.querySelector('.assistant-turn-work-body');
+        work.classList.toggle('is-working', !!working);
+        var elapsed = work._startedAt != null ? Math.max(0, (Date.now() - work._startedAt) / 1000) : work._durationSec;
+        if (working) {
+            var dur = formatWorkDuration(elapsed);
+            if (label) label.textContent = dur && elapsed >= 1 ? 'Working… · ' + dur : 'Working…';
+            if (meta) meta.textContent = work._liveNote || '';
+            return;
+        }
+        var qCount = body ? body.querySelectorAll('[data-source-query]').length : 0;
+        var tCount = body ? body.querySelectorAll('.assistant-tool').length : 0;
+        var parts = [];
+        if (qCount) parts.push(qCount + (qCount === 1 ? ' query' : ' queries'));
+        if (tCount && !qCount) parts.push(tCount + (tCount === 1 ? ' step' : ' steps'));
+        else if (tCount > qCount) parts.push((tCount - qCount) + ((tCount - qCount) === 1 ? ' step' : ' steps'));
+        var durText = formatWorkDuration(elapsed);
+        if (label) label.textContent = durText ? 'Worked for ' + durText : (parts.length ? 'Activity' : 'Worked');
+        if (meta) meta.textContent = parts.join(' · ');
+    }
+
+    function ensureTurnWork(opts) {
+        opts = opts || {};
+        if (_activeWork && _activeWork.isConnected) {
+            if (opts.liveNote) _activeWork._liveNote = opts.liveNote;
+            if (opts.working !== undefined) updateWorkSummary(_activeWork, opts.working);
+            return _activeWork;
+        }
+        var work = el('details', 'assistant-turn-work');
+        work.dataset.turnWork = '1';
+        var sum = el('summary', 'assistant-turn-work-summary');
+        sum.appendChild(el('span', 'assistant-turn-work-dot'));
+        sum.appendChild(el('span', 'assistant-turn-work-label', opts.working ? 'Working…' : 'Activity'));
+        var chev = el('span', 'assistant-turn-work-chevron', '›');
+        chev.setAttribute('aria-hidden', 'true');
+        sum.appendChild(chev);
+        sum.appendChild(el('span', 'assistant-turn-work-meta', opts.liveNote || ''));
+        var body = el('div', 'assistant-turn-work-body');
+        work.append(sum, body);
+        work._startedAt = opts.working ? (opts.startedAt || Date.now()) : null;
+        work._durationSec = opts.durationSec != null ? opts.durationSec : null;
+        work._liveNote = opts.liveNote || '';
+        var m = messages();
+        var thinking = m.querySelector('.assistant-thinking');
+        if (thinking && thinking.parentNode === m) m.insertBefore(work, thinking);
+        else m.appendChild(work);
+        _activeWork = work;
+        updateWorkSummary(work, !!opts.working);
+        if (opts.working) {
+            stopWorkTicker();
+            _workTickTimer = setInterval(function () {
+                if (!_activeWork || !_activeWork.isConnected || !_activeWork.classList.contains('is-working')) {
+                    stopWorkTicker();
+                    return;
+                }
+                if (!document.hidden) updateWorkSummary(_activeWork, true);
+            }, 1000);
+        }
+        return work;
+    }
+
+    function finishTurnWork(durationSec) {
+        stopWorkTicker();
+        if (!_activeWork) return;
+        if (durationSec != null) {
+            _activeWork._startedAt = null;
+            _activeWork._durationSec = durationSec;
+        } else if (_activeWork._startedAt != null) {
+            _activeWork._durationSec = Math.max(0, (Date.now() - _activeWork._startedAt) / 1000);
+            _activeWork._startedAt = null;
+        }
+        updateWorkSummary(_activeWork, false);
+        _activeWork = null;
+    }
+
+    function existingToolChipInTurn(name) {
+        var host = _activeWork && _activeWork.isConnected ? _activeWork.querySelector('.assistant-turn-work-body') : messages();
+        var node = host.lastElementChild;
+        var prevNonThinking = null;
+        while (node) {
+            if (node.classList.contains('assistant-msg') && node.classList.contains('user')) break;
+            if (!node.classList.contains('assistant-thinking')) {
+                if (!prevNonThinking) prevNonThinking = node;
+                if (name === 'private_source_guidance' && node.classList.contains('assistant-tool') && node.dataset.tool === name) {
+                    return node;
+                }
+            }
+            node = node.previousElementSibling;
+        }
+        if (prevNonThinking && prevNonThinking.classList.contains('assistant-tool') && prevNonThinking.dataset.tool === name) {
+            return prevNonThinking;
+        }
+        return null;
+    }
+
+    function appendTool(name, id, opts) {
+        opts = opts || {};
+        var label = (_toolLabels[name] || name) + (opts.done ? '' : '…');
+        if (!opts.historical) {
+            byId('assistantActivity').hidden = false;
+            byId('assistantActivity').textContent = (_toolLabels[name] || 'Working') + '…';
+        }
+        var work = ensureTurnWork({ working: !opts.historical, liveNote: opts.historical ? '' : ((_toolLabels[name] || 'Working') + '…'), startedAt: _turnStartedAt || Date.now() });
+        var body = work.querySelector('.assistant-turn-work-body');
+        var existing = existingToolChipInTurn(name);
+        if (existing) {
+            existing.classList.remove('done', 'error');
+            if (opts.done) existing.classList.add(opts.isError ? 'error' : 'done');
+            existing.lastChild.textContent = label + (opts.done && opts.isError ? ' hit a problem' : '');
+            if (id) existing.dataset.id = id;
+            updateWorkSummary(work, !opts.historical);
+            return existing;
+        }
+        var d = el('div', 'assistant-tool' + (opts.done ? (opts.isError ? ' error' : ' done') : ''));
+        if (!opts.historical) d.dataset.live = '1';
         d.innerHTML = SPARK + '<span></span>';
-        d.lastChild.textContent = (_toolLabels[name] || name) + '…';
+        d.lastChild.textContent = label + (opts.done && opts.isError ? ' hit a problem' : '');
         d.dataset.tool = name;
         if (id) d.dataset.id = id;
-        messages().appendChild(d);
-        scrollDown();
+        body.appendChild(d);
+        updateWorkSummary(work, !opts.historical);
+        if (!opts.historical) scrollDown();
         return d;
     }
 
@@ -718,10 +1137,12 @@
 
     // A failed turn hands the question back: composer refilled, a banner
     // with Retry, and the orphaned bubble removed if nothing was answered.
-    function failTurn(text, userEl, message, detail) {
+    function failTurn(text, userEl, message, detail, code) {
         if (!_gotText && userEl) userEl.remove();
         input().value = text;
         autosize();
+        if (code === 'chat_limit_reached' || code === 'chat_storage_full') { appendCapacityBanner(message); return; }
+        if (code === 'storage_accounting_pending' || code === 'chat_payload_too_large' || code === 'chat_recovery_pending' || code === 'chat_tool_receipt_unavailable') { appendErrorBanner(message); return; }
         var d = el('div', 'assistant-error-banner');
         d.appendChild(el('span', null, message));
         if (detail) {
@@ -741,13 +1162,20 @@
             send();
         });
         d.appendChild(retry);
-        messages().appendChild(d);
-        scrollDown();
+        var status = byId('assistantSystemStatus'); status.hidden = false; status.replaceChildren(d);
     }
 
     function appendErrorBanner(text) {
-        messages().appendChild(el('div', 'assistant-error-banner', text));
-        scrollDown();
+        var banner = el('div', 'assistant-error-banner', text);
+        var status = byId('assistantSystemStatus'); status.hidden = false; status.replaceChildren(banner);
+        return banner;
+    }
+
+    function appendCapacityBanner(text) {
+        var banner = appendErrorBanner(text + ' '), manage = el('a', null, 'Manage my chats');
+        manage.href = '/orgs/' + _ctx[1] + '/my-chats';
+        manage.target = '_blank'; manage.rel = 'noopener';
+        banner.appendChild(manage);
     }
 
     // ── Proposed actions ──────────────────────────────────────────────
@@ -757,6 +1185,7 @@
     // the conversation. The decision then goes back to the model as the
     // next user turn so it can carry on (re-test, report the queue, ...).
     function appendProposal(p) {
+        if (purpose() === 'report_qa') return;
         var d = el('div', 'assistant-proposal');
         d.dataset.id = p.id;
         d.appendChild(el('div', 'assistant-proposal-title', 'Proposed action #' + p.id));
@@ -812,14 +1241,21 @@
         }
 
         function decide(action, body) {
+            if (sessionLoading || decisionPending || busy) return;
+            var serial = _sessionSerial;
+            decisionPending = true;
+            var controller = _decisionAbort = new AbortController();
+            var timeout = setTimeout(function () { controller.abort(); }, 15000);
             approve.disabled = reject.disabled = true;
             _fetch(API_BASE + '/proposals/' + encodeURIComponent(p.id) + '/' + action, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(body)
+                body: JSON.stringify(body), signal: controller.signal
             }).then(function (r) {
+                if (serial !== _sessionSerial) return;
                 if (r.status === 401) throw AuthError();
                 return r.json().then(function (j) {
+                    if (serial !== _sessionSerial) return;
                     if (!r.ok) {
                         // Already decided or expired: the card follows the server.
                         if (j && j.status) { settle(j.status, j.error); return; }
@@ -829,9 +1265,16 @@
                     sendText(j.message);
                 });
             }).catch(function (e) {
-                if (e && e.isAuth) { appendLoginPrompt(); return; }
+                if (serial !== _sessionSerial) return;
+                if (e && e.isAuth) { revokeVisible(); appendLoginPrompt(); return; }
+                if (workspace && (e.status === 403 || e.status === 404)) { revokeVisible(); appendErrorBanner(e.message); return; }
+                if (!e.status) { settle('unconfirmed', 'Decision outcome unconfirmed. Reopen the conversation to check before trying again.'); return; }
                 status.textContent = e.message || String(e);
                 approve.disabled = reject.disabled = false;
+            }).finally(function () {
+                clearTimeout(timeout);
+                if (serial === _sessionSerial) decisionPending = false;
+                if (_decisionAbort === controller) _decisionAbort = null;
             });
         }
         approve.addEventListener('click', function () {
@@ -857,8 +1300,7 @@
         d.innerHTML = 'Your session has expired. ' +
             '<a href="/login?next=' + encodeURIComponent(window.location.pathname) +
             '">Log in to the portal</a> to keep chatting.';
-        messages().appendChild(d);
-        scrollDown();
+        var status = byId('assistantSystemStatus'); status.hidden = false; status.replaceChildren(d);
     }
 
     function AuthError() {
@@ -890,7 +1332,7 @@
     }
 
     function renderProvenance(target, provs) {
-        (provs || []).filter(function (p) { return p && (p.kind === 'source_query' || p.kind === 'metric_query'); }).forEach(renderSourceEvidence);
+        (provs || []).filter(function (p) { return p && (p.kind === 'source_query' || p.kind === 'metric_query'); }).forEach(function (p) { renderSourceEvidence(p, { historical: true }); });
         provs = (provs || []).filter(function (p) { return !p || (p.kind !== 'source_query' && p.kind !== 'metric_query'); });
         provs = (provs || []).filter(function (p) { return p && typeof p === 'object'; });
         if (!target || !provs.length) return;
@@ -953,37 +1395,70 @@
     var _thinkingEl = null;
     function showThinking() {
         if (_thinkingEl) return;
-        _thinkingEl = el('div', 'assistant-thinking', 'Thinking');
+        _thinkingEl = el('div', 'assistant-thinking');
+        _thinkingEl.dataset.live = '1';
+        _thinkingEl.innerHTML = '<span>Thinking</span><span class="assistant-thinking-dots" aria-hidden="true"><i></i><i></i><i></i></span>';
+        byId('assistantActivity').hidden = false; byId('assistantActivity').textContent = 'Waiting for a reply…';
         messages().appendChild(_thinkingEl);
         scrollDown();
     }
     function hideThinking() {
         if (_thinkingEl) { _thinkingEl.remove(); _thinkingEl = null; }
+        if (!busy && !_source) byId('assistantActivity').hidden = true;
     }
 
     // ── Backend plumbing ──────────────────────────────────────────────
 
-    function ensureSession() {
+    var creationAttempt = null, creationAttemptScope = null, creationPending = null;
+    function creationStorageKey() {
+        var actor = workspace || document.querySelector('[data-console-actor]');
+        return 'trellum-chat-creation:' + (availabilityActor || (actor ? (workspace ? actor.dataset.assistantUser : actor.dataset.consoleActor) : 'report')) + ':' + purposeKey();
+    }
+    function creationKey() {
+        var storageKey = creationStorageKey();
+        if (creationAttempt && creationAttemptScope === storageKey) return creationAttempt;
+        creationAttemptScope = storageKey; creationAttempt = null;
+        try { creationAttempt = sessionStorage.getItem(storageKey); } catch (e) {}
+        if (!creationAttempt) {
+            var bytes = new Uint8Array(16); crypto.getRandomValues(bytes);
+            creationAttempt = Array.from(bytes, function (value) { return value.toString(16).padStart(2, '0'); }).join('');
+            try { sessionStorage.setItem(storageKey, creationAttempt); } catch (e) {}
+        }
+        return creationAttempt;
+    }
+    function forgetCreation() {
+        creationAttempt = null; creationAttemptScope = null; creationPending = null;
+        try { sessionStorage.removeItem(creationStorageKey()); } catch (e) {}
+    }
+    function ensureSession(signal) {
         if (sessionId) return Promise.resolve(sessionId);
-        var sessionSerial = _sessionSerial;
-        return _fetch(API_BASE + '/sessions', {
+        if (creationPending && creationPending.serial === _sessionSerial) return creationPending.promise;
+        var sessionSerial = _sessionSerial, key = creationKey();
+        var pending = _fetch(API_BASE + '/sessions', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ report: _contextReport || '' })
+            headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
+            signal: signal,
+            body: JSON.stringify(Object.assign({ purpose: purpose() }, purpose() === 'report_qa' ? { report: _contextReport } : {}))
         })
             .then(function (r) {
                 if (r.status === 401) throw AuthError();
-                if (!r.ok) throw new Error('session create failed (' + r.status + ')');
+                if (!r.ok) return r.json().then(function (j) { throw httpError(r.status, j); });
                 return r.json();
             })
             .then(function (s) {
-                if (sessionSerial !== _sessionSerial) throw new DOMException('Conversation changed', 'AbortError');
+                if (sessionSerial !== _sessionSerial || signal && signal.aborted) throw new DOMException('Conversation changed', 'AbortError');
                 sessionId = s.id;
                 sessionScope = s.scope;
                 sessionReport = s.report;
                 storeSession(sessionId, sessionScope, sessionReport);
+                if (workspaceUI) workspaceUI.created(s); else saveWidgetDraft();
+                forgetCreation();
                 return sessionId;
+            }).finally(function () {
+                if (creationPending && creationPending.promise === pending) creationPending = null;
             });
+        creationPending = { serial: sessionSerial, promise: pending };
+        return pending;
     }
 
     function restoreSession() {
@@ -994,38 +1469,101 @@
                 appendLoginPrompt();
                 return;
             }
-            // Session was deleted, or belongs to another studio — start
-            // fresh on the next send.
+            // Abandon a failed restoration in the contextual widget, so
+            // the next send can start fresh even after a network failure.
             var m = sessionMap();
             Object.keys(m).forEach(function (k) { if (String(m[k]) === String(stored)) delete m[k]; });
-            lsSet(LS_SESSION, JSON.stringify(m));
+            lsSet(LS_SESSION + '_v2', JSON.stringify(m));
+            resetSession();
         });
     }
 
     var _sessionSerial = 0;
-    function loadSession(id) {
-        clearSource();
-        stop();
-        var serial = ++_sessionSerial;
-        return _fetch(API_BASE + '/sessions/' + encodeURIComponent(id))
+    function setSessionLoading(on) {
+        sessionLoading = on;
+        input().disabled = on;
+        byId('assistantSend').disabled = on || (!available && !busy && !_source);
+        panel.setAttribute('aria-busy', on ? 'true' : 'false');
+    }
+    function revokeVisible() {
+        resetSession(); contextRefs = []; paintContext(); input().value = ''; if (!workspace) saveWidgetDraft();
+        messages().innerHTML = '';
+        if (workspaceUI) workspaceUI.clearPrivateState();
+        if (workspace) setSessionLoading(true);
+    }
+    var _lastTranscriptSig = '';
+    function loadSession(id, options) {
+        var m = messages(), sameSession = String(sessionId) === String(id);
+        var silent = !!(options && options.silent && sameSession);
+        var scroll = options && options.preserveScroll && sameSession
+            ? { top: m.scrollTop, atBottom: m.scrollHeight - m.clientHeight - m.scrollTop <= 8 } : null;
+        if (!silent) {
+            resetSession();
+        } else {
+            ++_sessionSerial;
+            if (_sessionAbort) _sessionAbort.abort();
+            _sessionAbort = null;
+        }
+        var serial = _sessionSerial;
+        var controller = _sessionAbort = new AbortController();
+        var timeout = setTimeout(function () { controller.abort(); }, 15000);
+        if (!silent) {
+            setSessionLoading(true);
+            messages().textContent = 'Loading conversation…';
+        }
+        return _fetch(API_BASE + '/sessions/' + encodeURIComponent(id), { signal: controller.signal, cache: 'no-store' })
             .then(function (r) {
                 if (r.status === 401) throw AuthError();
-                if (!r.ok) throw new Error('gone');
+                if (!r.ok) return r.json().catch(function () {
+                    return { error: 'This conversation is unavailable with your current permissions.' };
+                }).then(function (j) {
+                    throw httpError(r.status, j.code === 'identity_changed' ? j : {
+                        error: 'This conversation is unavailable with your current permissions.'
+                    });
+                });
                 return r.json();
             })
             .then(function (s) {
-                if (serial !== _sessionSerial) return;
-                if (s.scope === 'report' && s.report !== _contextReport) throw new Error('context changed');
+                if (serial !== _sessionSerial || controller.signal.aborted) return;
+                if (String(s.id) !== String(id) || (s.purpose && s.purpose !== purpose()) || (workspace && s.scope !== 'full') ||
+                    (s.scope === 'report' && s.report !== _contextReport)) throw new Error('This conversation is unavailable in this context.');
+                var sig = JSON.stringify([s.id, s.alert_title || '', s.transcript || []]);
+                var unchanged = silent && sig === _lastTranscriptSig && !s.source_pending && !s.private_run_pending && !s.private_continuation;
                 sessionId = s.id;
                 sessionScope = s.scope;
                 sessionReport = s.report;
+                _lastTranscriptSig = sig;
                 storeSession(sessionId, sessionScope, sessionReport);
-                messages().innerHTML = '';
-                setAbout(s.alert_title);
-                if ((s.transcript || []).length) renderTranscript(s.transcript);
-                else appendEmptyHint(s.alert_title ? 'This conversation starts from the alert above — ask about it.' : null);
-                renderPins();
+                if (!workspace) restoreWidgetDraft();
+                if (workspace && !(options && options.refsKnown) && Array.isArray(s.context_refs)) { contextRefs = s.context_refs.filter(validRef).slice(0, 8); paintContext(); input().dispatchEvent(new Event('input')); }
+                if (!unchanged) {
+                    messages().innerHTML = '';
+                    setAbout(s.alert_title);
+                    if ((s.transcript || []).length) renderTranscript(s.transcript);
+                    else appendEmptyHint(s.alert_title ? 'This conversation starts from the alert above — ask about it.' : null);
+                    renderPins();
+                }
+                setSessionLoading(false);
                 if (s.source_pending) { waitForSource(s.source_pending); pollSourceSoon(); }
+                if (s.private_run_pending) { waitForSource(Object.assign({}, s.private_run_pending, { kind: 'private' })); pollSourceSoon(); }
+                if (s.private_continuation) {
+                    waitForSource(Object.assign({}, s.private_continuation, { kind: 'private', continuing: true }));
+                    _source.reconcile = true; sourceStatus('The explanation is continuing. Checking its saved state…'); pollSourceSoon();
+                }
+                if (!unchanged && scroll && !scroll.atBottom) messages().scrollTop = scroll.top;
+                return s;
+            }).catch(function (e) {
+                if (serial !== _sessionSerial) return;
+                if (silent && !(e.isAuth || e.status === 401 || e.status === 403 || e.status === 404 || e.code === 'identity_changed')) {
+                    return;
+                }
+                messages().innerHTML = '';
+                appendErrorBanner(e.isAuth ? 'Your session has expired. Sign in to continue.' : e.name === 'AbortError' ? 'The conversation could not be loaded. Select it again to check its status.' : e.message);
+                // A failed authoritative read cannot turn a send into a new chat.
+                throw e;
+            }).finally(function () {
+                clearTimeout(timeout);
+                if (_sessionAbort === controller) _sessionAbort = null;
             });
     }
 
@@ -1037,21 +1575,36 @@
     }
 
     function newSession() {
-        storeSession(null, sessionScope, sessionReport);
+        forgetCreation();
+        saveWidgetDraft(); storeSession(null);
         resetSession('New conversation started. What would you like to know?');
+        contextRefs = []; paintContext(); input().value = ''; saveWidgetDraft();
     }
 
     function resetSession(intro) {
+        clearClarify();
+        stopWorkTicker();
+        _activeWork = null;
+        _turnStartedAt = null;
+        byId('assistantSystemStatus').replaceChildren(); byId('assistantSystemStatus').hidden = true;
+        closeAnalysis(); invalidateContext();
         ++_sessionSerial;
+        if (_decisionAbort) _decisionAbort.abort();
+        _decisionAbort = null; decisionPending = false;
+        if (_sessionAbort) _sessionAbort.abort();
+        _sessionAbort = null;
         clearSource();
+        clearPrivateReads();
         stop();
         sessionId = null;
         sessionScope = null;
         sessionReport = null;
+        _lastTranscriptSig = '';
         messages().innerHTML = '';
         setAbout(null);
         appendEmptyHint(intro);
         renderPins();
+        setSessionLoading(false);
     }
 
     // ── History popover ───────────────────────────────────────────────
@@ -1077,7 +1630,7 @@
         btn.setAttribute('aria-expanded', show ? 'true' : 'false');
         if (!show) return;
         pop.innerHTML = '<div class="assistant-hnote">Loading…</div>';
-        _fetch(API_BASE + '/sessions')
+        _fetch(API_BASE + '/sessions?purpose=' + purpose() + (_contextReport ? '&report=' + encodeURIComponent(_contextReport) : ''))
             .then(function (r) { return r.ok ? r.json() : []; })
             .then(function (list) {
                 list = Array.isArray(list) ? list : (list && list.sessions) || [];
@@ -1100,7 +1653,7 @@
                             .filter(Boolean).join(' · ')));
                     open.addEventListener('click', function () {
                         toggleHistory(false);
-                        loadSession(sess.id).catch(function () {});
+                        saveWidgetDraft(); loadSession(sess.id).catch(function () {});
                     });
                     var del = el('button', 'assistant-hdel', '✕');
                     del.type = 'button';
@@ -1108,11 +1661,27 @@
                     del.addEventListener('click', function () {
                         if (!window.confirm('Delete this conversation?')) return;
                         _fetch(API_BASE + '/sessions/' + encodeURIComponent(sess.id), { method: 'DELETE' })
-                            .then(function () {
-                                row.remove();
-                                if (sess.id === sessionId) newSession();
+                            .then(function (response) {
+                                if (response.ok) {
+                                    row.remove();
+                                    if (sess.id === sessionId) newSession();
+                                    return;
+                                }
+                                return response.json().then(function (body) {
+                                    throw new Error(body.code === 'kept_work' ? body.error :
+                                        'Deletion could not be confirmed. Your conversation is still shown.');
+                                });
                             })
-                            .catch(function () {});
+                            .catch(function (error) {
+                                var note = pop.querySelector('[data-delete-error]');
+                                if (!note) {
+                                    note = el('div', 'assistant-hnote');
+                                    note.dataset.deleteError = 'true';
+                                    note.setAttribute('role', 'status');
+                                    pop.appendChild(note);
+                                }
+                                note.textContent = error.message || 'Deletion could not be confirmed.';
+                            });
                     });
                     row.appendChild(open);
                     row.appendChild(del);
@@ -1142,14 +1711,16 @@
     }
 
     function pinSet() {
-        var all = lsJson(LS_PINS);
+        if (workspace) return workspacePins[sessionId] || [];
+        var all = lsJson(LS_PINS + ':' + purposeKey());
         return sessionId && Array.isArray(all[sessionId]) ? all[sessionId] : [];
     }
     function savePins(list) {
         if (!sessionId) return;
-        var all = lsJson(LS_PINS);
+        if (workspace) { workspacePins[sessionId] = list; return; }
+        var all = lsJson(LS_PINS + ':' + purposeKey());
         if (list.length) all[sessionId] = list; else delete all[sessionId];
-        lsSet(LS_PINS, JSON.stringify(all));
+        lsSet(LS_PINS + ':' + purposeKey(), JSON.stringify(all));
     }
 
     // Pinned answers are copies (minus their own controls) in a collapsible
@@ -1175,25 +1746,233 @@
         });
     }
 
+    var ICON_COPY = '<svg class="assistant-act-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9a1.5 1.5 0 0 0 1.5 1.5h2"/></svg>';
+    var ICON_CHECK = '<svg class="assistant-act-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 4.5"/></svg>';
+    var ICON_PIN = '<svg class="assistant-act-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.8 2.4 13.6 6.2 12 7.8l-1.5-.3-2.6 2.6.4 1.8-1.2 1.2-2.2-2.2-2.5 2.5-.4-.4 2.5-2.5L2.3 8.3 3.5 7.1l1.8.4 2.6-2.6-.3-1.5 2.2-1Z"/></svg>';
+    var ICON_REPORT = '<svg class="assistant-output-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="2" width="11" height="12" rx="2"/><path d="M5.5 10.5V8"/><path d="M8 10.5V5.5"/><path d="M10.5 10.5V7"/></svg>';
+    var ICON_ANALYSIS = '<svg class="assistant-output-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M2 6h12"/><path d="M6.5 6v7.5"/></svg>';
+    var ICON_OPEN = '<svg class="assistant-output-arrow" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5h6.5V10"/><path d="M12.5 3.5 5 11"/></svg>';
+
+    var _clarifyState = null;
+
+    function clearClarify() {
+        _clarifyState = null;
+        var dock = byId('assistantClarify');
+        if (dock) { dock.replaceChildren(); dock.hidden = true; }
+    }
+
+    function fallbackClarifyQuestions(text) {
+        if (typeof text !== 'string' || text.indexOf(_CLARIFY_PREFIX) !== 0) return [];
+        var body = text.slice(_CLARIFY_PREFIX.length).trim();
+        if (!body) return [];
+        var parts = body.split(/\n{2,}/).map(function (p) { return p.trim(); }).filter(Boolean);
+        var prompt = parts.find(function (p) { return p.indexOf('?') >= 0; }) || parts[0];
+        return [{ id: 'clarification', header: 'Your answer', question: prompt.slice(0, 240), options: [] }];
+    }
+
+    function renderClarify() {
+        var dock = byId('assistantClarify');
+        if (!dock) return;
+        if (!_clarifyState || !_clarifyState.questions.length) {
+            dock.replaceChildren(); dock.hidden = true; return;
+        }
+        var st = _clarifyState;
+        var qs = st.questions;
+        var q = qs[st.step] || qs[0];
+        var ans = st.answers[st.step] || { choice: null, custom: '' };
+        dock.replaceChildren();
+        dock.hidden = false;
+
+        var head = el('div', 'assistant-clarify-head');
+        var titleWrap = el('div', 'assistant-clarify-title');
+        titleWrap.appendChild(el('span', 'assistant-clarify-dot', ''));
+        titleWrap.appendChild(el('span', '', qs.length > 1 ? 'Clarification · ' + (st.step + 1) + ' of ' + qs.length : 'Clarification needed'));
+        head.appendChild(titleWrap);
+        var dismiss = el('button', 'assistant-clarify-close', '✕');
+        dismiss.type = 'button';
+        dismiss.setAttribute('aria-label', 'Dismiss clarification prompt');
+        dismiss.title = 'Dismiss and type in chat';
+        dismiss.addEventListener('click', function () { clearClarify(); input().focus({ preventScroll: true }); });
+        head.appendChild(dismiss);
+        dock.appendChild(head);
+
+        if (qs.length > 1) {
+            var tabs = el('div', 'assistant-clarify-steps');
+            qs.forEach(function (item, idx) {
+                var a = st.answers[idx] || {};
+                var filled = !!(a.choice !== null && a.choice !== undefined || (a.custom && a.custom.trim()));
+                var tab = el('button', 'assistant-clarify-step' + (idx === st.step ? ' is-current' : '') + (filled ? ' is-done' : ''), (idx + 1) + '. ' + (item.header || 'Question ' + (idx + 1)));
+                tab.type = 'button';
+                tab.addEventListener('click', function () { st.step = idx; renderClarify(); });
+                tabs.appendChild(tab);
+            });
+            dock.appendChild(tabs);
+        }
+
+        dock.appendChild(el('div', 'assistant-clarify-q', q.question));
+
+        var optsWrap = el('div', 'assistant-clarify-options');
+        var letters = ['A', 'B', 'C', 'D'];
+        var opts = Array.isArray(q.options) ? q.options.slice(0, 4) : [];
+        var customInput = document.createElement('input');
+        customInput.type = 'text';
+        customInput.className = 'assistant-clarify-input';
+        customInput.maxLength = 500;
+        customInput.placeholder = opts.length ? 'Or type your own answer…' : 'Type your answer…';
+        customInput.setAttribute('aria-label', q.question);
+        customInput.value = ans.custom || '';
+
+        function updateSubmitState() {
+            var any = qs.some(function (_, idx) {
+                var a = st.answers[idx] || {};
+                return (a.choice !== null && a.choice !== undefined) || !!(a.custom && a.custom.trim());
+            });
+            submitBtn.disabled = !any;
+        }
+
+        function submitAnswers() {
+            var lines = [];
+            qs.forEach(function (item, idx) {
+                var a = st.answers[idx] || {};
+                var val = (a.custom && a.custom.trim())
+                    ? a.custom.trim()
+                    : (a.choice !== null && a.choice !== undefined && item.options && item.options[a.choice])
+                        ? item.options[a.choice].label
+                        : '';
+                if (!val) return;
+                lines.push(qs.length > 1 ? ((item.header || item.question) + ': ' + val) : val);
+            });
+            if (!lines.length) return;
+            var reply = lines.join('\n');
+            clearClarify();
+            sendText(reply);
+        }
+
+        if (opts.length) {
+            opts.forEach(function (opt, idx) {
+                var row = el('button', 'assistant-clarify-opt' + (ans.choice === idx && !ans.custom.trim() ? ' is-selected' : ''));
+                row.type = 'button';
+                row.setAttribute('role', 'radio');
+                row.setAttribute('aria-checked', String(ans.choice === idx && !ans.custom.trim()));
+                var key = el('span', 'assistant-clarify-key', letters[idx]);
+                var copy = el('span', 'assistant-clarify-opt-text');
+                copy.appendChild(el('strong', '', opt.label));
+                if (opt.description) copy.appendChild(el('span', 'assistant-clarify-opt-desc', opt.description));
+                row.append(key, copy);
+                row.addEventListener('click', function () {
+                    st.answers[st.step] = { choice: idx, custom: '' };
+                    if (st.step < qs.length - 1) {
+                        st.step += 1;
+                    }
+                    renderClarify();
+                });
+                optsWrap.appendChild(row);
+            });
+        }
+
+        var otherRow = el('div', 'assistant-clarify-other' + (ans.custom && ans.custom.trim() ? ' is-selected' : ''));
+        if (opts.length) {
+            otherRow.appendChild(el('span', 'assistant-clarify-key assistant-clarify-key-other', '✎'));
+        }
+        customInput.addEventListener('input', function () {
+            st.answers[st.step] = { choice: null, custom: customInput.value };
+            otherRow.classList.toggle('is-selected', !!customInput.value.trim());
+            optsWrap.querySelectorAll('.assistant-clarify-opt').forEach(function (b) {
+                b.classList.remove('is-selected'); b.setAttribute('aria-checked', 'false');
+            });
+            updateSubmitState();
+        });
+        customInput.addEventListener('keydown', function (e) {
+            if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                if (st.step < qs.length - 1) { st.step += 1; renderClarify(); }
+                else submitAnswers();
+            }
+        });
+        otherRow.appendChild(customInput);
+        optsWrap.appendChild(otherRow);
+        dock.appendChild(optsWrap);
+
+        var foot = el('div', 'assistant-clarify-foot');
+        var left = el('div', 'assistant-clarify-foot-left');
+        if (st.step > 0) {
+            var back = el('button', 'assistant-clarify-nav', 'Back');
+            back.type = 'button';
+            back.addEventListener('click', function () { st.step -= 1; renderClarify(); });
+            left.appendChild(back);
+        }
+        foot.appendChild(left);
+
+        var right = el('div', 'assistant-clarify-foot-right');
+        var submitBtn = el('button', 'assistant-clarify-send', qs.length > 1 ? 'Send answers' : 'Send answer');
+        submitBtn.type = 'button';
+        submitBtn.addEventListener('click', submitAnswers);
+        if (st.step < qs.length - 1) {
+            var nextBtn = el('button', 'assistant-clarify-nav', 'Next');
+            nextBtn.type = 'button';
+            nextBtn.addEventListener('click', function () { st.step += 1; renderClarify(); });
+            right.appendChild(nextBtn);
+        }
+        right.appendChild(submitBtn);
+        foot.appendChild(right);
+        dock.appendChild(foot);
+        updateSubmitState();
+        function alignQuestion() {
+            var box = messages(), last = lastAnswer();
+            if (box && last) {
+                if (last.offsetHeight > box.clientHeight - 24) {
+                    var delta = last.getBoundingClientRect().top - box.getBoundingClientRect().top - 12;
+                    box.scrollTop = Math.max(0, box.scrollTop + delta);
+                } else {
+                    scrollDown(true);
+                }
+            } else {
+                scrollDown(true);
+            }
+        }
+        alignQuestion();
+        window.requestAnimationFrame(alignQuestion);
+        if (!opts.length) customInput.focus({ preventScroll: true });
+    }
+
+    function showClarify(clarify, fallbackText) {
+        var qs = (clarify && Array.isArray(clarify.questions) && clarify.questions.length)
+            ? clarify.questions.slice(0, 4)
+            : fallbackClarifyQuestions(fallbackText);
+        if (!qs.length) { clearClarify(); return; }
+        _clarifyState = { questions: qs, step: 0, answers: qs.map(function () { return { choice: null, custom: '' }; }) };
+        renderClarify();
+    }
+
     function decorate(msgEl, md) {
         if (!msgEl || msgEl.querySelector('.assistant-actions')) return;
         msgEl.dataset.md = md;
         var bar = el('div', 'assistant-actions');
-        function btn(cls, label, text) {
-            var b = el('button', cls, text);
+        function btn(cls, label, iconSvg) {
+            var b = el('button', cls);
             b.type = 'button';
             b.setAttribute('aria-label', label);
             b.title = label;
+            b.innerHTML = iconSvg;
             bar.appendChild(b);
             return b;
         }
-        btn('assistant-copy', 'Copy answer', 'Copy').addEventListener('click', function () {
+        btn('assistant-copy', 'Copy answer', ICON_COPY).addEventListener('click', function () {
             var self = this;
             var text = copyText(msgEl.dataset.md || '');
-            var done = function () { self.textContent = 'Copied'; setTimeout(function () { self.textContent = 'Copy'; }, 1200); };
+            var done = function () {
+                self.innerHTML = ICON_CHECK;
+                self.classList.add('is-copied');
+                self.title = 'Copied';
+                setTimeout(function () {
+                    self.innerHTML = ICON_COPY;
+                    self.classList.remove('is-copied');
+                    self.title = 'Copy answer';
+                }, 1400);
+            };
             if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, function () {});
         });
-        btn('assistant-pin', 'Pin answer', 'Pin').addEventListener('click', function () {
+        btn('assistant-pin', 'Pin answer', ICON_PIN).addEventListener('click', function () {
             var t = turnIndex(msgEl), pins = pinSet(), at = pins.indexOf(t);
             if (at >= 0) pins.splice(at, 1); else pins.push(t);
             savePins(pins.sort(function (a, b) { return a - b; }));
@@ -1205,34 +1984,85 @@
     function renderTranscript(transcript) {
         if (!transcript.length) return;
         closeAssistant();
+        clearPrivateReads();
+        stopWorkTicker();
+        _activeWork = null;
         messages().innerHTML = '';
         // Provenance from a turn's tool entries lands under that turn's last
         // answer, i.e. it is flushed when the next question starts.
-        var pending = [], answer = null;
-        function flush() { renderProvenance(answer, pending); pending = []; answer = null; }
+        var pending = [], answer = null, turnStartTs = null, turnEndTs = null;
+        function finalizeWork() {
+            if (_activeWork) {
+                var dur = (turnStartTs != null && turnEndTs != null && turnEndTs >= turnStartTs)
+                    ? (turnEndTs - turnStartTs) : null;
+                finishTurnWork(dur);
+            }
+        }
+        function flush() { finalizeWork(); renderProvenance(answer, pending); pending = []; answer = null; turnStartTs = null; turnEndTs = null; }
+        var resultEntries = transcript.filter(function (entry) { return entry.private_result; }).slice(-4);
+        var lastVisibleEntry = null;
         transcript.forEach(function (entry) {
             if (entry.role === 'user' && typeof entry.content === 'string') {
                 flush();
-                messages().appendChild(el('div', 'assistant-msg user', entry.content));
+                appendUser(entry.content);
+                turnStartTs = typeof entry.ts === 'number' ? entry.ts : null;
+                lastVisibleEntry = entry;
             } else if (entry.role === 'assistant') {
                 var blocks = Array.isArray(entry.content)
                     ? entry.content
                     : [{ type: 'text', text: String(entry.content || '') }];
                 blocks.forEach(function (b) {
-                    if (b.type === 'text' && b.text) answer = appendAssistant(b.text);
+                    if (b.type === 'text' && b.text) {
+                        if (typeof entry.ts === 'number') turnEndTs = entry.ts;
+                        finalizeWork();
+                        answer = appendAssistant(b.text);
+                        lastVisibleEntry = entry;
+                    }
                 });
+            } else if (entry.private_result) {
+                if (typeof entry.ts === 'number') turnEndTs = entry.ts;
+                finalizeWork();
+                renderPrivateResult(entry.private_result, false, resultEntries.indexOf(entry) >= 0);
             } else if (entry.role === 'tool' && entry.proposal) {
+                if (typeof entry.ts === 'number') turnEndTs = entry.ts;
+                finalizeWork();
                 appendProposal(entry.proposal);
-            } else if (entry.role === 'tool' && entry.provenance) {
-                pending.push(entry.provenance);
+            } else if (entry.role === 'tool') {
+                if (typeof entry.ts === 'number') turnEndTs = entry.ts;
+                if (entry.provenance) {
+                    pending.push(entry.provenance);
+                    if (entry.provenance.kind === 'source_query') {
+                        renderSourceEvidence(entry.provenance, { historical: true });
+                    }
+                } else if (entry.name && !entry._internal && String(entry.result || '').indexOf('Deferred:') !== 0) {
+                    appendTool(entry.name, entry.tool_use_id, { historical: true, done: true, isError: !!entry.is_error });
+                }
             }
         });
         flush();
+        if (lastVisibleEntry && lastVisibleEntry.role === 'assistant') {
+            var lastText = Array.isArray(lastVisibleEntry.content)
+                ? (lastVisibleEntry.content.find(function (b) { return b.type === 'text' && b.text; }) || {}).text || ''
+                : String(lastVisibleEntry.content || '');
+            if (lastVisibleEntry.clarification || lastText.indexOf(_CLARIFY_PREFIX) === 0) {
+                showClarify(lastVisibleEntry.clarification, lastText);
+            } else {
+                clearClarify();
+            }
+        } else {
+            clearClarify();
+        }
         scrollDown();
     }
 
     function handleEvent(ev) {
         switch (ev.type) {
+            case 'private_run_wait':
+                waitForSource(Object.assign({}, ev, { kind: 'private' }));
+                break;
+            case 'private_result':
+                renderPrivateResult(ev, true);
+                break;
             case 'source_wait':
                 waitForSource(ev);
                 break;
@@ -1244,14 +2074,20 @@
                 break;
             case 'text_delta':
                 hideThinking();
+                if (_activeWork && _activeWork.classList.contains('is-working')) finishTurnWork();
                 _gotText = true;
                 appendAssistantDelta(ev.text);
                 break;
             case 'done':
+                var doneText = _liveMd;
+                finishTurnWork();
                 renderProvenance(_live || lastAnswer(), _prov);
                 _prov = [];
                 closeAssistant();
                 renderPins();
+                if (ev.clarification || (doneText && doneText.indexOf(_CLARIFY_PREFIX) === 0)) {
+                    showClarify(ev.clarification, doneText);
+                }
                 break;
             case 'tool_use':
                 hideThinking();
@@ -1266,6 +2102,7 @@
                     chip.classList.add(ev.is_error ? 'error' : 'done');
                     chip.lastChild.textContent = (_toolLabels[ev.name] || ev.name) + (ev.is_error ? ' hit a problem' : '');
                 }
+                if (_activeWork) updateWorkSummary(_activeWork, true);
                 break;
             case 'proposal':
                 closeAssistant();
@@ -1277,6 +2114,7 @@
             case 'error':
                 // Surfaces through send()'s catch as a failed turn (Retry).
                 var err = new Error(errorText(ev.code, ev.message));
+                if (ev.code === 'access_changed') { err.status = 403; }
                 err.code = ev.code;
                 err.detail = ev.detail;
                 throw err;
@@ -1308,9 +2146,11 @@
 
     function setBusy(on) {
         busy = on;
+        if (byId('assistantActivity')) { byId('assistantActivity').hidden = !on; if (on && !byId('assistantActivity').textContent) byId('assistantActivity').textContent = 'Waiting for a reply…'; }
         var b = byId('assistantSend');
         // Hosted report frames may unload before their assistant mounts.
         if (!b) return;
+        b.disabled = sessionLoading || (!available && !on);
         b.textContent = on ? 'Stop' : 'Send';
         b.setAttribute('aria-label', on ? 'Stop the reply' : 'Send');
         b.classList.toggle('assistant-stop', on);
@@ -1327,10 +2167,12 @@
         if (_reader) _reader.cancel().catch(function () {});
         if (_abort) _abort.abort();
         _reader = null; _abort = null;
+        if (!_source) finishTurnWork();
         hideThinking(); closeAssistant(); setBusy(!!_source);
     }
 
     function send() {
+        if (sessionLoading || decisionPending) return;
         if (_source) {
             cancelSource();
             return;
@@ -1340,36 +2182,50 @@
             setBusy(false);
             return;
         }
+        if (!available) return;
         var text = input().value.trim();
         if (!text) return;
         input().value = '';
+        input().dispatchEvent(new Event('input'));
         autosize();
         sendText(text);
     }
 
     // One turn: the composer's text, or the automatic follow-up a decided
     // proposal posts so the model hears what happened.
-    var _turnSerial = 0;
+    var _turnSerial = 0, _turnStartedAt = null;
     function sendText(text) {
-        if (busy || _source) return;
+        if (busy || _source || sessionLoading || !available) return;
+        clearClarify();
+        finishTurnWork();
+        _turnStartedAt = Date.now();
         var userEl = appendUser(text);
         closeAssistant();
         _gotText = false;
+        byId('assistantSystemStatus').hidden = true;
         _prov = [];
         var page = { path: contextPath(), title: (_hostedDocument && _hostedDocument.title) || document.title || '' };
-        if (_chart) { page.chart = _chart; _chart = null; }
-        runTurn({ message: text, page: page }, function (e) {
-            if (e && e.isAuth) appendLoginPrompt();
-            else failTurn(text, userEl, e.message || String(e), e.detail);
+        var referenceChart = contextRefs.find(function (ref) { return ref.chart; });
+        if (referenceChart) page.chart = referenceChart.chart;
+        else if (_chart) { page.chart = _chart; _chart = null; }
+        runTurn({ message: text, page: page, purpose: purpose(), context_refs: contextRefs.map(wireRef) }, function (e) {
+            if (workspace && (e.isAuth || e.status === 403 || e.status === 404)) { revokeVisible(); appendErrorBanner(e.message); }
+            else if (e && e.isAuth) appendLoginPrompt();
+            else failTurn(text, userEl, workspace && !e.status && e.code !== 'provider'
+                ? 'Reply outcome unconfirmed. Check conversation history before trying again.'
+                : e.message || String(e), e.detail, e.code);
         });
     }
 
     function runTurn(body, failed) {
+        body.purpose = purpose();
         setBusy(true);
         var serial = ++_turnSerial;
+        var complete = false;
         _abort = new AbortController();
         var signal = _abort.signal;
-        return ensureSession().then(function (sid) {
+        var timeout = setTimeout(function () { if (_abort && _abort.signal === signal) _abort.abort(); }, ((_deadline || 120) + 15) * 1000);
+        return ensureSession(signal).then(function (sid) {
             if (serial !== _turnSerial) return;
             return _fetch(API_BASE + '/sessions/' + sid + '/message', {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -1384,21 +2240,28 @@
                 return reader.read().then(function (chunk) {
                     if (serial !== _turnSerial || chunk.done) return;
                     buffer += decoder.decode(chunk.value, { stream: true });
-                    buffer = parseFrames(buffer, handleEvent);
+                    buffer = parseFrames(buffer, function (ev) {
+                        handleEvent(ev);
+                        if (ev.type === 'done') complete = true;
+                    });
                     return pump();
                 });
             }
             return pump();
         }).catch(function (e) {
-            if (serial !== _turnSerial || signal.aborted) return;
+            if (serial !== _turnSerial) return;
+            complete = false;
             if (_reader) _reader.cancel().catch(function () {});
             if (failed) failed(e);
         }).then(function () {
+            clearTimeout(timeout);
             if (serial !== _turnSerial) return;
+            if (workspaceUI) workspaceUI.refresh();
             hideThinking(); closeAssistant();
             _abort = null; _reader = null;
             setBusy(!!_source);
             if (_source) pollSourceSoon();
+            return complete;
         });
     }
 
@@ -1409,18 +2272,24 @@
         if (!_sourceProgress || !_sourceProgress.isConnected) {
             _sourceProgress = el('div', 'assistant-source-progress');
             _sourceProgress.setAttribute('role', 'status');
-            messages().appendChild(_sourceProgress);
+            byId('assistantActivity').appendChild(_sourceProgress);
+            byId('assistantActivity').hidden = false;
         }
+        byId('assistantActivity').childNodes.forEach(function (n) { if (n.nodeType === 3) n.remove(); });
         _sourceProgress.textContent = text;
+        if (_activeWork && _activeWork.isConnected) {
+            _activeWork._liveNote = text;
+            updateWorkSummary(_activeWork, true);
+        }
     }
     function validSource(pending) {
         if (!pending || typeof pending.id !== 'string' || typeof pending.status_url !== 'string') return null;
         try {
             var url = new URL(pending.status_url, location.href);
-            var expected = API_BASE + '/sessions/' + sessionId + '/source-queries/' + pending.id;
+            var expected = API_BASE + '/sessions/' + sessionId + (pending.kind === 'private' ? '/private-runs/' : '/source-queries/') + pending.id;
             if (url.origin !== location.origin || url.pathname !== expected || url.search || url.hash ||
                 !/^[0-9a-f-]{36}$/i.test(pending.id) || url.username || url.password) return null;
-            return { id: pending.id, status_url: url.pathname, session: sessionId, cancelSent: false };
+            return { id: pending.id, status_url: url.pathname, session: sessionId, kind: pending.kind, continuing: pending.continuing, cancelSent: false };
         } catch (e) { return null; }
     }
     function sourceVisible() { return panel.isConnected && isOpen() && !document.hidden; }
@@ -1442,7 +2311,7 @@
         if (_source && _source.id === next.id) return;
         _sourceResuming = false;
         clearSource(); _source = next;
-        hideThinking(); sourceStatus('Source read queued…'); setBusy(true);
+        hideThinking(); sourceStatus(next.kind === 'private' ? 'Private work queued…' : 'Source read queued…'); setBusy(true);
     }
     function pollSourceSoon() {
         if (!_source || !sourceVisible() || _sourceAbort || _sourceTimer || _sourceResuming) return;
@@ -1462,7 +2331,7 @@
             if (j.id !== pending.id) throw new Error('Source status did not match this read.');
             _sourceDelay = Math.min(5000, Math.round(_sourceDelay * 1.25));
             if (j.state === 'accepted' || j.state === 'running') {
-                sourceStatus(j.cancel_requested ? 'Cancellation requested. Waiting for the source to confirm…' : j.state === 'accepted' ? 'Source read queued…' : 'Reading source data…');
+                sourceStatus(j.cancel_requested ? 'Cancellation requested. Waiting for confirmation…' : pending.kind === 'private' ? (j.state === 'accepted' ? 'Private work queued…' : 'Building private work…') : j.state === 'accepted' ? 'Source read queued…' : 'Reading source data…');
             } else if (['succeeded', 'failed', 'cancelled', 'unconfirmed'].indexOf(j.state) >= 0) {
                 clearTimeout(timeout); _sourceAbort = null;
                 resumeSource(pending);
@@ -1470,6 +2339,7 @@
         }).catch(function (e) {
             if (!current()) return;
             if (e.status && e.status < 500 && e.status !== 429) {
+                if (workspace) revokeVisible();
                 clearSource(); sourceStatus(e.message); return;
             }
             _sourceDelay = Math.min(10000, _sourceDelay * 1.5);
@@ -1484,18 +2354,21 @@
     function resumeSource(pending) {
         if (_source !== pending || !sourceVisible()) return;
         _sourceResuming = true;
-        sourceStatus('Source read finished. Preparing the explanation…');
+        sourceStatus(pending.kind === 'private' ? 'Private work finished. Preparing the explanation…' : 'Source read finished. Preparing the explanation…');
         var serial = _sourceSerial;
         // A response may be lost after the server resumed. Reconcile the persisted
         // session before another resume attempt; never send the original question.
-        runTurn({ resume_source_query: pending.id }, function (e) {
+        var resumeBody = {}; resumeBody[pending.kind === 'private' ? 'resume_private_run' : 'resume_source_query'] = pending.id;
+        runTurn(resumeBody, function (e) {
             if (_source !== pending || serial !== _sourceSerial) return;
+            if (workspace && (e.isAuth || e.status === 403 || e.status === 404)) { revokeVisible(); sourceStatus(e.message); return; }
             pending.reconcile = true;
             if (e.status && e.status !== 409 && e.status < 500) pending.error = e.message;
-        }).then(function () {
+        }).then(function (complete) {
             if (_source !== pending || serial !== _sourceSerial) { pollSourceSoon(); return; }
             _sourceResuming = false;
-            if (pending.reconcile) {
+            pending.delivered = complete === true;
+            if (pending.reconcile || pending.kind === 'private') {
                 pending.reconcile = false;
                 reconcileSource(pending);
             } else { clearSource(); }
@@ -1510,15 +2383,31 @@
             .then(function (r) { if (!r.ok) { var error = new Error('This conversation is no longer accessible. Start a new conversation.'); error.status = r.status; throw error; } return r.json(); })
             .then(function (s) {
                 if (serial !== _sourceSerial || _source !== pending) return;
-                if (s.source_pending && s.source_pending.id === pending.id) {
+                if (pending.kind === 'private' && s.private_continuation) {
+                    if (s.private_continuation.state === 'in_flight') { pending.continuing = true; pending.reconcile = true; sourceStatus('The explanation is continuing in another request…'); return; }
+                    clearSource(); sourceStatus('The explanation outcome is unconfirmed. It cannot be safely repeated.'); return;
+                }
+                var outstanding = pending.kind === 'private' ? s.private_run_pending : s.source_pending;
+                if (outstanding && outstanding.id === pending.id) {
                     if (pending.error) { var error = pending.error; clearSource(); sourceStatus(error); return; }
                     pending.reconcile = false; _sourceDelay = Math.min(10000, _sourceDelay * 1.5); return;
                 }
-                clearSource(); messages().innerHTML = ''; renderTranscript(s.transcript || []); renderPins();
+                clearSource();
+                // A complete stream already rendered this continuation. Keep
+                // its live tables, keyboard focus and inner scroll positions.
+                if (!pending.delivered || s.source_pending || s.private_run_pending) {
+                    messages().innerHTML = ''; renderTranscript(s.transcript || []);
+                }
+                renderPins();
                 if (s.source_pending) { waitForSource(s.source_pending); pollSourceSoon(); }
+                if (s.private_run_pending) { waitForSource(Object.assign({}, s.private_run_pending, { kind: 'private' })); pollSourceSoon(); }
+                if (s.private_continuation) {
+                    waitForSource(Object.assign({}, s.private_continuation, { kind: 'private', continuing: true }));
+                    _source.reconcile = true; sourceStatus('The explanation is continuing. Checking its saved state…'); pollSourceSoon();
+                }
             }).catch(function (e) {
                 if (serial === _sourceSerial && _source === pending) {
-                    if (e.status && e.status < 500 && e.status !== 429) { clearSource(); sourceStatus(e.message); return; }
+                    if (e.status && e.status < 500 && e.status !== 429) { if (workspace) revokeVisible(); clearSource(); sourceStatus(e.message); return; }
                     pending.reconcile = true;
                     sourceStatus('Reconnecting to the conversation automatically…');
                 }
@@ -1534,6 +2423,10 @@
     function cancelSource() {
         if (!_source || _source.cancelSent) return;
         var pending = _source;
+        if (pending.continuing || (pending.kind === 'private' && _sourceResuming)) {
+            pauseSource(); pending.reconcile = true;
+            sourceStatus('The explanation may still finish. Checking its saved state…'); pollSourceSoon(); return;
+        }
         pauseSource(); pending.cancelSent = true;
         sourceStatus('Cancellation requested. Waiting for the source to confirm…');
         // The write is sent once, including when its outcome is unknown.
@@ -1550,21 +2443,44 @@
     window.addEventListener('pagehide', function () { pauseSource(); stop(); });
     window.addEventListener('pageshow', function () { pollSourceSoon(); });
 
-    function renderSourceEvidence(pv) {
+    function renderSourceEvidence(pv, opts) {
+        opts = (opts && typeof opts === 'object') ? opts : {};
         if (!pv || (pv.kind !== 'source_query' && pv.kind !== 'metric_query') || !(pv.query_id || pv.evidence_id)) return;
         var approved = pv.kind === 'metric_query';
         var id = String(pv.query_id || pv.evidence_id);
         if (Array.from(messages().querySelectorAll('[data-source-query]')).some(function (node) { return node.dataset.sourceQuery === id; })) return;
-        var card = el('section', 'assistant-source-evidence'); card.dataset.sourceQuery = id;
+        var card = el('section', 'assistant-source-evidence' + (approved ? '' : ' assistant-source-evidence-exploratory')); card.dataset.sourceQuery = id;
         card.setAttribute('aria-label', approved ? 'Approved calculation evidence' : 'Exploratory query evidence');
-        card.appendChild(el('strong', '', approved ? 'Approved calculation' : 'Exploratory query'));
+        var previewRows = Array.isArray(pv.rows) ? pv.rows : [];
+        var rowCount = pv.rows_returned == null ? previewRows.length : pv.rows_returned;
+        var isPreviewClipped = Boolean(pv.preview_truncated) || rowCount > previewRows.length;
+        var rowCountText = typeof rowCount === 'number' && rowCount.toLocaleString ? rowCount.toLocaleString() : String(rowCount);
+        var rowMeta = isPreviewClipped
+            ? rowCountText + ' rows returned (showing ' + String(previewRows.length) + ')' + (pv.truncated ? ' · Truncated result' : '')
+            : String(rowCount) + (rowCount === 1 ? ' row returned' : ' rows returned') + (pv.truncated ? ' · Truncated result' : '');
+        if (!approved && pv.source_name) card.dataset.sourceName = String(pv.source_name);
+        var target = card;
         if (approved) {
+            card.appendChild(el('strong', '', 'Approved calculation'));
             card.appendChild(el('p', '', pv.metric_id + ' · ' + (pv.currency || pv.unit || '') + ' · ' + (pv.completeness || '')));
             card.appendChild(el('p', '', 'Period: ' + ((pv.period || {}).start || '') + ' to ' + ((pv.period || {}).end || '') + ' (end excluded) · ' + (pv.timezone || '')));
             card.appendChild(el('p', '', 'Filters: ' + (fmtVal(pv.filters) || 'none')));
+            card.appendChild(el('p', 'assistant-source-meta', ((pv.executed_at || pv.generated_at) ? fmtWhen(pv.executed_at || pv.generated_at) + ' · ' : '') + rowMeta));
+        } else {
+            var disclosure = el('details', 'assistant-source-disclosure');
+            var topSummary = el('summary', 'assistant-source-summary');
+            topSummary.appendChild(el('strong', '', 'Exploratory query'));
+            var summaryBits = [];
+            if (pv.source_name) summaryBits.push(String(pv.source_name));
+            summaryBits.push(rowMeta);
+            topSummary.appendChild(el('span', 'assistant-source-meta', summaryBits.join(' · ')));
+            disclosure.appendChild(topSummary);
+            if (pv.executed_at || pv.generated_at) {
+                disclosure.appendChild(el('p', 'assistant-source-meta', fmtWhen(pv.executed_at || pv.generated_at)));
+            }
+            card.appendChild(disclosure);
+            target = disclosure;
         }
-        card.appendChild(el('p', 'assistant-source-meta', ((pv.executed_at || pv.generated_at) ? fmtWhen(pv.executed_at || pv.generated_at) + ' · ' : '') +
-            String(pv.rows_returned == null ? (pv.rows || []).length : pv.rows_returned) + ' rows returned' + (pv.truncated ? ' · Truncated result' : '')));
         var wrap = el('div', 'assistant-source-table'); wrap.tabIndex = 0;
         wrap.setAttribute('role', 'region'); wrap.setAttribute('aria-label', approved ? 'Calculated values' : 'Source query result');
         var table = el('table'), caption = el('caption', '', approved ? 'Calculated values' : 'Source query result'); table.appendChild(caption);
@@ -1582,14 +2498,238 @@
             });
             body.appendChild(tr);
         });
-        table.appendChild(body); wrap.appendChild(table); card.appendChild(wrap);
-        if (!rows.length) card.appendChild(el('p', '', 'No rows returned.'));
-        if ((pv.rows || []).length > 200 || (pv.columns || []).length > 50) card.appendChild(el('p', '', 'Evidence preview limited to 200 rows and 50 columns.'));
+        table.appendChild(body); wrap.appendChild(table); target.appendChild(wrap);
+        if (!rows.length) target.appendChild(el('p', '', 'No rows returned.'));
+        if (isPreviewClipped) target.appendChild(el('p', 'assistant-source-meta', 'Showing first ' + String(previewRows.length) + ' of ' + rowCountText + ' rows in chat; full snapshot is available to analysis and reports.'));
+        else if ((pv.rows || []).length > 200 || (pv.columns || []).length > 50) target.appendChild(el('p', '', 'Evidence preview limited to 200 rows and 50 columns.'));
         var sql = el('details'), summary = el('summary', '', approved ? 'Calculation evidence' : 'SQL used'); sql.appendChild(summary);
         var details = approved ? {report: pv.report, dataset: pv.dataset_id, build: pv.build_id, source_revision: pv.source_revision, definition: pv.definition_hash, fingerprint: pv.fingerprint} : pv.query;
-        sql.appendChild(el('pre', '', String(approved ? JSON.stringify(details, null, 2) : details || '').slice(0, 16384))); card.appendChild(sql);
-        messages().appendChild(card);
+        sql.appendChild(el('pre', '', String(approved ? JSON.stringify(details, null, 2) : details || '').slice(0, 16384))); target.appendChild(sql);
+        if (approved) {
+            messages().appendChild(card);
+            return;
+        }
+        var work = ensureTurnWork({ working: !opts.historical, startedAt: _turnStartedAt || Date.now() });
+        var container = work.querySelector('.assistant-turn-work-body');
+        var prev = container.lastElementChild;
+        function updateGroupSummary(group) {
+            var list = group.querySelector('.assistant-source-group-list');
+            var cards = list ? Array.from(list.children) : [];
+            var sources = [];
+            cards.forEach(function (item) {
+                var s = item.dataset.sourceName;
+                if (s && sources.indexOf(s) < 0) sources.push(s);
+            });
+            var meta = group.querySelector('.assistant-source-group-summary .assistant-source-meta');
+            if (meta) meta.textContent = (sources.length ? sources.join(', ') + ' · ' : '') + String(cards.length) + ' queries';
+        }
+        if (prev && prev.classList.contains('assistant-source-group')) {
+            prev.querySelector('.assistant-source-group-list').appendChild(card);
+            updateGroupSummary(prev);
+        } else if (prev && prev.classList.contains('assistant-source-evidence-exploratory')) {
+            var group = el('details', 'assistant-source-group');
+            var gSum = el('summary', 'assistant-source-group-summary');
+            gSum.appendChild(el('strong', '', 'Exploratory queries'));
+            gSum.appendChild(el('span', 'assistant-source-meta', ''));
+            group.appendChild(gSum);
+            var list = el('div', 'assistant-source-group-list');
+            container.replaceChild(group, prev);
+            list.appendChild(prev);
+            list.appendChild(card);
+            group.appendChild(list);
+            updateGroupSummary(group);
+        } else {
+            container.appendChild(card);
+        }
+        updateWorkSummary(work, !opts.historical);
     }
+
+    // Candidate bytes stay server-side; only the bounded normalized data is read.
+    var _resultReads = [], _resultCards = [], _resultAbort = null, _resultSerial = 0, _resultTimer = null;
+    function clearPrivateReads() {
+        ++_resultSerial; _resultReads = []; _resultCards = []; clearTimeout(_resultTimer); _resultTimer = null;
+        if (_resultAbort) _resultAbort.abort(); _resultAbort = null;
+    }
+    function privateCardVisible(item) {
+        var bounds = messages().getBoundingClientRect(), card = item.card.getBoundingClientRect();
+        return item.card.isConnected && card.bottom > bounds.top && card.top < bounds.bottom;
+    }
+    function readVisiblePrivateResults() {
+        if (!sourceVisible()) return;
+        var visible = _resultCards.filter(function (item) {
+            return !item.loaded && !item.loading && privateCardVisible(item);
+        });
+        // A scroll takes priority over queued prefetches and earlier positions.
+        _resultReads = visible.concat(_resultReads.filter(function (item) { return visible.indexOf(item) < 0; }));
+        readPrivateNext();
+    }
+    function buildOutputCard(card, opts) {
+        card.classList.add('assistant-output-card');
+        if (opts.kind === 'analysis') card.classList.add('is-analysis');
+        var icon = el('span', 'assistant-output-icon');
+        icon.innerHTML = opts.kind === 'analysis' ? ICON_ANALYSIS : ICON_REPORT;
+        var info = el('div', 'assistant-output-info');
+        info.appendChild(el('strong', 'assistant-output-title', opts.title));
+        info.appendChild(el('p', 'assistant-output-sub', opts.subtitle));
+        card.append(icon, info);
+        if (opts.buttonLabel && opts.onOpen) {
+            var button = el('button', 'assistant-output-btn');
+            button.type = 'button';
+            button.appendChild(document.createTextNode(opts.buttonLabel));
+            button.insertAdjacentHTML('beforeend', ICON_OPEN);
+            button.addEventListener('click', opts.onOpen);
+            card.appendChild(button);
+        }
+    }
+    function renderPrivateResult(result, fresh, hydrate) {
+        if (purpose() !== 'workspace') return;
+        if (!result || !/^[0-9a-f-]{36}$/i.test(result.candidate || '')) return;
+        if (messages().querySelector('[data-private-result="' + result.candidate + '"]')) return;
+        var card = el('section', 'assistant-source-evidence'); card.dataset.privateResult = result.candidate;
+        messages().appendChild(card);
+        if (result.work) { var metadata = byId('assistantWorkOutputs'); if (metadata) Array.from(metadata.children).forEach(function (node) { if (node.dataset.work === result.work) node.remove(); }); }
+        if (result.kind === 'report') {
+            card.dataset.work = result.work || '';
+            if (fresh) card.dataset.live = '1';
+            buildOutputCard(card, {
+                kind: 'report',
+                title: result.title || 'Report · ' + String(result.work || result.candidate).slice(0, 8),
+                subtitle: result.status === 'preview_unavailable' ? 'Native report preview unavailable' : result.preparation ? 'Private report draft · Ready' : 'Private report preparation',
+                buttonLabel: result.preparation ? 'Open report' : null,
+                onOpen: result.preparation ? function () { if (workspaceUI) workspaceUI.openResult(result); } : null,
+            });
+            // Opening a ready result is explicit navigation; a late result cannot steal the current view.
+            return;
+        }
+        if (result.kind !== 'analysis') return;
+        card.textContent = 'Loading exploratory observations…';
+        var item = { result: result, card: card, session: sessionId, serial: _resultSerial, loaded: false, loading: false, eager: fresh || hydrate };
+        _resultCards.push(item);
+        if (fresh || hydrate) _resultReads.push(item);
+        readPrivateNext();
+    }
+    function workOutputs(rows) {
+        var container = byId('assistantWorkOutputs');
+        if (!container) { container = el('div'); container.id = 'assistantWorkOutputs'; container.setAttribute('aria-label', 'Named work in this conversation'); messages().appendChild(container); }
+        container.replaceChildren();
+        rows.slice(0, 25).forEach(function (row) {
+            var kind = row.output_kind || row.kind || 'report';
+            var transcriptCard = Array.from(messages().querySelectorAll('[data-private-result]')).find(function (card) { return card.dataset.work === row.id; });
+            if (transcriptCard) { var title = transcriptCard.querySelector('.assistant-output-title'); if (title) title.textContent = row.title || row.label || title.textContent; return; }
+            var card = el('section', 'assistant-source-evidence'); card.dataset.work = row.id;
+            buildOutputCard(card, {
+                kind: kind,
+                title: row.title || row.label || (kind === 'analysis' ? 'Analysis' : kind === 'report' ? 'Report' : 'Source work') + ' · ' + String(row.id).slice(0, 8),
+                subtitle: (kind === 'analysis' ? 'Analysis' : kind === 'report' ? 'Report' : 'Source work') + ' · v' + row.latest_number + (row.kept_number ? ' · Kept v' + row.kept_number : ' · Draft'),
+                buttonLabel: kind === 'analysis' ? (row.result_url === null ? 'Inspect analysis source' : 'Open analysis') : kind === 'report' ? 'Open report' : 'Inspect work',
+                onOpen: function () { if (workspaceUI) workspaceUI.openWork(row); },
+            });
+            container.appendChild(card);
+        });
+        container.hidden = !rows.length;
+    }
+    // One trusted table renderer serves inline answers and optional expanded analysis.
+    function renderAnalysisContent(target, data) {
+            target.replaceChildren(el('strong', '', data.title || 'Exploratory observations'));
+            target.appendChild(el('p', '', 'Returned observations; calculation and business meaning remain unverified.'));
+            data.tables.forEach(function (table) {
+                var wrap = el('div', 'assistant-source-table'); wrap.tabIndex = 0;
+                wrap.setAttribute('role', 'region'); wrap.setAttribute('aria-label', table.label || 'Analysis table');
+                var t = el('table'); t.appendChild(el('caption', '', table.label));
+                var head = el('thead'), row = el('tr');
+                table.columns.forEach(function (c) { var th = el('th', '', c); th.scope = 'col'; row.appendChild(th); });
+                head.appendChild(row); t.appendChild(head);
+                var body = el('tbody');
+                table.rows.forEach(function (cells) {
+                    var tr = el('tr'); cells.forEach(function (v) { tr.appendChild(el('td', '', v === null ? 'NULL (missing)' : String(v))); }); body.appendChild(tr);
+                });
+                t.appendChild(body); wrap.appendChild(t); target.appendChild(wrap);
+                if (!table.rows.length) target.appendChild(el('p', '', 'No rows returned.'));
+            });
+            (data.notes || []).forEach(function (note) { target.appendChild(el('p', 'assistant-source-note', note)); });
+    }
+    var analysisAbort = null, analysisSerial = 0;
+    function closeAnalysis() {
+        ++analysisSerial; if (analysisAbort) analysisAbort.abort(); analysisAbort = null;
+        var content = byId('privateAnalysisContent'); if (content) content.replaceChildren();
+        var pane = byId('privateAnalysisPane'); if (pane) pane.hidden = true;
+        if (workspace) workspace.classList.remove('has-private-analysis');
+    }
+    function openAnalysis(row) {
+        closeAnalysis();
+        var content = byId('privateAnalysisContent'), pane = byId('privateAnalysisPane');
+        pane.hidden = false; workspace.classList.add('has-private-analysis');
+        byId('chatViewTitle').textContent = row.title || row.label || 'Analysis'; content.textContent = 'Loading analysis…';
+        var resultPrefix = API_BASE + '/sessions/' + sessionId + '/results/';
+        var candidate = row.result_url ? row.result_url.indexOf(resultPrefix) === 0 ? row.result_url.slice(resultPrefix.length) : null : row.result_url === null ? null : row.candidate;
+        if (!/^[0-9a-f-]{36}$/i.test(candidate || '')) { content.textContent = 'This work has no disclosed analysis result yet. Its source remains saved in this conversation.'; return; }
+        var controller = analysisAbort = new AbortController(), serial = analysisSerial, expectedSession = sessionId;
+        var timer = setTimeout(function () { controller.abort(); }, 15000);
+        _fetch(API_BASE + '/sessions/' + sessionId + '/results/' + candidate, { signal: controller.signal, cache: 'no-store' }).then(function (r) {
+            if (!r.ok) { var e = new Error('Analysis unavailable.'); e.status = r.status; throw e; } return r.json();
+        }).then(function (data) {
+            if (serial !== analysisSerial || controller.signal.aborted || sessionId !== expectedSession) return;
+            renderAnalysisContent(content, data);
+        }).catch(function (e) {
+            if (serial !== analysisSerial || sessionId !== expectedSession) return;
+            content.textContent = 'Analysis unavailable. Your conversation and draft are preserved.';
+            if ([401, 403, 404].indexOf(e.status) >= 0) revokeVisible();
+        }).finally(function () { clearTimeout(timer); if (analysisAbort === controller) analysisAbort = null; });
+    }
+    function readPrivateNext() {
+        if (_resultAbort || _resultTimer || !_resultReads.length || !sourceVisible()) return;
+        var item = _resultReads[0];
+        if (!item.card.isConnected || item.loaded || (!item.eager && !privateCardVisible(item))) { _resultReads.shift(); readPrivateNext(); return; }
+        var loaded = _resultCards.filter(function (other) { return other.loaded && other.card.isConnected; });
+        if (loaded.length >= 4) {
+            // Retain each result's place in the transcript while bounding live
+            // table DOM. Scrolling back hydrates it again under current access.
+            var victim = loaded.find(function (other) { return !privateCardVisible(other) && !other.card.contains(document.activeElement); });
+            if (!victim) return;
+            victim.card.style.minHeight = victim.card.getBoundingClientRect().height + 'px';
+            victim.card.textContent = 'Loading exploratory observations…';
+            victim.loaded = false;
+        }
+        _resultReads.shift();
+        var expected = API_BASE + '/sessions/' + item.session + '/results/' + item.result.candidate;
+        if (item.result.result_url !== expected) { item.card.textContent = 'Private result unavailable.'; readPrivateNext(); return; }
+        item.loading = true; item.eager = false;
+        var controller = _resultAbort = new AbortController();
+        var timer = setTimeout(function () { controller.abort(); }, 15000);
+        _fetch(expected, { signal: controller.signal, cache: 'no-store' }).then(function (r) {
+            if (!r.ok) { var e = new Error('Private result unavailable.'); e.status = r.status; throw e; }
+            return r.json();
+        }).then(function (data) {
+            if (item.serial !== _resultSerial || item.session !== sessionId || !item.card.isConnected) return;
+            if (controller.signal.aborted || !sourceVisible()) { _resultReads.unshift(item); return; }
+            var followBottom = messages().scrollHeight - messages().clientHeight - messages().scrollTop <= 8;
+            item.card.style.minHeight = '';
+            renderAnalysisContent(item.card, data);
+            item.loaded = true;
+            if (followBottom) scrollDown();
+        }).catch(function (e) {
+            if (item.serial !== _resultSerial || item.session !== sessionId) return;
+            if ([401, 403, 404].indexOf(e.status) >= 0) { revokeVisible(); sourceStatus('Private result access changed. Start a new conversation.'); }
+            else if (controller.signal.aborted && !sourceVisible()) _resultReads.unshift(item);
+            else { item.card.textContent = 'Reconnecting to private observations…'; _resultReads.unshift(item); }
+        }).finally(function () {
+            item.loading = false;
+            clearTimeout(timer); if (_resultAbort === controller) _resultAbort = null;
+            if (item.serial === _resultSerial && _resultReads.length && !document.hidden) {
+                if (item.loaded) readPrivateNext();
+                else _resultTimer = setTimeout(function () { _resultTimer = null; readPrivateNext(); }, 1500);
+            }
+        });
+    }
+    window.addEventListener('resize', readVisiblePrivateResults);
+    document.addEventListener('visibilitychange', function () {
+        if (document.hidden) {
+            if (_resultAbort) _resultAbort.abort();
+        } else readVisiblePrivateResults();
+    });
+
+    window.addEventListener('pagehide', function () { if (_resultAbort) _resultAbort.abort(); });
+    window.addEventListener('pageshow', readVisiblePrivateResults);
 
     // ── "Ask about this chart" ─────────────────────────────────────────
     // A spark in every titled .fw-section header (portal-injected, the
@@ -1634,111 +2774,61 @@
     // ── Boot ───────────────────────────────────────────────────────────
 
     function boot() {
-        // No studio in the path means there is nothing the assistant could
-        // read here — don't even mount.
-        if (!API_BASE) return;
-        // The persistent console document owns the one assistant panel while
-        // it hosts a report. Old report builds receive this bundle at serve
-        // time too, so the child must not mount a duplicate widget.
-        if (HOSTED_BY_CONSOLE) return;
         mount();
-        // The page tells the server what "this report" is so it can answer
-        // with report-specific suggestions.
-        var serial = ++_suggestionSerial;
-        _fetch(API_BASE + '/available' + pageQuery())
-            .then(function (r) {
-                if (r.status === 401) return { available: false, reason: 'Please sign in to use AI assistant.' };
-                return r.json();
-            })
-            .then(function (j) {
-                if (serial !== _suggestionSerial) return;
-                if (j) setStudioLabel(j);
-                if (!j) {
-                    syncUnavailableEntry({ reason: 'Could not check AI assistant availability. Check your connection and retry.', retry: true });
-                    return;
+        setPurposeLabel();
+        if (!workspace) { restoreWidgetDraft(); input().addEventListener('input', saveWidgetDraft); window.addEventListener('pagehide', saveWidgetDraft); }
+        messages().addEventListener('scroll', readVisiblePrivateResults, { passive: true });
+        messages().addEventListener('toggle', function (e) {
+            var d = e.target;
+            if (!d || d.tagName !== 'DETAILS' || !d.open) return;
+            window.requestAnimationFrame(function () {
+                var box = messages();
+                if (!box) return;
+                var br = box.getBoundingClientRect();
+                var dr = d.getBoundingClientRect();
+                if (dr.bottom > br.bottom - 12) {
+                    var delta = Math.min(dr.bottom - br.bottom + 20, dr.top - br.top - 12);
+                    if (delta > 0) {
+                        var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+                        if (typeof box.scrollBy === 'function') {
+                            box.scrollBy({ top: delta, behavior: reduced ? 'auto' : 'smooth' });
+                        } else {
+                            box.scrollTop += delta;
+                        }
+                    }
                 }
-                if (!j.available) {
-                    if (!j.reason) j.reason = 'AI assistant is unavailable for this context.';
-                    syncUnavailableEntry(j);
-                    return;
-                }
-                available = true;
-                syncUnavailableEntry(null);
-                _suggestions = Array.isArray(j.suggestions) ? j.suggestions : [];
-                if (typeof j.deadline_s === 'number') _deadline = j.deadline_s;
-                appendEmptyHint();
-                ask.classList.remove('assistant-hidden');
-                mountSectionAsks();
-                if (_hostedDocument) {
-                    mountSectionAsks(_hostedDocument);
-                    refreshSuggestions();
-                }
-                restoreSession();
-                // Re-open the panel if it was open on the previous page so
-                // the conversation visibly follows the user around.
-                if (lsGet(LS_OPEN) === '1') {
-                    panel.classList.add('assistant-open');
-                    setExpanded(true);
-                }
-                applyLayout(true);
-            })
-            .catch(function () {
-                if (serial !== _suggestionSerial) return;
-                syncUnavailableEntry({ reason: 'Could not check AI assistant availability. Check your connection and retry.', retry: true });
             });
+        }, true);
+        startAvailability();
+        if (workspace) {
+            setSessionLoading(false);
+            workspaceUI = window.TrellumAssistantWorkspace({
+                base: API_BASE,
+                load: loadSession,
+                reset: function () { resetSession(); },
+                revoke: revokeVisible,
+                stop: function () { clearSource(); stop(); },
+                occupied: function () { return busy || decisionPending; },
+                configure: function (j) { available = !!j.available; _deadline = j.deadline_s; setSessionLoading(sessionLoading); },
+                draft: function (value) { if (value !== undefined) { input().value = value; autosize(); } return input().value; },
+                analysis: openAnalysis, closeAnalysis: closeAnalysis, outputs: workOutputs,
+                refs: function (value) { if (value !== undefined) { contextRefs = (Array.isArray(value) ? value : []).filter(validRef).slice(0, 8); _chart = (contextRefs.find(function (ref) { return ref.chart; }) || {}).chart || null; paintContext(); } return contextRefs; },
+                contextWork: workReference, cancelContext: invalidateContext,
+                context: function (ref, chart) { addContext(ref); if (chart) _chart = chart; },
+                focus: function () { input().focus(); }
+            });
+            return;
+        }
+        restoreSession();
+        if (lsGet(LS_OPEN) === '1') { panel.classList.add('assistant-open'); setExpanded(true); }
     }
 
     function setStudioLabel(j) {
         var title = panel.querySelector('.assistant-title');
         if (title && j && j.studio_name) {
-            title.textContent = 'AI assistant · ' + j.studio_name;
+            title.textContent = (purpose() === 'report_qa' ? 'Report questions' : 'Portal assistant') + ' · ' + j.studio_name;
             panel.setAttribute('aria-label', 'AI assistant for ' + j.studio_name);
         }
-    }
-
-    function syncUnavailableEntry(j) {
-        if (!ask.parentNode) return;
-        var entry = ask.parentNode.querySelector('.assistant-unavailable');
-        if (!j || j.available || !j.reason) {
-            if (entry) entry.remove();
-            return;
-        }
-        if (!entry) {
-            entry = el('details', 'assistant-unavailable');
-            var summary = el('summary');
-            summary.innerHTML = SPARK + '<span>AI assistant</span>';
-            entry.appendChild(summary);
-            var popover = el('div', 'assistant-unavailable-popover');
-            popover.appendChild(el('p', 'assistant-unavailable-reason'));
-            popover.appendChild(el('button', 'assistant-unavailable-retry', 'Retry'));
-            entry.appendChild(popover);
-            ask.parentNode.insertBefore(entry, ask);
-            entry.querySelector('.assistant-unavailable-retry').addEventListener('click', function () {
-                entry.open = false;
-                refreshAvailability();
-            });
-        }
-        entry.querySelector('summary').setAttribute('aria-label', 'AI assistant unavailable: ' + j.reason);
-        entry.querySelector('.assistant-unavailable-reason').textContent = j.reason;
-        var config = entry.querySelector('.assistant-setup');
-        if (j.can_configure && j.settings_url) {
-            if (!config) { config = el('a', 'assistant-setup'); entry.querySelector('.assistant-unavailable-popover').appendChild(config); }
-            var configLabel = config.querySelector('span');
-            if (!configLabel) { configLabel = el('span'); config.appendChild(configLabel); }
-            configLabel.textContent = j.configured ? 'AI settings →' : 'Set up AI →';
-            config.href = j.settings_url;
-            config.setAttribute('aria-label', j.configured && j.reason ? 'AI settings: ' + j.reason : j.configured ? 'AI settings' : 'Set up AI');
-            if (j.configured && j.reason) config.title = j.reason;
-            else config.removeAttribute('title');
-        } else if (config) config.remove();
-        var docs = document.querySelector('.tl-console-docs-link');
-        var help = entry.querySelector('.assistant-unavailable-help');
-        if (docs && docs.href) {
-            if (!help) { help = el('a', 'assistant-unavailable-help', 'Documentation'); entry.querySelector('.assistant-unavailable-popover').appendChild(help); }
-            help.href = docs.href;
-            help.target = '_blank';
-            help.rel = 'noopener';
-        } else if (help) help.remove();
     }
 
     if (document.readyState === 'loading') {

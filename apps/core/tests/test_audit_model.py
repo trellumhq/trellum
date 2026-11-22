@@ -2,8 +2,8 @@
 redaction, size cap, user-agent truncation, audit_system's shape, and
 registry completeness.
 
-Registry completeness is the load-bearing test here: it greps every call
-site under apps/ for the action string it passes to
+Registry completeness is the load-bearing test here: it parses literal call
+sites under apps/ for the action strings passed to
 audit()/audit_system() and asserts each one is registered in
 apps.core.audit_actions.ACTIONS. That is what keeps the taxonomy honest --
 a call site added without a matching registry entry fails the suite instead
@@ -11,7 +11,7 @@ of quietly degrading to the prefix fallback in production.
 """
 from __future__ import annotations
 
-import re
+import ast
 from pathlib import Path
 
 import pytest
@@ -32,12 +32,11 @@ pytestmark = pytest.mark.django_db
 
 # ── Registry completeness ────────────────────────────────────────────────
 
-_AUDIT_CALL_RE = re.compile(r'audit\(\s*request,\s*"([a-zA-Z0-9_.]+)"')
-_AUDIT_SYSTEM_CALL_RE = re.compile(r'audit_system\(\s*"([a-zA-Z0-9_.]+)"')
+_ACTION_ARGUMENT_POSITIONS = {"audit": 1, "audit_system": 0}
 
 #: apps/reports/views.py's share-policy endpoint builds its action name from
 #: a local variable (`audit(request, action, org=request.org, **changed)`),
-#: so the regex sweep below -- which only sees literal string arguments --
+#: so the syntax scan below -- which only sees literal string arguments --
 #: cannot discover it. The three values that variable actually takes are
 #: checked explicitly instead.
 _DYNAMIC_CALL_SITE_ACTIONS = {"share_policy.enable", "share_policy.disable", "share_policy.update"}
@@ -51,13 +50,49 @@ def _used_actions() -> set[str]:
             posix = path.as_posix()
             if "/tests/" in posix or path.name.startswith("test_"):
                 continue  # test fixtures may use throwaway action strings
-            text = path.read_text(encoding="utf-8")
-            found.update(_AUDIT_CALL_RE.findall(text))
-            found.update(_AUDIT_SYSTEM_CALL_RE.findall(text))
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call):
+                    continue
+                name = (node.func.id if isinstance(node.func, ast.Name) else
+                        node.func.attr if isinstance(node.func, ast.Attribute) else None)
+                position = _ACTION_ARGUMENT_POSITIONS.get(name)
+                if position is None:
+                    continue
+                action = (node.args[position] if len(node.args) > position else
+                          next((kw.value for kw in node.keywords if kw.arg == "action"), None))
+                if isinstance(action, ast.Constant) and isinstance(action.value, str):
+                    found.add(action.value)
     return found | _DYNAMIC_CALL_SITE_ACTIONS
 
 
 class TestRegistryCompleteness:
+    def test_call_site_scan_uses_python_syntax(self, tmp_path, settings):
+        settings.BASE_DIR = tmp_path
+        apps = tmp_path / "apps"
+        (apps / "tests").mkdir(parents=True)
+        (apps / "example.py").write_text('''
+# audit(request, "ignored.comment")
+EXAMPLE = 'audit_system("ignored.example")'
+audit(request, "literal.request_double")
+audit(req, 'literal.request_single')
+if audit_system('literal.system_single') is None:
+    pass
+row = audit_system("literal.system_double")
+audit(request=req, action="literal.request_keyword")
+audit_system(action='literal.system_keyword')
+recorder.audit(request, 'literal.qualified')
+audit_system(dynamic_action)
+''', encoding="utf-8")
+        for path in (apps / "tests" / "fixtures.py", apps / "test_example.py"):
+            path.write_text('audit_system("ignored.fixture")', encoding="utf-8")
+
+        assert _used_actions() == _DYNAMIC_CALL_SITE_ACTIONS | {
+            "literal.request_double", "literal.request_single",
+            "literal.system_single", "literal.system_double",
+            "literal.request_keyword", "literal.system_keyword", "literal.qualified",
+        }
+
     def test_every_call_site_action_is_registered(self):
         missing = _used_actions() - set(ACTIONS)
         assert not missing, (
@@ -74,15 +109,16 @@ class TestRegistryCompleteness:
         an accidental duplicate key silently dropping an entry. The size
         assertion makes additions and removals deliberate.
         """
-        assert len(ACTIONS) == 126
+        assert len(ACTIONS) == 129
         reserved = [name for name, spec in ACTIONS.items() if spec.reserved]
         assert len(reserved) == 0
 
     @pytest.mark.parametrize("action, category, label", [
         ("notify.delivery_policy_update", "admin", "Delivery pause and defaults updated"),
         ("alert.delivery_reconciled", "system", "Alert delivery reconciled"),
+        ("report.source_quarantined", "system", "Report source quarantined"),
     ])
-    def test_delivery_management_actions_are_registered_mutations(self, action, category, label):
+    def test_management_actions_are_registered_mutations(self, action, category, label):
         spec = ACTIONS[action]
         assert spec.category == category and category_for(action, debug=True) == category
         assert spec.label == label and not spec.is_access and not spec.reserved

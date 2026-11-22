@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "worker_id": null,
+  "namespace": null,
+  "endpoint": "unix:///run/trellum-qualification/docker.sock",
+  "engine_version": null,
+  "api_version": "1.45",
+  "runtime": "runsc-trellum-qualification",
+  "runtime_release": "release-20261109.0",
+  "runtime_source": "a0e6be6fb5e03d8ebea13592f36a097c7e9a41b9",
+  "runtime_sha256": null,
+  "worker_config_sha256": null,
+  "image": null,
+  "policy_sha256": null,
+  "call_seconds": 10,
+  "total_seconds": 300
+}

@@ -17,6 +17,7 @@ from django.core.exceptions import ValidationError
 from django.utils import timezone as dj_tz
 
 from apps.reports.models import MetricDefinition, Report
+from .quarantine import serialized_studio
 
 #: A build counts as "recent" for the stale badge when it succeeded within
 #: this many days (``apps.reports.registry_rows`` and the studio analytics).
@@ -64,7 +65,11 @@ def _apply_report_cap(studio, entries: list) -> tuple[int, int] | None:
         .exclude(studio=studio)
         .count()
     )
-    budget = max(0, cap - elsewhere)
+    # Frozen native registrations are deliberately excluded from source scan
+    # entries, but still occupy the existing organization report budget.
+    native_count = Report.objects.filter(studio=studio, native_artifact__isnull=False).filter(
+        models.Q(present_in_scan=True) | models.Q(archived_in_scan=True)).count()
+    budget = max(0, cap - elsewhere - native_count)
     if len(entries) <= budget:
         return None
 
@@ -109,6 +114,7 @@ def _creation_audience(studio, config: dict, kind: str) -> str:
     return audience
 
 
+@serialized_studio
 def sync_studio_registry(studio) -> int:
     """Scan ``<studio>/project/reports`` and upsert Report rows.
 
@@ -135,6 +141,10 @@ def sync_studio_registry(studio) -> int:
         ("slides.yaml" if entry["config"].get("format") == "presentation" else "content.md")
         if entry["config"].get("kind") == Report.KIND_ANALYSIS else "generator.py",
     ))]
+
+    from .quarantine import held_slugs
+    held = held_slugs(studio)
+    entries = [e for e in entries if e["slug"] not in held and os.path.basename(e["dir"]) not in held]
 
     rejected = 0
     rejected_slugs: set[str] = set()
@@ -215,7 +225,7 @@ def sync_studio_registry(studio) -> int:
     from .source_summary import invalidate_reports
 
     with transaction.atomic():
-        missing = Report.objects.filter(studio=studio).filter(
+        missing = Report.objects.filter(studio=studio, native_artifact__isnull=True).filter(
             models.Q(present_in_scan=True) | models.Q(archived_in_scan=True)).exclude(slug__in=seen)
         missing_ids = list(missing.values_list("pk", flat=True))
         missing.update(present_in_scan=False, archived_in_scan=False, last_scanned_at=now)

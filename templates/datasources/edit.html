@@ -60,7 +60,7 @@
     </div>
   </form>
   {% if credentials_only and state.binding.studio_id %}
-  <form method="post" class="inline" onsubmit="return confirm('Remove the stored credentials for “{{ state.name|escapejs }}”? Reports wait until new ones are added.')">
+  <form method="post" class="inline" data-confirm="Remove the stored credentials for “{{ state.name }}”? Reports wait until new ones are added.">
     {% csrf_token %}<input type="hidden" name="action" value="remove_credentials"><input type="hidden" name="name" value="{{ state.name }}">
     <button class="ui-btn danger" type="submit">Remove credentials</button>
   </form>{% endif %}

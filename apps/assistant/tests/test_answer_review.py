@@ -158,9 +158,13 @@ def test_draft_does_not_escape_progress_boundaries(monkeypatch, ending):
             yield response([{"type": "text", "text": draft}, tool({}, name="query_source")])
     box = Box(pending=ending == "pending")
     if ending == "pending":
-        box.session = SimpleNamespace(pk=1, state={})
+        box.session = SimpleNamespace(pk=1, state={}, _turn_token=None)
         box.studio = SimpleNamespace(org=SimpleNamespace(slug="demo"), slug="demo")
         monkeypatch.setattr("apps.assistant.source_tools.check_history", lambda *a, **k: None)
+        # This unit test replaces the source executor and persistence boundary;
+        # the real claimed-session pause/resume path is in test_answer_delivery.
+        monkeypatch.setattr("apps.assistant.storage.reserve", lambda *a, **k: None)
+        monkeypatch.setattr("apps.assistant.storage.tool_admission", lambda *a, **k: None)
     events, state, _, _ = run(monkeypatch, [interrupted], box=box, max_turns=1)
     assert draft not in json.dumps(events) + json.dumps(state["transcript"])
     if ending == "pending":
@@ -444,7 +448,7 @@ def test_submission_collection_bounds(bound):
         args["checks"]["assumptions"]["note"] = "x" * 501
     else:
         ref = {key: args["claims"][0][key] for key in ("tool_result_id", "evidence_hash")}
-        args["checks"]["assumptions"]["evidence"] = [ref] * 9
+        args["checks"]["assumptions"]["evidence"] = [ref] * 33
     assert review.submit(args, state_for(entry), Box())[0] is None
 
 

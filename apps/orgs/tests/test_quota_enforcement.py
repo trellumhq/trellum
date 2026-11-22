@@ -180,17 +180,27 @@ class TestReportCap:
         # and reconciliation with both reports present in that source tree.
         shutil.copytree(studio_tree.reports_dir, studio_tree.repo_dir / repo.path)
 
-        from apps.runner import gitsync
+        from apps.runner import gitsync, repository_context
 
         sync = gitsync.StudioGitSync(repo)
-        pending = {"from": None, "to": "abc123", "initial": True, "reports": {}, "root_files": []}
+        revision = "a" * 40
+        pending = {"from": None, "to": revision, "initial": True, "reports": {}, "root_files": []}
         monkeypatch.setattr(sync, "fetch", lambda: pending)
         monkeypatch.setattr(sync, "_run_git", lambda *args, **kwargs: (0, "", ""))
+        context_reads = []
+
+        def empty_context_tree(current, args, cap, **kwargs):
+            assert current is sync and args[0] == "ls-tree" and revision in args
+            context_reads.append(args)
+            return b""
+
+        monkeypatch.setattr(repository_context, "git_bytes", empty_context_tree)
 
         result = sync.sync()
 
         repo.refresh_from_db()
         assert result["ok"] is True  # the publish itself worked
+        assert len(context_reads) == 1 and repo.last_synced_sha == revision
         assert "limited to 1 report" in repo.last_error
         assert Report.objects.filter(studio=studio_tree, present_in_scan=True).count() == 1
 
