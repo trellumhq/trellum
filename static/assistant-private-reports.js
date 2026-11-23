@@ -392,11 +392,11 @@
             if (!restoring) viewURL(id, entry.kept);
             byId('privateReportVersion').textContent = revisionLabel(entry);
             if (entry.preparation) { beginOpening(previousHeight); loadStatus(entry.preparation); }
-            else { showReport(true); paintTabs(); reportStatus.textContent = entry.row.candidate_expired_at ? 'Generated data expired. Your source is saved.' : 'Prepare a validated native preview of this private report.'; prepare.hidden = !!entry.row.candidate_expired_at || !entry.row.candidate; regenerate.hidden = !entry.row.candidate_expired_at || root.dataset.regenerationAuthor !== '1'; }
+            else { showReport(true); paintTabs(); window.scrollTo(0, 0); reportStatus.textContent = entry.row.candidate_expired_at ? 'Generated data expired. Your source is saved.' : 'Prepare a validated native preview of this private report.'; prepare.hidden = !!entry.row.candidate_expired_at || !entry.row.candidate; regenerate.hidden = !entry.row.candidate_expired_at || root.dataset.regenerationAuthor !== '1'; }
         }
         function reopen(row, kept, fresh, exactPreparation, restoring) {
             if (!open.has(row.id) && open.size >= 25) open.delete(open.keys().next().value);
-            open.set(row.id, { row: row, kept: kept, exact: !!exactPreparation, number: kept ? row.kept_number : row.preview_number || row.latest_number,
+            open.set(row.id, { row: row, kept: kept, exact: !!exactPreparation, freshPrepare: !!fresh, number: kept ? row.kept_number : row.preview_number || row.latest_number,
                 preparation: fresh ? null : kept ? row.kept_preparation : exactPreparation || row.pending_preparation || row.preparation });
             reportView.disabled = false; activate(row.id, restoring);
         }
@@ -418,10 +418,20 @@
                     return request(path + '/content', controller).then(function (payload) {
                         if (serial !== reportGeneration || chatSerial !== generation || controller.signal.aborted || document.hidden) return;
                         clearFrame();
-                        var workId = selection().row.id, revision = payload.revision, stateKey = viewStateKey(workId, revision), state;
+                        var entry = selection(), workId = entry.row.id, revision = payload.revision, stateKey = viewStateKey(workId, revision), state;
+                        var freshPrepare = !!(entry && entry.freshPrepare);
+                        if (entry) entry.freshPrepare = false;
                         try { state = JSON.parse(sessionStorage.getItem(stateKey) || 'null'); } catch (e) {}
+                        if (freshPrepare) {
+                            state = state && typeof state === 'object' ? Object.assign({}, state, { pageScroll: 0, scroll: 0 }) : { pageScroll: 0, scroll: 0 };
+                            try { sessionStorage.setItem(stateKey, JSON.stringify(state)); } catch (e) {}
+                            window.scrollTo(0, 0);
+                        }
+                        var frameState = state && typeof state.pageScroll === 'number'
+                            ? state
+                            : Object.assign({}, state && typeof state === 'object' ? state : {}, { pageScroll: 0 });
                         window.TrellumNativeFrame(frame, payload, true, {
-                            state: state,
+                            state: frameState,
                             onLayoutReady: function () {
                                 if (serial !== reportGeneration || chatSerial !== generation || document.hidden || publication.isOpen()) return false;
                                 clearTimeout(renderTimer); return finishOpening();
@@ -478,7 +488,7 @@
                         }, 15000);
                         // Retain identifiers, never the delivered HTML envelope.
                         displayed = { preparation: id, revision: payload.revision, id: payload.id };
-                        var entry = selection(); entry.row.title = payload.title; entry.number = payload.revision_number;
+                        entry.row.title = payload.title; entry.number = payload.revision_number;
                         if (!opening) byId('chatViewTitle').textContent = payload.title;
                         byId('privateReportVersion').textContent = revisionLabel(entry);
                         keep.hidden = false; keep.textContent = entry.row.kept_preview_id === payload.id ? 'Kept this version' : 'Keep this version';
@@ -493,6 +503,8 @@
                     clearFrame(); generatedDate.textContent = j.generated_at ? 'Generated ' + new Date(j.generated_at).toLocaleString() + ' · Regeneration uses current data; sending may use AI.' : 'Regeneration uses current data; sending may use AI.'; generatedDate.hidden = false; cancel.hidden = prepare.hidden = true; regenerate.hidden = root.dataset.regenerationAuthor !== '1'; reportStatus.textContent = j.message; finishOpening(); return;
                 }
                 if (j.state === 'accepted' || j.state === 'running') {
+                    var activeEntry = selection();
+                    if (activeEntry) activeEntry.freshPrepare = true;
                     cancel.hidden = false; prepare.hidden = true; reportStatus.textContent = displayed ? 'Updating native report…' : 'Preparing native report…';
                     finishOpening();
                     pollTimer = setTimeout(function () { loadStatus(id); }, 1000);
@@ -606,9 +618,11 @@
                         if (!isPinned && admitted && entry.preparation !== admitted) {
                             if (sameCandidate && !entry.preparation && !displayed) {
                                 entry.preparation = admitted;
+                                entry.freshPrepare = true;
                                 if (active === r.id && !pane.hidden && !publication.isOpen()) loadStatus(entry.preparation);
                             } else if (!sameCandidate && prevCandidate) {
                                 entry.preparation = admitted;
+                                entry.freshPrepare = true;
                                 entry.number = r.preview_number || r.latest_number;
                                 if (active === r.id && !pane.hidden && !publication.isOpen()) {
                                     byId('privateReportVersion').textContent = revisionLabel(entry);
@@ -818,7 +832,7 @@
             var key = window.crypto && crypto.randomUUID ? crypto.randomUUID()
                 : 'preview-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
             action(prefix() + '/candidates/' + entry.row.candidate + '/prepare', { idempotency_key: key }, function (j) {
-                entry.preparation = j.id; entry.kept = false; prepare.hidden = true; loadStatus(j.id);
+                entry.preparation = j.id; entry.kept = false; entry.freshPrepare = true; prepare.hidden = true; window.scrollTo(0, 0); loadStatus(j.id);
             });
         });
         cancel.addEventListener('click', function () {
@@ -921,6 +935,7 @@
                     title: result.title || entry.row.title
                 });
                 entry.preparation = result.preparation;
+                entry.freshPrepare = true;
                 entry.number = result.revision_number || entry.number;
                 if (active === result.work && !pane.hidden && !publication.isOpen()) {
                     byId('privateReportVersion').textContent = revisionLabel(entry);

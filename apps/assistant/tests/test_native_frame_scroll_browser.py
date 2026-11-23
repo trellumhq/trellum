@@ -250,3 +250,61 @@ def test_framework_review_select_popover_pins_chart_point_and_send(workspace_bro
     assert 'Investigate this day' in turns[0]
     assert '[POINT:' in turns[0]
     assert errors == []
+
+
+@pytest.mark.django_db(transaction=True)
+def test_prepare_report_starts_at_top_instead_of_scrolling_to_bottom(workspace_browser, fast_renderer, settings):
+    page, base, chat, turns, errors = workspace_browser
+    settings.CSP_REPORT_ONLY = False
+    page.set_viewport_size({'width': 1600, 'height': 900})
+    report = synthetic_context()
+    data = report.sections[1]['components'][1].children[0].children[0].df
+    report.add_section('More detail', [Section('Additional observations', [
+        LineChart(data, 'day', 'value', title='Additional trend'),
+        LineChart(data, 'day', 'value', title='Further trend'),
+    ])])
+    item = synthetic_candidate({'studio': chat.studio, 'actor': chat.user, 'session': chat}, value=export_preview(report))
+    page.goto(base + f'/chat?conversation={chat.pk}')
+    open_prepared(page, item)
+    expect(page.locator('#privateReportFrame')).to_have_attribute('data-native-fit', 'true')
+    wait_for(page, 'document.scrollingElement.scrollHeight > innerHeight + 200')
+    assert page.evaluate('scrollY') == 0
+
+    page.evaluate('window.scrollTo(0, document.scrollingElement.scrollHeight)')
+    wait_for(page, 'scrollY > 200')
+    wait_for(page, "Object.keys(sessionStorage).some(k => k.startsWith('trellum-report-view:') && JSON.parse(sessionStorage[k]).pageScroll >= 200)")
+
+    ensure_work_overview(page)
+    page.locator('#privateChatView').click()
+    expect(page.locator('#privateReportFrame iframe')).to_have_count(0)
+
+    stale_content = [True]
+
+    def handle_content(route):
+        if stale_content[0]:
+            stale_content[0] = False
+            route.fulfill(
+                status=409,
+                content_type='application/json',
+                body='{"error": "The installed renderer changed. Prepare this report again."}',
+            )
+        else:
+            route.continue_()
+
+    page.route('**/previews/*/content', handle_content)
+    ensure_work_overview(page)
+    page.locator('#privateWorkList .assistant-work-open').click()
+    expect(page.locator('#privateReportPrepare')).to_be_visible()
+    page.unroute('**/previews/*/content', handle_content)
+
+    page.locator('#privateReportPrepare').click()
+    expect(page.locator('#privateReportCancel')).to_be_visible()
+    assert previews.run_once()
+    expect(page.locator('#privateReportFrame')).to_have_attribute('data-native-fit', 'true')
+    expect(page.frame_locator('#privateReportFrame iframe').locator('.fw-kpi-value')).to_be_visible()
+    page.wait_for_timeout(150)
+    assert page.evaluate('scrollY') == 0
+    assert page.evaluate(
+        "Object.keys(sessionStorage).some(k => k.startsWith('trellum-report-view:') && JSON.parse(sessionStorage[k]).pageScroll === 0)"
+    )
+    assert turns == [] and errors == []
