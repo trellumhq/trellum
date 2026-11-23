@@ -487,8 +487,19 @@ def stream_turn(
             yield clock.expired_event()
             return
         if review_required and state["_answer_review"].get("status") in {"accepted", "limited"}:
-            yield {"type": "done", "stop_reason": "stop"}
-            return
+            start_idx = state["_answer_review"].get("start", 0) or 0
+            has_reply = any(
+                entry.get("role") == "assistant" and not entry.get("_internal") and any(
+                    isinstance(block, dict) and block.get("type") == "text" and (block.get("text") or "").strip()
+                    for block in (entry.get("content") if isinstance(entry.get("content"), list)
+                                  else [{"type": "text", "text": str(entry.get("content") or "")}])
+                )
+                for entry in transcript[start_idx:]
+            )
+            if has_reply:
+                yield {"type": "done", "stop_reason": "stop"}
+                return
+            state["_answer_review"].pop("status", None)
         from .private_results import evidence as private_evidence
         turn_system = [*system_blocks, answer_review.prompt(state, private_evidence(toolbox))] if review_required else system_blocks
         messages = _with_page_context([dict(entry) for entry in transcript], transcript)

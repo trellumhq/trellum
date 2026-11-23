@@ -121,7 +121,7 @@ def read(ref, **context):
 
 
 def descriptor(ref, *, studio, session):
-    return {'candidate': ref['candidate'], 'kind': ref['kind'],
+    return {'candidate': ref['candidate'], 'work': ref['work'], 'kind': ref['kind'],
             'result_url': reverse('assistant-private-result', kwargs={
                 'org_slug': studio.org.slug, 'studio_slug': studio.slug,
                 'session_id': session.pk, 'candidate_id': ref['candidate']})}

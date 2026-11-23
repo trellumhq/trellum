@@ -259,7 +259,7 @@ def _resume(session, *, actor, studio, run_uuid, provider_identity, renderer=Non
         entry['private_result'] = private_results.descriptor(ref, studio=studio, session=session)
         entry['private_result']['status'] = payload['status']
         if 'preparation' in payload:
-            entry['private_result'].update(preparation=payload['preparation'], work=ref['work'],
+            entry['private_result'].update(preparation=payload['preparation'],
                                           revision_number=revision.number)
     entry.update(result='<data source="private-run">' + json.dumps(payload) + '</data>',
                  is_error=run.state != AgentRun.SUCCEEDED)

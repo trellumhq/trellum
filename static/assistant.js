@@ -779,14 +779,29 @@
         messages().appendChild(hint);
     }
 
+    var _scrollRaf = 0;
+    function cancelScrollDown() {
+        if (_scrollRaf && typeof window.cancelAnimationFrame === 'function') {
+            window.cancelAnimationFrame(_scrollRaf);
+        }
+        _scrollRaf = 0;
+    }
     function isNearBottom(m) {
         if (!m) m = messages();
         return !m || (m.scrollHeight - m.scrollTop - m.clientHeight) <= 80;
     }
     function scrollDown(force) {
         var m = messages();
-        if (force === false && !isNearBottom(m)) return;
+        if (!m || (force === false && !isNearBottom(m))) return;
+        cancelScrollDown();
         m.scrollTop = m.scrollHeight;
+        if (typeof window.requestAnimationFrame === 'function') {
+            _scrollRaf = window.requestAnimationFrame(function () {
+                _scrollRaf = 0;
+                var box = messages();
+                if (box) box.scrollTop = box.scrollHeight;
+            });
+        }
     }
 
     // ── Minimal markdown renderer (links, tables, code, bold/italic) ──
@@ -1238,6 +1253,7 @@
     function appendTool(name, id, opts) {
         opts = opts || {};
         var label = (_toolLabels[name] || name) + (opts.done ? '' : '…');
+        var stick = !opts.historical && isNearBottom();
         if (!opts.historical) {
             byId('assistantActivity').hidden = false;
             byId('assistantActivity').textContent = (_toolLabels[name] || 'Working') + '…';
@@ -1251,6 +1267,7 @@
             existing.lastChild.textContent = label + (opts.done && opts.isError ? ' hit a problem' : '');
             if (id) existing.dataset.id = id;
             updateWorkSummary(work, !opts.historical);
+            if (stick) scrollDown(true);
             return existing;
         }
         var d = el('div', 'assistant-tool' + (opts.done ? (opts.isError ? ' error' : ' done') : ''));
@@ -1261,7 +1278,7 @@
         if (id) d.dataset.id = id;
         body.appendChild(d);
         updateWorkSummary(work, !opts.historical);
-        if (!opts.historical) scrollDown();
+        if (stick) scrollDown(true);
         return d;
     }
 
@@ -1320,12 +1337,16 @@
             send();
         });
         d.appendChild(retry);
+        var stick = isNearBottom();
         var status = byId('assistantSystemStatus'); status.hidden = false; status.replaceChildren(d);
+        if (stick) scrollDown(true);
     }
 
     function appendErrorBanner(text) {
+        var stick = isNearBottom();
         var banner = el('div', 'assistant-error-banner', text);
         var status = byId('assistantSystemStatus'); status.hidden = false; status.replaceChildren(banner);
+        if (stick) scrollDown(true);
         return banner;
     }
 
@@ -1458,7 +1479,9 @@
         d.innerHTML = 'Your session has expired. ' +
             '<a href="/login?next=' + encodeURIComponent(window.location.pathname) +
             '">Log in to the portal</a> to keep chatting.';
+        var stick = isNearBottom();
         var status = byId('assistantSystemStatus'); status.hidden = false; status.replaceChildren(d);
+        if (stick) scrollDown(true);
     }
 
     function AuthError() {
@@ -1558,7 +1581,7 @@
         _thinkingEl.innerHTML = '<span>Thinking</span><span class="assistant-thinking-dots" aria-hidden="true"><i></i><i></i><i></i></span>';
         byId('assistantActivity').hidden = false; byId('assistantActivity').textContent = 'Waiting for a reply…';
         messages().appendChild(_thinkingEl);
-        scrollDown();
+        scrollDown(true);
     }
     function hideThinking() {
         if (_thinkingEl) { _thinkingEl.remove(); _thinkingEl = null; }
@@ -1683,6 +1706,48 @@
         if (workspaceUI) workspaceUI.clearPrivateState();
         if (workspace) setSessionLoading(true);
     }
+    function unansweredUserTurn(transcript) {
+        if (!Array.isArray(transcript) || !transcript.length) return null;
+        var lastUserIdx = -1;
+        for (var i = transcript.length - 1; i >= 0; i--) {
+            var e = transcript[i];
+            if (e && e.role === 'user' && typeof e.content === 'string') {
+                lastUserIdx = i;
+                break;
+            }
+        }
+        if (lastUserIdx < 0) return null;
+        var hasWork = false;
+        for (var j = lastUserIdx + 1; j < transcript.length; j++) {
+            var item = transcript[j];
+            if (!item) continue;
+            if (item.private_result) hasWork = true;
+            if (item.role === 'assistant') {
+                var blocks = Array.isArray(item.content)
+                    ? item.content
+                    : [{ type: 'text', text: String(item.content || '') }];
+                if (blocks.some(function (b) { return b && b.type === 'text' && String(b.text || '').trim(); })) {
+                    return null;
+                }
+            }
+        }
+        return { hasWork: hasWork };
+    }
+    function clearIncompleteTurnNotices() {
+        messages().querySelectorAll('.assistant-incomplete-turn').forEach(function (n) { n.remove(); });
+    }
+    function appendIncompleteTurnNotice(info) {
+        clearIncompleteTurnNotices();
+        var stick = isNearBottom();
+        var note = el('div', 'assistant-incomplete-turn',
+            info && info.hasWork
+                ? 'The private work finished, but this turn ended before the assistant replied in chat. Send a follow-up to continue.'
+                : 'This turn ended before the assistant replied in chat. Send a follow-up or ask again to continue.');
+        note.setAttribute('role', 'status');
+        messages().appendChild(note);
+        if (stick) scrollDown(true);
+        return note;
+    }
     var _lastTranscriptSig = '';
     var _inFlightTimer = null, _inFlightSid = null, _inFlightDelay = 2000;
     function stopInFlightPoll() {
@@ -1706,7 +1771,7 @@
         var m = messages(), sameSession = String(sessionId) === String(id);
         var silent = !!(options && options.silent && sameSession);
         var scroll = options && options.preserveScroll && sameSession
-            ? { top: m.scrollTop, atBottom: m.scrollHeight - m.clientHeight - m.scrollTop <= 8 } : null;
+            ? { top: m.scrollTop, atBottom: isNearBottom(m) } : null;
         if (!silent) {
             resetSession(null, { keepRunning: !!workspace });
         } else {
@@ -1745,6 +1810,7 @@
                 sessionReport = s.report;
                 _lastTranscriptSig = sig;
                 storeSession(sessionId, sessionScope, sessionReport);
+                clearBgPending(String(s.id));
                 if (!workspace) restoreWidgetDraft();
                 if (workspace && !silent && !(options && options.refsKnown) && Array.isArray(s.context_refs)) { contextRefs = s.context_refs.filter(validRef).slice(0, 8); paintContext(); input().dispatchEvent(new Event('input')); }
                 if (!unchanged) {
@@ -1757,15 +1823,17 @@
                     syncReplyButtons();
                 }
                 setSessionLoading(false);
-                if (s.source_pending) { stopInFlightPoll(); waitForSource(s.source_pending); pollSourceSoon(); }
-                if (s.private_run_pending) { stopInFlightPoll(); waitForSource(Object.assign({}, s.private_run_pending, { kind: 'private' })); pollSourceSoon(); }
+                if (s.source_pending) { clearIncompleteTurnNotices(); stopInFlightPoll(); waitForSource(s.source_pending); pollSourceSoon(); }
+                if (s.private_run_pending) { clearIncompleteTurnNotices(); stopInFlightPoll(); waitForSource(Object.assign({}, s.private_run_pending, { kind: 'private' })); pollSourceSoon(); }
                 if (s.private_continuation) {
+                    clearIncompleteTurnNotices();
                     stopInFlightPoll();
                     waitForSource(Object.assign({}, s.private_continuation, { kind: 'private', continuing: true }));
                     _source.reconcile = true; sourceStatus('The explanation is continuing. Checking its saved state…'); pollSourceSoon();
                 }
                 if (!s.source_pending && !s.private_run_pending && !s.private_continuation) {
                     var activeInFlight = !!(s.in_flight || _bgStreams.has(String(s.id)));
+                    var bgErrorShown = false;
                     if (activeInFlight) {
                         setBusy(true);
                         showThinking();
@@ -1780,6 +1848,7 @@
                         _bgErrors.delete(String(s.id));
                         var bgErr = pendingBg && pendingBg.error;
                         if (bgErr) {
+                            bgErrorShown = true;
                             if (workspace && (bgErr.status === 403 || bgErr.status === 404)) {
                                 revokeVisible();
                                 appendErrorBanner(bgErr.message);
@@ -1792,8 +1861,23 @@
                             }
                         }
                     }
+                    var sysStatus = byId('assistantSystemStatus');
+                    var hasErrorBanner = !!(sysStatus && !sysStatus.hidden && sysStatus.querySelector('.assistant-error-banner'));
+                    var incomplete = (!activeInFlight && !bgErrorShown && !hasErrorBanner) ? unansweredUserTurn(s.transcript || []) : null;
+                    if (incomplete) {
+                        if (!unchanged || !messages().querySelector('.assistant-incomplete-turn')) appendIncompleteTurnNotice(incomplete);
+                    } else {
+                        clearIncompleteTurnNotices();
+                    }
                 }
-                if (!unchanged && scroll && !scroll.atBottom) messages().scrollTop = scroll.top;
+                if (!unchanged) {
+                    if (scroll && !scroll.atBottom) {
+                        cancelScrollDown();
+                        messages().scrollTop = scroll.top;
+                    } else if (!_clarifyState) {
+                        scrollDown(true);
+                    }
+                }
                 return s;
             }).catch(function (e) {
                 if (serial !== _sessionSerial) return;
@@ -2183,6 +2267,7 @@
             var box = messages(), last = lastAnswer();
             if (box && last) {
                 if (last.offsetHeight > box.clientHeight - 24) {
+                    cancelScrollDown();
                     var delta = last.getBoundingClientRect().top - box.getBoundingClientRect().top - 12;
                     box.scrollTop = Math.max(0, box.scrollTop + delta);
                 } else {
@@ -2356,6 +2441,19 @@
                 renderPins();
                 if (ev.clarification || (doneText && doneText.indexOf(_CLARIFY_PREFIX) === 0)) {
                     showClarify(ev.clarification, doneText);
+                } else if (!_gotText) {
+                    var sysStatus = byId('assistantSystemStatus');
+                    var hasErr = !!(sysStatus && !sysStatus.hidden && sysStatus.querySelector('.assistant-error-banner'));
+                    var nodes = messages().querySelectorAll('.assistant-msg.user, .assistant-msg.assistant');
+                    var lastNode = nodes[nodes.length - 1];
+                    if (!hasErr && lastNode && lastNode.classList.contains('user')) {
+                        var hasTurnWork = false, sib = lastNode.nextElementSibling;
+                        while (sib) {
+                            if (sib.hasAttribute('data-private-result')) { hasTurnWork = true; break; }
+                            sib = sib.nextElementSibling;
+                        }
+                        appendIncompleteTurnNotice({ hasWork: hasTurnWork });
+                    }
                 }
                 break;
             case 'tool_use':
@@ -2426,8 +2524,20 @@
     // person changed their mind", not a failure. Switching chats in workspace
     // detaches the stream into _bgStreams so the server finishes cleanly.
     var _abort = null, _reader = null, _gotText = false, _cancelPromise = null, _stoppedSid = null;
-    var _bgStreams = new Map(), _bgErrors = new Map();
+    var _bgStreams = new Map(), _bgErrors = new Map(), _bgPending = new Map();
+    function clearBgPending(sid) {
+        var key = sid ? String(sid) : '';
+        if (!key) return;
+        var entry = _bgPending.get(key);
+        if (!entry) return;
+        entry.cancelled = true;
+        clearTimeout(entry.timer); entry.timer = null;
+        if (entry.abort) entry.abort.abort();
+        entry.abort = null;
+        _bgPending.delete(key);
+    }
     function abortAllBackgroundStreams() {
+        Array.from(_bgPending.keys()).forEach(clearBgPending);
         _bgStreams.forEach(function (bg) {
             if (bg.reader) bg.reader.cancel().catch(function () {});
             if (bg.abort) bg.abort.abort();
@@ -2437,8 +2547,11 @@
     }
 
     function setBusy(on) {
+        var act = byId('assistantActivity');
+        var stick = !!(on && act && act.hidden && isNearBottom());
         busy = on;
-        if (byId('assistantActivity')) { byId('assistantActivity').hidden = !on; if (on && !byId('assistantActivity').textContent) byId('assistantActivity').textContent = 'Waiting for a reply…'; }
+        if (act) { act.hidden = !on; if (on && !act.textContent) act.textContent = 'Waiting for a reply…'; }
+        if (stick) scrollDown(true);
         var b = byId('assistantSend');
         // Hosted report frames may unload before their assistant mounts.
         if (!b) return;
@@ -2473,14 +2586,27 @@
         if (notifyServer) {
             ++_sessionSerial;
             if (_sessionAbort) { _sessionAbort.abort(); _sessionAbort = null; }
+            clearBgPending(activeSid);
         }
-        if (detach && !notifyServer && busy && !_source && activeSid && _abort) {
-            _bgStreams.set(activeSid, { sid: activeSid, abort: _abort, reader: _reader });
-            _reader = null; _abort = null;
-            finishTurnWork();
-            hideThinking(); closeAssistant(); setBusy(!!_source);
-            if (workspaceUI && workspaceUI.onTurnStart) workspaceUI.onTurnStart(activeSid);
-            return;
+        if (detach && !notifyServer && activeSid) {
+            if (_abort) {
+                sessionId = null;
+                _bgStreams.set(activeSid, { sid: activeSid, abort: _abort, reader: _reader });
+                _reader = null; _abort = null;
+                if (_sourceResuming) { _sourceResuming = false; clearSource(); }
+                finishTurnWork();
+                hideThinking(); closeAssistant(); setBusy(false);
+                if (workspaceUI && workspaceUI.onTurnStart) workspaceUI.onTurnStart(activeSid);
+                return;
+            }
+            if (_source) {
+                var handoff = _source;
+                sessionId = null;
+                clearSource();
+                finishTurnWork(); hideThinking(); closeAssistant();
+                startBgPending(activeSid, handoff);
+                return;
+            }
         }
         // Cancel the body reader too: it ends the read loop even when the
         // response body is not wired to the signal (proxies, stubs).
@@ -2533,6 +2659,7 @@
         if (busy || _source || sessionLoading || !available) return;
         if (sessionId) _bgErrors.delete(String(sessionId));
         clearClarify();
+        clearIncompleteTurnNotices();
         finishTurnWork();
         _turnStartedAt = Date.now();
         var activeReply = (opts && opts.useReply && _replyTo) ? { index: _replyTo.index, excerpt: _replyTo.excerpt } : null;
@@ -2568,8 +2695,8 @@
         body.purpose = purpose();
         setBusy(true);
         var serial = ++_turnSerial;
-        var complete = false, turnSid = null;
-        var detachedWaiting = false, detachedError = null, receivedTerminal = false;
+        var complete = false, receivedWait = false, turnFailed = false, turnSid = null;
+        var detachedWaiting = false, detachedPending = null, detachedError = null, receivedTerminal = false;
         var controller = _abort = new AbortController();
         var signal = controller.signal;
         var timeout = setTimeout(function () { controller.abort(); }, ((_deadline || 120) + 15) * 1000);
@@ -2632,12 +2759,14 @@
                             receivedTerminal = true;
                         }
                         if (serial === _turnSerial) {
+                            if (ev.type === 'source_wait' || ev.type === 'private_run_wait') receivedWait = true;
                             handleEvent(ev);
                             if (ev.type === 'done') complete = true;
                             return;
                         }
                         if (ev.type === 'done') complete = true;
-                        else if (ev.type === 'source_wait' || ev.type === 'private_run_wait') detachedWaiting = true;
+                        else if (ev.type === 'source_wait') { detachedWaiting = true; detachedPending = ev; }
+                        else if (ev.type === 'private_run_wait') { detachedWaiting = true; detachedPending = Object.assign({}, ev, { kind: 'private' }); }
                         else if (ev.type === 'error') {
                             detachedError = {
                                 message: errorText(ev.code, ev.message), detail: ev.detail, code: ev.code,
@@ -2661,6 +2790,7 @@
             }
             if (turnSid && _stoppedSid === turnSid) _stoppedSid = null;
             complete = false;
+            turnFailed = true;
             if (_reader) _reader.cancel().catch(function () {});
             if (failed) failed(e);
         }).then(function () {
@@ -2668,6 +2798,15 @@
             if (isDetached()) {
                 _bgStreams.delete(turnSid);
                 var viewingDetached = String(sessionId) === turnSid;
+                if (detachedPending) {
+                    if (viewingDetached) {
+                        if (workspaceUI && workspaceUI.onTurnEnd) workspaceUI.onTurnEnd(turnSid, { reload: true, waiting: true });
+                    } else {
+                        startBgPending(turnSid, detachedPending);
+                        if (workspaceUI && workspaceUI.onTurnEnd) workspaceUI.onTurnEnd(turnSid, { waiting: true });
+                    }
+                    return;
+                }
                 if (workspaceUI && workspaceUI.onTurnEnd) {
                     workspaceUI.onTurnEnd(turnSid, { reload: viewingDetached && !detachedError, waiting: detachedWaiting, error: !!detachedError });
                 }
@@ -2691,7 +2830,7 @@
                 return;
             }
             if (serial !== _turnSerial) return;
-            if (turnSid && workspaceUI && workspaceUI.onTurnEnd) workspaceUI.onTurnEnd(turnSid, {});
+            if (turnSid && workspaceUI && workspaceUI.onTurnEnd) workspaceUI.onTurnEnd(turnSid, { waiting: receivedWait || !!_source, error: turnFailed });
             else if (workspaceUI) workspaceUI.refresh();
             hideThinking(); closeAssistant();
             _abort = null; _reader = null;
@@ -2705,6 +2844,7 @@
     var _source = null, _sourceSerial = 0, _sourceTimer = null, _sourceAbort = null;
     var _sourceDelay = 1000, _sourceProgress = null, _sourceResuming = false;
     function sourceStatus(text) {
+        var stick = isNearBottom();
         if (!_sourceProgress || !_sourceProgress.isConnected) {
             _sourceProgress = el('div', 'assistant-source-progress');
             _sourceProgress.setAttribute('role', 'status');
@@ -2717,16 +2857,192 @@
             _activeWork._liveNote = text;
             updateWorkSummary(_activeWork, true);
         }
+        if (stick) scrollDown(true);
     }
-    function validSource(pending) {
-        if (!pending || typeof pending.id !== 'string' || typeof pending.status_url !== 'string') return null;
+    function validPendingFor(sid, pending) {
+        if (!sid || !pending || typeof pending.id !== 'string' || typeof pending.status_url !== 'string') return null;
         try {
             var url = new URL(pending.status_url, location.href);
-            var expected = API_BASE + '/sessions/' + sessionId + (pending.kind === 'private' ? '/private-runs/' : '/source-queries/') + pending.id;
+            var expected = API_BASE + '/sessions/' + sid + (pending.kind === 'private' ? '/private-runs/' : '/source-queries/') + pending.id;
             if (url.origin !== location.origin || url.pathname !== expected || url.search || url.hash ||
                 !/^[0-9a-f-]{36}$/i.test(pending.id) || url.username || url.password) return null;
-            return { id: pending.id, status_url: url.pathname, session: sessionId, kind: pending.kind, continuing: pending.continuing, cancelSent: false };
+            return { id: pending.id, status_url: url.pathname, session: sid, kind: pending.kind, continuing: !!pending.continuing, reconcile: !!pending.reconcile, cancelSent: !!pending.cancelSent };
         } catch (e) { return null; }
+    }
+    function validSource(pending) {
+        return validPendingFor(sessionId, pending);
+    }
+    function runDetachedResume(sid, resumeBody) {
+        var controller = new AbortController();
+        var bgEntry = { sid: sid, abort: controller, reader: null };
+        _bgStreams.set(sid, bgEntry);
+        var complete = false, receivedTerminal = false, nextPending = null, detachedError = null;
+        var timeout = setTimeout(function () { controller.abort(); }, ((_deadline || 120) + 15) * 1000);
+        var reqBody = Object.assign({ purpose: purpose() }, resumeBody);
+        _fetch(API_BASE + '/sessions/' + sid + '/message', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal, body: JSON.stringify(reqBody)
+        }).then(function (resp) {
+            if (_bgStreams.get(sid) !== bgEntry || !resp) return;
+            if (resp.status === 401) throw AuthError();
+            if (!resp.ok) return resp.json().catch(function () { return {}; }).then(function (j) { throw httpError(resp.status, j); });
+            var reader = resp.body.getReader(), decoder = new TextDecoder(), buffer = '';
+            bgEntry.reader = reader;
+            function pump() {
+                return reader.read().then(function (chunk) {
+                    if (_bgStreams.get(sid) !== bgEntry) return;
+                    if (chunk.done) {
+                        if (!complete && !receivedTerminal && !detachedError) {
+                            detachedError = { message: 'Reply outcome unconfirmed. Check conversation history before trying again.' };
+                        }
+                        return;
+                    }
+                    buffer += decoder.decode(chunk.value, { stream: true });
+                    buffer = parseFrames(buffer, function (ev) {
+                        if (ev.type === 'done' || ev.type === 'source_wait' || ev.type === 'private_run_wait' || ev.type === 'error') {
+                            receivedTerminal = true;
+                        }
+                        if (ev.type === 'done') complete = true;
+                        else if (ev.type === 'source_wait') nextPending = ev;
+                        else if (ev.type === 'private_run_wait') nextPending = Object.assign({}, ev, { kind: 'private' });
+                        else if (ev.type === 'error') {
+                            detachedError = {
+                                message: errorText(ev.code, ev.message), detail: ev.detail, code: ev.code,
+                                status: ev.code === 'access_changed' ? 403 : undefined, fromServer: true
+                            };
+                        }
+                    });
+                    return pump();
+                });
+            }
+            return pump();
+        }).catch(function (e) {
+            if (_bgStreams.get(sid) !== bgEntry) return;
+            if (!detachedError) {
+                detachedError = {
+                    message: (e && e.message) || 'Reply outcome unconfirmed. Check conversation history before trying again.',
+                    detail: e && e.detail, code: e && e.code, status: e && e.status, fromServer: !!(e && e.fromServer)
+                };
+            }
+        }).then(function () {
+            clearTimeout(timeout);
+            if (_bgStreams.get(sid) !== bgEntry) return;
+            _bgStreams.delete(sid);
+            var viewing = String(sessionId) === sid;
+            if (nextPending) {
+                if (viewing) {
+                    if (workspaceUI && workspaceUI.onTurnEnd) workspaceUI.onTurnEnd(sid, { reload: true, waiting: true });
+                } else {
+                    startBgPending(sid, nextPending);
+                    if (workspaceUI && workspaceUI.onTurnEnd) workspaceUI.onTurnEnd(sid, { waiting: true });
+                }
+                return;
+            }
+            if (workspaceUI && workspaceUI.onTurnEnd) {
+                workspaceUI.onTurnEnd(sid, { reload: viewing && !detachedError, error: !!detachedError || (!complete && !receivedTerminal) });
+            }
+            if (detachedError) {
+                if (viewing) {
+                    hideThinking(); closeAssistant(); _abort = null; _reader = null; setBusy(!!_source);
+                    if (workspace && (detachedError.status === 403 || detachedError.status === 404)) { revokeVisible(); appendErrorBanner(detachedError.message); }
+                    else {
+                        var errText = workspace && !detachedError.status && !detachedError.fromServer
+                            ? 'Reply outcome unconfirmed. Check conversation history before trying again.'
+                            : detachedError.message;
+                        appendErrorBanner(errText);
+                    }
+                } else {
+                    _bgErrors.delete(sid);
+                    _bgErrors.set(sid, { error: detachedError, draftMessage: '' });
+                    while (_bgErrors.size > 25) _bgErrors.delete(_bgErrors.keys().next().value);
+                }
+            }
+        });
+    }
+    function startBgPending(sid, pending) {
+        var key = sid ? String(sid) : '';
+        var next = validPendingFor(key, pending);
+        if (!key || !next) return;
+        var existing = _bgPending.get(key);
+        if (existing && existing.id === next.id && !!existing.reconcile === !!next.reconcile) return;
+        clearBgPending(key);
+        var entry = { id: next.id, status_url: next.status_url, session: key, kind: next.kind, continuing: !!next.continuing, reconcile: !!next.reconcile, delay: 1000, timer: null, abort: null, cancelled: false };
+        _bgPending.set(key, entry);
+        if (workspaceUI && workspaceUI.onTurnStart) workspaceUI.onTurnStart(key);
+        pollBgPendingSoon(key);
+    }
+    function pollBgPendingSoon(sid) {
+        var key = sid ? String(sid) : '';
+        var entry = _bgPending.get(key);
+        if (!entry || entry.cancelled || entry.timer || entry.abort || document.hidden || String(sessionId) === key) return;
+        entry.timer = setTimeout(function () { entry.timer = null; pollBgPending(key); }, entry.delay);
+    }
+    function pollBgPending(sid) {
+        var key = sid ? String(sid) : '';
+        var entry = _bgPending.get(key);
+        if (!entry || entry.cancelled || entry.abort || document.hidden || String(sessionId) === key) return;
+        var controller = entry.abort = new AbortController();
+        var timeout = setTimeout(function () { controller.abort(); }, 15000);
+        var pollUrl = entry.reconcile ? (API_BASE + '/sessions/' + encodeURIComponent(key)) : entry.status_url;
+        _fetch(pollUrl, { signal: controller.signal, cache: 'no-store' }).then(function (r) {
+            if (!r.ok) { var error = new Error('Source status is unavailable (' + r.status + ').'); error.status = r.status; throw error; }
+            return r.json();
+        }).then(function (j) {
+            if (entry.cancelled || _bgPending.get(key) !== entry) return;
+            if (entry.reconcile) {
+                var pending = entry.kind === 'private' ? j.private_run_pending : j.source_pending;
+                if (entry.kind === 'private' && j.private_continuation) {
+                    entry.delay = Math.min(5000, Math.round(entry.delay * 1.25));
+                    return;
+                }
+                if (pending && pending.id === entry.id) {
+                    entry.reconcile = false;
+                    entry.delay = 1000;
+                    return;
+                }
+                clearBgPending(key);
+                if (j.private_run_pending || j.source_pending || j.private_continuation) {
+                    var nxt = j.source_pending || Object.assign({}, j.private_run_pending || j.private_continuation, { kind: 'private', continuing: !j.private_run_pending && !!j.private_continuation });
+                    startBgPending(key, nxt);
+                    return;
+                }
+                if (j.in_flight) {
+                    if (workspaceUI && workspaceUI.onTurnEnd) workspaceUI.onTurnEnd(key, { waiting: true });
+                    return;
+                }
+                if (workspaceUI && workspaceUI.onTurnEnd) workspaceUI.onTurnEnd(key, {});
+                return;
+            }
+            if (j.id !== entry.id) throw new Error('Source status did not match this read.');
+            entry.delay = Math.min(5000, Math.round(entry.delay * 1.25));
+            if (j.state === 'accepted' || j.state === 'running') return;
+            if (['succeeded', 'failed', 'cancelled', 'unconfirmed'].indexOf(j.state) >= 0) {
+                clearBgPending(key);
+                if (entry.continuing) {
+                    if (workspaceUI && workspaceUI.onTurnEnd) workspaceUI.onTurnEnd(key, {});
+                } else {
+                    var body = {};
+                    body[entry.kind === 'private' ? 'resume_private_run' : 'resume_source_query'] = entry.id;
+                    runDetachedResume(key, body);
+                }
+            } else throw new Error('Unknown source read state.');
+        }).catch(function (e) {
+            if (entry.cancelled || _bgPending.get(key) !== entry) return;
+            if (controller.signal.aborted && document.hidden) return;
+            if (e.status && e.status < 500 && e.status !== 429) {
+                clearBgPending(key);
+                _bgErrors.delete(key);
+                _bgErrors.set(key, { error: { message: e.message, status: e.status, fromServer: true }, draftMessage: '' });
+                while (_bgErrors.size > 25) _bgErrors.delete(_bgErrors.keys().next().value);
+                if (workspaceUI && workspaceUI.onTurnEnd) workspaceUI.onTurnEnd(key, { error: true });
+                return;
+            }
+            entry.delay = Math.min(10000, Math.round(entry.delay * 1.5));
+        }).finally(function () {
+            clearTimeout(timeout);
+            if (entry.abort === controller) entry.abort = null;
+            if (!entry.cancelled && _bgPending.get(key) === entry) pollBgPendingSoon(key);
+        });
     }
     function sourceVisible() { return panel.isConnected && isOpen() && !document.hidden; }
     function pauseSource() {
@@ -2873,10 +3189,20 @@
         }).finally(function () { clearTimeout(timeout); if (_source === pending) pollSourceSoon(); });
     }
     document.addEventListener('visibilitychange', function () {
-        if (document.hidden) pauseSource();
-        else if (_source && _source.reconcile) reconcileSource(_source);
-        else if (_source) pollSourceSoon();
-        else if (busy && !_abort && sessionId) loadSession(sessionId, { silent: true, preserveScroll: true, refsKnown: true }).catch(function () {});
+        if (document.hidden) {
+            pauseSource();
+            _bgPending.forEach(function (entry) {
+                clearTimeout(entry.timer); entry.timer = null;
+                if (entry.abort) { entry.abort.abort(); entry.abort = null; }
+            });
+        } else {
+            if (_source && _source.reconcile) reconcileSource(_source);
+            else if (_source) pollSourceSoon();
+            else if (busy && !_abort && sessionId) loadSession(sessionId, { silent: true, preserveScroll: true, refsKnown: true }).catch(function () {});
+            _bgPending.forEach(function (_, sid) {
+                if (String(sessionId) !== sid) pollBgPendingSoon(sid);
+            });
+        }
     });
     window.addEventListener('pagehide', function () { pauseSource(); stop(); });
     window.addEventListener('pageshow', function () { pollSourceSoon(); });
@@ -2887,6 +3213,7 @@
         var approved = pv.kind === 'metric_query';
         var id = String(pv.query_id || pv.evidence_id);
         if (Array.from(messages().querySelectorAll('[data-source-query]')).some(function (node) { return node.dataset.sourceQuery === id; })) return;
+        var stick = isNearBottom();
         var card = el('section', 'assistant-source-evidence' + (approved ? '' : ' assistant-source-evidence-exploratory')); card.dataset.sourceQuery = id;
         card.setAttribute('aria-label', approved ? 'Approved calculation evidence' : 'Exploratory query evidence');
         var previewRows = Array.isArray(pv.rows) ? pv.rows : [];
@@ -2945,6 +3272,7 @@
         sql.appendChild(el('pre', '', String(approved ? JSON.stringify(details, null, 2) : details || '').slice(0, 16384))); target.appendChild(sql);
         if (approved) {
             messages().appendChild(card);
+            if (stick) scrollDown(true);
             return;
         }
         var work = ensureTurnWork({ working: !opts.historical, startedAt: _turnStartedAt || Date.now() });
@@ -2980,6 +3308,7 @@
             container.appendChild(card);
         }
         updateWorkSummary(work, !opts.historical);
+        if (stick) scrollDown(true);
     }
 
     // Candidate bytes stay server-side; only the bounded normalized data is read.
@@ -3023,10 +3352,17 @@
         if (purpose() !== 'workspace') return;
         if (!result || !/^[0-9a-f-]{36}$/i.test(result.candidate || '')) return;
         if (messages().querySelector('[data-private-result="' + result.candidate + '"]')) return;
+        var stick = isNearBottom();
         var card = el('section', 'assistant-source-evidence'); card.dataset.privateResult = result.candidate;
         if (result.work) card.dataset.work = result.work;
         messages().appendChild(card);
-        if (result.work) { var metadata = byId('assistantWorkOutputs'); if (metadata) Array.from(metadata.children).forEach(function (node) { if (node.dataset.work === result.work) node.remove(); }); }
+        if (result.work) {
+            var metadata = byId('assistantWorkOutputs');
+            if (metadata) {
+                Array.from(metadata.children).forEach(function (node) { if (node.dataset.work === result.work) node.remove(); });
+                metadata.hidden = !metadata.children.length;
+            }
+        }
         if (result.kind === 'report') {
             card.dataset.work = result.work || '';
             if (fresh) card.dataset.live = '1';
@@ -3038,23 +3374,38 @@
                 onOpen: result.preparation ? function () { if (workspaceUI) workspaceUI.openResult(result); } : null,
             });
             // Opening a ready result is explicit navigation; a late result cannot steal the current view.
+            if (fresh || stick) scrollDown(true);
             return;
         }
-        if (result.kind !== 'analysis') return;
+        if (result.kind !== 'analysis') {
+            if (fresh || stick) scrollDown(true);
+            return;
+        }
         card.textContent = 'Loading exploratory observations…';
         var item = { result: result, card: card, session: sessionId, serial: _resultSerial, loaded: false, loading: false, eager: fresh || hydrate };
         _resultCards.push(item);
         if (fresh || hydrate) _resultReads.push(item);
+        if (fresh || stick) scrollDown(true);
         readPrivateNext();
     }
     function workOutputs(rows) {
+        var stick = isNearBottom();
         var container = byId('assistantWorkOutputs');
         if (!container) { container = el('div'); container.id = 'assistantWorkOutputs'; container.setAttribute('aria-label', 'Named work in this conversation'); messages().appendChild(container); }
         container.replaceChildren();
         rows.slice(0, 25).forEach(function (row) {
             var kind = row.output_kind || row.kind || 'report';
-            var transcriptCard = Array.from(messages().querySelectorAll('[data-private-result]')).find(function (card) { return card.dataset.work === row.id; });
-            if (transcriptCard) { var title = transcriptCard.querySelector('.assistant-output-title'); if (title) title.textContent = row.title || row.label || title.textContent; return; }
+            var transcriptCard = Array.from(messages().querySelectorAll('[data-private-result]')).find(function (card) {
+                return card.dataset.work === row.id
+                    || (row.candidate && card.dataset.privateResult === row.candidate)
+                    || (row.preview_candidate && card.dataset.privateResult === row.preview_candidate);
+            });
+            if (transcriptCard) {
+                if (!transcriptCard.dataset.work) transcriptCard.dataset.work = row.id;
+                var title = transcriptCard.querySelector('.assistant-output-title');
+                if (title) title.textContent = row.title || row.label || title.textContent;
+                return;
+            }
             var card = el('section', 'assistant-source-evidence'); card.dataset.work = row.id;
             buildOutputCard(card, {
                 kind: kind,
@@ -3065,7 +3416,8 @@
             });
             container.appendChild(card);
         });
-        container.hidden = !rows.length;
+        container.hidden = !container.children.length;
+        if (stick && !container.hidden) scrollDown(true);
     }
     // One trusted table renderer serves inline answers and optional expanded analysis.
     var _ACRONYMS = Object.assign(Object.create(null), { eur: 'EUR', usd: 'USD', gbp: 'GBP', pct: '%', id: 'ID', ids: 'IDs', api: 'API', cac: 'CAC', roas: 'ROAS', arpa: 'ARPA', ltv: 'LTV', arr: 'ARR', mrr: 'MRR', p95: 'p95', p99: 'p99', ms: 'ms', sku: 'SKU', yoy: 'YoY', mom: 'MoM', qoq: 'QoQ', fy: 'FY', fx: 'FX' });
@@ -3271,11 +3623,11 @@
         }).then(function (data) {
             if (item.serial !== _resultSerial || item.session !== sessionId || !item.card.isConnected) return;
             if (controller.signal.aborted || !sourceVisible()) { _resultReads.unshift(item); return; }
-            var followBottom = messages().scrollHeight - messages().clientHeight - messages().scrollTop <= 8;
+            var followBottom = isNearBottom();
             item.card.style.minHeight = '';
             renderAnalysisContent(item.card, data);
             item.loaded = true;
-            if (followBottom) scrollDown();
+            if (followBottom) scrollDown(true);
         }).catch(function (e) {
             if (item.serial !== _resultSerial || item.session !== sessionId) return;
             if ([401, 403, 404].indexOf(e.status) >= 0) { revokeVisible(); sourceStatus('Private result access changed. Start a new conversation.'); }
@@ -3380,9 +3732,9 @@
                 occupied: function () { return busy || decisionPending; },
                 isWorking: function (sid) {
                     var id = String(sid || '');
-                    return _bgStreams.has(id) || (!!busy && String(sessionId) === id);
+                    return _bgStreams.has(id) || _bgPending.has(id) || ((!!busy || !!_source) && String(sessionId) === id);
                 },
-                hasWorking: function () { return _bgStreams.size > 0 || !!busy; },
+                hasWorking: function () { return _bgStreams.size > 0 || _bgPending.size > 0 || !!busy || !!_source; },
                 configure: function (j) { available = !!j.available; _deadline = j.deadline_s; setSessionLoading(sessionLoading); },
                 draft: function (value) { if (value !== undefined) { input().value = value; autosize(); } return input().value; },
                 analysis: openAnalysis, closeAnalysis: closeAnalysis, outputs: workOutputs,

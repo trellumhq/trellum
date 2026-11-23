@@ -861,13 +861,16 @@ def test_layout_clarify_chips_mobile_targets_and_light_dark_contrast(workspace_b
         page.evaluate("""() => {
           const clarify = document.getElementById('assistantClarify');
           clarify.hidden = false;
-          clarify.innerHTML = '<div class="assistant-clarify-head"><span class="assistant-clarify-step">1 / 2</span><button class="assistant-clarify-close" type="button" aria-label="Dismiss">×</button></div>'
-            + '<div class="assistant-clarify-prompt">Pick a segmentation grain across all markets for Q4?</div>'
-            + '<div class="assistant-clarify-opts">'
-            + '<button class="assistant-clarify-opt" type="button"><span class="assistant-clarify-key">A</span><span>Weekly cohorts</span></button>'
-            + '<button class="assistant-clarify-opt" type="button"><span class="assistant-clarify-key">B</span><span>Monthly cohorts</span></button>'
-            + '<button class="assistant-clarify-opt" type="button"><span class="assistant-clarify-key">C</span><span>Quarterly cohorts</span></button>'
-            + '</div>';
+          clarify.innerHTML = '<div class="assistant-clarify-head"><span class="assistant-clarify-title"><span class="assistant-clarify-dot"></span><span>Quick question</span></span><button class="assistant-clarify-close" type="button" aria-label="Dismiss">×</button></div>'
+            + '<div class="assistant-clarify-steps"><button class="assistant-clarify-step is-current" type="button">1. Scope</button><button class="assistant-clarify-step" type="button">2. Grain</button></div>'
+            + '<div class="assistant-clarify-q">Pick a segmentation grain across all active markets and sales channels for Q4 reporting?</div>'
+            + '<div class="assistant-clarify-options">'
+            + '<button class="assistant-clarify-opt" type="button"><span class="assistant-clarify-key">A</span><span class="assistant-clarify-opt-text"><strong>Weekly cohorts</strong><span class="assistant-clarify-opt-desc">Group transactions by UTC ISO week with refund reconciliation notes included.</span></span></button>'
+            + '<button class="assistant-clarify-opt" type="button"><span class="assistant-clarify-key">B</span><span class="assistant-clarify-opt-text"><strong>Monthly cohorts</strong><span class="assistant-clarify-opt-desc">Aggregate orders and returns by calendar month across all regions.</span></span></button>'
+            + '<button class="assistant-clarify-opt" type="button"><span class="assistant-clarify-key">C</span><span class="assistant-clarify-opt-text"><strong>Quarterly cohorts</strong><span class="assistant-clarify-opt-desc">Summarize fiscal quarters with YoY comparison deltas and coverage warnings.</span></span></button>'
+            + '<div class="assistant-clarify-other"><span class="assistant-clarify-key">✎</span><input class="assistant-clarify-input" type="text" placeholder="Or type your own answer…"></div>'
+            + '</div>'
+            + '<div class="assistant-clarify-foot"><div class="assistant-clarify-foot-left"></div><div class="assistant-clarify-foot-right"><button class="assistant-clarify-nav" type="button">Next</button><button class="assistant-clarify-send" type="button">Send answers</button></div></div>';
           document.getElementById('assistantReplyBar').hidden = false;
           document.getElementById('assistantReplyExcerpt').textContent = 'Synthetic response for UI checks.';
           const chips = document.getElementById('assistantContextChips');
@@ -934,9 +937,17 @@ def test_layout_clarify_chips_mobile_targets_and_light_dark_contrast(workspace_b
         geom_desktop = page.evaluate("""() => {
           const p = document.getElementById('assistantPanel').getBoundingClientRect();
           const s = document.getElementById('assistantSend').getBoundingClientRect();
-          return { pBottom: p.bottom, sBottom: s.bottom, scrollOk: document.documentElement.scrollWidth <= innerWidth };
+          const m = document.getElementById('assistantMessages').getBoundingClientRect();
+          const c = document.getElementById('assistantClarify');
+          return {
+            pBottom: p.bottom, sBottom: s.bottom, msgHeight: m.height,
+            clarifyNoScroll: c.scrollHeight <= c.clientHeight + 1,
+            scrollOk: document.documentElement.scrollWidth <= innerWidth,
+          };
         }""")
         assert geom_desktop['scrollOk'] and geom_desktop['sBottom'] <= geom_desktop['pBottom'] + 1
+        assert geom_desktop['clarifyNoScroll'], f'{theme} clarify overflowed on desktop: {geom_desktop}'
+        assert geom_desktop['msgHeight'] >= 72, f'{theme} messages shrank below 72px: {geom_desktop}'
         ratios = page.evaluate(contrast_js)
         for k, v in ratios.items():
             assert v is not None and v >= 4.5, f'{theme} {k} contrast {v} < 4.5 (all={ratios})'
@@ -976,4 +987,193 @@ def test_layout_clarify_chips_mobile_targets_and_light_dark_contrast(workspace_b
             .filter(b => b.offsetParent !== null)
             .map(b => b.getBoundingClientRect().height)""")
         assert hdr_btns and all(h >= 43.5 for h in hdr_btns), f'widget header heights: {hdr_btns}'
+    assert errors == []
+
+
+@pytest.mark.django_db(transaction=True)
+def test_work_outputs_no_duplicate_card_bg_source_wait_resume_and_scroll_bottom(workspace_browser):
+    import json
+
+    page, base, chat, _, errors = workspace_browser
+    cand_legacy = '44444444-4444-4444-8444-444444444441'
+    work_legacy = '55555555-5555-4555-8555-555555555551'
+    qid = '66666666-6666-4666-8666-666666666661'
+
+    long_history = []
+    for i in range(8):
+        long_history.append({'role': 'user', 'content': f'Earlier sales turn {i} with multi-line breakdown detail'})
+        long_history.append({'role': 'assistant', 'content': f'Earlier answer {i}:\n\n' + '\n'.join(f'- Item {k} metric observation' for k in range(6))})
+
+    chat.state = {
+        'transcript': long_history + [
+            {'role': 'tool', 'private_result': {
+                'kind': 'analysis', 'status': 'analysis_result', 'candidate': cand_legacy,
+                'result_url': f'/s/demo/casino/api/assistant/sessions/{chat.pk}/results/{cand_legacy}',
+            }},
+            {'role': 'assistant', 'content': 'Previous product analysis summary.'},
+            {'role': 'user', 'content': 'Can you also check the refunds'},
+        ],
+    }
+    chat.save(update_fields=['state'])
+
+    chat2 = AssistantSession.objects.create(
+        user=chat.user, org=chat.org, studio=chat.studio,
+        purpose='workspace', title='Refunds deep dive',
+        state={'transcript': long_history},
+    )
+
+    state = {'poll_hits': 0, 'resumed': False, 'resume_bodies': []}
+
+    def api_stub(route):
+        url = route.request.url
+        path = url.split('/api/assistant', 1)[-1].split('?', 1)[0]
+        if path == '/history':
+            route.fulfill(json={
+                'sessions': [
+                    {'id': chat2.pk, 'title': chat2.title, 'scope': 'full', 'purpose': 'workspace',
+                     'report': None, 'updated_at': '2026-11-23T20:00:00Z' if state['resumed'] else '2026-11-23T19:59:00Z',
+                     'working': False},
+                    {'id': chat.pk, 'title': chat.title, 'scope': 'full', 'purpose': 'workspace',
+                     'report': None, 'updated_at': '2026-11-23T19:50:00Z', 'working': False},
+                ],
+                'page': 1, 'num_pages': 1, 'has_next': False, 'has_previous': False,
+            })
+        elif path == f'/sessions/{chat.pk}/work':
+            route.fulfill(json={'work': [{
+                'id': work_legacy, 'output_kind': 'analysis', 'title': 'Product Check',
+                'label': 'Product Check', 'latest_revision': 'rev-1', 'candidate': cand_legacy,
+                'result_url': f'/s/demo/casino/api/assistant/sessions/{chat.pk}/results/{cand_legacy}',
+                'preparation': None, 'pending_preparation': None, 'kept_preparation': None,
+                'preview_number': 1, 'latest_number': 1, 'conversation': chat.pk,
+            }], 'page': 1, 'has_next': False, 'has_previous': False})
+        elif path == f'/sessions/{chat.pk}/results/{cand_legacy}':
+            route.fulfill(json={'version': 1, 'kind': 'analysis_result', 'title': 'Product Check', 'tables': [], 'notes': []})
+        elif path == f'/sessions/{chat2.pk}':
+            route.fulfill(json={
+                'id': chat2.pk, 'scope': 'full', 'purpose': 'workspace', 'report': None,
+                'in_flight': False,
+                'source_pending': None if state['resumed'] else {'id': qid, 'status_url': f'/s/demo/casino/api/assistant/sessions/{chat2.pk}/source-queries/{qid}'},
+                'private_run_pending': None, 'private_continuation': None, 'context_refs': [],
+                'transcript': long_history + (
+                    [{'role': 'tool', 'provenance': EVIDENCE}, {'role': 'assistant', 'content': 'Refunds resumed cleanly in background.'}]
+                    if state['resumed'] else [{'role': 'user', 'content': 'Check refunds in background'}]
+                ),
+            })
+        elif path == f'/sessions/{chat2.pk}/work':
+            route.fulfill(json={'work': [], 'page': 1, 'has_next': False, 'has_previous': False})
+        elif path == f'/sessions/{chat2.pk}/source-queries/{qid}':
+            state['poll_hits'] += 1
+            route.fulfill(json={'id': qid, 'state': 'running' if state['poll_hits'] == 1 else 'succeeded'})
+        elif path == f'/sessions/{chat2.pk}/message' and route.request.method == 'POST':
+            state['resume_bodies'].append(json.loads(route.request.post_data or '{}'))
+            state['resumed'] = True
+            body = (
+                f"data: {json.dumps({'type': 'source_evidence', 'evidence': EVIDENCE})}\n\n"
+                f"data: {json.dumps({'type': 'text_delta', 'text': 'Refunds resumed cleanly in background.'})}\n\n"
+                f"data: {json.dumps({'type': 'done'})}\n\n"
+            )
+            route.fulfill(status=200, headers={'Content-Type': 'text/event-stream'}, body=body)
+        else:
+            route.continue_()
+
+    page.route('**/api/assistant/**', api_stub)
+    page.goto(base + f'/chat?conversation={chat.pk}')
+
+    # Legacy transcript card without work ID matches by candidate so #assistantWorkOutputs does not duplicate it under later messages.
+    expect(page.locator(f'[data-private-result="{cand_legacy}"]')).to_have_attribute('data-work', work_legacy)
+    expect(page.locator('#assistantWorkOutputs')).to_be_hidden()
+    expect(page.locator('#assistantWorkOutputs .assistant-output-card')).to_have_count(0)
+
+    # Opening chat2 with source_pending + long transcript unhides #assistantActivity and scrolls fully to the bottom.
+    page.locator(f'#chatHistoryList a[data-conversation="{chat2.pk}"]').click()
+    expect(page.locator('#assistantActivity')).to_be_visible()
+    page.wait_for_function("() => { const m = document.getElementById('assistantMessages'); return m.scrollHeight - m.scrollTop - m.clientHeight <= 2; }")
+
+    # Switching back to chat keeps chat2 Working... in sidebar, polls source_queries, and auto-resumes before marking New reply.
+    page.locator(f'#chatHistoryList a[data-conversation="{chat.pk}"]').click()
+    chat2_li = page.locator(f'#chatHistoryList a[data-conversation="{chat2.pk}"]').locator('..')
+    expect(chat2_li).to_have_attribute('data-chat-state', 'working')
+    expect(chat2_li).to_have_attribute('data-chat-state', 'unread', timeout=10000)
+    assert state['resume_bodies'] and state['resume_bodies'][0].get('resume_source_query') == qid
+
+    # Returning to chat2 shows the resumed evidence + reply scrolled completely to the bottom.
+    page.locator(f'#chatHistoryList a[data-conversation="{chat2.pk}"]').click()
+    expect(page.locator('#assistantMessages')).to_contain_text('Refunds resumed cleanly in background.')
+    page.wait_for_function("() => { const m = document.getElementById('assistantMessages'); return m.scrollHeight - m.scrollTop - m.clientHeight <= 2; }")
+    assert errors == []
+
+
+@pytest.mark.django_db(transaction=True)
+def test_incomplete_turn_notice_desktop_mobile_and_followup_clears(workspace_browser):
+    import json
+    import os
+    from pathlib import Path
+
+    page, base, chat, _, errors = workspace_browser
+    cand = '77777777-7777-4777-8777-777777777771'
+    work_id = '88888888-8888-4888-8888-888888888881'
+    chat.state = {
+        'transcript': [
+            {'role': 'user', 'content': 'Can you also check the refunds'},
+            {'role': 'tool', 'private_result': {
+                'kind': 'analysis', 'status': 'analysis_result', 'candidate': cand, 'work': work_id,
+                'result_url': f'/s/demo/casino/api/assistant/sessions/{chat.pk}/results/{cand}',
+            }},
+        ],
+    }
+    chat.save(update_fields=['state'])
+
+    state = {'empty_done': False}
+
+    def api_stub(route):
+        url = route.request.url
+        path = url.split('/api/assistant', 1)[-1].split('?', 1)[0]
+        if path == f'/sessions/{chat.pk}/work':
+            route.fulfill(json={'work': [{
+                'id': work_id, 'output_kind': 'analysis', 'title': 'Refunds Analysis',
+                'label': 'Refunds Analysis', 'latest_revision': 'rev-1', 'candidate': cand,
+                'result_url': f'/s/demo/casino/api/assistant/sessions/{chat.pk}/results/{cand}',
+                'preparation': None, 'pending_preparation': None, 'kept_preparation': None,
+                'preview_number': 1, 'latest_number': 1, 'conversation': chat.pk,
+            }], 'page': 1, 'has_next': False, 'has_previous': False})
+        elif path == f'/sessions/{chat.pk}/results/{cand}':
+            route.fulfill(json={'version': 1, 'kind': 'analysis_result', 'title': 'Refunds Analysis', 'tables': [], 'notes': []})
+        elif path == f'/sessions/{chat.pk}/message' and route.request.method == 'POST' and state['empty_done']:
+            body = (
+                f"data: {json.dumps({'type': 'turn_start', 'session_id': chat.pk})}\n\n"
+                f"data: {json.dumps({'type': 'done', 'stop_reason': 'stop'})}\n\n"
+                f"data: {json.dumps({'type': 'turn_end', 'session_id': chat.pk})}\n\n"
+            )
+            route.fulfill(status=200, headers={'Content-Type': 'text/event-stream'}, body=body)
+        else:
+            route.continue_()
+
+    page.route('**/api/assistant/**', api_stub)
+    page.goto(base + f'/chat?conversation={chat.pk}')
+
+    notice = page.locator('#assistantMessages .assistant-incomplete-turn')
+    expect(notice).to_be_visible()
+    expect(notice).to_contain_text('private work finished, but this turn ended before the assistant replied in chat')
+
+    artifacts = Path(os.environ.get('TRELLUM_UI_ARTIFACTS', '/tmp/trellum-ui-artifacts'))
+    artifacts.mkdir(parents=True, exist_ok=True)
+    page.screenshot(path=str(artifacts / 'incomplete-turn-desktop.png'))
+    page.set_viewport_size({'width': 390, 'height': 844})
+    expect(notice).to_be_visible()
+    assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+    page.screenshot(path=str(artifacts / 'incomplete-turn-mobile.png'))
+    page.set_viewport_size({'width': 1600, 'height': 900})
+
+    # Follow-up reply clears the stale notice cleanly.
+    page.locator('#assistantInput').fill('Please summarize those refunds')
+    page.locator('#assistantSend').click()
+    expect(page.locator('#assistantMessages .assistant-msg.assistant').last).to_contain_text('Synthetic answer from the model boundary.')
+    expect(page.locator('#assistantMessages .assistant-incomplete-turn')).to_have_count(0)
+
+    # An in-stream `done` with no assistant text also surfaces the notice immediately.
+    state['empty_done'] = True
+    page.locator('#assistantInput').fill('Check without reply')
+    page.locator('#assistantSend').click()
+    expect(notice).to_be_visible()
+    expect(notice).to_contain_text('This turn ended before the assistant replied in chat')
     assert errors == []

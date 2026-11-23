@@ -306,11 +306,14 @@ def build_system_prompt(toolbox, now=None) -> list:
                 "over wide uppercase SNAKE_CASE identifiers; keep inline chat tables compact (4-6 key columns "
                 "and top rows) and place wider multi-column breakdowns in an analysis or visual report, using "
                 "result.json notes for concise methodology and key highlights. Do not claim a revision is built or "
-                "ready before run_private_source succeeds, and never repeat an uncertain run. Keep, sharing "
+                "ready before run_private_source succeeds, and never repeat an uncertain run. Always finish every "
+                "turn with a direct written reply in chat via submit_answer summarizing the answer, key findings, "
+                "or what was created or updated in the analysis or report — creating or updating an analysis or "
+                "report never replaces replying in chat. Keep, sharing "
                 "and publication are user-initiated UI actions, not tool calls.\n"
             )
         else:
-            header += "\nPrivate source tools can create or revise your temporary ordinary Trellum Python source when requested. Read package guidance first. These private writes do not need a shared-action card. Say a revision is saved privately and has NOT run. Use run_private_source only for requested execution of an exact saved revision. The server may return unavailable or pause for a durable run. A candidate reference is unvalidated metadata, never analysis evidence or a ready report. Never repeat an uncertain run. Keep, preview, sharing and publication are unavailable through these tools. Shared portal actions still require their existing approval cards.\n"
+            header += "\nPrivate source tools can create or revise your temporary ordinary Trellum Python source when requested. Read package guidance first. These private writes do not need a shared-action card. Say a revision is saved privately and has NOT run. Use run_private_source only for requested execution of an exact saved revision. The server may return unavailable or pause for a durable run. A candidate reference is unvalidated metadata, never analysis evidence or a ready report. Never repeat an uncertain run. Always finish the turn with a direct written reply in chat via submit_answer explaining what was saved and what to do next. Keep, preview, sharing and publication are unavailable through these tools. Shared portal actions still require their existing approval cards.\n"
     from trellum.agent import agentdoc
     analyst_skill = agentdoc.guide("analyst")
     sections = [

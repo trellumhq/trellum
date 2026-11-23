@@ -179,14 +179,16 @@
                 j.sessions.forEach(function (s) {
                     var id = String(s.id);
                     var wasWorking = knownWorking.has(id);
-                    if (s.working) knownWorking.add(id); else knownWorking.delete(id);
+                    var clientWorking = !!(assistant.isWorking && assistant.isWorking(id));
+                    var isWorkingNow = !!s.working || clientWorking;
+                    if (isWorkingNow) knownWorking.add(id); else knownWorking.delete(id);
                     latestMeta.set(id, { title: s.title || 'Untitled', updated_at: s.updated_at, working: !!s.working });
-                    if (firstLoadSeed && !s.working && s.updated_at) {
+                    if (firstLoadSeed && !isWorkingNow && s.updated_at) {
                         seenMap[id] = s.updated_at;
-                    } else if (String(selected) === id && !s.working && s.updated_at) {
+                    } else if (String(selected) === id && !isWorkingNow && s.updated_at) {
                         seenMap[id] = s.updated_at;
                         localUnread.delete(id);
-                    } else if (wasWorking && !s.working && String(selected) !== id) {
+                    } else if (wasWorking && !isWorkingNow && String(selected) !== id) {
                         localUnread.add(id);
                     }
                     var target = new URL(location.href);
@@ -261,7 +263,7 @@
             assistant.load(id, { preserveScroll: options.preserveScroll, silent: options.silent, refsKnown: Object.prototype.hasOwnProperty.call(draft, 'refs') }).then(function (s) {
                 if (disposed || serial !== selectionSerial || !s) return;
                 status.textContent = '';
-                if (!s.in_flight && !s.source_pending && !s.private_run_pending && s.updated_at) {
+                if (!s.in_flight && !s.source_pending && !s.private_run_pending && !(assistant.isWorking && assistant.isWorking(id)) && s.updated_at) {
                     var iso = typeof s.updated_at === 'number' ? new Date(s.updated_at * 1000).toISOString() : String(s.updated_at);
                     markSeen(id, iso);
                 } else {
@@ -347,6 +349,7 @@
                     latestMeta.set(id, Object.assign({}, prev, { working: true, updated_at: nowIso }));
                     updateRowState(id);
                     scheduleHistoryPoll();
+                    if (String(selected) === id && opts.reload) select(id, { pop: true, initial: true, preserveScroll: true, silent: true });
                     if (!(opts && opts.deferRefresh)) refresh(false, true);
                     return;
                 }

@@ -206,7 +206,9 @@ def test_selected_chat_analysis_metadata_links_only_its_authorized_result(ctx, l
     assert output['id'] == str(item.pk) and output['output_kind'] == 'analysis'
     assert output['conversation'] == session.pk and output['label'].startswith('Analysis')
     assert output['preparation'] is None and output['preview_revision'] is None
-    assert output['result_url'] == results.descriptor(ref, studio=ctx['studio'], session=session)['result_url']
+    desc = results.descriptor(ref, studio=ctx['studio'], session=session)
+    assert desc['work'] == str(item.pk)
+    assert output['result_url'] == desc['result_url']
     result = client.get(output['result_url'])
     assert result.status_code == 200 and result.json()['tables'] == TABLES
     assert 'identity' not in result.json()

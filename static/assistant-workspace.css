@@ -350,10 +350,10 @@ body:has(#privateReportLoading:not([hidden])) .tl-console-loading-feedback { opa
 .has-private-report.authoring-overlay-open [data-assistant-mount] { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--r-overlay); background: var(--bg-card); box-shadow: var(--shadow-overlay); }
 .assistant-workspace.authoring-overlay-open #assistantPanel { border: 0; border-radius: 0 0 var(--r-overlay) var(--r-overlay); }
 .assistant-workspace #assistantPanel { background: var(--bg); border: 0; border-radius: 0; font-size: 14px; }
-.assistant-workspace #assistantPanel .assistant-messages { padding: 16px max(12px, calc((100% - 1040px) / 2)); }
+.assistant-workspace #assistantPanel .assistant-messages { padding: 16px max(12px, calc((100% - 1040px) / 2)); min-height: 96px; }
 .assistant-workspace #assistantPanel .assistant-input-row { margin: 10px max(12px, calc((100% - 1040px) / 2)); }
 .assistant-workspace #assistantPanel .assistant-activity { margin: 6px max(12px, calc((100% - 1040px) / 2)) 0; }
-.assistant-workspace #assistantPanel .assistant-clarify { margin: 6px max(12px, calc((100% - 1040px) / 2)) 0; max-height: min(42%, 340px); }
+.assistant-workspace #assistantPanel .assistant-clarify { margin: 6px max(12px, calc((100% - 1040px) / 2)) 0; max-height: none; }
 .assistant-workspace #assistantPanel .assistant-context-picker { max-height: min(400px, 55dvh); }
 .assistant-workspace #assistantPanel .assistant-clarify:not([hidden]) + .assistant-input-row { margin-top: 0; }
 .assistant-workspace.authoring-overlay-open #assistantPanel .assistant-input-row { margin: 12px; }
@@ -365,7 +365,7 @@ body:has(#privateReportLoading:not([hidden])) .tl-console-loading-feedback { opa
 @media (max-width: 767px) {
  .assistant-workspace, .assistant-workspace.has-private-report { height: calc(100dvh - 100px); min-height: 400px; }
  .assistant-workspace-title { gap: 8px; }
- .assistant-workspace #assistantPanel .assistant-messages { padding: 12px 0; }
+ .assistant-workspace #assistantPanel .assistant-messages { padding: 12px 0; min-height: 72px; }
  .assistant-workspace #assistantPanel .assistant-input-row { margin: 8px 0; }
  .assistant-workspace #assistantPanel .assistant-activity { margin: 8px 0 0; }
  .assistant-workspace #assistantPanel .assistant-clarify { margin: 8px 0 0; }
