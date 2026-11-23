@@ -7,6 +7,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Add verified inline charts (`bar`, `line`, `area`, `stacked_bar`, and `doughnut`) to AI assistant chat replies, built via `trellum.preview.build_inline_chart` from Trellum framework chart components and rendered lazily with vendored Chart.js (`/_vendor/chart.umd.min.js`) without blocking text-only chats or touching report chart registries. Users can click bars, points, slices, or card actions to quote exact chart values into the composer reply strip, toggle `stacked_bar` absolute vs percentage scales, expand charts in a modal, inspect the verified data table, download CSV, or launch a full Private Report request from a chart.
+
 ### Fixed
 
 - Fix preparing or generating a private report preview in the AI assistant workspace scrolling the page down to the bottom instead of starting at the top (clear stale `pageScroll`/`scroll` state on fresh preparation, reset window scroll to `0`, and disable browser scroll-anchoring on the expanding report container while preserving scroll restoration when returning to an already-prepared report from Chat).

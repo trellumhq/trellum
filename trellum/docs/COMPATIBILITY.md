@@ -1,5 +1,15 @@
 # Framework Compatibility Policy
 
+## Unreleased: inline chat chart compilation
+
+`trellum.preview.build_inline_chart(spec, columns, rows, *, currency=None)` compiles
+bounded chat chart descriptors for `bar` (`BarChart`), `line` (`LineChart`), `area`
+(`AreaChart`), `stacked_bar` (`StackedBar`), and `doughnut` (`DoughnutChart`) directly
+from verified tabular results using `static=True`, strict numeric/row bounds (`<= 200`
+input rows, `<= 60` plotted categories/points, `<= 32 KiB` encoded JSON output), and
+zero Django/portal imports. Existing report generation and native private preview
+contracts are unchanged.
+
 ## Unreleased: restricted native private preview v1
 
 The standalone package exposes `trellum.preview.export_preview`,

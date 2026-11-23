@@ -67,7 +67,7 @@ def _widget_bundle() -> str:
             css = (static_dir / "assistant.css").read_text(encoding="utf-8")
             js = "\n".join(
                 (static_dir / name).read_text(encoding="utf-8")
-                for name in ("actions.js", "assistant.js")
+                for name in ("actions.js", "assistant-inline-charts.js", "assistant.js")
             )
             _WIDGET_CACHE = (
                 "(function(){var s=document.createElement('style');"
@@ -487,6 +487,21 @@ def _page_context(page) -> str | None:
     return ctx
 
 
+def _format_reply_chart_value(value, value_format="number", currency=None):
+    """Format a verified plotted chart value cleanly for quoted reply excerpts."""
+    if value is None or isinstance(value, bool):
+        return "missing"
+    if isinstance(value, (int, float)):
+        if value_format == "percent":
+            pct = value * 100
+            return f"{int(pct)}%" if float(pct).is_integer() else f"{pct:.1f}%"
+        num = f"{int(value):,}" if isinstance(value, int) or float(value).is_integer() else f"{value:,.2f}"
+        if value_format == "currency":
+            return f"{currency} {num}" if currency else num
+        return num
+    return str(value)
+
+
 def _resolve_reply_to(raw, session) -> dict | None:
     """Resolve a client-selected reply target against the session's own visible assistant messages."""
     if not isinstance(raw, dict):
@@ -494,18 +509,64 @@ def _resolve_reply_to(raw, session) -> dict | None:
     idx = raw.get("index")
     if type(idx) is not int or idx < 0:
         return None
-    assistant_texts = []
+    assistant_items = []
     for entry in session.visible_transcript:
         if entry.get("role") != "assistant":
             continue
         content = entry.get("content")
         blocks = content if isinstance(content, list) else [{"type": "text", "text": str(content or "")}]
-        for block in blocks:
-            if isinstance(block, dict) and block.get("type") == "text" and block.get("text"):
-                assistant_texts.append(str(block["text"]))
-    if idx >= len(assistant_texts):
+        charts = entry.get("charts") if isinstance(entry.get("charts"), list) else []
+        text_indices = [bi for bi, b in enumerate(blocks) if isinstance(b, dict) and b.get("type") == "text" and b.get("text")]
+        last_ti = text_indices[-1] if text_indices else None
+        for bi in text_indices:
+            assistant_items.append((str(blocks[bi]["text"]), charts if bi == last_ti else []))
+    if idx >= len(assistant_items):
         return None
-    text = " ".join(assistant_texts[idx].split()).strip()
+    text_body, charts = assistant_items[idx]
+    chart_idx = raw.get("chart_index")
+    if chart_idx is not None:
+        if type(chart_idx) is not int or not 0 <= chart_idx < len(charts):
+            return None
+        chart = charts[chart_idx]
+        title = str(chart.get("title") or "Chart")
+        labels = chart.get("labels") if isinstance(chart.get("labels"), list) else []
+        point_idx = raw.get("point_index")
+        if point_idx is not None:
+            if type(point_idx) is not int or not 0 <= point_idx < len(labels):
+                return None
+            x_label = str(labels[point_idx])
+            vfmt = chart.get("valueFormat") or "number"
+            cur = chart.get("currency")
+            out = {"index": idx, "chart_index": chart_idx, "point_index": point_idx}
+            if chart.get("chartType") == "doughnut":
+                data = chart.get("data") if isinstance(chart.get("data"), list) else []
+                val = data[point_idx] if point_idx < len(data) else None
+                excerpt = f'Chart "{title}" · {x_label}: {_format_reply_chart_value(val, vfmt, cur)}'
+            else:
+                datasets = chart.get("datasets") if isinstance(chart.get("datasets"), list) else []
+                series_idx = raw.get("series_index", 0)
+                if type(series_idx) is not int or not 0 <= series_idx < len(datasets):
+                    return None
+                ds = datasets[series_idx]
+                vals = ds.get("data") if isinstance(ds.get("data"), list) else []
+                val = vals[point_idx] if point_idx < len(vals) else None
+                fmt_val = _format_reply_chart_value(val, vfmt, cur)
+                if len(datasets) > 1 and ds.get("label"):
+                    excerpt = f'Chart "{title}" · {ds["label"]} · {x_label}: {fmt_val}'
+                else:
+                    excerpt = f'Chart "{title}" · {x_label}: {fmt_val}'
+                out["series_index"] = series_idx
+            excerpt = " ".join(excerpt.split()).strip()
+            out["excerpt"] = (excerpt[:399] + "…") if len(excerpt) > 400 else excerpt
+            return out
+        kind_label = str(chart.get("kind") or "chart").replace("_", " ")
+        excerpt = " ".join(f'Chart "{title}" ({kind_label})'.split()).strip()
+        return {
+            "index": idx,
+            "chart_index": chart_idx,
+            "excerpt": (excerpt[:399] + "…") if len(excerpt) > 400 else excerpt,
+        }
+    text = " ".join(text_body.split()).strip()
     if not text:
         return None
     excerpt = (text[:1199] + "…") if len(text) > 1200 else text

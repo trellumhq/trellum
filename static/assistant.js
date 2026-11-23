@@ -1042,10 +1042,13 @@
             if (b) b.setAttribute('aria-pressed', _replyTo && _replyTo.index === i ? 'true' : 'false');
         });
     }
-    function setReplyTo(index, md) {
-        var excerpt = replySnippet(md);
+    function setReplyTo(index, md, opts) {
+        var excerpt = (opts && typeof opts.excerpt === 'string' && opts.excerpt.trim()) ? opts.excerpt.trim() : replySnippet(md);
         if (!excerpt || typeof index !== 'number' || index < 0) return;
         _replyTo = { index: index, excerpt: excerpt };
+        if (opts && typeof opts.chartIndex === 'number') _replyTo.chartIndex = opts.chartIndex;
+        if (opts && typeof opts.pointIndex === 'number') _replyTo.pointIndex = opts.pointIndex;
+        if (opts && typeof opts.seriesIndex === 'number') _replyTo.seriesIndex = opts.seriesIndex;
         var bar = byId('assistantReplyBar'), ex = byId('assistantReplyExcerpt');
         if (ex) ex.textContent = excerpt;
         if (bar) bar.hidden = false;
@@ -1080,9 +1083,33 @@
         d.dataset.live = '1';
         messages().appendChild(d); scrollDown(); return d;
     }
-    function appendAssistant(mdText) {
+    function mountCharts(msgEl, charts) {
+        if (!msgEl || !Array.isArray(charts) || !charts.length || !window.TrellumAssistantCharts) return;
+        var stick = isNearBottom();
+        window.TrellumAssistantCharts.mount(msgEl, charts, {
+            canBuildReport: !!workspace,
+            onReply: function (detail) {
+                var idx = turnIndex(msgEl);
+                setReplyTo(idx, msgEl.dataset.md || '', detail || {});
+            },
+            onBuildReport: function (chart) {
+                var title = chart && chart.title ? String(chart.title) : 'this chart';
+                input().value = 'Build an interactive report from this chart: ' + title;
+                input().dispatchEvent(new Event('input'));
+                autosize();
+                input().focus({ preventScroll: true });
+            },
+            onRendered: function () {
+                if (stick) scrollDown(true);
+            }
+        });
+        if (stick) scrollDown(true);
+    }
+    function appendAssistant(mdText, charts) {
         var d = speakerMessage('assistant', mdText);
-        messages().appendChild(d); decorate(d, mdText); scrollDown(); return d;
+        messages().appendChild(d); decorate(d, mdText);
+        if (Array.isArray(charts) && charts.length) mountCharts(d, charts);
+        scrollDown(); return d;
     }
 
     // The server forwards the model's text in chunks as it is produced. They
@@ -1702,6 +1729,7 @@
     }
     function revokeVisible(opts) {
         resetSession(); contextRefs = []; paintContext(); input().value = ''; if (!workspace) saveWidgetDraft();
+        if (window.TrellumAssistantCharts) window.TrellumAssistantCharts.destroyIn(messages());
         messages().innerHTML = '';
         if (workspaceUI && !(opts && opts.keepHistory)) workspaceUI.clearPrivateState();
         if (workspace) setSessionLoading(true);
@@ -1815,6 +1843,7 @@
                 if (workspace && !silent && !(options && options.refsKnown) && Array.isArray(s.context_refs)) { contextRefs = s.context_refs.filter(validRef).slice(0, 8); paintContext(); input().dispatchEvent(new Event('input')); }
                 if (!unchanged) {
                     hideThinking();
+                    if (window.TrellumAssistantCharts) window.TrellumAssistantCharts.destroyIn(messages());
                     messages().innerHTML = '';
                     setAbout(s.alert_title);
                     if ((s.transcript || []).length) renderTranscript(s.transcript);
@@ -1888,6 +1917,7 @@
                     }
                     return;
                 }
+                if (window.TrellumAssistantCharts) window.TrellumAssistantCharts.destroyIn(messages());
                 messages().innerHTML = '';
                 appendErrorBanner(e.isAuth ? 'Your session has expired. Sign in to continue.' : e.name === 'AbortError' ? 'The conversation could not be loaded. Select it again to check its status.' : e.message);
                 // A failed authoritative read cannot turn a send into a new chat.
@@ -1937,6 +1967,7 @@
         sessionScope = null;
         sessionReport = null;
         _lastTranscriptSig = '';
+        if (window.TrellumAssistantCharts) window.TrellumAssistantCharts.destroyIn(messages());
         messages().innerHTML = '';
         setAbout(null);
         appendEmptyHint(intro);
@@ -2081,6 +2112,10 @@
             if (!src) return;
             var copy = src.cloneNode(true);
             copy.querySelectorAll('.assistant-actions, .assistant-prov').forEach(function (n) { n.remove(); });
+            copy.querySelectorAll('.assistant-inline-chart').forEach(function (card) {
+                var heading = card.querySelector('.assistant-inline-chart-title');
+                card.replaceWith(el('p', 'assistant-inline-chart-pin', '[Chart: ' + (heading ? heading.textContent : 'Visual chart') + ']'));
+            });
             copy.classList.add('pinned');
             body.appendChild(copy);
         });
@@ -2341,6 +2376,7 @@
         clearPrivateReads();
         stopWorkTicker();
         _activeWork = null;
+        if (window.TrellumAssistantCharts) window.TrellumAssistantCharts.destroyIn(messages());
         messages().innerHTML = '';
         // Provenance from a turn's tool entries lands under that turn's last
         // answer, i.e. it is flushed when the next question starts.
@@ -2365,11 +2401,15 @@
                 var blocks = Array.isArray(entry.content)
                     ? entry.content
                     : [{ type: 'text', text: String(entry.content || '') }];
-                blocks.forEach(function (b) {
+                var lastTextIdx = -1;
+                for (var bi = 0; bi < blocks.length; bi++) {
+                    if (blocks[bi].type === 'text' && blocks[bi].text) lastTextIdx = bi;
+                }
+                blocks.forEach(function (b, bi) {
                     if (b.type === 'text' && b.text) {
                         if (typeof entry.ts === 'number') turnEndTs = entry.ts;
                         finalizeWork();
-                        answer = appendAssistant(b.text);
+                        answer = appendAssistant(b.text, bi === lastTextIdx ? entry.charts : null);
                         lastVisibleEntry = entry;
                     }
                 });
@@ -2434,10 +2474,14 @@
                 break;
             case 'done':
                 var doneText = _liveMd;
-                renderProvenance(_live || lastAnswer(), _prov);
+                var doneTarget = _live || lastAnswer();
+                renderProvenance(doneTarget, _prov);
                 _prov = [];
                 finishTurnWork();
                 closeAssistant();
+                if (Array.isArray(ev.charts) && ev.charts.length && doneTarget) {
+                    mountCharts(doneTarget, ev.charts);
+                }
                 renderPins();
                 if (ev.clarification || (doneText && doneText.indexOf(_CLARIFY_PREFIX) === 0)) {
                     showClarify(ev.clarification, doneText);
@@ -2662,7 +2706,7 @@
         clearIncompleteTurnNotices();
         finishTurnWork();
         _turnStartedAt = Date.now();
-        var activeReply = (opts && opts.useReply && _replyTo) ? { index: _replyTo.index, excerpt: _replyTo.excerpt } : null;
+        var activeReply = (opts && opts.useReply && _replyTo) ? Object.assign({}, _replyTo) : null;
         if (activeReply) clearReplyTo();
         var userEl = appendUser(text, activeReply);
         closeAssistant();
@@ -2674,7 +2718,12 @@
         if (referenceChart) page.chart = referenceChart.chart;
         else if (_chart) { page.chart = _chart; _chart = null; }
         var turnBody = { message: text, page: page, purpose: purpose(), context_refs: contextRefs.map(wireRef) };
-        if (activeReply) turnBody.reply_to = { index: activeReply.index };
+        if (activeReply) {
+            turnBody.reply_to = { index: activeReply.index };
+            if (typeof activeReply.chartIndex === 'number') turnBody.reply_to.chart_index = activeReply.chartIndex;
+            if (typeof activeReply.pointIndex === 'number') turnBody.reply_to.point_index = activeReply.pointIndex;
+            if (typeof activeReply.seriesIndex === 'number') turnBody.reply_to.series_index = activeReply.seriesIndex;
+        }
         runTurn(turnBody, function (e) {
             if (!_gotText && activeReply) {
                 _replyTo = activeReply;

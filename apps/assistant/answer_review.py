@@ -21,6 +21,8 @@ NAME = "submit_answer"
 MAX_ATTEMPTS = 3
 MAX_BYTES = 65536
 MAX_CLAIMS = 200
+MAX_CHARTS = 2
+MAX_CHARTS_BYTES = 65536
 CHECKS = (
     "question_interpretation", "business_meaning", "assumptions", "source_suitability",
     "period_bounds_timezone", "filters", "grain_units", "data_quality", "reconciliation",
@@ -49,6 +51,28 @@ _CLARIFY_QUESTION = _object({
 _CHECK = _object({"state": {"type": "string", "enum": list(STATES)},
                   "note": {"type": "string"},
                   "evidence": {"type": "array", "items": _REF}})
+_CHART_SPEC = _object({
+    "type": {"type": "string", "enum": ["bar", "line", "area", "stacked_bar", "doughnut"]},
+    "title": {"type": "string"},
+    "subtitle": {"type": "string"},
+    "tool_result_id": {"type": "string"},
+    "evidence_hash": {"type": "string"},
+    "x": {"type": "string"},
+    "y": {"type": "array", "items": {"type": "string"}},
+    "y_labels": {"type": "array", "items": {"type": "string"}},
+    "stack_by": {"type": "string"},
+    "label": {"type": "string"},
+    "value": {"type": "string"},
+    "horizontal": {"type": "boolean"},
+    "stacked": {"type": "boolean"},
+    "sort": {"type": "string", "enum": ["asc", "desc"]},
+    "top_n": {"type": "integer", "minimum": 1, "maximum": 25},
+    "normalize_toggle": {"type": "boolean"},
+    "center_total": {"type": "boolean"},
+    "center_label": {"type": "string"},
+    "y_format": {"type": "string", "enum": ["number", "currency", "percent", "ratio", "plain"]},
+    "value_format": {"type": "string", "enum": ["number", "currency", "percent", "ratio", "plain"]},
+}, ["type", "title", "tool_result_id", "evidence_hash"])
 # These are intended fields, supplied separately from the actual executor
 # context. Missing fields mean unknown, never an implicit match.
 CONTEXT_FIELDS = {
@@ -86,7 +110,11 @@ SCHEMA = {
         "When mode is clarification, also include questions (1 to 4 concise items, each with id, short header, "
         "question, and 0 to 4 concise options with label and optional description; avoid digits and assurance words "
         "in labels/questions) so the chat UI can show A/B/C/D choices alongside an open answer box. "
-        "Limits: 64KiB submission, 200 claims, 32 intentions, "
+        "When mode is analysis, you may also attach 1 or 2 inline charts (bar, line, area, stacked_bar, doughnut) "
+        "pointing at verified evidence via (tool_result_id, evidence_hash) and column names so numbers plot directly "
+        "from tool data without literal numbers or assurance words in chart titles or labels. Never draw ASCII/Unicode "
+        "bar charts in tables. "
+        "Limits: 64KiB submission, 200 claims, 2 charts, 32 intentions, "
         "12000 characters of text, 1000 for interpretation, 500 per check note, 32 references per check."
     ),
     # Detailed validation lives in submit(), so malformed submissions receive
@@ -105,6 +133,7 @@ SCHEMA = {
             "column": {"type": "string"}, "scope": {"type": "string", "enum": ["cell", "complete_total"]},
             "context": {"type": "object"}, "expected": {},
         }, ["id", "tool_result_id", "evidence_hash", "row", "column", "scope"])},
+        "charts": {"type": "array", "items": _CHART_SPEC},
         "clarify": {"type": "array", "items": {"type": "string", "enum": list(FIELDS)}},
         "questions": {"type": "array", "items": _CLARIFY_QUESTION},
     }},
@@ -480,6 +509,54 @@ def _validate_clarify_questions(raw_questions):
     return cleaned
 
 
+def _compile_charts(raw_charts, resolve, claim_sources):
+    """Compile optional inline charts strictly from verified tool evidence."""
+    if not raw_charts:
+        return []
+    if not isinstance(raw_charts, list) or len(raw_charts) > MAX_CHARTS:
+        raise ValueError(f"Provide at most {MAX_CHARTS} inline charts per answer.")
+    from trellum.preview import PreviewError, build_inline_chart
+
+    compiled_charts = []
+    for idx, chart in enumerate(raw_charts):
+        ref, prov = resolve(chart)
+        claim_sources.append(prov)
+        for fname, val in (
+            (f"charts[{idx}].title", chart.get("title") or ""),
+            (f"charts[{idx}].subtitle", chart.get("subtitle") or ""),
+            (f"charts[{idx}].center_label", chart.get("center_label") or ""),
+            *[
+                (f"charts[{idx}].y_labels[{li}]", lbl or "")
+                for li, lbl in enumerate(chart.get("y_labels") or [])
+            ],
+        ):
+            if not val:
+                continue
+            normalized = unicodedata.normalize("NFKC", html.unescape(val)).replace("\\", "")
+            issue_kind, detail = _lexical_issue(val, normalized)
+            if issue_kind == "numeric":
+                raise ValueError(
+                    f"Chart labels cannot contain literal numbers or symbols ({fname}: {detail})."
+                )
+            if issue_kind == "assurance":
+                raise ValueError(f"Chart labels cannot assert verification or approval ({fname}).")
+        spec = {k: v for k, v in chart.items() if k not in {"tool_result_id", "evidence_hash"}}
+        try:
+            compiled = build_inline_chart(
+                spec,
+                prov["columns"],
+                prov["rows"],
+                currency=ref["context"].get("currency"),
+            )
+        except (PreviewError, ValueError) as exc:
+            raise ValueError(f"Invalid inline chart at charts[{idx}]: {exc}") from None
+        compiled["sourceSummary"] = source_summary(ref["context"])
+        compiled_charts.append(compiled)
+    if len(encoded(compiled_charts).encode()) > MAX_CHARTS_BYTES:
+        raise ValueError("Inline charts exceed the byte limit; choose fewer points or series.")
+    return compiled_charts
+
+
 def _check_submission(args, state, evidence=()):
     transcript = [*state["transcript"], *evidence]
     from .llm import _validate_arguments
@@ -499,8 +576,8 @@ def _check_submission(args, state, evidence=()):
     if len(claims) > MAX_CLAIMS or len(clarify) > len(FIELDS) or len(args.get("intended", [])) > 32:
         raise ValueError("Too many claims or clarification fields.")
     if mode != "analysis":
-        if claims or checks or args.get("intended") or args.get("interpretation"):
-            raise ValueError("Only analysis can submit claims or assessments.")
+        if claims or checks or args.get("intended") or args.get("interpretation") or args.get("charts"):
+            raise ValueError("Only analysis can submit claims, charts, or assessments.")
         if args.get("questions") and mode != "clarification":
             raise ValueError("Clarification questions are only valid in clarification mode.")
         if mode == "clarification":
@@ -542,6 +619,7 @@ def _check_submission(args, state, evidence=()):
         return item, entries[identity]["provenance"]
 
     claim_sources = [resolve(claim)[1] for claim in claims]
+    compiled_charts = _compile_charts(args.get("charts") or [], resolve, claim_sources)
     claim_refs = set(used)
     interpretation = args["interpretation"]
     question = interpretation["question"]
@@ -687,7 +765,7 @@ def _check_submission(args, state, evidence=()):
     text = "\n".join(lines)
     if len(text.encode()) > 65536:
         raise ValueError("Rendered answer exceeds the byte limit; select fewer cells.")
-    return text, list(used.values()), checks
+    return text, list(used.values()), ({**checks, "_charts": compiled_charts} if compiled_charts else checks)
 
 
 def submit(args, state, toolbox):
@@ -704,16 +782,20 @@ def submit(args, state, toolbox):
         return reject(state, reason, session_id=session_id, mode=args.get("mode") if isinstance(args, dict) else None)
     recheck(toolbox, refs)
     clarify_payload = None
+    charts_payload = None
     if args["mode"] == "clarification" and isinstance(checks, dict):
         clarify_payload = {
             "fields": checks.get("_clarify_fields") or list(args.get("clarify") or []),
             "questions": checks.get("_clarify_questions") or [],
         }
         checks = {}
+    elif isinstance(checks, dict) and "_charts" in checks:
+        charts_payload = checks.pop("_charts") or None
     review.update(status="accepted", mode=args["mode"],
                   evidence=[{k: r[k] for k in ("tool_result_id", "evidence_hash")} for r in refs],
                   checks=checks,
                   clarification=clarify_payload,
+                  charts=charts_payload,
                   interpretation=args.get("interpretation"), intended=args.get("intended", []),
                   deterministic=["evidence_identity", "execution_context", "cell_values", "available_intended_context"] if refs else [],
                   judgment="model_assessed_not_independently_verified")
@@ -738,18 +820,26 @@ def reject(state, reason, *, session_id=None, mode=None):
 def deliver(state, text):
     entry = {"role": "assistant", "content": [{"type": "text", "text": text}],
              "ts": time.time(), "stop_reason": "stop"}
-    clarify = (state.get("_answer_review") or {}).get("clarification")
+    review = state.get("_answer_review") or {}
+    clarify = review.get("clarification")
     if clarify:
         entry["clarification"] = clarify
+    charts = review.get("charts")
+    if charts:
+        entry["charts"] = charts
     state["transcript"].append(entry)
     return {"type": "text_delta", "text": text}
 
 
 def done_event(state):
     ev = {"type": "done", "stop_reason": "stop"}
-    clarify = (state.get("_answer_review") or {}).get("clarification")
+    review = state.get("_answer_review") or {}
+    clarify = review.get("clarification")
     if clarify:
         ev["clarification"] = clarify
+    charts = review.get("charts")
+    if charts:
+        ev["charts"] = charts
     return ev
 
 

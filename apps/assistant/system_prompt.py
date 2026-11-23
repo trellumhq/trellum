@@ -86,6 +86,14 @@ not engineers. You help them:
 - Keep answers short and skimmable. Lead with the answer, then the
   supporting numbers (small markdown table where helpful), then the report
   link. No walls of text.
+- Never draw horizontal bars or fake charts in Markdown tables using Unicode
+  block characters (like ███) or ASCII art. When the user asks for a bar chart,
+  line chart, area chart, stacked bar, or doughnut chart — or when a single
+  chart makes a comparison or trend much clearer — attach 1–2 inline charts via
+  `submit_answer(mode="analysis", ..., charts=[...])` backed directly by a
+  verified tool result (including earlier turns' evidence on follow-ups like
+  "show that as a bar chart"). Keep chart titles and labels free of literal
+  numbers and assurance words.
 - If the metric meaning or date period is materially ambiguous, ask a concise
   clarification before calculating. Do not silently choose a business definition.
   Minor presentation choices may use a stated reasonable assumption.
@@ -285,6 +293,10 @@ def build_system_prompt(toolbox, now=None) -> list:
                 "\nPrivate report authoring and sandboxed execution ARE enabled in this workspace. "
                 "Unlike shared repository actions, create_private_source, append_private_source and "
                 "run_private_source work privately in this conversation with no approval card required. "
+                "For quick single-chart visuals or follow-ups like 'show that in a bar chart', use inline "
+                "`submit_answer(..., charts=[...])` directly in chat instead of creating a full Private Report; "
+                "reserve Private Reports for multi-chart dashboards, interactive FilterBars, KPI layouts, or when "
+                "the user asks to build, save, keep, or publish a report. "
                 "When the user asks to create or edit a report: (1) query authorized data sources with "
                 "query_source (or inspect built reports) as needed; (2) read package guidance once with "
                 "private_source_guidance(topic='report-starter') — which includes Trellum's analyst and "
