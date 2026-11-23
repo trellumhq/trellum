@@ -3,6 +3,8 @@
     'use strict';
     window.TrellumAssistantWorkspace = function (assistant) {
         var root = document.querySelector('[data-assistant-workspace]');
+        var orgSlug = root.dataset.orgSlug || '';
+        var manageUrl = orgSlug ? '/orgs/' + encodeURIComponent(orgSlug) + '/my-chats' : '';
         var status = document.getElementById('chatStatus');
         var list = document.getElementById('chatHistoryList');
         var note = document.getElementById('chatHistoryStatus');
@@ -11,6 +13,7 @@
         var next = document.getElementById('chatNext');
         var selected = null, selectionSerial = 0, page = 1, historySerial = 0;
         var historyAbort = null, searchTimer = null, retryTimer = null, pollTimer = null;
+        var deleting = new Set();
         var draftKey = 'trellum-chat-drafts:' + root.dataset.assistantUser + ':' + location.pathname;
         var seenKey = 'trellum-chat-seen:' + root.dataset.assistantUser + ':' + location.pathname;
         var seenMap = {}, seenSeeded = false;
@@ -99,6 +102,183 @@
             ++selectionSerial; assistant.revoke(); assistant.configure({ available: false });
             status.textContent = 'Private work is unavailable with your current permissions.';
         });
+        root.addEventListener('trellum:conversation-unavailable', function (ev) {
+            var detail = (ev && ev.detail) || {};
+            var deadId = detail.id ? String(detail.id) : (selected ? String(selected) : '');
+            ++selectionSerial;
+            assistant.revoke({ keepHistory: true });
+            regeneration.select(null);
+            if (deadId) selected = deadId;
+            renderUnavailableBanner(deadId, detail.status || 403, detail.message);
+            status.textContent = 'Conversation unavailable. Delete it or start a new chat.';
+        });
+        function csrfToken() {
+            var m = document.cookie.match(/(?:^|; )csrftoken=([^;]*)/);
+            return m ? decodeURIComponent(m[1]) : '';
+        }
+        function manageDeleteUrl(id) {
+            return orgSlug && id ? '/orgs/' + encodeURIComponent(orgSlug) + '/my-chats/' + encodeURIComponent(id) + '/delete' : manageUrl;
+        }
+        function showSystemBanner(messageText, actionsList) {
+            var sys = document.getElementById('assistantSystemStatus');
+            if (!sys) return null;
+            var banner = document.createElement('div');
+            banner.className = 'assistant-error-banner';
+            var msgEl = node('span', messageText);
+            banner.appendChild(msgEl);
+            if (actionsList && actionsList.length) {
+                var actions = document.createElement('div');
+                actions.className = 'assistant-error-actions';
+                actionsList.forEach(function (act) { actions.appendChild(act); });
+                banner.appendChild(actions);
+            }
+            sys.hidden = false;
+            sys.replaceChildren(banner);
+            return banner;
+        }
+        function makeActionButton(label, primary) {
+            var b = node('button', label);
+            b.type = 'button';
+            b.className = 'assistant-error-btn' + (primary ? '' : ' assistant-error-btn-secondary');
+            return b;
+        }
+        function makeActionLink(label, href, primary) {
+            var a = node('a', label);
+            a.href = href;
+            a.className = 'assistant-error-btn' + (primary ? '' : ' assistant-error-btn-secondary');
+            a.setAttribute('data-console-nav', '');
+            return a;
+        }
+        function renderUnavailableBanner(id, statusCode, rawMessage) {
+            var msg = rawMessage || (statusCode === 404
+                ? 'This conversation is unavailable or no longer exists.'
+                : 'This conversation is unavailable with your current permissions.');
+            var actions = [];
+            if (id && statusCode !== 404) {
+                var delBtn = makeActionButton('Delete conversation', true);
+                delBtn.dataset.chatDeleteBanner = id;
+                delBtn.addEventListener('click', function () { deleteConversation(id, delBtn); });
+                actions.push(delBtn);
+            }
+            var newBtn = makeActionButton('Start new chat', false);
+            newBtn.dataset.chatNewBanner = '1';
+            newBtn.addEventListener('click', function () { select(null, { focus: true }); });
+            actions.push(newBtn);
+            if (manageUrl) actions.push(makeActionLink('Manage my chats', manageUrl, false));
+            showSystemBanner(msg, actions);
+        }
+        function renderKeptWorkBanner(id, rawMessage) {
+            var msg = rawMessage || 'Kept work protects this conversation from quick deletion.';
+            var actions = [];
+            var reviewHref = manageDeleteUrl(id);
+            if (reviewHref) actions.push(makeActionLink('Review deletion', reviewHref, true));
+            if (manageUrl && manageUrl !== reviewHref) actions.push(makeActionLink('Manage my chats', manageUrl, false));
+            var startNew = makeActionButton('Start new chat', false);
+            startNew.dataset.chatNewBanner = '1';
+            startNew.addEventListener('click', function () { select(null, { focus: true }); });
+            actions.push(startNew);
+            showSystemBanner(msg, actions);
+            if (note) {
+                note.textContent = '';
+                note.appendChild(document.createTextNode('Kept work blocks quick deletion — '));
+                if (reviewHref) {
+                    var link = node('a', 'Review deletion');
+                    link.href = reviewHref;
+                    link.setAttribute('data-console-nav', '');
+                    note.appendChild(link);
+                }
+            }
+        }
+        function deleteConversation(id, triggerBtn) {
+            var sid = String(id || '');
+            if (!sid || disposed || deleting.has(sid)) return;
+            deleting.add(sid);
+            if (triggerBtn) triggerBtn.disabled = true;
+            var rowDel = list.querySelector('.assistant-chat-delete[data-chat-delete="' + sid + '"]');
+            if (rowDel) rowDel.disabled = true;
+            var controller = new AbortController();
+            var timer = setTimeout(function () { controller.abort(); }, 15000);
+            var headers = {
+                'X-Trellum-Chat-Actor': root.dataset.assistantUser,
+                'X-Trellum-Chat-Purpose': 'workspace',
+                'Accept': 'application/json'
+            };
+            var token = csrfToken();
+            if (token) headers['X-CSRFToken'] = token;
+            fetch(assistant.base + '/sessions/' + encodeURIComponent(sid), {
+                method: 'DELETE',
+                credentials: 'same-origin',
+                cache: 'no-store',
+                redirect: 'error',
+                signal: controller.signal,
+                headers: headers
+            }).then(function (r) {
+                return r.json().catch(function () { return {}; }).then(function (body) {
+                    return { ok: r.ok, status: r.status, body: body || {} };
+                });
+            }).then(function (res) {
+                if (disposed) return;
+                if (res.status === 401 || res.body.code === 'identity_changed') {
+                    clearPrivateState();
+                    showSystemBanner(res.body.error || 'Your session has changed. Sign in again to continue.', []);
+                    return;
+                }
+                if (res.ok || res.status === 404) {
+                    if (assistant.cancelConversation) assistant.cancelConversation(sid);
+                    drafts.delete(sid);
+                    try { sessionStorage.setItem(draftKey, JSON.stringify(Array.from(drafts))); } catch (err) {}
+                    latestMeta.delete(sid);
+                    localUnread.delete(sid);
+                    knownWorking.delete(sid);
+                    delete seenMap[sid];
+                    saveSeen();
+                    var link = list.querySelector('a[data-conversation="' + sid + '"]');
+                    var li = link && link.parentElement;
+                    var tree = document.getElementById('chatSelectedTree');
+                    if (li) {
+                        if (tree && li.contains(tree)) list.before(tree);
+                        li.remove();
+                    }
+                    if (String(selected) === sid) {
+                        select(null, { replace: true, focus: true });
+                    }
+                    var remaining = list.querySelectorAll('a[data-conversation]').length;
+                    note.textContent = remaining ? 'Conversation deleted.' : (search.value ? 'No matching conversations.' : 'No conversations yet.');
+                    refresh(false, true);
+                    return;
+                }
+                if (res.status === 409 && res.body.code === 'kept_work') {
+                    renderKeptWorkBanner(sid, res.body.error);
+                    return;
+                }
+                var errMsg = res.body.error || 'Deletion could not be confirmed. Your conversation is still saved.';
+                if (String(selected) === sid && document.getElementById('assistantInput') && document.getElementById('assistantInput').disabled) {
+                    renderUnavailableBanner(sid, 403, errMsg);
+                } else {
+                    var retryActions = [];
+                    if (manageUrl) retryActions.push(makeActionLink('Manage my chats', manageUrl, false));
+                    showSystemBanner(errMsg, retryActions);
+                }
+                if (note) note.textContent = errMsg;
+            }).catch(function () {
+                if (disposed) return;
+                var errMsg = 'Deletion could not be confirmed. Your conversation is still saved.';
+                if (String(selected) === sid && document.getElementById('assistantInput') && document.getElementById('assistantInput').disabled) {
+                    renderUnavailableBanner(sid, 403, errMsg);
+                } else {
+                    var retryActions = [];
+                    if (manageUrl) retryActions.push(makeActionLink('Manage my chats', manageUrl, false));
+                    showSystemBanner(errMsg, retryActions);
+                }
+                if (note) note.textContent = errMsg;
+            }).finally(function () {
+                clearTimeout(timer);
+                deleting.delete(sid);
+                if (triggerBtn && triggerBtn.isConnected) triggerBtn.disabled = false;
+                var liveRowDel = list.querySelector('.assistant-chat-delete[data-chat-delete="' + sid + '"]');
+                if (liveRowDel) liveRowDel.disabled = false;
+            });
+        }
         function node(tag, text) { var n = document.createElement(tag); n.textContent = text; return n; }
         function pointer() { return new URL(location.href).searchParams.get('conversation'); }
         function rememberDraft() {
@@ -205,6 +385,8 @@
                         var dateEl = a.querySelector('.assistant-tree-caption > small');
                         if (titleEl && titleEl.textContent !== titleText) titleEl.textContent = titleText;
                         if (dateEl && dateEl.textContent !== dateText) dateEl.textContent = dateText;
+                        var delExisting = li.querySelector('.assistant-chat-delete');
+                        if (delExisting) delExisting.setAttribute('aria-label', 'Delete conversation: ' + titleText);
                     } else {
                         li = node('li', '');
                         var a = node('a', '');
@@ -219,6 +401,24 @@
                             ev.preventDefault(); select(id, { focus: true });
                         });
                         li.appendChild(a);
+                        var del = node('button', '');
+                        del.type = 'button';
+                        del.className = 'assistant-chat-delete';
+                        del.dataset.chatDelete = id;
+                        del.setAttribute('aria-label', 'Delete conversation: ' + titleText);
+                        del.title = 'Delete conversation';
+                        var delTpl = document.getElementById('chatTreeIcon-delete');
+                        if (delTpl && delTpl.content && delTpl.content.firstElementChild) {
+                            del.appendChild(delTpl.content.firstElementChild.cloneNode(true));
+                        } else {
+                            del.textContent = '×';
+                        }
+                        del.addEventListener('click', function (ev) {
+                            ev.preventDefault();
+                            ev.stopPropagation();
+                            deleteConversation(id, del);
+                        });
+                        li.appendChild(del);
                     }
                     if (li !== cursor) list.insertBefore(li, cursor);
                     cursor = li.nextElementSibling;
@@ -279,6 +479,7 @@
                 else if (e.status === 403 || e.status === 404) {
                     drafts.delete(id || ''); assistant.draft(''); assistant.refs([]);
                     try { sessionStorage.setItem(draftKey, JSON.stringify(Array.from(drafts))); } catch (err) {}
+                    renderUnavailableBanner(id, e.status, e.message);
                 }
                 status.textContent = 'Conversation unavailable. Choose another conversation or start a new chat.';
             });

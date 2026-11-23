@@ -1177,3 +1177,183 @@ def test_incomplete_turn_notice_desktop_mobile_and_followup_clears(workspace_bro
     expect(notice).to_be_visible()
     expect(notice).to_contain_text('This turn ended before the assistant replied in chat')
     assert errors == []
+
+
+@pytest.mark.django_db(transaction=True)
+def test_unavailable_conversation_delete_sidebar_delete_and_kept_work_link(workspace_browser):
+    import json
+    from apps.assistant.work_models import PrivateWork, WorkRevision
+
+    page, base, old, _, errors = workspace_browser
+    erased = AssistantSession.objects.create(
+        user=old.user,
+        org=old.org,
+        studio=old.studio,
+        purpose='workspace',
+        title='Erased private analysis',
+        state={
+            'transcript': [{'role': 'assistant', 'content': 'Secret must stay hidden'}],
+            '_private_results': [{'candidate': '00000000-0000-4000-8000-000000000001'}],
+        },
+    )
+    kept_chat = AssistantSession.objects.create(
+        user=old.user,
+        org=old.org,
+        studio=old.studio,
+        purpose='workspace',
+        title='Kept work chat',
+        state={'transcript': [{'role': 'assistant', 'content': 'Kept answer'}]},
+    )
+    pw = PrivateWork.objects.create(session=kept_chat, org=old.org, studio=old.studio, user=old.user)
+    rev = WorkRevision.objects.create(
+        work=pw,
+        number=1,
+        content={'files': []},
+        byte_count=2,
+        file_count=0,
+        source_hash='0' * 64,
+        provenance=[],
+    )
+    pw.kept_revision = rev
+    pw.save(update_fields=['kept_revision'])
+
+    page.goto(base + '/chat')
+    expect(page.locator('#chatHistoryList a[data-conversation]')).to_have_count(3)
+    manage_link = page.locator('.assistant-workspace-manage-link')
+    expect(manage_link).to_be_visible()
+    expect(manage_link).to_have_attribute('href', f'/orgs/{old.org.slug}/my-chats')
+
+    # Clicking an unavailable (403) conversation preserves the sidebar and surfaces escape/delete actions.
+    page.locator(f'#chatHistoryList a[data-conversation="{erased.pk}"]').click()
+    sys_status = page.locator('#assistantSystemStatus')
+    expect(sys_status).to_be_visible()
+    expect(sys_status).to_contain_text('unavailable')
+    expect(sys_status.locator(f'[data-chat-delete-banner="{erased.pk}"]')).to_be_visible()
+    expect(sys_status.locator('[data-chat-new-banner]')).to_be_visible()
+    expect(sys_status.locator(f'a[href="/orgs/{old.org.slug}/my-chats"]')).to_be_visible()
+    expect(page.locator('#assistantInput')).to_be_disabled()
+    assert page.locator('.assistant-msg').count() == 0
+    assert 'Secret must stay hidden' not in page.locator('#assistantMessages').inner_text()
+    expect(page.locator('#chatHistoryList a[data-conversation]')).to_have_count(3)
+
+    ARTIFACTS.mkdir(parents=True, exist_ok=True)
+    page.screenshot(path=str(ARTIFACTS / 'unavailable-delete-desktop.png'))
+    assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+
+    # Mobile viewport check: banner buttons >= 44px, zero horizontal overflow, sidebar delete >= 44px.
+    page.set_viewport_size({'width': 390, 'height': 844})
+    expect(page.locator('#consoleSidebar')).to_be_hidden()
+    expect(sys_status.locator(f'[data-chat-delete-banner="{erased.pk}"]')).to_be_visible()
+    boxes = []
+    for selector in (
+        f'#assistantSystemStatus [data-chat-delete-banner="{erased.pk}"]',
+        '#assistantSystemStatus [data-chat-new-banner]',
+        f'#assistantSystemStatus a[href="/orgs/{old.org.slug}/my-chats"]',
+    ):
+        box = page.locator(selector).bounding_box()
+        assert box is not None and box['height'] >= 44
+        boxes.append(box)
+    assert abs(boxes[0]['height'] - boxes[2]['height']) <= 1
+    assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+    page.screenshot(path=str(ARTIFACTS / 'unavailable-delete-mobile.png'))
+
+    ensure_work_overview(page, opened=True)
+    sidebar_del = page.locator(f'#chatHistoryList button[data-chat-delete="{erased.pk}"]')
+    expect(sidebar_del).to_be_visible()
+    sbox = sidebar_del.bounding_box()
+    mbox = manage_link.bounding_box()
+    assert sbox is not None and sbox['height'] >= 44 and sbox['width'] >= 44
+    assert mbox is not None and mbox['height'] >= 44
+    assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+    ensure_work_overview(page, opened=False)
+    page.set_viewport_size({'width': 1600, 'height': 900})
+    expect(page.locator('#consoleSidebar')).to_be_visible()
+
+    # Escape via Start new chat inside banner restores an enabled empty composer.
+    sys_status.locator('[data-chat-new-banner]').click()
+    expect(page.locator('#assistantInput')).to_be_enabled()
+    expect(sys_status).to_be_hidden()
+
+    # Re-open the unavailable chat and delete it directly from the banner (real DB delete).
+    page.locator(f'#chatHistoryList a[data-conversation="{erased.pk}"]').click()
+    expect(sys_status.locator(f'[data-chat-delete-banner="{erased.pk}"]')).to_be_visible()
+    sys_status.locator(f'[data-chat-delete-banner="{erased.pk}"]').click()
+    expect(page.locator(f'#chatHistoryList a[data-conversation="{erased.pk}"]')).to_have_count(0)
+    expect(page.locator('#assistantInput')).to_be_enabled()
+    assert not AssistantSession.objects.filter(pk=erased.pk).exists()
+
+    # Delete an ordinary conversation directly from the sidebar row button.
+    page.locator(f'#chatHistoryList button[data-chat-delete="{old.pk}"]').click()
+    expect(page.locator(f'#chatHistoryList a[data-conversation="{old.pk}"]')).to_have_count(0)
+    assert not AssistantSession.objects.filter(pk=old.pk).exists()
+
+    # Post-discard 403 recovery: discarding output-producing work warns in confirm and leaves sidebar intact.
+    post_discard_chat = AssistantSession.objects.create(
+        user=old.user,
+        org=old.org,
+        studio=old.studio,
+        purpose='workspace',
+        title='Post discard chat',
+        state={'transcript': [{'role': 'assistant', 'content': 'Generated analysis'}]},
+    )
+    work_uuid = '99999999-9999-4999-8999-999999999991'
+    cand_uuid = '99999999-9999-4999-8999-999999999992'
+    discarded = {'done': False}
+
+    def post_discard_route(route):
+        url = route.request.url
+        path = url.split('/api/assistant', 1)[-1].split('?', 1)[0]
+        if path == f'/sessions/{post_discard_chat.pk}/work':
+            if discarded['done']:
+                route.fulfill(status=403, json={'error': 'Private result access changed.'})
+            else:
+                route.fulfill(json={'work': [{
+                    'id': work_uuid,
+                    'output_kind': 'analysis',
+                    'title': 'Refunds Check',
+                    'latest_revision': 'rev-1',
+                    'candidate': cand_uuid,
+                    'result_url': f'/s/{old.org.slug}/{old.studio.slug}/api/assistant/sessions/{post_discard_chat.pk}/results/{cand_uuid}',
+                    'preparation': None,
+                    'pending_preparation': None,
+                    'kept_preparation': None,
+                    'preview_number': 1,
+                    'latest_number': 1,
+                    'conversation': post_discard_chat.pk,
+                }], 'page': 1, 'has_next': False, 'has_previous': False})
+        elif path == f'/sessions/{post_discard_chat.pk}/work/{work_uuid}/discard' and route.request.method == 'POST':
+            discarded['done'] = True
+            route.fulfill(json={'ok': True})
+        else:
+            route.continue_()
+
+    page.route('**/api/assistant/**', post_discard_route)
+    page.goto(base + f'/chat?conversation={post_discard_chat.pk}')
+    work_row = page.locator(f'#privateWorkList > li[data-work="{work_uuid}"]')
+    expect(work_row).to_be_visible()
+    work_row.locator('details summary').click()
+    dialogs = []
+
+    def accept_discard(dialog):
+        dialogs.append(dialog.message)
+        dialog.accept()
+
+    page.once('dialog', accept_discard)
+    page.locator(f'#work-actions-{work_uuid} button[data-work-action="Discard"]').click()
+    assert dialogs and 'unavailable for new turns' in dialogs[0]
+    expect(sys_status.locator(f'[data-chat-delete-banner="{post_discard_chat.pk}"]')).to_be_visible()
+    expect(page.locator('#assistantInput')).to_be_disabled()
+    expect(page.locator(f'#chatHistoryList a[data-conversation="{kept_chat.pk}"]')).to_be_visible()
+    page.unroute('**/api/assistant/**')
+
+    # Deleting a chat with kept work via sidebar returns 409 and links to Review deletion.
+    page.locator(f'#chatHistoryList button[data-chat-delete="{kept_chat.pk}"]').click()
+    review_link = sys_status.locator(f'a[href="/orgs/{old.org.slug}/my-chats/{kept_chat.pk}/delete"]')
+    expect(review_link).to_be_visible()
+    expect(review_link).to_have_text('Review deletion')
+    expect(page.locator(f'#chatHistoryStatus a[href="/orgs/{old.org.slug}/my-chats/{kept_chat.pk}/delete"]')).to_be_visible()
+    assert AssistantSession.objects.filter(pk=kept_chat.pk).exists()
+    review_link.click()
+    page.wait_for_url(f'**/orgs/{old.org.slug}/my-chats/{kept_chat.pk}/delete')
+    expect(page.get_by_role('button', name='Delete chat')).to_be_visible()
+    assert errors == []

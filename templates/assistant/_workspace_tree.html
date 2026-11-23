@@ -25,6 +25,9 @@
           <span id="chatPage"></span>
           <button type="button" class="ui-btn" id="chatNext" disabled>Next</button>
         </div>
+        <div class="assistant-workspace-manage">
+          <a class="assistant-workspace-manage-link" data-console-nav href="{% url 'org-my-chats' shell_org.slug %}">Manage my chats</a>
+        </div>
       </div>
 </div>
 
@@ -33,3 +36,4 @@
 <template id="chatTreeIcon-report"><svg class="assistant-tree-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M4 3.5h8l4 4v9H4zM12 3.5v4h4M7 11h6M7 14h4"/></svg></template>
 <template id="chatTreeIcon-analysis"><svg class="assistant-tree-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M4 3.5h12v13H4zM7 7h6M7 10h6M7 13h4"/></svg></template>
 <template id="chatTreeIcon-more"><svg class="assistant-tree-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M5 10h.01M10 10h.01M15 10h.01"/></svg></template>
+<template id="chatTreeIcon-delete"><svg class="assistant-tree-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M4.5 6h11M8 6V4.2h4V6M6.5 6l.7 9.8h5.6L13.5 6M8.7 9v4.5M11.3 9v4.5"/></svg></template>

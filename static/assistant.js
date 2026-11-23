@@ -1700,10 +1700,10 @@
         byId('assistantSend').disabled = on || (!available && !busy && !_source);
         panel.setAttribute('aria-busy', on ? 'true' : 'false');
     }
-    function revokeVisible() {
+    function revokeVisible(opts) {
         resetSession(); contextRefs = []; paintContext(); input().value = ''; if (!workspace) saveWidgetDraft();
         messages().innerHTML = '';
-        if (workspaceUI) workspaceUI.clearPrivateState();
+        if (workspaceUI && !(opts && opts.keepHistory)) workspaceUI.clearPrivateState();
         if (workspace) setSessionLoading(true);
     }
     function unansweredUserTurn(transcript) {
@@ -3729,6 +3729,22 @@
                 reset: function (opts) { resetSession(null, opts); },
                 revoke: revokeVisible,
                 stop: function () { clearSource(); stop(); },
+                cancelConversation: function (sid) {
+                    var key = String(sid || '');
+                    if (!key) return;
+                    clearBgPending(key);
+                    _bgErrors.delete(key);
+                    var bg = _bgStreams.get(key);
+                    if (bg) {
+                        _bgStreams.delete(key);
+                        if (bg.reader) bg.reader.cancel().catch(function () {});
+                        if (bg.abort) bg.abort.abort();
+                    }
+                    if (String(sessionId) === key) {
+                        clearSource();
+                        stop(false);
+                    }
+                },
                 occupied: function () { return busy || decisionPending; },
                 isWorking: function (sid) {
                     var id = String(sid || '');

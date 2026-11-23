@@ -4,7 +4,7 @@
 {% block content %}
 {{ native_frame_layout|json_script:"nativeFrameLayout" }}
 <script src="{% static 'actions.js' %}" defer></script>
-<section class="assistant-workspace" data-assistant-workspace data-publication-studio="{{ shell_studio.name }}" data-regeneration-author="{{ regeneration_author|yesno:'1,0' }}" data-assistant-user="{{ user.pk }}" aria-label="Chat workspace">
+<section class="assistant-workspace" data-assistant-workspace data-org-slug="{{ shell_org.slug }}" data-publication-studio="{{ shell_studio.name }}" data-regeneration-author="{{ regeneration_author|yesno:'1,0' }}" data-assistant-user="{{ user.pk }}" aria-label="Chat workspace">
   <div class="assistant-workspace-main">
     <header class="assistant-workspace-heading"><div class="assistant-workspace-title"><h1 id="chatViewTitle">Conversation</h1><details class="assistant-privacy"><summary>Private chat</summary><p>Your conversation and temporary or kept drafts are not listed for other studio members. Keep preserves work in this chat. Repository publication and Portal activation are separate reviewed actions. Requests may be processed by the configured provider; operator access and retention policy still apply.</p></details></div><section id="privateWorkDetail" class="assistant-work-detail-bar" aria-label="Selected work details" aria-live="polite" hidden></section><p id="chatAvailability" role="status"></p><p id="chatStatus" role="status">Checking assistant availability…</p></header>
     <div class="assistant-workspace-body">

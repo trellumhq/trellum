@@ -18,7 +18,7 @@
         var workAbort = null, reportAbort = null, regenAbort = null, writeAbort = null, pollTimer = null, workTimer = null;
         var open = new Map(), active = null, displayed = null, disposed = false, writing = false;
         var mobile = window.matchMedia('(max-width: 1023px)');
-        var workQueued = false, reconcileUntil = 0, failureUntil = 0;
+        var workQueued = false, reconcileUntil = 0, failureUntil = 0, postDiscardCheck = false;
         var restored = false, selectionTarget = null, queue = [];
         var selectButton = byId('privateReportSelect');
         var sendQueueButton = byId('privateReportSend');
@@ -538,6 +538,7 @@
             request(prefix() + '/work?page=' + page, controller).then(function (j) {
                 if (serial !== generation || readPage !== page || listSerial !== workGeneration || controller.signal.aborted) return;
                 failureUntil = 0;
+                postDiscardCheck = false;
                 var pending = j.work.some(function (row) { return !!row.pending_preparation; });
                 if (pending && !reconcileUntil) reconcileUntil = Date.now() + 300000;
                 if (!pending) reconcileUntil = 0;
@@ -651,12 +652,16 @@
                         button('Open kept v' + r.kept_number, function () { reopen(r, true); });
                     button('Discard', function () {
                         if (writing || !conversation) return;
-                        if (!window.confirm('Discard this private work, all its revisions and kept previews?')) return;
+                        var hasChatOutputs = !!(r.candidate || r.result_url || r.preparation);
+                        var confirmMsg = hasChatOutputs
+                            ? 'Discard this private work, all its revisions and kept previews? Because this chat already produced outputs from it, discarding will also make this conversation unavailable for new turns.'
+                            : 'Discard this private work, all its revisions and kept previews?';
+                        if (!window.confirm(confirmMsg)) return;
                         if (active === r.id) stopReport();
                         action(prefix() + '/work/' + r.id + '/discard', {}, function () {
                             open.delete(r.id);
                             if (active === r.id) { active = null; showReport(false); viewURL(null); }
-                            paintTabs(); reportView.disabled = !open.size; refresh();
+                            paintTabs(); reportView.disabled = !open.size; postDiscardCheck = true; refresh();
                         }, { conversationScoped: true });
                     }, true);
                     if (reused) reused.replaceWith(li);
@@ -678,7 +683,22 @@
                 }
             }).catch(function (e) {
                 if (serial !== generation || readPage !== page || listSerial !== workGeneration) return;
-                if (e.status === 401 || e.status === 403 || e.status === 404) { denied(); return; }
+                if (e.status === 401 || e.status === 403 || e.status === 404) {
+                    if (postDiscardCheck && (e.status === 403 || e.status === 404)) {
+                        postDiscardCheck = false;
+                        var deadConversation = conversation;
+                        select(null);
+                        root.dispatchEvent(new CustomEvent('trellum:conversation-unavailable', {
+                            detail: {
+                                id: deadConversation,
+                                status: e.status,
+                                message: 'Private work was discarded and this conversation is now unavailable. Delete it or start a new chat.'
+                            }
+                        }));
+                        return;
+                    }
+                    denied(); return;
+                }
                 listStatus.textContent = 'Reconnecting to private work…';
                 if (!failureUntil) failureUntil = Date.now() + 300000;
                 if (Date.now() < failureUntil) workTimer = setTimeout(refresh, 2000);
@@ -693,7 +713,7 @@
             publication.close();
             ++generation; ++workGeneration; stopReport(); clearTimeout(workTimer);
             if (workAbort) workAbort.abort(); if (regenAbort) regenAbort.abort(); if (writeAbort) writeAbort.abort();
-            workAbort = null; regenAbort = null; workQueued = false; reconcileUntil = failureUntil = 0;
+            workAbort = null; regenAbort = null; workQueued = false; reconcileUntil = failureUntil = 0; postDiscardCheck = false;
             conversation = id; queue = []; if (id) { try { queue = JSON.parse(sessionStorage.getItem(queueKey()) || '[]').filter(function (item) { return item && typeof item.text === 'string' && item.text.length <= 2000 && item.target && typeof item.target.title === 'string' && item.ref && item.ref.kind === 'work' && typeof item.ref.id === 'string' && typeof item.title === 'string'; }).slice(0, 16); } catch (e) {} } paintQueue(); restored = false; page = 1; open.clear(); active = null; visibleWork.clear(); list.replaceChildren(); tabs.replaceChildren();
             showReport(false); reportView.disabled = true;
             byId('workPrevious').disabled = byId('workNext').disabled = true;

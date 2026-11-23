@@ -740,6 +740,38 @@
     display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
 }
 .assistant-error-banner span { flex: 1; }
+.assistant-error-actions {
+    flex-basis: 100%;
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+#assistantPanel .assistant-error-btn,
+.assistant-error-btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    box-sizing: border-box;
+    min-height: 34px; padding: 6px 12px; margin: 0;
+    border: 1px solid color-mix(in srgb, var(--assistant-danger, #EF4444) 55%, transparent);
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--assistant-danger, #EF4444) 14%, transparent);
+    color: var(--assistant-danger, #EF4444);
+    font: 600 12px/1.2 var(--assistant-font, inherit); text-decoration: none; cursor: pointer;
+}
+#assistantPanel .assistant-error-btn:hover:not(:disabled),
+.assistant-error-btn:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--assistant-danger, #EF4444) 22%, transparent);
+    text-decoration: none;
+}
+#assistantPanel .assistant-error-btn:disabled,
+.assistant-error-btn:disabled { opacity: 0.55; cursor: default; }
+#assistantPanel .assistant-error-btn.assistant-error-btn-secondary,
+.assistant-error-btn-secondary {
+    background: var(--assistant-card, transparent);
+    color: var(--assistant-text, inherit);
+    border-color: var(--assistant-border, currentColor);
+}
+#assistantPanel .assistant-error-btn.assistant-error-btn-secondary:hover:not(:disabled),
+.assistant-error-btn-secondary:hover:not(:disabled) {
+    background: var(--assistant-hover, color-mix(in srgb, var(--assistant-border, currentColor) 28%, transparent));
+}
 .assistant-error-detail {
     flex-basis: 100%; font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
     color: var(--text3, var(--text-muted, #8a8f9d)); word-break: break-word;
@@ -1477,7 +1509,7 @@ body:not(.tl-report-console):not(.tl-report-focus) .fw-container > .fw-filter-ba
 }
 @media (max-width: 767px) {
  #assistantPanel .assistant-input-row textarea, .assistant-context-picker input, .assistant-context-picker select { font-size: 16px; }
- #assistantPanel .assistant-composer-actions button, .assistant-context-picker button, .assistant-context-chip { min-height: 44px; }
+ #assistantPanel .assistant-composer-actions button, .assistant-context-picker button, .assistant-context-chip, #assistantPanel .assistant-error-btn, .assistant-error-btn { min-height: 44px; }
  #assistantPanel .assistant-msg.user { max-width: 90%; padding: 10px 12px; }
  #assistantPanel .assistant-msg.assistant { padding: 2px 0; }
 }
