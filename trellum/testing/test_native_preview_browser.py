@@ -34,8 +34,16 @@ def test_native_linked_filter_chart_table_and_hostile_text(tmp_path):
         expect(page.locator('.trellum-source a')).to_have_attribute('rel', 'noopener noreferrer')
         assert page.evaluate('window.pwned') is None
         assert HOSTILE in page.locator('.fw-data-table').inner_text()
-        # Use the real searchable native dropdown's visible options.
+        # Use the real searchable native dropdown's visible options and verify dark theme overrides vendor CSS.
+        import os
+        from pathlib import Path
         page.locator('.ss-main').click()
+        content_bg = page.locator('.ss-content:visible').evaluate('n => getComputedStyle(n).backgroundColor')
+        search_bg = page.locator('.ss-content:visible .ss-search input').evaluate('n => getComputedStyle(n).backgroundColor')
+        assert content_bg != 'rgb(255, 255, 255)' and search_bg != 'rgb(255, 255, 255)'
+        artifacts = Path(os.environ.get('TRELLUM_UI_ARTIFACTS', '/tmp/trellum-ui-artifacts'))
+        artifacts.mkdir(parents=True, exist_ok=True)
+        page.screenshot(path=str(artifacts / 'native-preview-dropdown-dark.png'))
         page.locator('.ss-option').filter(has_text='A').filter(has_not_text='B').click()
         expect(page.locator('.fw-kpi-value')).to_have_text('40')
         assert _values(page) == [10, 30]

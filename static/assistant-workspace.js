@@ -325,6 +325,7 @@
             } else {
                 var body = document.querySelector('.assistant-workspace-history-body');
                 if (body && tree.parentElement !== body) body.insertBefore(tree, list);
+                if (tree) tree.hidden = true;
             }
         }
         function refresh(retry, silent) {
@@ -470,7 +471,9 @@
                     updateRowState(String(id));
                     scheduleHistoryPoll();
                 }
-                reports.select(id); regeneration.select(id);
+                reports.select(id);
+                reports.setWorking(!!(s.in_flight || s.source_pending || s.private_run_pending || (assistant.isWorking && assistant.isWorking(id))));
+                regeneration.select(id);
                 if (options.revalidate) reports.restore({ revalidate: true });
                 if (options.focus) assistant.focus();
             }).catch(function (e) {
@@ -529,6 +532,7 @@
         return {
             created: function (s) { drafts.delete(''); selected = String(s.id); markSeen(selected); rememberDraft(); reports.select(selected); writeURL(selected, true); markSelected(); refresh(false, true); },
             openResult: function (result) { reports.openResult(result); },
+            onReportResult: function (result) { reports.onReportResult(result); },
             openWork: function (row) { reports.openWork(row); },
             clearPrivateState: clearPrivateState,
             onTurnStart: function (sid) {
@@ -538,6 +542,7 @@
                 var prev = latestMeta.get(id) || { title: 'Conversation', updated_at: new Date().toISOString() };
                 latestMeta.set(id, Object.assign({}, prev, { working: true }));
                 updateRowState(id);
+                if (String(selected) === id) reports.setWorking(true);
                 scheduleHistoryPoll();
             },
             onTurnEnd: function (sid, opts) {
@@ -549,14 +554,18 @@
                     knownWorking.add(id);
                     latestMeta.set(id, Object.assign({}, prev, { working: true, updated_at: nowIso }));
                     updateRowState(id);
+                    if (String(selected) === id) {
+                        reports.setWorking(true);
+                        if (opts.reload) select(id, { pop: true, initial: true, preserveScroll: true, silent: true });
+                    }
+                    if (!(opts && opts.deferRefresh)) { refresh(false, true); reports.refresh(); }
                     scheduleHistoryPoll();
-                    if (String(selected) === id && opts.reload) select(id, { pop: true, initial: true, preserveScroll: true, silent: true });
-                    if (!(opts && opts.deferRefresh)) refresh(false, true);
                     return;
                 }
                 knownWorking.delete(id);
                 latestMeta.set(id, Object.assign({}, prev, { working: false, updated_at: nowIso }));
                 if (String(selected) === id) {
+                    reports.setWorking(false);
                     markSeen(id, nowIso);
                     if (opts && opts.reload) select(id, { pop: true, initial: true, preserveScroll: true, silent: true });
                 } else if (!(opts && (opts.cancelled || opts.error))) {
@@ -565,7 +574,7 @@
                 } else {
                     updateRowState(id);
                 }
-                if (!(opts && opts.deferRefresh)) refresh(false, true);
+                if (!(opts && opts.deferRefresh)) { refresh(false, true); reports.refresh(); }
             },
             refresh: function () { page = 1; refresh(false, true); reports.refresh(); }
         };

@@ -3373,6 +3373,7 @@
                 buttonLabel: result.preparation ? 'Open report' : null,
                 onOpen: result.preparation ? function () { if (workspaceUI) workspaceUI.openResult(result); } : null,
             });
+            if (fresh && result.work && workspaceUI && workspaceUI.onReportResult) workspaceUI.onReportResult(result);
             // Opening a ready result is explicit navigation; a late result cannot steal the current view.
             if (fresh || stick) scrollDown(true);
             return;
@@ -3569,7 +3570,9 @@
         setAnalysisActions(false);
         var content = byId('privateAnalysisContent'); if (content) content.replaceChildren();
         var pane = byId('privateAnalysisPane'); if (pane) pane.hidden = true;
+        var hadAnalysis = !!(workspace && workspace.classList.contains('has-private-analysis'));
         if (workspace) workspace.classList.remove('has-private-analysis');
+        if (hadAnalysis) scrollDown(true);
     }
     function openAnalysis(row) {
         closeAnalysis();
@@ -3757,7 +3760,8 @@
                 refs: function (value) { if (value !== undefined) { contextRefs = (Array.isArray(value) ? value : []).filter(validRef).slice(0, 8); _chart = (contextRefs.find(function (ref) { return ref.chart; }) || {}).chart || null; paintContext(); } return contextRefs; },
                 contextWork: workReference, cancelContext: invalidateContext,
                 context: function (ref, chart) { addContext(ref); if (chart) _chart = chart; },
-                focus: function () { input().focus(); }
+                focus: function () { input().focus(); },
+                scrollToBottom: function () { scrollDown(true); }
             });
             return;
         }

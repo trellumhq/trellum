@@ -4,7 +4,7 @@
     window.TrellumPrivateReports = function (root, base, assistant) {
         function byId(id) { return document.getElementById(id); }
         function node(tag, text) { var n = document.createElement(tag); n.textContent = text; return n; }
-        var list = byId('privateWorkList'), listStatus = byId('privateWorkStatus');
+        var list = byId('privateWorkList'), listStatus = byId('privateWorkStatus'), selectedTree = byId('chatSelectedTree');
         var detail = byId('privateWorkDetail'), visibleWork = new Map();
         var pane = byId('privateReportPane'), tabs = byId('privateReportTabs');
         var reportStatus = byId('privateReportStatus'), frame = byId('privateReportFrame');
@@ -19,7 +19,7 @@
         var open = new Map(), active = null, displayed = null, disposed = false, writing = false;
         var mobile = window.matchMedia('(max-width: 1023px)');
         var workQueued = false, reconcileUntil = 0, failureUntil = 0, postDiscardCheck = false;
-        var restored = false, selectionTarget = null, queue = [];
+        var restored = false, selectionTarget = null, queue = [], overlayPreferredWork = null, overlayDismissedForTurn = false;
         var selectButton = byId('privateReportSelect');
         var sendQueueButton = byId('privateReportSend');
         var queuePane = byId('privateQueue');
@@ -173,12 +173,31 @@
             else { url.searchParams.delete('work'); url.searchParams.delete('kept'); }
             if (url.href !== location.href) { history.pushState(Object.assign({}, history.state, { chatIndex: ((history.state || {}).chatIndex || 0) + 1 }), '', url); root.dispatchEvent(new CustomEvent('trellum:chat-view')); }
         }
-        function overlay(on) {
+        function shouldRestoreOverlay() {
+            return !publication.isOpen() && !!active && (
+                overlayPreferredWork === active
+                || (!overlayDismissedForTurn && !!(assistant.isWorking && conversation && assistant.isWorking(conversation)))
+            );
+        }
+        function overlay(on, opts) {
+            var preserve = !!(opts && opts.preserve);
             root.classList.toggle('authoring-overlay-open', on);
             root.querySelector('.assistant-overlay-heading').hidden = !on;
             queueDraft.hidden = !on || !selectionTarget;
             byId('privateReportChat').setAttribute('aria-expanded', String(on));
-            if (on) byId('assistantInput').focus({ preventScroll: true });
+            if (!preserve) {
+                if (on) {
+                    overlayPreferredWork = active || overlayPreferredWork;
+                    overlayDismissedForTurn = false;
+                } else {
+                    overlayPreferredWork = null;
+                    overlayDismissedForTurn = !!(assistant.isWorking && conversation && assistant.isWorking(conversation));
+                }
+            }
+            if (on) {
+                if (assistant.scrollToBottom) assistant.scrollToBottom();
+                byId('assistantInput').focus({ preventScroll: true });
+            }
         }
         byId('privateReportChat').addEventListener('click', function () { overlay(!root.classList.contains('authoring-overlay-open')); });
         byId('privateOverlayClose').addEventListener('click', function () { overlay(false); byId('privateReportChat').focus({ preventScroll: true }); });
@@ -284,12 +303,17 @@
             assistant.closeAnalysis();
             pane.hidden = !on; root.classList.toggle('has-private-report', on);
             root.classList.toggle('show-private-report', on);
-            if (!on) { overlay(false); toggleQueue(false); }
+            if (!on) { overlay(false, { preserve: true }); toggleQueue(false); overlayDismissedForTurn = false; }
             chatView.setAttribute('aria-pressed', String(!on));
             reportView.setAttribute('aria-pressed', String(on));
             paintWorkSelection();
             byId('chatViewTitle').textContent = on && selection() ? selection().row.title || 'Private report' : 'Conversation';
-            if (!on) { clearTimeout(pollTimer); if (reportAbort) reportAbort.abort(); publication.close(); }
+            if (!on) {
+                clearTimeout(pollTimer); if (reportAbort) reportAbort.abort(); publication.close();
+                if (wasReport && assistant.scrollToBottom) assistant.scrollToBottom();
+            } else if (!root.classList.contains('authoring-overlay-open') && shouldRestoreOverlay()) {
+                overlay(true, { preserve: true });
+            }
         }
         function workState(r) {
             if (!r.kept_revision_id) return 'Draft';
@@ -354,7 +378,8 @@
         }
         function activate(id, restoring) {
             var previousHeight = body.getBoundingClientRect().height;
-            assistant.cancelContext(); overlay(false);
+            if (id !== overlayPreferredWork) overlayPreferredWork = null;
+            assistant.cancelContext(); overlay(false, { preserve: true });
             publication.close();
             stopReport(); active = id;
             var entry = selection(); if (!entry) return;
@@ -371,7 +396,7 @@
         }
         function reopen(row, kept, fresh, exactPreparation, restoring) {
             if (!open.has(row.id) && open.size >= 25) open.delete(open.keys().next().value);
-            open.set(row.id, { row: row, kept: kept, number: kept ? row.kept_number : row.preview_number || row.latest_number,
+            open.set(row.id, { row: row, kept: kept, exact: !!exactPreparation, number: kept ? row.kept_number : row.preview_number || row.latest_number,
                 preparation: fresh ? null : kept ? row.kept_preparation : exactPreparation || row.pending_preparation || row.preparation });
             reportView.disabled = false; activate(row.id, restoring);
         }
@@ -468,7 +493,7 @@
                     clearFrame(); generatedDate.textContent = j.generated_at ? 'Generated ' + new Date(j.generated_at).toLocaleString() + ' · Regeneration uses current data; sending may use AI.' : 'Regeneration uses current data; sending may use AI.'; generatedDate.hidden = false; cancel.hidden = prepare.hidden = true; regenerate.hidden = root.dataset.regenerationAuthor !== '1'; reportStatus.textContent = j.message; finishOpening(); return;
                 }
                 if (j.state === 'accepted' || j.state === 'running') {
-                    cancel.hidden = false; prepare.hidden = true; reportStatus.textContent = 'Preparing native report…';
+                    cancel.hidden = false; prepare.hidden = true; reportStatus.textContent = displayed ? 'Updating native report…' : 'Preparing native report…';
                     finishOpening();
                     pollTimer = setTimeout(function () { loadStatus(id); }, 1000);
                 } else { clearFrame(); reportStatus.textContent = j.message || 'Preparation ' + j.state + '.'; prepare.hidden = false; finishOpening(); }
@@ -571,14 +596,25 @@
                     }
                     var entry = open.get(r.id);
                     if (entry) {
-                        var sameCandidate = entry.row.candidate === r.candidate;
+                        var prevCandidate = entry.row.candidate;
+                        var sameCandidate = prevCandidate === r.candidate;
                         entry.row = r;
+                        var isPinned = !!(entry.kept || entry.exact || (displayed && r.kept_preview_id && displayed.id === r.kept_preview_id));
                         // Exact kept or displayed output identities never move with metadata.
                         var admitted = r.pending_preparation || (r.preview_candidate === r.candidate
                             && r.preview_revision === r.latest_revision && r.preparation);
-                        if (sameCandidate && !entry.kept && !entry.preparation && !displayed && admitted) {
-                            entry.preparation = admitted;
-                            if (active === r.id && !pane.hidden && !publication.isOpen()) loadStatus(entry.preparation);
+                        if (!isPinned && admitted && entry.preparation !== admitted) {
+                            if (sameCandidate && !entry.preparation && !displayed) {
+                                entry.preparation = admitted;
+                                if (active === r.id && !pane.hidden && !publication.isOpen()) loadStatus(entry.preparation);
+                            } else if (!sameCandidate && prevCandidate) {
+                                entry.preparation = admitted;
+                                entry.number = r.preview_number || r.latest_number;
+                                if (active === r.id && !pane.hidden && !publication.isOpen()) {
+                                    byId('privateReportVersion').textContent = revisionLabel(entry);
+                                    loadStatus(entry.preparation);
+                                }
+                            }
                         }
                         if (active === r.id) {
                             byId('privateReportVersion').textContent = revisionLabel(entry);
@@ -674,6 +710,7 @@
                     }
                 });
                 paintWorkSelection();
+                syncTreeVisibility();
                 if (focusWork && (!focused || !focused.isConnected)) {
                     var replacement = Array.from(list.children).find(function (item) { return item.dataset.work === focusWork; });
                     var target = replacement && (focusAction
@@ -700,6 +737,7 @@
                     denied(); return;
                 }
                 listStatus.textContent = 'Reconnecting to private work…';
+                syncTreeVisibility();
                 if (!failureUntil) failureUntil = Date.now() + 300000;
                 if (Date.now() < failureUntil) workTimer = setTimeout(refresh, 2000);
             }).finally(function () {
@@ -708,16 +746,25 @@
                 if (workQueued) { workQueued = false; refresh(); }
             });
         }
+        function syncTreeVisibility() {
+            if (!selectedTree) return;
+            var hasWork = list.children.length > 0 || !!(listStatus && listStatus.textContent.trim())
+                || !byId('workPrevious').disabled || !byId('workNext').disabled;
+            selectedTree.hidden = !conversation || !hasWork;
+        }
         function select(id) {
             if (conversation && String(id) === String(conversation)) { refresh(); return; }
             publication.close();
             ++generation; ++workGeneration; stopReport(); clearTimeout(workTimer);
             if (workAbort) workAbort.abort(); if (regenAbort) regenAbort.abort(); if (writeAbort) writeAbort.abort();
             workAbort = null; regenAbort = null; workQueued = false; reconcileUntil = failureUntil = 0; postDiscardCheck = false;
+            overlayPreferredWork = null; overlayDismissedForTurn = false;
+            byId('privateReportChat').classList.remove('is-working');
             conversation = id; queue = []; if (id) { try { queue = JSON.parse(sessionStorage.getItem(queueKey()) || '[]').filter(function (item) { return item && typeof item.text === 'string' && item.text.length <= 2000 && item.target && typeof item.target.title === 'string' && item.ref && item.ref.kind === 'work' && typeof item.ref.id === 'string' && typeof item.title === 'string'; }).slice(0, 16); } catch (e) {} } paintQueue(); restored = false; page = 1; open.clear(); active = null; visibleWork.clear(); list.replaceChildren(); tabs.replaceChildren();
             showReport(false); reportView.disabled = true;
             byId('workPrevious').disabled = byId('workNext').disabled = true;
             listStatus.textContent = '';
+            syncTreeVisibility();
             if (id) refresh();
         }
         function regenerateWork(row, preparation) {
@@ -854,11 +901,40 @@
         window.addEventListener('pagehide', function () { disposed = true; if (regenAbort) regenAbort.abort(); regenAbort = null; select(null); });
         window.addEventListener('pageshow', function () { disposed = false; });
         mobile.addEventListener('change', function () { root.classList.toggle('show-private-report', !pane.hidden && mobile.matches); });
-        return { select: select, refresh: refresh, restore: restoreView, openWork: function (row) { reopen(row, false); }, openResult: function (result) {
-            if (!conversation || !result.preparation || result.kind !== 'report') return;
-            reopen({ id: result.work, candidate: result.candidate, preparation: result.preparation,
-                title: result.title || 'Report · ' + String(result.work).slice(0, 8), preview_number: result.revision_number,
-                latest_number: result.revision_number }, false);
-        } };
+        return { select: select, refresh: refresh, restore: restoreView,
+            setWorking: function (on) {
+                var chatBtn = byId('privateReportChat');
+                if (chatBtn) chatBtn.classList.toggle('is-working', !!on);
+                if (on) overlayDismissedForTurn = false;
+            },
+            onReportResult: function (result) {
+                if (!conversation || !result || result.kind !== 'report' || !result.work) return;
+                refresh();
+                var entry = open.get(result.work);
+                if (!entry || entry.kept || entry.exact || !result.preparation) return;
+                if (entry.preparation === result.preparation || (displayed && displayed.preparation === result.preparation)) return;
+                entry.row = Object.assign({}, entry.row, {
+                    candidate: result.candidate || entry.row.candidate,
+                    preparation: result.preparation,
+                    latest_number: result.revision_number || entry.row.latest_number,
+                    preview_number: result.revision_number || entry.row.preview_number,
+                    title: result.title || entry.row.title
+                });
+                entry.preparation = result.preparation;
+                entry.number = result.revision_number || entry.number;
+                if (active === result.work && !pane.hidden && !publication.isOpen()) {
+                    byId('privateReportVersion').textContent = revisionLabel(entry);
+                    loadStatus(entry.preparation);
+                }
+            },
+            openWork: function (row) { reopen(row, false); }, openResult: function (result) {
+                if (!conversation || !result.preparation || result.kind !== 'report') return;
+                var row = Object.assign({}, visibleWork.get(result.work) || {}, {
+                    id: result.work, candidate: result.candidate, preparation: result.preparation,
+                    title: result.title || 'Report · ' + String(result.work).slice(0, 8),
+                    preview_number: result.revision_number, latest_number: result.revision_number
+                });
+                reopen(row, false);
+            } };
     };
 })();

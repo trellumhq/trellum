@@ -1357,3 +1357,190 @@ def test_unavailable_conversation_delete_sidebar_delete_and_kept_work_link(works
     page.wait_for_url(f'**/orgs/{old.org.slug}/my-chats/{kept_chat.pk}/delete')
     expect(page.get_by_role('button', name='Delete chat')).to_be_visible()
     assert errors == []
+
+
+@pytest.mark.django_db(transaction=True)
+def test_report_overlay_persistence_height_minimize_scroll_and_live_refresh(workspace_browser, fast_renderer):
+    import json
+    import uuid
+    from apps.assistant import private_preview as previews, work
+    from apps.assistant.tests.test_private_preview_browser import setup_reports
+    from apps.assistant.tests.private_preview_fixtures import synthetic_candidate
+    from trellum.preview import export_preview
+    from trellum.testing.test_native_preview import synthetic_context
+
+    page, base, old, _, errors = workspace_browser
+    transcript = []
+    for idx in range(1, 19):
+        transcript.append({'role': 'user', 'content': f'Authoring prompt #{idx}: check regional margin and cohort detail.'})
+        transcript.append({'role': 'assistant', 'content': f'Reply #{idx}: verified margin breakdown and updated charts for cohort {idx}.'})
+    old.state = {'transcript': transcript}
+    old.save(update_fields=['state'])
+
+    ctx, one, _two = setup_reports(old)
+    job1 = previews.admit(str(one[2].pk), idempotency_key=str(uuid.uuid4()), **ctx)
+    assert previews.run_once()
+
+    empty_chat = AssistantSession.objects.create(
+        user=old.user,
+        org=old.org,
+        studio=old.studio,
+        purpose='workspace',
+        title='No reports chat',
+        state={'transcript': [{'role': 'user', 'content': 'Hi'}, {'role': 'assistant', 'content': 'Hello'}]},
+    )
+
+    page.goto(base + f'/chat?conversation={empty_chat.pk}')
+    expect(page.locator('#chatSelectedTree')).to_be_hidden()
+    page.locator(f'#chatHistoryList a[data-conversation="{old.pk}"]').click()
+    expect(page.locator('#chatSelectedTree')).to_be_visible()
+    expect(page.locator('#assistantMessages .assistant-msg')).to_have_count(36)
+    ensure_work_overview(page)
+    work_row = page.locator(f'#privateWorkList li[data-work="{one[0].pk}"]')
+    work_row.locator('.assistant-work-open').click()
+    native = page.frame_locator('#privateReportFrame iframe')
+    expect(native.locator('.fw-kpi-value')).to_have_text('100')
+
+    # Verify unselected Conversation button fits flush inside the active card and delete icon is legible.
+    chat_btn = page.locator('#privateChatView')
+    li_box = page.locator(f'#chatHistoryList a[data-conversation="{old.pk}"]').locator('..').bounding_box()
+    chat_box = chat_btn.bounding_box()
+    assert li_box is not None and chat_box is not None
+    assert chat_box['x'] + chat_box['width'] <= li_box['x'] + li_box['width'] + 0.5
+    assert chat_btn.evaluate("n => getComputedStyle(n).borderTopColor") == 'rgba(0, 0, 0, 0)'
+    del_icon_box = page.locator(f'#chatHistoryList button[data-chat-delete="{old.pk}"] .assistant-delete-icon').bounding_box()
+    assert del_icon_box is not None and del_icon_box['width'] >= 18 and del_icon_box['height'] >= 18
+
+    # 1. Opening chat overlay shows taller container without covering report toolbar, Minimize button, and scrolls to bottom.
+    page.locator('#privateReportChat').click()
+    expect(page.locator('[data-assistant-workspace].authoring-overlay-open')).to_have_count(1)
+    minimize_btn = page.locator('#privateOverlayClose')
+    expect(minimize_btn).to_be_visible()
+    expect(minimize_btn).to_contain_text('Minimize')
+    mount_box = page.locator('[data-assistant-mount]').bounding_box()
+    review_box = page.locator('#publicationReviewOpen').bounding_box()
+    assert mount_box is not None and mount_box['height'] > 640
+    assert review_box is not None and review_box['y'] + review_box['height'] <= mount_box['y'] + 1
+    page.wait_for_function(
+        "() => { const m = document.getElementById('assistantMessages'); return m && m.scrollHeight > m.clientHeight && (m.scrollHeight - m.scrollTop - m.clientHeight) <= 2; }"
+    )
+
+    ARTIFACTS.mkdir(parents=True, exist_ok=True)
+    page.screenshot(path=str(ARTIFACTS / 'report-overlay-tall-desktop.png'), animations='disabled')
+    assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+
+    # Mobile check: full height, >=44px Minimize touch target, no horizontal overflow.
+    page.set_viewport_size({'width': 390, 'height': 844})
+    expect(page.locator('#consoleSidebar')).to_be_hidden()
+    expect(minimize_btn).to_be_visible()
+    mbox = minimize_btn.bounding_box()
+    assert mbox is not None and mbox['height'] >= 44
+    assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+    page.screenshot(path=str(ARTIFACTS / 'report-overlay-tall-mobile.png'), animations='disabled')
+    page.set_viewport_size({'width': 1600, 'height': 900})
+    expect(page.locator('#consoleSidebar')).to_be_visible()
+
+    # 2. Moving to big chat and back auto-reopens the previously open overlay and keeps bottom scroll.
+    page.locator('#privateChatView').click()
+    expect(page.locator('#privateReportPane')).to_be_hidden()
+    page.wait_for_function(
+        "() => { const m = document.getElementById('assistantMessages'); return m && m.scrollHeight > m.clientHeight && (m.scrollHeight - m.scrollTop - m.clientHeight) <= 2; }"
+    )
+    ensure_work_overview(page)
+    work_row.locator('.assistant-work-open').click()
+    expect(native.locator('.fw-kpi-value')).to_have_text('100')
+    expect(page.locator('[data-assistant-workspace].authoring-overlay-open')).to_have_count(1)
+    page.wait_for_function(
+        "() => { const m = document.getElementById('assistantMessages'); return m && m.scrollHeight > m.clientHeight && (m.scrollHeight - m.scrollTop - m.clientHeight) <= 2; }"
+    )
+
+    # 3. Clicking Minimize dismisses overlay and remembers minimized preference across switches.
+    minimize_btn.click()
+    expect(page.locator('[data-assistant-workspace].authoring-overlay-open')).to_have_count(0)
+    page.locator('#privateChatView').click()
+    ensure_work_overview(page)
+    work_row.locator('.assistant-work-open').click()
+    expect(native.locator('.fw-kpi-value')).to_have_text('100')
+    expect(page.locator('[data-assistant-workspace].authoring-overlay-open')).to_have_count(0)
+
+    # 4. Updating a report via chat refreshes the open report in place while keeping overlay open.
+    page.locator('#privateReportChat').click()
+    expect(page.locator('[data-assistant-workspace].authoring-overlay-open')).to_have_count(1)
+    rev2 = work.append_revision(
+        one[0],
+        parent_revision=one[1],
+        files=[{'path': 'report.py', 'content': '# revised synthetic source v2'}],
+        **ctx,
+    )
+    doc = json.loads(export_preview(synthetic_context()))
+    doc['title'] = 'Synthetic revenue preview v2'
+    doc['subtitle'] = 'Synthetic preview UI · revised v2'
+    for dataset in doc['datasets']:
+        value_idx = next(i for i, c in enumerate(dataset['columns']) if c['name'] == 'value')
+        for row_vals in dataset['rows']:
+            row_vals[value_idx] *= 10
+    one_v2 = synthetic_candidate(ctx, title='Synthetic revenue preview v2', revision=rev2, value=json.dumps(doc).encode())
+    job2 = previews.admit(str(one_v2[2].pk), idempotency_key=str(uuid.uuid4()), **ctx)
+    assert previews.run_once()
+    assert job2.pk != job1.pk
+
+    def live_update_route(route):
+        if route.request.method == 'POST' and route.request.url.endswith(f'/sessions/{old.pk}/message'):
+            ev_result = {
+                'type': 'private_result',
+                'kind': 'report',
+                'work': str(one[0].pk),
+                'candidate': str(one_v2[2].pk),
+                'preparation': str(job2.pk),
+                'revision_number': 2,
+                'title': 'Synthetic revenue preview v2',
+                'status': 'preview_preparing',
+            }
+            body = (
+                f"data: {json.dumps({'type': 'turn_start', 'session_id': old.pk})}\n\n"
+                f"data: {json.dumps(ev_result)}\n\n"
+                f"data: {json.dumps({'type': 'text_delta', 'text': 'Updated your report to v2 cleanly.'})}\n\n"
+                f"data: {json.dumps({'type': 'done', 'stop_reason': 'stop'})}\n\n"
+                f"data: {json.dumps({'type': 'turn_end', 'session_id': old.pk})}\n\n"
+            )
+            route.fulfill(status=200, headers={'Content-Type': 'text/event-stream'}, body=body)
+        else:
+            route.continue_()
+
+    page.route(f'**/sessions/{old.pk}/message', live_update_route)
+    page.locator('#assistantInput').fill('Multiply KPI values by 10')
+    page.locator('#assistantSend').click()
+    expect(native.locator('.fw-kpi-value')).to_have_text('1.0k')
+    expect(page.locator('#assistantMessages')).to_contain_text('Updated your report to v2 cleanly.')
+    expect(page.locator('[data-assistant-workspace].authoring-overlay-open')).to_have_count(1)
+    page.wait_for_function(
+        "() => { const m = document.getElementById('assistantMessages'); return m && m.scrollHeight > m.clientHeight && (m.scrollHeight - m.scrollTop - m.clientHeight) <= 2; }"
+    )
+    page.unroute(f'**/sessions/{old.pk}/message')
+
+    # 5. Starting work in big chat and returning to report while still working auto-opens the overlay.
+    minimize_btn.click()
+    expect(page.locator('[data-assistant-workspace].authoring-overlay-open')).to_have_count(0)
+    page.locator('#privateChatView').click()
+    held = []
+    page.route(f'**/sessions/{old.pk}/message', lambda route: held.append(route) if route.request.method == 'POST' and not (route.request.post_data_json or {}).get('cancel_turn') else route.fulfill(json={'ok': True}))
+    page.locator('#assistantInput').fill('Analyze Q4 trends while I look at the report')
+    page.locator('#assistantSend').click()
+    expect(page.locator('#assistantSend')).to_have_text('Stop')
+    ensure_work_overview(page)
+    work_row.locator('.assistant-work-open').click()
+    expect(native.locator('.fw-kpi-value')).to_have_text('1.0k')
+    expect(page.locator('[data-assistant-workspace].authoring-overlay-open')).to_have_count(1)
+    expect(page.locator('#privateReportChat')).to_have_class(re.compile(r'\bis-working\b'))
+    page.wait_for_function(
+        "() => { const m = document.getElementById('assistantMessages'); return m && m.scrollHeight > m.clientHeight && (m.scrollHeight - m.scrollTop - m.clientHeight) <= 2; }"
+    )
+    assert held
+    held.pop().fulfill(
+        status=200,
+        headers={'Content-Type': 'text/event-stream'},
+        body='data: {"type":"text_delta","text":"Q4 analysis finished."}\n\ndata: {"type":"done","stop_reason":"stop"}\n\ndata: {"type":"turn_end"}\n\n',
+    )
+    expect(page.locator('#assistantSend')).to_have_text('Send')
+    page.unroute(f'**/sessions/{old.pk}/message')
+    assert errors == []

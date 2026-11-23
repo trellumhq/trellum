@@ -85,8 +85,9 @@ def render_preview(document) -> str:
     # restricted profile instead names these exact reviewed native plugins.
     types = ctx._seen_types - {FilterBar}
     css, js = collect_asset_parts(types)
-    css += [ReportHeader.css(), Dropdown.css(), Toggle.css(), load_css('components/filter_bar.css'),
-            DateRangeFilter.css(), (_VENDOR_DIR / 'slimselect.css').read_text(encoding='utf-8')]
+    css = [(_VENDOR_DIR / 'slimselect.css').read_text(encoding='utf-8'),
+           *css, ReportHeader.css(), Dropdown.css(), Toggle.css(),
+           load_css('components/filter_bar.css'), DateRangeFilter.css()]
     js += [DropdownFilter.client_js(), DateRangeFilter.client_js(), ToggleFilter.client_js(), load_js('components/filter_bar.js')]
     css.append(load_css('review.css'))
     theme_css = DarkTheme.to_css_vars('[data-theme="trellum dark"]')
