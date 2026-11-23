@@ -238,3 +238,21 @@
         const count = grid.querySelectorAll('.fw-kpi-extra').length;
         btn.textContent = open ? '− Show less' : '+ ' + count + ' more';
     });
+
+    // ── Collapsible sections ──────────────────────────────
+    document.addEventListener('click', function(e) {
+        var toggle = e.target.closest('.fw-collapsible-toggle');
+        if (!toggle) return;
+        var section = toggle.closest('.fw-collapsible');
+        if (!section) return;
+        var collapsed = section.classList.toggle('fw-collapsed');
+        if (!collapsed) {
+            requestAnimationFrame(function() {
+                section.querySelectorAll('canvas').forEach(function(canvas) {
+                    if (!canvas.getClientRects().length) return;
+                    var chart = (window._chartInstances || {})[canvas.id];
+                    if (chart) chart.resize();
+                });
+            });
+        }
+    });

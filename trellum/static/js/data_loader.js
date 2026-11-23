@@ -638,12 +638,4 @@
         });
     }
     window._attachFilterHealthBadges = _attachFilterHealthBadges;
-
-    /* ── Collapsible sections ── */
-    document.addEventListener('click', function(e) {
-        var toggle = e.target.closest('.fw-collapsible-toggle');
-        if (!toggle) return;
-        var section = toggle.closest('.fw-collapsible');
-        if (section) section.classList.toggle('fw-collapsed');
-    });
 })();

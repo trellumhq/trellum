@@ -146,3 +146,37 @@ def test_hostile_native_field_sinks_and_prototype_categories():
         assert page.locator('[onfocus],[onerror]').count() == 0
         assert requests == [] and errors == []
         browser.close()
+
+
+def test_native_preview_collapsible_section_toggles():
+    from trellum.components import Panel
+
+    ctx = synthetic_context()
+    ctx.add_section(
+        'Freshness, scope and quality notes',
+        [Panel([], title='Data scope note')],
+        collapsible=True,
+        default_collapsed=True,
+    )
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page()
+        errors, requests = [], []
+        page.on('pageerror', lambda exc: errors.append(str(exc)))
+        page.on('request', lambda request: requests.append(request.url))
+        page.route('**/*', lambda route: route.abort())
+        page.set_content(render_preview(export_preview(ctx)), wait_until='load')
+        page.wait_for_function('window._fwPreviewReady === true')
+        collapsible = page.locator('.fw-collapsible').last
+        body = collapsible.locator('.fw-collapsible-body')
+        toggle = collapsible.locator('.fw-collapsible-toggle')
+        expect(collapsible).to_have_class('fw-section fw-collapsible fw-collapsed')
+        expect(body).to_be_hidden()
+        toggle.click()
+        expect(collapsible).to_have_class('fw-section fw-collapsible')
+        expect(body).to_be_visible()
+        toggle.click()
+        expect(collapsible).to_have_class('fw-section fw-collapsible fw-collapsed')
+        expect(body).to_be_hidden()
+        assert requests == [] and errors == []
+        browser.close()
