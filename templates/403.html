@@ -1,10 +1,20 @@
 {% extends "base.html" %}
-{% block title %}No access — trellum{% endblock %}
+{% block title %}Access restricted — trellum{% endblock %}
 {% block content %}
-<div class="panel ui-notice-page">
-  <h1>403 — not allowed</h1>
-  <p class="muted">Your role doesn't permit this action. An org admin can raise
-  your role or add you to a permission group.</p>
-  <p><a class="ui-btn primary" data-console-nav href="/">Back to your organizations</a></p>
-</div>
+<section class="panel ui-notice-page ui-access-notice" aria-labelledby="access-title">
+  <div class="ui-access-icon" aria-hidden="true">
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V6a4 4 0 0 1 8 0v4"/><path d="M12 14v3"/></svg>
+  </div>
+  <p class="muted ui-access-label">Access restricted · 403</p>
+  <h1 id="access-title">You don’t have access to this page</h1>
+  <p>{{ access_explanation|default:"Your account doesn't have permission to open this page or perform this action." }}</p>
+  <p class="muted">{{ access_help|default:"Ask your organization administrator if you need access." }}</p>
+  {% if user.is_authenticated %}
+  <p class="ui-access-account"><span class="muted">Signed in as</span><br><strong>{{ user.email }}</strong></p>
+  {% endif %}
+  <div class="ui-access-actions" data-console-nav>
+    <a class="ui-btn primary" href="{{ access_return_url|default:'/' }}">{{ access_return_label|default:"Go to your studios" }}</a>
+    {% if access_return_url and access_return_url != '/' %}<a class="ui-btn ghost" href="/">All studios</a>{% endif %}
+  </div>
+</section>
 {% endblock %}
