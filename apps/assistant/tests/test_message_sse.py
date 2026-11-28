@@ -343,21 +343,34 @@ class TestDeadline:
     def test_slow_tool_hits_the_deadline_and_the_partial_transcript_survives(
         self, login, viewer, prefix, session, assistant_config, fake_llm, settings, monkeypatch
     ):
-        import time as _time
+        from threading import Event
+        from types import SimpleNamespace
 
-        from apps.assistant import tools
+        from apps.assistant import tools, views
 
         settings.ASSISTANT_TURN_DEADLINE_S = 1
-        monkeypatch.setattr(
-            tools.AssistantToolbox, "execute",
-            lambda self, name, args: _time.sleep(1.5) or "slow result",
-        )
+        tool_started, release_tool = Event(), Event()
+        # Expire during the tool, regardless of setup/provider latency on CI.
+        monkeypatch.setattr(views, "time", SimpleNamespace(
+            monotonic=lambda: 1.5 if tool_started.is_set() else 0.0,
+        ))
+
+        def slow_tool(self, name, args):
+            tool_started.set()
+            assert release_tool.wait(10), "test must release its tool thread"
+            return "slow result"
+
+        monkeypatch.setattr(tools.AssistantToolbox, "execute", slow_tool)
         fake_llm(
             FakeResponse([ToolUseBlock("tu_1", "list_reports", {})], stop_reason="tool_use"),
             FakeResponse([TextBlock("never reached")]),
         )
-        events = frames(post_message(login(viewer), prefix, session))
-        assert [n for n, _ in events] == ["turn_start", "usage", "tool_use", "error", "turn_end"]
+        try:
+            events = frames(post_message(login(viewer), prefix, session))
+        finally:
+            release_tool.set()
+        assert tool_started.is_set()
+        assert [n for n, _ in events if n != "keepalive"] == ["turn_start", "usage", "tool_use", "error", "turn_end"]
         err = dict(events)["error"]
         assert err["code"] == "deadline"
         assert err["message"] == "Stopped after 1 seconds. Ask a narrower question."
