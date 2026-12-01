@@ -35,6 +35,7 @@ def active_payload(request, identity, ctx):
     can_open = can_view_report(request.user, report, request=request)
     return {'state': 'activated' if available else 'payload_removed', 'eligible': False, 'token': None,
         'audience': report.audience, 'hidden': report.is_hidden, 'expired': report.is_expired,
+        'content_kind': report.kind,
         'message': ('Built-data retention removed this frozen version. Rebuild and replacement are unavailable.'
             if not available else '' if can_open else 'Your current report access does not allow opening this report.'),
         'report_url': reverse('report-page', kwargs={'org_slug': request.org.slug,

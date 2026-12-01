@@ -83,9 +83,11 @@ class Command(BaseCommand):
 
     def publication_tick(self):
         """Run the real durable combined flow with this profile's external seams."""
-        from apps.assistant import private_preview, review_preparation, publication_operations, native_activation
+        from apps.assistant import document_captures, document_preview, private_preview, review_preparation, publication_operations, native_activation
         guard()
         private_preview.run_once()
+        document_captures.run_once()
+        document_preview.run_once()
         review_preparation.process_next()
         publication_operations.process_next()
         native_activation.process_next()

@@ -8,7 +8,7 @@ from django.core.exceptions import PermissionDenied
 from django.urls import reverse
 
 from apps.assistant import source_queries
-from apps.assistant.source_access import grants_for
+from apps.assistant.source_access import discoverable_restricted_sources, grants_for
 from apps.core import roles
 
 
@@ -18,19 +18,21 @@ def _schema(name, description, properties, required=()):
 
 
 SOURCE_SCHEMAS = [
-    _schema("list_data_sources", "List data sources you may read (PostgreSQL tables/views, read-only HTTP API endpoints, uploaded/repo files, Google Sheets, and OneDrive/SharePoint files). Source IDs are grant IDs. Use search to narrow a truncated list.", {"search": {"type": "string"}}),
-    _schema("describe_source", "Read permitted schema metadata: column names and types for a PostgreSQL source, or permitted sheet/tab names, column headers, inferred types, and row counts for a file, Google Sheets, or OneDrive/SharePoint source. Starts a durable read; the application waits or resumes automatically. Call only ONE source read tool per turn (never in parallel). Never query or read a source before understanding its schema.",
+    _schema("list_data_sources", "List data sources you may read (PostgreSQL databases, read-only HTTP APIs, uploaded/repo files, Google Sheets, and OneDrive/SharePoint files). Source IDs are grant IDs. Use search to narrow a truncated list.", {"search": {"type": "string"}}),
+    _schema("describe_source", "Read source schema metadata: table and column names/types for a PostgreSQL source, or sheet/tab names, column headers, inferred types, and row counts for a file, Google Sheets, or OneDrive/SharePoint source. Starts a durable read; the application waits or resumes automatically. Call only ONE source read tool per turn (never in parallel). Never query or read a source before understanding its schema.",
             {"source_id": {"type": "integer"}}, ["source_id"]),
-    _schema("query_source", "Run ONE read-only PostgreSQL analytical SELECT or CTE per turn against permitted schema-qualified relations (never call multiple query_source, describe_source, fetch_api_source, or read_tabular_source tools in parallel — wait for the result first). Return scalar columns only: JSON/array aggregators such as jsonb_agg, json_agg, array_agg, string_agg, and jsonb_build_array are not allowed. Use canonical metric definitions where available; otherwise explain the calculation. Each query fetches up to 5,000 rows (2 MiB) into the full sandbox snapshot (snapshots/<query UUID>.json) while returning a compact preview of the first 50 rows (plus total_rows and preview_truncated) in chat, so multi-dimensional breakdowns run cleanly in a single query without chunking or packing rows. The application handles waiting; do not repeatedly submit the same query.",
+    _schema("query_source", "Run ONE read-only PostgreSQL analytical SELECT or CTE per turn against an authorized PostgreSQL source (never call multiple query_source, describe_source, fetch_api_source, or read_tabular_source tools in parallel — wait for the result first). Use schema-qualified table names (e.g. analytics.sales) discovered via describe_source, and return scalar columns only: JSON/array aggregators such as jsonb_agg, json_agg, array_agg, string_agg, and jsonb_build_array are not allowed. Use canonical metric definitions where available; otherwise explain the calculation. Each query fetches up to 5,000 rows (2 MiB) into the full sandbox snapshot (snapshots/<query UUID>.json) while returning a compact preview of the first 50 rows (plus total_rows and preview_truncated) in chat, so multi-dimensional breakdowns run cleanly in a single query without chunking or packing rows. The application handles waiting; do not repeatedly submit the same query.",
             {"source_id": {"type": "integer"}, "sql": {"type": "string"}}, ["source_id", "sql"]),
-    _schema("fetch_api_source", "Run ONE read-only HTTPS request per turn against a permitted HTTP API data source (never call multiple source read tools in parallel — wait for the result first). Credentials are injected securely by the worker and never exposed to the model or sandbox. Specify a path matching one of the source's allowed_paths (starting with '/'), optional scalar query params, optional json_path (dot-separated path such as 'rates', 'daily', 'data.results', or '1' to select a nested array/object), and optional method='POST' + JSON body only when allow_post is true. Results are normalized into up to 5,000 scalar rows (2 MiB) saved as a full sandbox snapshot (snapshots/<query UUID>.json) with a 50-row chat preview.",
+    _schema("fetch_api_source", "Run ONE read-only HTTPS request per turn against an authorized HTTP API data source (never call multiple source read tools in parallel — wait for the result first). Credentials are injected securely by the worker and never exposed to the model or sandbox. Specify a path starting with '/', optional scalar query params, optional json_path (dot-separated path such as 'rates', 'daily', 'data.results', or '1' to select a nested array/object), and optional method='POST' + JSON body only when allow_post is true. Results are normalized into up to 5,000 scalar rows (2 MiB) saved as a full sandbox snapshot (snapshots/<query UUID>.json) with a 50-row chat preview.",
             {"source_id": {"type": "integer"}, "path": {"type": "string"},
              "query": {"type": "object"}, "method": {"type": "string", "enum": ["GET", "POST"]},
              "body": {"type": "object"}, "json_path": {"type": "string"}}, ["source_id", "path"]),
-    _schema("read_tabular_source", "Read rows from ONE permitted file (CSV, Excel, Parquet), Google Sheets, or OneDrive/SharePoint data source per turn (never call multiple source read tools in parallel — wait for the result first). Credentials stay strictly inside the worker and never enter the sandbox. Use describe_source first to inspect sheet names and columns. Optional parameters: sheet (exact permitted worksheet/tab name for Excel/Sheets/OneDrive), columns (list of column names to project), limit (1-5000, default 5000), and offset (0-100000). Results are saved as a full sandbox snapshot (snapshots/<query UUID>.json, up to 5,000 rows / 2 MiB) with a 50-row chat preview.",
+    _schema("read_tabular_source", "Read rows from ONE authorized file (CSV, Excel, Parquet), Google Sheets, or OneDrive/SharePoint data source per turn (never call multiple source read tools in parallel — wait for the result first). Credentials stay strictly inside the worker and never enter the sandbox. Use describe_source first to inspect sheet names and columns. Optional parameters: sheet (exact worksheet/tab name for Excel/Sheets/OneDrive), columns (list of column names to project), limit (1-5000, default 5000), and offset (0-100000). Results are saved as a full sandbox snapshot (snapshots/<query UUID>.json, up to 5,000 rows / 2 MiB) with a 50-row chat preview.",
             {"source_id": {"type": "integer"}, "sheet": {"type": "string"},
              "columns": {"type": "array", "items": {"type": "string"}},
              "limit": {"type": "integer"}, "offset": {"type": "integer"}}, ["source_id"]),
+    _schema("suggest_source_access_request", "Present an interactive Request access card in chat for a restricted discoverable data source so the user can review and submit an access request to administrators. Read-only: never creates a request or grants access directly.",
+            {"datasource_name": {"type": "string"}, "reason": {"type": "string"}}, ["datasource_name"]),
 ]
 SOURCE_NAMES = frozenset(s["name"] for s in SOURCE_SCHEMAS)
 
@@ -97,15 +99,20 @@ def execute(toolbox, name, args):
                 if g.datasource.type == "postgres":
                     valid_grants.append(g)
                     if len(sources_out) < 25:
-                        sources_out.append({"source_id": g.pk, "name": g.datasource.name,
-                                            "type": "postgres", "relations": g.relations})
+                        sources_out.append({
+                            "source_id": g.pk,
+                            "name": g.datasource.name,
+                            "type": "postgres",
+                            "description": g.datasource.description or "",
+                        })
                 elif g.datasource.type == "http_api":
                     valid_grants.append(g)
                     if len(sources_out) < 25:
                         sources_out.append({
-                            "source_id": g.pk, "name": g.datasource.name, "type": "http_api",
+                            "source_id": g.pk,
+                            "name": g.datasource.name,
+                            "type": "http_api",
                             "base_url": str(fields.get("base_url") or ""),
-                            "allowed_paths": g.relations,
                             "allow_post": parse_bool(fields.get("allow_post"), default=False),
                             "description": g.datasource.description or "",
                         })
@@ -113,15 +120,26 @@ def execute(toolbox, name, args):
                     valid_grants.append(g)
                     if len(sources_out) < 25:
                         entry = {
-                            "source_id": g.pk, "name": g.datasource.name, "type": g.datasource.type,
-                            "allowed_sheets": g.relations,
+                            "source_id": g.pk,
+                            "name": g.datasource.name,
+                            "type": g.datasource.type,
                             "description": g.datasource.description or "",
                         }
                         raw_path = str(fields.get("path") or "").strip()
                         if g.datasource.type in ("file", "onedrive") and raw_path:
                             entry["file_name"] = os.path.basename(raw_path)
                         sources_out.append(entry)
-            payload = {"sources": sources_out, "truncated": len(valid_grants) > 25}
+            authorized_ds_ids = {g.datasource_id for g in valid_grants}
+            restricted, restricted_truncated = discoverable_restricted_sources(
+                toolbox.studio, toolbox.actor, session=toolbox.session,
+                search=search, authorized_ds_ids=authorized_ds_ids, limit=25,
+            )
+            payload = {
+                "sources": sources_out,
+                "truncated": len(valid_grants) > 25,
+                "restricted_sources": restricted,
+                "restricted_truncated": restricted_truncated,
+            }
             if len(json.dumps(payload).encode()) > 65536:
                 return "Error: Source metadata exceeds the discovery limit; narrow the source grants."
             from apps.assistant.source_access import policy_fingerprint
@@ -135,6 +153,47 @@ def execute(toolbox, name, args):
             remember(toolbox, [{"id": "grant:" + key, "policy": value} for key, value in current.items()])
             pins.update(current)
             return json.dumps(payload)
+        if name == "suggest_source_access_request":
+            datasource_name = str(args.get("datasource_name") or "").strip()
+            if not datasource_name:
+                return "Error: No restricted data source with that name is available to request."
+            restricted, _ = discoverable_restricted_sources(
+                toolbox.studio, toolbox.actor, session=toolbox.session,
+                exact_name=datasource_name, limit=5,
+            )
+            item = next((r for r in restricted if r["name"] == datasource_name), None)
+            if item is None:
+                return "Error: No restricted data source with that name is available to request."
+            reason = " ".join(str(args.get("reason") or "").split())[:500]
+            request_url = reverse("studio-assistant-source-access-requests", kwargs={
+                "org_slug": toolbox.studio.org.slug, "studio_slug": toolbox.studio.slug,
+            })
+            cancel_url = (
+                reverse("studio-assistant-source-access-request-cancel", kwargs={
+                    "org_slug": toolbox.studio.org.slug, "studio_slug": toolbox.studio.slug,
+                    "request_id": item["pending_request_id"],
+                }) if item.get("pending_request_id") else ""
+            )
+            toolbox.source_access_card = {
+                "datasource_name": item["name"],
+                "datasource_type": item["type"],
+                "scope": item["scope"],
+                "description": item["description"],
+                "access_status": item["access_status"],
+                "approver_role": item["approver_role"],
+                "request_status": item["request_status"],
+                "pending_request_id": item.get("pending_request_id"),
+                "suggested_reason": reason,
+                "request_url": request_url,
+                "cancel_url": cancel_url,
+                "session_id": toolbox.session.pk,
+            }
+            return json.dumps({
+                "offered": True,
+                "datasource_name": item["name"],
+                "approver_role": item["approver_role"],
+                "request_status": item["request_status"],
+            })
         if toolbox.session.state.get("_source_steps", 0) >= 12:
             return "Error: This question reached its source-read limit. Explain the evidence collected and ask the user to narrow the remaining question."
         if toolbox.session.state.get('_private_run_pending'):
@@ -180,7 +239,7 @@ def execute(toolbox, name, args):
             return "Error: " + (str(exc) or "Invalid source read request.")
         return ("Error: This source query is not supported. Use one read-only PostgreSQL SELECT/CTE returning "
                 "scalar columns only (no jsonb_agg, json_agg, array_agg, string_agg, or JSON/array types) "
-                "over the granted schema-qualified relations.")
+                "over schema-qualified tables.")
     except Exception:
         return "Error: Source reads are temporarily unavailable."
 

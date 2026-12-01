@@ -11,7 +11,7 @@ from datetime import timedelta
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db import close_old_connections, transaction
-from django.db.models import OuterRef, Q, Subquery
+from django.db.models import Exists, OuterRef, Q, Subquery
 from django.utils import timezone
 
 from . import preview_process as process
@@ -291,6 +291,7 @@ def _cancel_job(job):
 
 def overview(*, studio, actor, session, page=1):
     current, user, conversation = work.context(studio=studio, actor=actor, session=session)
+    from .document_models import DocumentPreviewPreparation, PreparedDocumentPreview, RevisionCapture
     from .review_models import SourceReview
     review = SourceReview.objects.filter(work_id=OuterRef('pk')).order_by('-created_at', '-pk')
     output = Output.objects.filter(candidate__run__work_id=OuterRef('pk')).order_by('-created_at', '-pk')
@@ -298,6 +299,10 @@ def overview(*, studio, actor, session, page=1):
     # Only admitted, unexpired work sustains read-only metadata reconciliation.
     pending = Job.objects.filter(candidate_id=OuterRef('candidate'), state__in=ACTIVE,
                                 accepted_at__gt=timezone.now() - PENDING_TTL).order_by('-accepted_at', '-pk')
+    doc_output = PreparedDocumentPreview.objects.filter(revision__work_id=OuterRef('pk')).order_by('-created_at', '-pk')
+    doc_pending = DocumentPreviewPreparation.objects.filter(
+        revision__work_id=OuterRef('pk'), state__in=ACTIVE, accepted_at__gt=timezone.now() - PENDING_TTL
+    ).order_by('-accepted_at', '-pk')
     latest = WorkRevision.objects.filter(work_id=OuterRef('pk')).order_by('-number')
     rows = PrivateWork.objects.filter(studio=current, user=user, session=conversation).annotate(
         candidate=Subquery(candidate.values('pk')[:1]),
@@ -317,20 +322,35 @@ def overview(*, studio, actor, session, page=1):
             WorkRevision.objects.filter(pk=OuterRef('kept_revision_id')).values('number')[:1]),
         kept_preparation=Subquery(Output.objects.filter(pk=OuterRef('kept_preview_id')).values('preparation_id')[:1]),
         kept_expired_at=Subquery(Output.objects.filter(pk=OuterRef('kept_preview_id')).values('data_expired_at')[:1]),
+        doc_title=Subquery(doc_output.values('title')[:1]),
+        doc_format=Subquery(doc_output.values('document_format')[:1]),
+        doc_preparation=Subquery(doc_output.values('preparation_id')[:1]),
+        doc_preview_id=Subquery(doc_output.values('pk')[:1]),
+        doc_preview_revision=Subquery(doc_output.values('revision_id')[:1]),
+        doc_preview_number=Subquery(doc_output.values('revision__number')[:1]),
+        doc_preview_expired_at=Subquery(doc_output.values('data_expired_at')[:1]),
+        doc_generated_at=Subquery(doc_output.values('created_at')[:1]),
+        doc_pending_preparation=Subquery(doc_pending.values('pk')[:1]),
+        doc_kept_preparation=Subquery(PreparedDocumentPreview.objects.filter(pk=OuterRef('kept_document_preview_id')).values('preparation_id')[:1]),
+        doc_kept_expired_at=Subquery(PreparedDocumentPreview.objects.filter(pk=OuterRef('kept_document_preview_id')).values('data_expired_at')[:1]),
         _preview_pins=Subquery(output.values('candidate__provenance')[:1]),
         _candidate_pins=Subquery(candidate.values('provenance')[:1]),
         _latest_pins=Subquery(latest.values('provenance')[:1]),
         _kept_pins=Subquery(Output.objects.filter(pk=OuterRef('kept_preview_id')).values('candidate__provenance')[:1]),
+        _doc_pins=Subquery(doc_output.values('revision__provenance')[:1]),
+        _kept_doc_pins=Subquery(PreparedDocumentPreview.objects.filter(pk=OuterRef('kept_document_preview_id')).values('revision__provenance')[:1]),
     ).order_by('-created_at', '-pk').values('id', 'title', 'candidate', 'preparation', 'pending_preparation', 'kept_preparation', '_source_kind', '_candidate_kind',
-        'latest_revision', 'latest_number', 'latest_review', 'kept_revision_id', 'kept_preview_id', 'kept_number',
+        'latest_revision', 'latest_number', 'latest_review', 'kept_revision_id', 'kept_preview_id', 'kept_document_preview_id', 'kept_number',
         'preview_revision', 'preview_number', 'preview_candidate', 'candidate_expired_at', 'preview_expired_at', 'kept_expired_at', 'generated_at',
-        '_preview_pins', '_candidate_pins', '_latest_pins', '_kept_pins')
+        'doc_title', 'doc_format', 'doc_preparation', 'doc_preview_id', 'doc_preview_revision', 'doc_preview_number',
+        'doc_preview_expired_at', 'doc_generated_at', 'doc_pending_preparation', 'doc_kept_preparation', 'doc_kept_expired_at',
+        '_preview_pins', '_candidate_pins', '_latest_pins', '_kept_pins', '_doc_pins', '_kept_doc_pins')
     result = Paginator(rows, 25).get_page(str(page) if len(str(page)) <= 10 else '1')
     records = list(result.object_list)
     from .authoring_access import MAX_PINS
     pins = {}
     for row in records:
-        for key in ('_preview_pins', '_candidate_pins', '_latest_pins', '_kept_pins'):
+        for key in ('_preview_pins', '_candidate_pins', '_latest_pins', '_kept_pins', '_doc_pins', '_kept_doc_pins'):
             lineage = row.pop(key) or []
             _check(type(lineage) is list and len(lineage) <= MAX_PINS)
             for pin in lineage:
@@ -349,11 +369,37 @@ def overview(*, studio, actor, session, page=1):
     selected.state = {'_private_results': references}
     check_history(selected, studio=current, actor=user)
     disclosed = {ref['work']: ref for ref in references}
+    doc_rev_ids = [r['latest_revision'] for r in records if r.get('_source_kind') == 'analysis_document' and r.get('latest_revision')]
+    expired_cap_revs = (
+        set(RevisionCapture.objects.filter(revision_id__in=doc_rev_ids, capture__data_expired_at__isnull=False).values_list('revision_id', flat=True))
+        if doc_rev_ids else set()
+    )
     for row in records:
         source_kind, candidate_kind = row.pop('_source_kind'), row.pop('_candidate_kind')
         row['output_kind'] = source_kind or candidate_kind or 'source'
-        row['label'] = (row['title'] or {'analysis': 'Analysis', 'report': 'Report draft'}.get(row['output_kind'], 'Source')
-                        + ' · ' + str(row['id'])[:8])[:200]
+        doc_fields = {
+            'title': row.pop('doc_title'),
+            'document_format': row.pop('doc_format'),
+            'preparation': row.pop('doc_preparation'),
+            'document_preview_id': row.pop('doc_preview_id'),
+            'preview_revision': row.pop('doc_preview_revision'),
+            'preview_number': row.pop('doc_preview_number'),
+            'preview_expired_at': row.pop('doc_preview_expired_at'),
+            'generated_at': row.pop('doc_generated_at'),
+            'pending_preparation': row.pop('doc_pending_preparation'),
+            'kept_preparation': row.pop('doc_kept_preparation'),
+            'kept_expired_at': row.pop('doc_kept_expired_at'),
+        }
+        if row['output_kind'] == 'analysis_document':
+            fmt = doc_fields['document_format'] or 'article'
+            row.update(doc_fields)
+            row['document_format'] = fmt
+            row['capture_expired'] = row.get('latest_revision') in expired_cap_revs
+            default_label = 'Presentation' if fmt == 'presentation' else 'Analysis draft'
+            row['label'] = (row['title'] or default_label + ' · ' + str(row['id'])[:8])[:200]
+        else:
+            row['label'] = (row['title'] or {'analysis': 'Analysis', 'report': 'Report draft'}.get(row['output_kind'], 'Source')
+                            + ' · ' + str(row['id'])[:8])[:200]
         row['conversation'] = conversation.pk
         ref = disclosed.get(str(row['id']))
         row['result_url'] = (descriptor(ref, studio=current, session=conversation)['result_url']
@@ -365,12 +411,12 @@ def overview(*, studio, actor, session, page=1):
 def _overview_authority(pins, *, studio, actor, session):
     """Authorize one SQL page's metadata without decrypting private content.
 
-    At most 25 rows × four bounded immutable lineages. Queries and grant
+    At most 25 rows × six bounded immutable lineages. Queries and grant
     memberships are fetched in bulk; source result/transcript blobs stay deferred.
     """
     from .authoring_access import MAX_PINS, authorize
     authorize([{'id': key, 'policy': value} for key, value in pins.items()],
-              studio=studio, actor=actor, session=session, limit=25 * 4 * MAX_PINS)
+              studio=studio, actor=actor, session=session, limit=25 * 6 * MAX_PINS)
 
 
 class PreviewThread(threading.Thread):
@@ -383,11 +429,16 @@ class PreviewThread(threading.Thread):
         self.join(timeout=process.TIMEOUT + 5)
 
     def run(self):
+        from . import document_captures, document_preview
         while not self.shutdown.is_set():
             close_old_connections()
             worked = False
             try:
                 worked = run_once()
+                if document_captures.run_once():
+                    worked = True
+                if document_preview.run_once():
+                    worked = True
             except Exception:
                 logger.exception('Private preview worker tick failed')
             finally:

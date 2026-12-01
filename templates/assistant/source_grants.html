@@ -1,28 +1,93 @@
 {% extends "settings_base.html" %}
 {% block title %}Assistant source access — {{ studio.name }}{% endblock %}
 {% block settings %}
+<div class="ui-form-rail">
 <header class="page-head">
   <div class="ui-label page-kicker scope-studio">Studio · {{ studio.name }}</div>
-  <h1>Assistant source access</h1>
+  <div class="page-head-row">
+    <h1>Assistant source access</h1>
+    <span class="spacer"></span>
+    <a class="ui-btn ghost" data-console-nav href="/s/{{ org.slug }}/{{ studio.slug }}/settings/datasources">Back to data sources</a>
+  </div>
   <p class="muted page-sub">Explicit read grants for studio conversations. Access is never granted to everyone by default.</p>
-  <a class="ui-btn ghost" data-console-nav href="/s/{{ org.slug }}/{{ studio.slug }}/settings/datasources">Back to data sources</a>
 </header>
 <p class="ui-flash warning">Enabling access sends selected source data to the configured AI provider. Use a read-only, least-privileged database role with access limited to the intended data. Existing source credentials are referenced securely and are never shown here.</p>
 {% if has_sources %}
-<div class="ui-field" data-choice-picker>{{ form.datasource.label_tag }}{{ form.datasource }}{{ form.datasource.errors }}</div>
-<form id="source-grant-form" method="post" action="{{ base_url }}" data-settings-form data-settings-save>
-  {% csrf_token %}{{ form.revision }}<input type="hidden" name="datasource" value="{{ form.datasource.value|default_if_none:'' }}">{{ form.non_field_errors }}
-  <section class="ui-section">
-    <h2>Source and allowed data</h2>
-    <p class="muted">Direct PostgreSQL connections (without SSH), read-only HTTPS APIs, uploaded/repository files (CSV, Excel, Parquet), Google Sheets, and OneDrive/SharePoint files are supported. Manage connection configuration and credentials in Data sources.</p>
-
-    <div class="ui-field">{{ form.relations.label_tag }}{{ form.relations }}<p class="muted">{{ form.relations.help_text }}</p>{{ form.relations.errors }}</div>
-    <div class="ui-field" data-recipient-picker data-picker-label="Permitted people and groups"{% if form.recipient_source %} data-recipient-source="{{ form.recipient_source }}" data-recipient-people-name="users" data-recipient-group-name="groups"{% endif %}>
-      <label>Permitted people and groups</label>
-      <div data-recipient-type="people">{{ form.users }}{{ form.users.errors }}</div>
-      <div data-recipient-type="groups">{{ form.groups }}{{ form.groups.errors }}</div>
+<section class="ui-form-section" aria-label="Select data source">
+  <div class="ui-form-row">
+    <div class="ui-field ui-field-wide" data-choice-picker>
+      <label for="{{ form.datasource.id_for_label }}">{{ form.datasource.label }}</label>
+      {{ form.datasource }}
+      {% if form.datasource.errors %}<div class="ui-field-error" role="alert">{{ form.datasource.errors }}</div>{% endif %}
     </div>
-    <div class="ui-field"><label>{{ form.enabled }} {{ form.enabled.label }}</label>{{ form.enabled.errors }}</div>
+  </div>
+</section>
+{% if selected_source.scope == "org" %}
+  {% if org_ceiling_missing %}
+  <div class="ui-flash warning" role="note">
+    <strong>Organization Admin approval required first.</strong>
+    An organization administrator must approve users or permission groups on <code>{{ selected_source.name }}</code> before this studio can enable AI reads.
+    {% if org_edit_url %} <a data-console-nav href="{{ org_edit_url }}">Configure organization AI access →</a>{% endif %}
+  </div>
+  {% else %}
+  <div class="ui-form-section" role="note">
+    <strong>Organization ceiling active</strong>
+    <p class="muted" style="margin:6px 0 0">This studio can grant AI reads to any organization-approved people and permission groups.{% if org_edit_url %} <a data-console-nav href="{{ org_edit_url }}">Manage organization ceiling →</a>{% endif %}</p>
+  </div>
+  {% endif %}
+{% endif %}
+{% if pending_requests %}
+<section class="ui-panel" style="margin-bottom:24px" data-settings-refresh="source-pending-requests">
+  <h2 style="margin:0 0 12px">Pending access requests</h2>
+  <div class="ui-table-scroll"><table class="ui-table" data-mobile-cards>
+    <thead><tr><th>Requester</th><th>Reason</th><th>Requested</th><th></th></tr></thead>
+    <tbody>{% for req in pending_requests %}
+      <tr>
+        <td data-label="Requester"><strong>{{ req.requester.display_name }}</strong>{% if req.requester.display_name != req.requester.email %}<br><span class="muted">{{ req.requester.email }}</span>{% endif %}</td>
+        <td data-label="Reason">{{ req.reason|default:"No reason entered" }}</td>
+        <td data-label="Requested" class="muted">{{ req.created_at|timesince }} ago</td>
+        <td data-label="Actions" class="ui-row-actions">
+          {% if not org_ceiling_missing %}
+          <form class="inline" method="post" action="/s/{{ org.slug }}/{{ studio.slug }}/settings/assistant-sources/access-requests/{{ req.pk }}/decide">
+            {% csrf_token %}<input type="hidden" name="action" value="approve"><input type="hidden" name="next" value="{{ request.get_full_path }}">
+            <button class="ui-btn primary" type="submit">Approve</button>
+          </form>
+          {% endif %}
+          <form class="inline" method="post" action="/s/{{ org.slug }}/{{ studio.slug }}/settings/assistant-sources/access-requests/{{ req.pk }}/decide">
+            {% csrf_token %}<input type="hidden" name="action" value="deny"><input type="hidden" name="next" value="{{ request.get_full_path }}">
+            <button class="ui-btn ghost" type="submit">Deny</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}</tbody>
+  </table></div>
+</section>
+{% endif %}
+<form id="source-grant-form" class="ui-form-rail" method="post" action="{{ base_url }}" data-settings-form data-settings-save>
+  {% csrf_token %}{{ form.revision }}{{ form.approve_request }}<input type="hidden" name="datasource" value="{{ form.datasource.value|default_if_none:'' }}">
+  {% if form.non_field_errors %}<div class="ui-field-error" role="alert">{{ form.non_field_errors }}</div>{% endif %}
+  <section class="ui-form-section">
+    <h2>Source access</h2>
+    <p class="muted" style="margin:0 0 16px">Direct PostgreSQL connections (without SSH), read-only HTTPS APIs, uploaded/repository files (CSV, Excel, Parquet), Google Sheets, and OneDrive/SharePoint files are supported. Manage connection configuration and credentials in Data sources.</p>
+    <div class="ui-form-row">
+      {% if selected_source and selected_source.scope == "studio" %}
+      <div class="ui-field ui-field-wide">
+        <label for="{{ form.ai_discoverable.id_for_label }}">{{ form.ai_discoverable.label }}</label>
+        {{ form.ai_discoverable }}
+        {% if form.ai_discoverable.errors %}<div class="ui-field-error" role="alert">{{ form.ai_discoverable.errors }}</div>{% endif %}
+      </div>
+      {% else %}{{ form.ai_discoverable }}{% endif %}
+
+      <div class="ui-field ui-field-wide" data-recipient-picker data-picker-label="Permitted people and groups"{% if form.recipient_source %} data-recipient-source="{{ form.recipient_source }}" data-recipient-people-name="users" data-recipient-group-name="groups"{% endif %}>
+        <label>Permitted people and groups</label>
+        <div data-recipient-type="people">{{ form.users }}{{ form.users.errors }}</div>
+        <div data-recipient-type="groups">{{ form.groups }}{{ form.groups.errors }}</div>
+      </div>
+      <div class="ui-field ui-field-wide">
+        <label class="ui-check-row" for="{{ form.enabled.id_for_label }}">{{ form.enabled }} {{ form.enabled.label }}</label>
+        {% if form.enabled.errors %}<div class="ui-field-error" role="alert">{{ form.enabled.errors }}</div>{% endif %}
+      </div>
+    </div>
   </section>
   <div class="ui-form-actions"><button class="ui-btn primary" type="submit">Save source access</button></div>
 </form>
@@ -49,4 +114,5 @@
 {% else %}
 <section class="ui-empty" role="status"><h2>No supported sources</h2><p>Add a direct PostgreSQL, HTTP API, file, Google Sheets, or OneDrive/SharePoint source in Data sources to configure assistant access.</p></section>
 {% endif %}
+</div>
 {% endblock %}

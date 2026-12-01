@@ -1,5 +1,7 @@
     /* ── identity capture ───────────────────────────────────── */
-    var SNAP = WORKSPACE && WORKSPACE.kind === 'analysis'
+    var IS_ANALYSIS_DOC = (WORKSPACE && WORKSPACE.kind === 'analysis')
+        || !!(document.body && document.body.getAttribute('data-content-kind') === 'analysis');
+    var SNAP = IS_ANALYSIS_DOC
         ? 'h1,h2,h3,h4,h5,h6,[data-fw-kind],.fw-kpi-card,.fw-section'
         : WORKSPACE
             ? '.fw-chart-container,.fw-kpi-card,[data-fw-kind]:not([data-fw-kind="Passage"]):not([data-fw-kind="passage"]),.fw-section'
@@ -23,7 +25,7 @@
     }
 
     function identify(node) {
-        if (WORKSPACE && WORKSPACE.kind === 'analysis') {
+        if (IS_ANALYSIS_DOC) {
             // Text headings inside a chart/section are the specific target;
             // only a direct component surface falls through to its component.
             var heading = node.closest('h1,h2,h3,h4,h5,h6');

@@ -33,7 +33,14 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.accounts.models import Invitation, RecoveryCode, TotpDevice, UserSession
-from apps.assistant.models import AssistantSession, LlmUsage, PrivateWork
+from apps.assistant.models import (
+    AssistantSession,
+    LlmUsage,
+    OrgSourcePolicy,
+    PrivateWork,
+    SourceAccessRequest,
+    SourceReadGrant,
+)
 from apps.core.audit import audit
 from apps.core.models import AuditLog
 from apps.datasources.models import DataSource
@@ -123,6 +130,9 @@ def footprint(user, org, *, full: bool = False) -> dict[str, object]:
         "Assistant conversations (with their transcripts)": AssistantSession.objects.filter(
             user=user, org=org
         ),
+        "Data source access requests": SourceAccessRequest.objects.filter(
+            requester=user, org=org
+        ),
         "Pending invitations to this address": invitations,
     }
 
@@ -148,9 +158,22 @@ def _subscriptions(user, org):
     return EmailSchedule.objects.filter(recipients=user, report__studio__org=org)
 
 
+def _source_access_grants(user, org):
+    """Studio AI source grants naming this person directly."""
+    return SourceReadGrant.objects.filter(users=user, studio__org=org)
+
+
+def _org_source_policies(user, org):
+    """Organization AI source policies naming this person directly."""
+    return OrgSourcePolicy.objects.filter(users=user, org=org)
+
+
 _SUBSCRIPTIONS_LABEL = (
     "Report delivery subscriptions (the schedules keep running for everyone "
     "else on them)"
+)
+_SOURCE_ACCESS_LABEL = (
+    "AI data source read memberships (policies stay in place for everyone else)"
 )
 
 
@@ -160,7 +183,10 @@ def _rows(pairs) -> list[dict]:
 
 def _footprint_count(qs):
     if qs.model is PrivateWork:
-        from apps.assistant.models import AgentRun, WorkRevision, AnalysisCandidate, PreviewPreparation, PreparedPreview
+        from apps.assistant.models import (
+            AgentRun, WorkRevision, AnalysisCandidate, PreviewPreparation, PreparedPreview,
+            DocumentPreviewPreparation, PreparedDocumentPreview,
+        )
         from apps.assistant.native_activation_models import PrivatePublicationOutput, NativeActivationOperation
         # The private-work bucket is deliberately deleted as one lineage.
         # Include its cascades in the erasure preview without loading content.
@@ -169,7 +195,9 @@ def _footprint_count(qs):
                 + AgentRun.objects.filter(work__in=qs).count()
                 + AnalysisCandidate.objects.filter(run__work__in=qs).count()
                 + PreviewPreparation.objects.filter(candidate__run__work__in=qs).count()
-                + PreparedPreview.objects.filter(candidate__run__work__in=qs).count())
+                + PreparedPreview.objects.filter(candidate__run__work__in=qs).count()
+                + DocumentPreviewPreparation.objects.filter(revision__work__in=qs).count()
+                + PreparedDocumentPreview.objects.filter(revision__work__in=qs).count())
     return qs.count()
 
 
@@ -180,7 +208,10 @@ def preview(user, org) -> dict:
 
     deleted = _rows(
         [(label, _footprint_count(qs)) for label, qs in footprint(user, org, full=full).items()]
-        + [(_SUBSCRIPTIONS_LABEL, _subscriptions(user, org).count())]
+        + [
+            (_SUBSCRIPTIONS_LABEL, _subscriptions(user, org).count()),
+            (_SOURCE_ACCESS_LABEL, _source_access_grants(user, org).count() + _org_source_policies(user, org).count()),
+        ]
     )
     if full:
         deleted += _rows(
@@ -430,6 +461,18 @@ def _export_activity(user, org, *, actor=None) -> dict:
             }
             for s in _subscriptions(user, org).select_related("report__studio")
         ],
+        "source_access_requests": [
+            {
+                "studio": r.studio.slug,
+                "datasource": r.datasource.name,
+                "status": r.status,
+                "reason": r.reason,
+                "decision_note": r.decision_note,
+                "created_at": _dt(r.created_at),
+                "decided_at": _dt(r.decided_at),
+            }
+            for r in SourceAccessRequest.objects.filter(requester=user, org=org).select_related("studio", "datasource")
+        ],
         "audit_trail": [
             {
                 "at": _dt(row.created_at),
@@ -468,6 +511,17 @@ def _unsubscribe(user, org) -> int:
     for schedule in schedules:
         schedule.recipients.remove(user)
     return len(schedules)
+
+
+def _revoke_source_access(user, org) -> int:
+    """Remove the person from studio and org AI source grants without deleting shared policies."""
+    grants = list(_source_access_grants(user, org))
+    for grant in grants:
+        grant.users.remove(user)
+    policies = list(_org_source_policies(user, org))
+    for policy in policies:
+        policy.users.remove(user)
+    return len(grants) + len(policies)
 
 
 def _scrub_audit_metadata(user) -> int:
@@ -541,6 +595,7 @@ def erase(request, user, org) -> dict:
         label: qs.delete()[0] for label, qs in footprint(user, org, full=full).items()
     }
     removed["Report delivery subscriptions"] = _unsubscribe(user, org)
+    removed["AI data source read memberships"] = _revoke_source_access(user, org)
 
     scrubbed = 0
     if full:

@@ -9,9 +9,9 @@
 </header>
 <section class="ui-form-section" aria-label="Saved source status">
   <h2>Saved configuration</h2>
-  <p data-ds-saved-evidence>{{ label }}{% if detail %} · {{ detail }}{% endif %}</p>
-  <p class="muted" data-ds-saved-scope>{% if scalar %}Available to reports {% if state.binding_scope == "org" %}in this organization{% else %}in this studio{% endif %} that list the source.{% elif state.binding_scope == "org" %}Organization credentials shared with every studio.{% else %}Credentials for this studio.{% endif %}</p>
-  <p class="muted" data-ds-connection-only{% if scalar %} hidden style="display:none"{% endif %}>A confirmation records the last test; it does not guarantee current connectivity.</p>
+  <p class="muted" style="margin:6px 0" data-ds-saved-evidence>{{ label }}{% if detail %} · {{ detail }}{% endif %}</p>
+  <p class="muted" style="margin:0 0 6px" data-ds-saved-scope>{% if scalar %}Available to reports {% if state.binding_scope == "org" %}in this organization{% else %}in this studio{% endif %} that list the source.{% elif state.binding_scope == "org" %}Organization credentials shared with every studio.{% else %}Credentials for this studio.{% endif %}</p>
+  <p class="muted" style="margin:0" data-ds-connection-only{% if scalar %} hidden style="display:none"{% endif %}>A confirmation records the last test; it does not guarantee current connectivity.</p>
   <div id="ds-editor-status" data-ds-status>
     <span class="ui-badge {{ badge }}" data-ds-badge>{{ label }}</span>
     <span class="muted" data-ds-detail>{{ detail }}</span>
@@ -65,5 +65,72 @@
     <button class="ui-btn danger" type="submit">Remove credentials</button>
   </form>{% endif %}
   <p class="ui-help" data-ds-connection-only{% if scalar %} hidden style="display:none"{% endif %}>Tests use the effective declaration and this draft. Testing a draft does not save credentials or start builds.</p>
+
+  {% if ai_access_form %}
+  <section id="ai-access" class="ui-form-section" aria-label="AI assistant access">
+    <h2>AI assistant access</h2>
+    {% if org_page %}
+    <p class="muted" style="margin:4px 0 16px">Set the organization ceiling for AI chat reads: choose which users and permission groups may read this shared source. Studio admins can only enable or narrow within these approved people and groups.</p>
+    {% else %}
+    <p class="muted" style="margin:4px 0 16px">Choose which people and permission groups may query this studio data source in AI chat.</p>
+    {% endif %}
+
+    {% if ai_pending_requests %}
+    <div data-settings-refresh="source-pending-requests" style="margin:0 0 16px">
+      <h3>Pending access requests</h3>
+      <div class="ui-table-scroll">
+      <table class="ui-table" data-mobile-cards>
+        <thead><tr><th>Requester</th>{% if org_page %}<th>Studio</th>{% endif %}<th>Reason</th><th>Requested</th><th></th></tr></thead>
+        <tbody>
+        {% for req in ai_pending_requests %}
+          <tr>
+            <td data-label="Requester"><strong>{{ req.requester.display_name }}</strong>{% if req.requester.display_name != req.requester.email %}<br><span class="muted">{{ req.requester.email }}</span>{% endif %}</td>
+            {% if org_page %}<td data-label="Studio">{{ req.studio.name }}</td>{% endif %}
+            <td data-label="Reason">{{ req.reason|default:"No reason entered" }}</td>
+            <td data-label="Requested" class="muted">{{ req.created_at|timesince }} ago</td>
+            <td data-label="Actions" class="ui-row-actions">
+              <form class="inline" method="post" action="{% if org_page %}/orgs/{{ org.slug }}/settings/datasources/access-requests/{{ req.pk }}/decide{% else %}/s/{{ org.slug }}/{{ studio.slug }}/settings/assistant-sources/access-requests/{{ req.pk }}/decide{% endif %}">
+                {% csrf_token %}<input type="hidden" name="action" value="deny"><input type="hidden" name="next" value="{{ request.get_full_path }}#ai-access">
+                <button class="ui-btn ghost" type="submit">Deny</button>
+              </form>
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      </div>
+    </div>
+    {% endif %}
+
+    <form id="ds-ai-access-form" method="post" action="{{ ai_access_action }}" data-settings-form data-settings-save>
+      {% csrf_token %}
+      {{ ai_access_form.revision }}
+      {{ ai_access_form.approve_request }}
+      {% if not org_page %}<input type="hidden" name="datasource" value="{{ state.binding.pk }}">{% endif %}
+      <input type="hidden" name="next" value="{{ request.get_full_path }}#ai-access">
+      {% if ai_access_form.non_field_errors %}<div class="ui-field-error" role="alert">{{ ai_access_form.non_field_errors }}</div>{% endif %}
+      <div class="ui-form-row">
+        <div class="ui-field ui-field-wide">
+          <label for="{{ ai_access_form.ai_discoverable.id_for_label }}">{{ ai_access_form.ai_discoverable.label }}</label>
+          {{ ai_access_form.ai_discoverable }}
+          {% if ai_access_form.ai_discoverable.errors %}<div class="ui-field-error" role="alert">{{ ai_access_form.ai_discoverable.errors }}</div>{% endif %}
+          <span class="ui-help">Discoverable sources let unauthorized users know the source exists and request access in AI chat, without exposing URLs, paths, credentials, or schemas.</span>
+        </div>
+        <div class="ui-field ui-field-wide" data-recipient-picker data-picker-label="Permitted people and groups"{% if ai_access_form.recipient_source %} data-recipient-source="{{ ai_access_form.recipient_source }}" data-recipient-people-name="users" data-recipient-group-name="groups"{% endif %}>
+          <label>Permitted people and groups</label>
+          <div data-recipient-type="people">{{ ai_access_form.users }}{{ ai_access_form.users.errors }}</div>
+          <div data-recipient-type="groups">{{ ai_access_form.groups }}{{ ai_access_form.groups.errors }}</div>
+        </div>
+        <div class="ui-field ui-field-wide">
+          <label class="ui-check-row" for="{{ ai_access_form.enabled.id_for_label }}">{{ ai_access_form.enabled }} {{ ai_access_form.enabled.label }}</label>
+          {% if ai_access_form.enabled.errors %}<div class="ui-field-error" role="alert">{{ ai_access_form.enabled.errors }}</div>{% endif %}
+        </div>
+      </div>
+      <div class="ui-form-actions" style="margin-top:16px">
+        <button class="ui-btn primary" type="submit">Save AI access</button>
+      </div>
+    </form>
+  </section>
+  {% endif %}
 </div>
 {% endblock %}

@@ -88,5 +88,9 @@ def trusted_install(installed_package, monkeypatch):
 def fast_renderer(trusted_install, monkeypatch):
     from trellum.preview.worker import prepare
     # Database tests exercise fences with an explicitly fake process boundary.
-    monkeypatch.setattr(preview_process, 'render', lambda payload, installed, *, alive, supervision=None: prepare(payload) if alive() else None)
+    monkeypatch.setattr(
+        preview_process,
+        'render',
+        lambda payload, installed, *, alive, supervision=None, max_input=preview_process.MAX_INPUT, max_output=preview_process.MAX_OUTPUT: prepare(payload) if alive() else None,
+    )
     return trusted_install

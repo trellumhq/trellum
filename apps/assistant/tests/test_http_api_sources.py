@@ -204,7 +204,6 @@ def test_portal_http_api_datasource_grant_and_fetch_tool(django_user_model, monk
         {
             "datasource": ds.pk,
             "revision": 0,
-            "relations": "/ios/\n/android/",
             "users": [user.pk],
             "enabled": True,
         },
@@ -212,9 +211,7 @@ def test_portal_http_api_datasource_grant_and_fetch_tool(django_user_model, monk
         base_url="/s/api-org/demo/settings/assistant-sources",
     )
     assert gform.is_valid(), gform.errors
-    grant = SourceReadGrant.objects.create(
-        studio=studio, datasource=ds, enabled=True, relations=gform.cleaned_data["relations"],
-    )
+    grant = SourceReadGrant.objects.create(studio=studio, datasource=ds, enabled=True)
     grant.users.add(user)
 
     # list_data_sources exposes safe metadata only (never credentials!).
@@ -223,7 +220,7 @@ def test_portal_http_api_datasource_grant_and_fetch_tool(django_user_model, monk
     assert len(listed["sources"]) == 1
     src = listed["sources"][0]
     assert src["type"] == "http_api"
-    assert src["allowed_paths"] == ["/ios/", "/android/"]
+    assert "allowed_paths" not in src
     assert "st_secret_token_12345" not in json.dumps(listed)
 
     # fetch_api_source admits durable SourceQuery(kind='api'), worker runs it,
@@ -277,9 +274,11 @@ def test_portal_http_api_datasource_grant_and_fetch_tool(django_user_model, monk
     })
     assert ref is not None and ref["context"]["rows_returned"] == 75
 
-    # Ungranted path fails admission cleanly.
-    bad = source_tools.execute(box, "fetch_api_source", {"source_id": grant.pk, "path": "/billing/invoices"})
-    assert bad.startswith("Error:") and "outside the granted" in bad
+    # Unsafe traversal or disabled POST fails admission cleanly.
+    bad = source_tools.execute(box, "fetch_api_source", {"source_id": grant.pk, "path": "/v1/../secret"})
+    assert bad.startswith("Error:") and "traversal" in bad
+    bad_post = source_tools.execute(box, "fetch_api_source", {"source_id": grant.pk, "method": "POST", "path": "/v1/items"})
+    assert bad_post.startswith("Error:") and "POST" in bad_post
 
 
 def test_real_world_json_shapes_and_json_path():

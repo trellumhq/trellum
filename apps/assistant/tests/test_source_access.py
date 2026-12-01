@@ -3,8 +3,8 @@ import pytest
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 
-from apps.assistant.models import AssistantSession, SourceReadGrant
-from apps.assistant.source_access import grants_for, policy_fingerprint, resolve_grant
+from apps.assistant.models import AssistantSession, OrgSourcePolicy, SourceReadGrant
+from apps.assistant.source_access import effective_relations, grants_for, policy_fingerprint, resolve_grant
 from apps.core import roles
 from apps.datasources.models import DataSource
 from apps.orgs.models import OrgMembership, PermissionGroupMembership
@@ -90,12 +90,11 @@ def test_session_owner_and_tenant_boundaries(source_context, member, other_studi
         resolve_grant(other_studio, source_context[1], grant.pk, session=session)
 
 
-@pytest.mark.parametrize("relations", [[], ["sales"], ["pg_catalog.pg_class"], ["pg_temp.x"], ["analytics.sales"] * 101, ["a.b", "a.b"], {"x": "y"}])
-def test_relations_are_explicit_and_bounded(source_context, relations):
-    grant = source_context[3]
-    grant.relations = relations
-    with pytest.raises(ValidationError):
-        grant.save()
+def test_source_level_grants_work_without_relations(source_context):
+    studio, _, _, grant = source_context
+    ds = DataSource.objects.create(studio=studio, name="source_level", type="postgres", config={"host": "synthetic.invalid"}, credentials={"user": "u", "password": "p"})
+    sl_grant = SourceReadGrant.objects.create(studio=studio, datasource=ds, enabled=True)
+    assert effective_relations(sl_grant) == ["*"]
 
 
 def test_source_and_principal_validation(source_context, other_studio, other_org, make_user, make_group):
@@ -117,12 +116,12 @@ def test_source_and_principal_validation(source_context, other_studio, other_org
         group.source_read_grants.add(grant)
 
 
-@pytest.mark.parametrize("change", ["relations", "revision", "credentials", "config", "provider", "principals"])
+@pytest.mark.parametrize("change", ["revision", "credentials", "config", "provider", "principals"])
 def test_policy_pin_changes(source_context, assistant_config, member, change):
     grant = resolve(source_context)
     before = policy_fingerprint(grant)
-    if change in ("relations", "revision"):
-        setattr(grant, change, ["analytics.other"] if change == "relations" else 2)
+    if change == "revision":
+        grant.revision = 2
         grant.save()
     elif change in ("credentials", "config"):
         setattr(grant.datasource, change, {"password": "rotated"} if change == "credentials" else {"host": "changed.invalid"})
@@ -176,6 +175,11 @@ def test_org_source_is_shared_but_sibling_source_is_not(source_context, studio2)
     shared = DataSource.objects.create(org=studio.org, name="shared", type="postgres")
     grant = SourceReadGrant.objects.create(studio=studio, datasource=shared, enabled=True, relations=["a.b"])
     grant.users.add(user)
+    # Org-scoped sources fail closed without an enabled organization AI ceiling policy.
+    with pytest.raises(PermissionDenied):
+        resolve_grant(studio, user, grant.pk, session=session)
+    org_policy = OrgSourcePolicy.objects.create(org=studio.org, datasource=shared, enabled=True, relations=["a.b"])
+    org_policy.users.add(user)
     assert resolve_grant(studio, user, grant.pk, session=session).pk == grant.pk
     sibling = DataSource.objects.create(studio=studio2, name="sibling", type="postgres")
     grant.datasource = sibling
@@ -187,7 +191,13 @@ def test_fingerprints_use_prefetched_policy(source_context):
     from django.db import connection
     from django.test.utils import CaptureQueriesContext
     studio, user, session, _ = source_context
+    shared = DataSource.objects.create(org=studio.org, name="shared_fp", type="postgres")
+    org_policy = OrgSourcePolicy.objects.create(org=studio.org, datasource=shared, enabled=True, relations=["analytics.sales"])
+    org_policy.users.add(user)
+    org_grant = SourceReadGrant.objects.create(studio=studio, datasource=shared, enabled=True, relations=["analytics.sales"])
+    org_grant.users.add(user)
     rows = list(grants_for(studio, user, session=session)[:25])
+    assert len(rows) == 2
     with CaptureQueriesContext(connection) as queries:
         for grant in rows:
             policy_fingerprint(grant)

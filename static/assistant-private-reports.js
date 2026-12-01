@@ -49,6 +49,7 @@
             if (opening) opening.feedback.dispose();
             opening = null; pane.classList.remove('is-opening'); pane.inert = false;
             body.style.minHeight = '';
+            frame.style.minHeight = '';
             setLoadingWork(null, false);
         }
         function beginOpening(height) {
@@ -65,6 +66,7 @@
                 root: pane, label: label,
                 cancel: cancelFn
             }) };
+            paintWorkSelection();
         }
         function finishOpening() {
             var pending = opening;
@@ -195,7 +197,12 @@
                 }
             }
             if (on) {
-                if (assistant.scrollToBottom) assistant.scrollToBottom();
+                if (assistant.scrollToBottom) {
+                    assistant.scrollToBottom();
+                    requestAnimationFrame(function () {
+                        if (root.classList.contains('authoring-overlay-open') && assistant.scrollToBottom) assistant.scrollToBottom();
+                    });
+                }
                 byId('assistantInput').focus({ preventScroll: true });
             }
         }
@@ -208,10 +215,13 @@
             overlay(false); byId('privateReportChat').focus({ preventScroll: true }); e.preventDefault();
         });
         function prefix() { return base + '/sessions/' + conversation; }
-        function clearFrame() {
+        function resetFrameChrome() {
             selectButton.disabled = true; selectButton.setAttribute('aria-pressed', 'false'); selectionTarget = null;
             displayed = null; keep.hidden = true; licence.hidden = true; source.removeAttribute('href');
             byId('privateReportLicenceText').textContent = '';
+        }
+        function clearFrame() {
+            resetFrameChrome();
             frame.querySelectorAll('iframe').forEach(function (n) { if (n.trellumInteraction) n.trellumInteraction.close(); n.removeAttribute('srcdoc'); n.remove(); });
         }
         function stopReport() {
@@ -219,6 +229,7 @@
             ++reportGeneration; clearTimeout(pollTimer);
             if (reportAbort) reportAbort.abort(); reportAbort = null;
             stopOpening();
+            frame.style.minHeight = '';
             clearFrame(); generatedDate.hidden = true; regenerate.hidden = true; cancel.hidden = prepare.hidden = true;
         }
         function pauseReport() {
@@ -263,7 +274,7 @@
             }).finally(function () {
                 if (writeAbort === controller) {
                     writing = false; writeAbort = null; prepare.disabled = cancel.disabled = false;
-                    keep.disabled = !!(displayed && selection() && selection().row.kept_preview_id === displayed.id);
+                    keep.disabled = !!(displayed && selection() && keptPreviewId(selection().row) === displayed.id);
                 }
             });
         }
@@ -315,18 +326,27 @@
                 overlay(true, { preserve: true });
             }
         }
+        function isDocWork(r) { return !!(r && r.output_kind === 'analysis_document'); }
+        function isPreviewableWork(r) {
+            var k = (r && (r.output_kind || r.kind)) || 'report';
+            return k === 'report' || k === 'analysis_document';
+        }
+        function keptPreviewId(r) { return isDocWork(r) ? r.kept_document_preview_id : r.kept_preview_id; }
         function workState(r) {
             if (!r.kept_revision_id) return 'Draft';
             // Source and output identities both matter; revision numbers are labels.
             var sourceMatches = r.latest_revision && r.latest_revision === r.kept_revision_id;
-            var outputMatches = r.preparation
-                ? r.kept_preview_id && r.preparation === r.kept_preparation
-                    && r.preview_revision === r.latest_revision && r.preview_candidate === r.candidate
-                : !r.candidate && !r.kept_preview_id;
+            var kp = keptPreviewId(r);
+            var outputMatches = isDocWork(r)
+                ? (r.preparation ? kp && r.preparation === r.kept_preparation && r.preview_revision === r.latest_revision : !kp)
+                : (r.preparation
+                    ? kp && r.preparation === r.kept_preparation
+                        && r.preview_revision === r.latest_revision && r.preview_candidate === r.candidate
+                    : !r.candidate && !kp);
             return sourceMatches && outputMatches ? 'Kept' : 'Changed';
         }
         function paintWorkSelection() {
-            var selected = chatView.getAttribute('aria-pressed') !== 'true' && active;
+            var selected = (opening || chatView.getAttribute('aria-pressed') !== 'true') && active;
             list.querySelectorAll('li[data-work]').forEach(function (li) {
                 var on = li.dataset.work === selected;
                 li.classList.toggle('is-selected', on);
@@ -340,7 +360,7 @@
             var stateText = { Draft: 'Working draft', Kept: 'Kept in this chat', Changed: 'Changes not kept' }[state];
             var versions = 'Latest source v' + r.latest_number;
             if (r.preview_number) versions += ' · Latest output from source v' + r.preview_number;
-            if (r.kept_number) versions += ' · Kept source v' + r.kept_number + (r.kept_expired_at ? ' (generated data expired)' : r.kept_preview_id ? ' with its exact output' : ' (source only)');
+            if (r.kept_number) versions += ' · Kept source v' + r.kept_number + (r.kept_expired_at ? ' (generated data expired)' : keptPreviewId(r) ? ' with its exact output' : ' (source only)');
             var details = node('details', ''); details.className = 'assistant-work-detail-disclosure';
             var wasOpen = detail.querySelector('details') && detail.querySelector('details').open;
             if (wasOpen) details.open = true;
@@ -357,12 +377,13 @@
                 ? 'Stored in this chat; configured cleanup may remove it.'
                 : state === 'Kept' ? 'This exact version is kept in this chat.'
                     : 'The latest changes are not kept. Your kept version remains available.'));
-            if ((r.output_kind || r.kind) === 'report' && entry) {
+            if (isPreviewableWork(r) && entry) {
                 var viewed = (entry.kept ? r.kept_expired_at : r.preview_expired_at) ? 'Private generated data expired.' : displayed ? 'Viewing output from source v' + entry.number
                     : entry.preparation ? 'Opening output from source v' + entry.number : 'No prepared output open.';
-                if (displayed) viewed += displayed.id === r.kept_preview_id && displayed.revision === r.kept_revision_id
+                if (displayed) viewed += displayed.id === keptPreviewId(r) && displayed.revision === r.kept_revision_id
                     ? ' · This exact output is kept.' : ' · This output is not the kept output.';
                 bodyWrap.appendChild(node('p', viewed));
+                if (isDocWork(r) && r.capture_expired) bodyWrap.appendChild(node('p', 'Attached evidence capture expired; source remains saved.'));
             }
             bodyWrap.appendChild(node('p', r.kept_expired_at ? 'Your source remains saved in this chat.' : 'Keep retains this version in the chat. It does not share or publish it.'));
             details.appendChild(bodyWrap);
@@ -371,8 +392,8 @@
         }
         function revisionLabel(entry) {
             var r = entry.row;
-            if (!entry.preparation && !r.candidate) return 'Source v' + r.latest_number + ' · Not kept';
-            return 'Preview v' + entry.number
+            if (!entry.preparation && !r.candidate && !isDocWork(r)) return 'Source v' + r.latest_number + ' · Not kept';
+            return (isDocWork(r) ? 'Preview v' : 'Preview v') + (entry.number || r.latest_number || 1)
                 + (r.kept_number ? ' · Kept v' + r.kept_number + ' stays pinned' : ' · Not kept')
                 + (r.latest_number ? ' · Source v' + r.latest_number : '');
         }
@@ -384,14 +405,20 @@
             stopReport(); active = id;
             var entry = selection(); if (!entry) return;
             restored = true; closeNavigation();
-            if ((entry.row.output_kind || entry.row.kind || 'report') !== 'report') {
+            if (!isPreviewableWork(entry.row)) {
                 showReport(false); assistant.analysis(entry.row); chatView.setAttribute('aria-pressed', 'false');
                 paintWorkSelection();
                 if (!restoring) viewURL(id); return;
             }
+            var doc = isDocWork(entry.row);
             if (!restoring) viewURL(id, entry.kept);
             byId('privateReportVersion').textContent = revisionLabel(entry);
+            var pubBtn = byId('publicationReviewOpen');
+            if (pubBtn) pubBtn.textContent = doc ? 'Publish analysis' : 'Review publication';
+            var closeBtn = byId('privateReportClose');
+            if (closeBtn) closeBtn.textContent = doc ? 'Close analysis' : 'Close report';
             if (entry.preparation) { beginOpening(previousHeight); loadStatus(entry.preparation); }
+            else if (doc) { showReport(true); paintTabs(); window.scrollTo(0, 0); reportStatus.textContent = entry.row.capture_expired ? 'Attached evidence capture expired; source remains saved.' : 'Prepare a validated preview of this analysis.'; prepare.hidden = !!entry.row.capture_expired || !entry.row.latest_revision; regenerate.hidden = true; }
             else { showReport(true); paintTabs(); window.scrollTo(0, 0); reportStatus.textContent = entry.row.candidate_expired_at ? 'Generated data expired. Your source is saved.' : 'Prepare a validated native preview of this private report.'; prepare.hidden = !!entry.row.candidate_expired_at || !entry.row.candidate; regenerate.hidden = !entry.row.candidate_expired_at || root.dataset.regenerationAuthor !== '1'; }
         }
         function reopen(row, kept, fresh, exactPreparation, restoring) {
@@ -405,8 +432,9 @@
             clearTimeout(pollTimer);
             if (reportAbort) reportAbort.abort();
             var serial = reportGeneration, chatSerial = generation, controller = reportAbort = new AbortController();
-            if (!displayed && !opening) reportStatus.textContent = 'Loading private preview…';
-            var path = prefix() + '/previews/' + encodeURIComponent(id);
+            var currentEntry = selection(), isDoc = isDocWork(currentEntry && currentEntry.row);
+            if (!displayed && !opening) reportStatus.textContent = isDoc ? 'Loading analysis preview…' : 'Loading private preview…';
+            var path = prefix() + (isDoc ? '/document-preparations/' : '/previews/') + encodeURIComponent(id);
             request(path, controller).then(function (j) {
                 if (serial !== reportGeneration || chatSerial !== generation || controller.signal.aborted) return;
                 if (j.state === 'ready') {
@@ -415,9 +443,14 @@
                         pollTimer = setTimeout(function () { loadStatus(id); }, 10000);
                         return;
                     }
-                    return request(path + '/content', controller).then(function (payload) {
+                    var contentUrl = (isDoc && j.content_url) ? j.content_url : (path + '/content');
+                    return request(contentUrl, controller).then(function (payload) {
                         if (serial !== reportGeneration || chatSerial !== generation || controller.signal.aborted || document.hidden) return;
-                        clearFrame();
+                        var swapInPlace = !opening && !!frame.querySelector('iframe');
+                        var holdHeight = swapInPlace ? Math.ceil(frame.getBoundingClientRect().height) : 0;
+                        if (swapInPlace) resetFrameChrome();
+                        else clearFrame();
+                        if (holdHeight > 0) frame.style.minHeight = holdHeight + 'px';
                         var entry = selection(), workId = entry.row.id, revision = payload.revision, stateKey = viewStateKey(workId, revision), state;
                         var freshPrepare = !!(entry && entry.freshPrepare);
                         if (entry) entry.freshPrepare = false;
@@ -431,10 +464,11 @@
                             ? state
                             : Object.assign({}, state && typeof state === 'object' ? state : {}, { pageScroll: 0 });
                         window.TrellumNativeFrame(frame, payload, true, {
+                            preservePrevious: swapInPlace,
                             state: frameState,
                             onLayoutReady: function () {
                                 if (serial !== reportGeneration || chatSerial !== generation || document.hidden || publication.isOpen()) return false;
-                                clearTimeout(renderTimer); return finishOpening();
+                                clearTimeout(renderTimer); frame.style.minHeight = ''; return finishOpening();
                             },
                             onReady: function () { if (serial === reportGeneration && chatSerial === generation) { selectButton.disabled = false; syncFrameQueue(); } },
                             onSelecting: function (on) { if (serial === reportGeneration) { selectButton.setAttribute('aria-pressed', String(on)); if (!on && !root.classList.contains('authoring-overlay-open')) selectButton.focus({ preventScroll: true }); } },
@@ -478,6 +512,39 @@
                                     selectionTarget = { target: Object.assign({}, target, { title: target.title || target.kind }), ref: ref }; queueDraft.hidden = false;
                                 }).catch(function (e) { if (serial === reportGeneration) reportStatus.textContent = e.message; });
                                 overlay(true);
+                            },
+                            onChartCaptured: function (cap) {
+                                if (serial !== reportGeneration || chatSerial !== generation || !cap) return;
+                                if (!cap.ok) { reportStatus.textContent = cap.error || 'Could not capture chart.'; return; }
+                                var capOp = (window.crypto && crypto.randomUUID) ? crypto.randomUUID()
+                                    : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
+                                        var b = (window.crypto && window.crypto.getRandomValues) ? (window.crypto.getRandomValues(new Uint8Array(1))[0] & 15) : (Math.random() * 16 | 0);
+                                        return (c === 'x' ? b : (b & 0x3 | 0x8)).toString(16);
+                                    });
+                                var capNote = (typeof cap.note === 'string' ? cap.note.trim().slice(0, 1000) : '');
+                                reportStatus.textContent = 'Capturing chart as analysis evidence…';
+                                request(prefix() + '/captures', new AbortController(), {
+                                    operation_uuid: capOp,
+                                    origin: 'private_chart',
+                                    note: capNote,
+                                    payload: {
+                                        work_id: workId,
+                                        revision_id: revision,
+                                        preview_id: payload.id,
+                                        component_id: cap.component_id || '',
+                                        component_title: cap.component_title || '',
+                                        filters: (cap.filters && typeof cap.filters === 'object' && !Array.isArray(cap.filters)) ? cap.filters : {},
+                                        captured_at: cap.captured_at || new Date().toISOString(),
+                                        png_base64: cap.image_base64 || ''
+                                    }
+                                }).then(function () {
+                                    if (serial !== reportGeneration || chatSerial !== generation) return;
+                                    reportStatus.textContent = capNote ? 'Chart & context added to workspace evidence.' : 'Chart added to workspace evidence.';
+                                    if (assistant.refreshCaptures) assistant.refreshCaptures();
+                                }).catch(function (err) {
+                                    if (serial !== reportGeneration || chatSerial !== generation) return;
+                                    reportStatus.textContent = (err && err.message) || 'Could not capture chart.';
+                                });
                             }
                         });
                         clearTimeout(renderTimer);
@@ -491,8 +558,9 @@
                         entry.row.title = payload.title; entry.number = payload.revision_number;
                         if (!opening) byId('chatViewTitle').textContent = payload.title;
                         byId('privateReportVersion').textContent = revisionLabel(entry);
-                        keep.hidden = false; keep.textContent = entry.row.kept_preview_id === payload.id ? 'Kept this version' : 'Keep this version';
-                        keep.disabled = entry.row.kept_preview_id === payload.id;
+                        var isKept = keptPreviewId(entry.row) === payload.id;
+                        keep.hidden = false; keep.textContent = isKept ? 'Kept this version' : 'Keep this version';
+                        keep.disabled = isKept;
                         paintWorkSelection();
                         source.href = payload.source_url; byId('privateReportLicenceText').textContent = payload.licence_text; licence.hidden = false;
                         reportStatus.textContent = ''; paintTabs(); refresh();
@@ -500,7 +568,7 @@
                     });
                 }
                 if (j.state === 'data_expired') {
-                    clearFrame(); generatedDate.textContent = j.generated_at ? 'Generated ' + new Date(j.generated_at).toLocaleString() + ' · Regeneration uses current data; sending may use AI.' : 'Regeneration uses current data; sending may use AI.'; generatedDate.hidden = false; cancel.hidden = prepare.hidden = true; regenerate.hidden = root.dataset.regenerationAuthor !== '1'; reportStatus.textContent = j.message; finishOpening(); return;
+                    clearFrame(); generatedDate.textContent = j.generated_at ? 'Generated ' + new Date(j.generated_at).toLocaleString() + (isDoc ? ' · Source remains saved.' : ' · Regeneration uses current data; sending may use AI.') : (isDoc ? 'Preview expired. Source remains saved.' : 'Regeneration uses current data; sending may use AI.'); generatedDate.hidden = false; cancel.hidden = prepare.hidden = true; regenerate.hidden = isDoc || root.dataset.regenerationAuthor !== '1'; reportStatus.textContent = j.message; finishOpening(); return;
                 }
                 if (j.state === 'accepted' || j.state === 'running') {
                     var activeEntry = selection();
@@ -609,18 +677,21 @@
                     var entry = open.get(r.id);
                     if (entry) {
                         var prevCandidate = entry.row.candidate;
-                        var sameCandidate = prevCandidate === r.candidate;
+                        var prevRevision = entry.row.latest_revision;
+                        var doc = isDocWork(r);
+                        var sameSource = doc ? (prevRevision === r.latest_revision) : (prevCandidate === r.candidate);
                         entry.row = r;
-                        var isPinned = !!(entry.kept || entry.exact || (displayed && r.kept_preview_id && displayed.id === r.kept_preview_id));
+                        var isPinned = !!(entry.kept || entry.exact || (displayed && keptPreviewId(r) && displayed.id === keptPreviewId(r)));
                         // Exact kept or displayed output identities never move with metadata.
-                        var admitted = r.pending_preparation || (r.preview_candidate === r.candidate
-                            && r.preview_revision === r.latest_revision && r.preparation);
+                        var admitted = doc
+                            ? (r.pending_preparation || (r.preview_revision === r.latest_revision && r.preparation))
+                            : (r.pending_preparation || (r.preview_candidate === r.candidate && r.preview_revision === r.latest_revision && r.preparation));
                         if (!isPinned && admitted && entry.preparation !== admitted) {
-                            if (sameCandidate && !entry.preparation && !displayed) {
+                            if (sameSource && !entry.preparation && !displayed) {
                                 entry.preparation = admitted;
                                 entry.freshPrepare = true;
                                 if (active === r.id && !pane.hidden && !publication.isOpen()) loadStatus(entry.preparation);
-                            } else if (!sameCandidate && prevCandidate) {
+                            } else if (!sameSource && (doc ? prevRevision : prevCandidate)) {
                                 entry.preparation = admitted;
                                 entry.freshPrepare = true;
                                 entry.number = r.preview_number || r.latest_number;
@@ -633,16 +704,21 @@
                         if (active === r.id) {
                             byId('privateReportVersion').textContent = revisionLabel(entry);
                             if (displayed && !writing) {
-                                keep.textContent = r.kept_preview_id === displayed.id ? 'Kept this version' : 'Keep this version';
-                                keep.disabled = r.kept_preview_id === displayed.id;
+                                keep.textContent = keptPreviewId(r) === displayed.id ? 'Kept this version' : 'Keep this version';
+                                keep.disabled = keptPreviewId(r) === displayed.id;
                             }
                         }
                     }
-                    var outputKind = r.output_kind || r.kind || 'report', analysis = outputKind !== 'report';
-                    var kindLabel = outputKind === 'report' ? 'Report' : outputKind === 'analysis' ? 'Analysis' : 'Source work';
+                    var outputKind = r.output_kind || r.kind || 'report';
+                    var isDoc = outputKind === 'analysis_document';
+                    var analysis = outputKind === 'analysis' || outputKind === 'source';
+                    var kindLabel = isDoc ? (r.document_format === 'presentation' ? 'Presentation' : 'Analysis')
+                        : outputKind === 'report' ? 'Report'
+                        : outputKind === 'analysis' ? 'Analysis' : 'Source work';
                     var title = r.title || r.label || kindLabel + ' · ' + r.id.slice(0, 8);
                     var sig = JSON.stringify([
-                        outputKind, title, workState(r), r.preparation || '', r.pending_preparation || '',
+                        outputKind, r.document_format || '', !!r.capture_expired, title, workState(r),
+                        r.preparation || '', r.pending_preparation || '',
                         r.preview_number || 0, r.kept_preparation || '', r.kept_number || 0,
                         r.candidate || '', r.preview_candidate || '',
                         r.candidate_expired_at || '', r.preview_expired_at || '', r.kept_expired_at || ''
@@ -664,7 +740,7 @@
                     var caption = node('span', ''); caption.className = 'assistant-tree-caption'; caption.appendChild(node('span', title));
                     label.append(byId('chatTreeIcon-' + (analysis ? 'analysis' : 'report')).content.firstElementChild.cloneNode(true), caption);
                     li.dataset.work = r.id; label.dataset.work = r.id; label.type = 'button'; label.className = 'ui-btn ghost assistant-work-open';
-                    if (active === r.id && chatView.getAttribute('aria-pressed') !== 'true') label.setAttribute('aria-current', 'page');
+                    if (active === r.id && (opening || chatView.getAttribute('aria-pressed') !== 'true')) label.setAttribute('aria-current', 'page');
                     label.title = title;
                     var st = workState(r);
                     var badge = node('span', st); badge.className = 'ui-badge assistant-work-badge is-' + st.toLowerCase();
@@ -692,11 +768,14 @@
                         b.dataset.workAction = text.replace(/ v\d+$/, '');
                         b.addEventListener('click', function () { closeWorkMenu(actions, true); fn(); }); menu.appendChild(b);
                     }
-                    if (root.dataset.regenerationAuthor === '1' && (r.candidate_expired_at || r.preview_expired_at || r.kept_expired_at)) button('Regenerate / Open in Chat', function () { regenerateWork(r); });
-                    if (!analysis) button('Review publication', function () { reopen(r, false); publication.open(r); });
+                    if (!isDoc && root.dataset.regenerationAuthor === '1' && (r.candidate_expired_at || r.preview_expired_at || r.kept_expired_at)) button('Regenerate / Open in Chat', function () { regenerateWork(r); });
+                    if (isPreviewableWork(r)) button(isDoc ? 'Publish analysis' : 'Review publication', function () { reopen(r, false); publication.open(r); });
                     if (r.preparation) button('Open preview v' + r.preview_number, function () { reopen(r, false, false, r.preparation); });
+                    else if (isDoc && r.latest_revision) button('Open draft', function () { reopen(r, false); });
                     else if (r.candidate && !analysis) button('Open report', function () { reopen(r, false); });
-                    if (r.candidate && r.preparation && !r.pending_preparation && r.preview_candidate !== r.candidate)
+                    if (isDoc && r.latest_revision && r.preparation && !r.pending_preparation && r.preview_revision !== r.latest_revision)
+                        button('Prepare latest preview', function () { reopen(r, false, true); });
+                    else if (r.candidate && r.preparation && !r.pending_preparation && r.preview_candidate !== r.candidate)
                         button('Prepare latest result', function () { reopen(r, false, true); });
                     if (r.kept_preparation && r.kept_preparation !== r.preparation)
                         button('Open kept v' + r.kept_number, function () { reopen(r, true); });
@@ -811,14 +890,22 @@
         regenerate.addEventListener('click', function () { var entry = selection(); if (entry) regenerateWork(entry.row, entry.preparation); });
         keep.addEventListener('click', function () {
             if (!displayed || writing) return;
-            var pin = displayed, entry = selection();
-            action(prefix() + '/previews/' + pin.preparation + '/keep', {}, function (j) {
-                entry.row.kept_preview_id = j.kept_preview; entry.row.kept_revision_id = j.kept_revision;
+            var pin = displayed, entry = selection(), doc = isDocWork(entry && entry.row);
+            var keepPath = prefix() + (doc ? '/document-preparations/' : '/previews/') + pin.preparation + '/keep';
+            action(keepPath, {}, function (j) {
+                if (doc) {
+                    entry.row.kept_document_preview_id = j.kept_document_preview;
+                } else {
+                    entry.row.kept_preview_id = j.kept_preview;
+                }
+                entry.row.kept_revision_id = j.kept_revision;
                 entry.row.kept_preparation = pin.preparation;
                 entry.row.kept_number = entry.number;
                 var listed = visibleWork.get(entry.row.id);
                 if (listed && listed !== entry.row) {
-                    listed.kept_preview_id = j.kept_preview; listed.kept_revision_id = j.kept_revision;
+                    if (doc) listed.kept_document_preview_id = j.kept_document_preview;
+                    else listed.kept_preview_id = j.kept_preview;
+                    listed.kept_revision_id = j.kept_revision;
                     listed.kept_preparation = pin.preparation; listed.kept_number = entry.number;
                 }
                 keep.textContent = 'Kept this version'; keep.disabled = true;
@@ -829,15 +916,21 @@
         prepare.addEventListener('click', function () {
             var entry = selection(); if (!entry || writing) return;
             stopReport();
+            var doc = isDocWork(entry.row);
             var key = window.crypto && crypto.randomUUID ? crypto.randomUUID()
                 : 'preview-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
-            action(prefix() + '/candidates/' + entry.row.candidate + '/prepare', { idempotency_key: key }, function (j) {
+            var prepPath = doc
+                ? (prefix() + '/work/' + entry.row.id + '/revisions/' + entry.row.latest_revision + '/prepare')
+                : (prefix() + '/candidates/' + entry.row.candidate + '/prepare');
+            action(prepPath, { idempotency_key: key }, function (j) {
                 entry.preparation = j.id; entry.kept = false; entry.freshPrepare = true; prepare.hidden = true; window.scrollTo(0, 0); loadStatus(j.id);
             });
         });
         cancel.addEventListener('click', function () {
             var entry = selection(); if (!entry || !entry.preparation) return;
-            stopReport(); action(prefix() + '/previews/' + entry.preparation + '/cancel', {}, function () {
+            stopReport();
+            var cancelPath = prefix() + (isDocWork(entry.row) ? '/document-preparations/' : '/previews/') + entry.preparation + '/cancel';
+            action(cancelPath, {}, function () {
                 reportStatus.textContent = 'Preparation cancelled.'; prepare.hidden = false;
             });
         });

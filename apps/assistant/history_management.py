@@ -31,6 +31,7 @@ def metadata(request):
     from apps.reports.models import Report
     from .run_models import AgentExecutionReservation, AgentRun
     from .preview_models import PreviewReservation, PreviewPreparation
+    from .document_models import DocumentPreviewPreparation, WorkspaceCapture
     from .source_models import SourceExecutionReservation, SourceQuery
     from .publication_operation_models import PublicationOperation
     from .native_activation_models import NativeActivationOperation
@@ -64,7 +65,11 @@ def metadata(request):
         active_verification=Exists(RemoteVerification.objects.filter(work__session_id=OuterRef('pk')).filter(Q(state__in=('pending', 'running')) | Q(pk__in=RemoteVerificationSlot.objects.values('verification')))),
         active_review=Exists(ReviewPreparation.objects.filter(work__session_id=OuterRef('pk'), state='pending')),
         active_run=Exists(AgentRun.objects.filter(session_id=OuterRef('pk'), state__in=('accepted', 'running', 'unconfirmed'))),
-        active_preview=Exists(PreviewPreparation.objects.filter(candidate__run__session_id=OuterRef('pk'), state__in=('accepted', 'running', 'unconfirmed'))),
+        active_preview=(
+            Exists(PreviewPreparation.objects.filter(candidate__run__session_id=OuterRef('pk'), state__in=('accepted', 'running', 'unconfirmed')))
+            | Exists(DocumentPreviewPreparation.objects.filter(revision__work__session_id=OuterRef('pk'), state__in=('accepted', 'running', 'unconfirmed')))
+            | Exists(WorkspaceCapture.objects.filter(session_id=OuterRef('pk'), state__in=('accepted', 'running', 'unconfirmed')))
+        ),
         active_publication=Exists(PublicationOperation.objects.filter(work__session_id=OuterRef('pk'), state__in=('queued', 'checking', 'publishing', 'unconfirmed'))),
         active_activation=Exists(NativeActivationOperation.objects.filter(output__review__work__session_id=OuterRef('pk'), state__in=('accepted', 'running', 'unconfirmed'))),
         reserved_publication=Exists(PublicationOperation.objects.filter(work__session_id=OuterRef('pk'), pk__in=PublicationSlot.objects.values('operation'))),

@@ -133,6 +133,16 @@ class DataSourceForm(forms.Form):
         choices=[("studio", "This studio only"), ("org", "Entire organization")],
         initial="studio", widget=forms.RadioSelect, required=False,
     )
+    ai_discoverable = forms.ChoiceField(
+        required=False,
+        label="AI chat visibility",
+        choices=[
+            ("true", "Discoverable — unauthorized users can see it exists and request access"),
+            ("false", "Hidden — invisible to unauthorized users in AI chat"),
+        ],
+        initial="true",
+        help_text="Controls whether AI chat reveals this source's name and description to users who do not yet have read access.",
+    )
 
     def __init__(
         self, *args, instance: DataSource | None = None, studio=None, org=None,
@@ -146,6 +156,7 @@ class DataSourceForm(forms.Form):
                     "type": instance.type,
                     "description": instance.description,
                     "scope": instance.scope,
+                    "ai_discoverable": "false" if instance.ai_discoverable is False else "true",
                     **{k: v for k, v in (instance.config or {}).items()},
                     "user": (instance.credentials or {}).get("user", ""),
                     # password/client_secret/credentials_json stay blank (write-only)
@@ -356,6 +367,8 @@ class DataSourceForm(forms.Form):
         ds.name = data["name"]
         ds.type = data["type"]
         ds.description = data.get("description", "")
+        if self.is_bound and self.data.get("ai_discoverable") in ("true", "false"):
+            ds.ai_discoverable = self.data["ai_discoverable"] == "true"
         ds.config = config
         ds.credentials = stored or None
         return ds

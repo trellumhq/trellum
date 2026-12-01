@@ -104,7 +104,7 @@ def _work_items(rows, **ctx):
     pins = authoring_access.merge(*(row.pins or [] for row in rows), limit=500 * authoring_access.MAX_PINS)
     authoring_access.authorize(pins, limit=500 * authoring_access.MAX_PINS, **ctx)
     return [dict(kind='work', id=_token('work', row.pk, **ctx), revision=str(row.revision),
-        label={'analysis': 'Analysis', 'report': 'Report draft'}.get(row.output_kind, 'Source') + ' · ' + str(row.pk)[:8],
+        label={'analysis': 'Analysis', 'analysis_document': 'Analysis draft', 'report': 'Report draft'}.get(row.output_kind, 'Source') + ' · ' + str(row.pk)[:8],
         output_kind=row.output_kind or 'source', work_id=str(row.pk)) for row in rows if row.revision]
 
 

@@ -35,13 +35,19 @@ class PrivatePublicationOutput(models.Model):
     candidate = models.ForeignKey(
         "assistant.AnalysisCandidate", null=True, db_index=False,
         on_delete=models.CASCADE, related_name="staged_outputs")
+    document_output = models.ForeignKey(
+        "assistant.PreparedDocumentPreview", null=True, db_index=False,
+        on_delete=models.CASCADE, related_name="staged_outputs")
     expires_at = models.DateTimeField(db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
     objects = StagedOutputManager()
 
     class Meta:
         base_manager_name = 'objects'
-        indexes = [models.Index(fields=['candidate'], name='assistant_staged_candidate_idx')]
+        indexes = [
+            models.Index(fields=['candidate'], name='assistant_staged_candidate_idx'),
+            models.Index(fields=['document_output'], name='assistant_staged_doc_out_idx'),
+        ]
 
     @transaction.atomic
     def save(self, *args, **kwargs):
@@ -50,6 +56,11 @@ class PrivatePublicationOutput(models.Model):
         if self._state.adding and self.candidate_id is not None:
             from .analysis_models import AnalysisCandidate
             if AnalysisCandidate.objects.filter(pk=self.candidate_id, data_expired_at__isnull=False).exists():
+                from .payload_tombstones import GeneratedDataExpired
+                raise GeneratedDataExpired()
+        if self._state.adding and self.document_output_id is not None:
+            from .document_models import PreparedDocumentPreview
+            if PreparedDocumentPreview.objects.filter(pk=self.document_output_id, data_expired_at__isnull=False).exists():
                 from .payload_tombstones import GeneratedDataExpired
                 raise GeneratedDataExpired()
         if self._state.adding:

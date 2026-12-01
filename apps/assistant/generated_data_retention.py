@@ -200,17 +200,93 @@ def _query(row, session, now, *, dry_run):
     return dict(query_results=1, logical_retained_bytes_removed=size)
 
 
+def _capture_family(capture, session, now, *, dry_run):
+    from .document_models import PreparedDocumentPreview, RevisionCapture, WorkspaceCapture
+    if capture.state != 'ready' or capture.finished_at is None:
+        raise Deferred('deferred_unknown_age')
+    rev_ids = list(RevisionCapture.objects.filter(capture_id=capture.pk).values_list('revision_id', flat=True)[:101])
+    if len(rev_ids) > MAX_IDENTITIES:
+        raise Deferred('deferred_oversized')
+    work_ids = list(WorkRevision.objects.filter(pk__in=rev_ids).values_list('work_id', flat=True).distinct()[:101])
+    if SourceReview.objects.filter(work_id__in=work_ids, expires_at__gt=now).exists():
+        raise Deferred('deferred_active')
+    outputs = list(PreparedDocumentPreview.objects.select_for_update().defer('content').filter(
+        revision_id__in=rev_ids).order_by('pk')[:101])
+    stages = list(PrivatePublicationOutput.objects.select_for_update().filter(
+        document_output_id__in=[o.pk for o in outputs]).order_by('pk')[:101])
+    if len(outputs) + len(stages) + 1 > MAX_IDENTITIES:
+        raise Deferred('deferred_oversized')
+    size = (capture.byte_count if capture.retained_byte_count is None else capture.retained_byte_count) + sum(
+        r.byte_count if r.retained_byte_count is None else r.retained_byte_count for r in [*outputs, *stages]
+    )
+    if size > MAX_FAMILY_BYTES:
+        raise Deferred('deferred_oversized')
+    _preserve(session, dry_run=dry_run)
+    if not dry_run:
+        removed_rows = 0
+        if capture.data_expired_at is None:
+            removed_rows += WorkspaceCapture.objects.all()._erase_generated_payload(identity=capture.pk, expired_at=now)
+        for row in [*outputs, *stages]:
+            if row.data_expired_at is None:
+                removed_rows += type(row).objects.all()._erase_generated_payload(identity=row.pk, expired_at=now)
+    else:
+        removed_rows = sum(r.data_expired_at is None for r in [capture, *outputs, *stages])
+    return dict(payload_families=1, payload_rows=removed_rows, logical_retained_bytes_removed=size)
+
+
+def _doc_preview_family(output, session, now, *, dry_run):
+    from .document_models import PreparedDocumentPreview
+    if SourceReview.objects.filter(work_id=output.revision.work_id, expires_at__gt=now).exists():
+        raise Deferred('deferred_active')
+    stages = list(PrivatePublicationOutput.objects.select_for_update().filter(
+        document_output_id=output.pk).order_by('pk')[:101])
+    if len(stages) + 1 > MAX_IDENTITIES:
+        raise Deferred('deferred_oversized')
+    rows = [output, *stages]
+    size = sum(r.byte_count if r.retained_byte_count is None else r.retained_byte_count for r in rows)
+    if size > MAX_FAMILY_BYTES:
+        raise Deferred('deferred_oversized')
+    _preserve(session, work_id=output.revision.work_id, dry_run=dry_run)
+    if not dry_run:
+        for row in rows:
+            type(row).objects.all()._erase_generated_payload(identity=row.pk, expired_at=now)
+    return dict(payload_families=1, payload_rows=sum(r.data_expired_at is None for r in rows),
+                logical_retained_bytes_removed=size)
+
+
 def _one(kind, identity, *, org_id, policy_id, end, dry_run):
-    model = AnalysisCandidate if kind == 'candidate' else SourceQuery
+    from .document_models import PreparedDocumentPreview, WorkspaceCapture
+    if kind == 'candidate':
+        model = AnalysisCandidate
+    elif kind == 'capture':
+        model = WorkspaceCapture
+    elif kind == 'document_preview':
+        model = PreparedDocumentPreview
+    else:
+        model = SourceQuery
     # Only scalar metadata before the safety/work locks; re-read exact identity
     # under those locks before inspecting bytes or authorizing any mutation.
     with transaction.atomic(), retention._budget(end):
         retention._limits()
-        scope = model.objects.filter(pk=identity).values(
-            *(['run__studio_id', 'run__session_id'] if kind == 'candidate' else ['studio_id', 'session_id'])).first()
+        if kind == 'candidate':
+            fields = ['run__studio_id', 'run__session_id']
+        elif kind == 'capture':
+            fields = ['session__studio_id', 'session_id']
+        elif kind == 'document_preview':
+            fields = ['revision__work__studio_id', 'revision__work__session_id']
+        else:
+            fields = ['studio_id', 'session_id']
+        scope = model.objects.filter(pk=identity).values(*fields).first()
     if scope is None:
         return {'already_empty': 1}
-    studio_id, session_id = (scope['run__studio_id'], scope['run__session_id']) if kind == 'candidate' else (scope['studio_id'], scope['session_id'])
+    if kind == 'candidate':
+        studio_id, session_id = scope['run__studio_id'], scope['run__session_id']
+    elif kind == 'capture':
+        studio_id, session_id = scope['session__studio_id'], scope['session_id']
+    elif kind == 'document_preview':
+        studio_id, session_id = scope['revision__work__studio_id'], scope['revision__work__session_id']
+    else:
+        studio_id, session_id = scope['studio_id'], scope['session_id']
     with quarantine.safety_lock(studio_id), transaction.atomic(), retention._budget(end):
         retention._limits()
         if not retention._try_scope():
@@ -236,6 +312,14 @@ def _one(kind, identity, *, org_id, policy_id, end, dry_run):
         if kind == 'candidate':
             row = model.objects.select_for_update(nowait=True, of=('self',)).defer('content').select_related('run').get(pk=identity, run__org_id=org_id)
             expired, generated = row.data_expired_at, row.created_at
+        elif kind == 'capture':
+            row = model.objects.select_for_update(nowait=True, of=('self',)).defer('payload', 'origin_facts').get(pk=identity, session__org_id=org_id)
+            expired, generated = row.data_expired_at, row.created_at
+            if row.state in ('accepted', 'running', 'unconfirmed'):
+                raise Deferred('deferred_uncertain')
+        elif kind == 'document_preview':
+            row = model.objects.select_for_update(nowait=True, of=('self',)).defer('content').select_related('revision').get(pk=identity, revision__work__org_id=org_id)
+            expired, generated = row.data_expired_at, row.created_at
         else:
             row = model.objects.select_for_update(nowait=True, of=('self',)).defer('result', 'sql').select_related('studio', 'user').get(pk=identity, org_id=org_id)
             row.session = session
@@ -248,7 +332,14 @@ def _one(kind, identity, *, org_id, policy_id, end, dry_run):
             raise Deferred('deferred_unknown_age')
         if generated >= now - timedelta(days=policy.days):
             return {'renewed': 1}
-        result = _family(row, session, now, dry_run=dry_run) if kind == 'candidate' else _query(row, session, now, dry_run=dry_run)
+        if kind == 'candidate':
+            result = _family(row, session, now, dry_run=dry_run)
+        elif kind == 'capture':
+            result = _capture_family(row, session, now, dry_run=dry_run)
+        elif kind == 'document_preview':
+            result = _doc_preview_family(row, session, now, dry_run=dry_run)
+        else:
+            result = _query(row, session, now, dry_run=dry_run)
         if dry_run:
             transaction.set_rollback(True)  # recipe validation/capture has no writes in a dry run
         return result
@@ -279,10 +370,21 @@ def sweep_page(*, org_id, max_identities=100, budget_seconds=2, dry_run=False):
         state = OpsState.objects.filter(pk=key).first()
         prior = state.payload if state else {}
         cursor = prior.get('cursor') if prior.get('policy') == policy_id else None
+        from .document_models import PreparedDocumentPreview, WorkspaceCapture
         kind = cursor['kind'] if cursor else 'candidate'
-        model = AnalysisCandidate if kind == 'candidate' else SourceQuery
-        clock = 'created_at' if kind == 'candidate' else ('accepted_at' if kind == 'unknown_query' else 'finished_at')
-        filters = dict(run__org_id=org_id, data_expired_at__isnull=True) if kind == 'candidate' else dict(org_id=org_id, result_expired_at__isnull=True, state='succeeded')
+        if kind == 'candidate':
+            model, clock = AnalysisCandidate, 'created_at'
+            filters = dict(run__org_id=org_id, data_expired_at__isnull=True)
+        elif kind == 'capture':
+            model, clock = WorkspaceCapture, 'created_at'
+            filters = dict(session__org_id=org_id, data_expired_at__isnull=True, state='ready')
+        elif kind == 'document_preview':
+            model, clock = PreparedDocumentPreview, 'created_at'
+            filters = dict(revision__work__org_id=org_id, data_expired_at__isnull=True)
+        else:
+            model = SourceQuery
+            clock = 'accepted_at' if kind == 'unknown_query' else 'finished_at'
+            filters = dict(org_id=org_id, result_expired_at__isnull=True, state='succeeded')
         rows = model.objects.filter(**filters)
         if kind == 'unknown_query':
             rows = rows.filter(finished_at__isnull=True)
@@ -323,9 +425,9 @@ def sweep_page(*, org_id, max_identities=100, budget_seconds=2, dry_run=False):
             after = None
             break
     if not selected:
-        after = (dict(kind='query' if kind == 'candidate' else 'unknown_query', at=None, id=None)
-                 if kind != 'unknown_query' else None)
-        counts['complete'] = kind == 'unknown_query'
+        next_kind = {'candidate': 'query', 'query': 'unknown_query', 'unknown_query': 'capture', 'capture': 'document_preview', 'document_preview': None}[kind]
+        after = dict(kind=next_kind, at=None, id=None) if next_kind is not None else None
+        counts['complete'] = next_kind is None
     counts['cursor'] = after
     if not dry_run:
         # A failed checkpoint can cause an idempotent replay, never falsely

@@ -1,19 +1,21 @@
     /* ── popover ────────────────────────────────────────────── */
     function dataChipHtml(d) {
         if (d.type === 'chart-point') {
-            return '<span class="fwrv-k">POINT</span><span>' + esc(d.series) +
-                ' @ ' + esc(d.x) + ' = <b>' + esc(d.value) + '</b></span>';
+            var prefix = (d.stack && d.stack.length > 1 && d.series) ? esc(d.series) + ' · ' : '';
+            return '<span class="fwrv-k">POINT</span><span>' + prefix + esc(d.x) +
+                ': <b>' + esc(d.value) + '</b></span>';
         }
         if (d.type === 'chart-range') {
             return '<span class="fwrv-k">RANGE</span><span>' + esc(d.x_from) +
-                ' → ' + esc(d.x_to) + ' · ' + d.series.length + ' series</span>';
+                ' → ' + esc(d.x_to) + '</span>';
         }
         return '';
     }
 
     function showPop(t, cx, cy, data) {
         if (WORKSPACE) pop._workspacePending = null;
-        popChip.innerHTML = chipHtml(t);
+        popChip.textContent = '';
+        popChip.style.display = 'none';
         pop._data = data || null;
         if (data) {
             popData.innerHTML = dataChipHtml(data);

@@ -85,6 +85,9 @@ def source_kind(files):
         return 'analysis'
     if any(p.split('/')[-1] == 'generator.py' for p in paths):
         return 'report'
+    from . import document_source
+    if document_source.is_analysis_document_files(files):
+        return 'analysis_document'
     return None
 
 
@@ -182,7 +185,9 @@ def _audit(work, event, **metadata):
 
 
 def _quota(conversation, org_id, added_bytes, *, preview_reservation=None, added_records=1):
+    from django.db.models import Value
     from .analysis_models import AnalysisCandidate
+    from .document_models import PreparedDocumentPreview, WorkspaceCapture
     from .native_activation_models import PrivatePublicationOutput
     from .preview_models import PreparedPreview, PreviewReservation
     for rows, prefix, byte_default, row_default in (
@@ -194,7 +199,14 @@ def _quota(conversation, org_id, added_bytes, *, preview_reservation=None, added
         extra = candidates.aggregate(total=Sum(Coalesce("retained_byte_count", "byte_count")), count=Count("pk"))
         outputs = PreparedPreview.objects.filter(**({'candidate__run__session': conversation} if prefix == 'CHAT' else {'candidate__run__org_id': org_id}))
         prepared = outputs.aggregate(total=Sum(Coalesce('retained_byte_count', 'byte_count')), count=Count('pk'))
-        stats = {key: (stats[key] or 0) + (extra[key] or 0) + (prepared[key] or 0) for key in ("total", "count")}
+        doc_outputs = PreparedDocumentPreview.objects.filter(**({'revision__work__session': conversation} if prefix == 'CHAT' else {'revision__work__org_id': org_id}))
+        doc_prepared = doc_outputs.aggregate(total=Sum(Coalesce('retained_byte_count', 'byte_count')), count=Count('pk'))
+        captures = WorkspaceCapture.objects.filter(**({'session': conversation} if prefix == 'CHAT' else {'session__org_id': org_id}))
+        capture_stats = captures.aggregate(total=Sum(Coalesce('retained_byte_count', 'byte_count')), count=Count('pk'))
+        stats = {
+            key: (stats[key] or 0) + (extra[key] or 0) + (prepared[key] or 0) + (doc_prepared[key] or 0) + (capture_stats[key] or 0)
+            for key in ("total", "count")
+        }
         staged = PrivatePublicationOutput.objects.filter(**({'review__work__session': conversation} if prefix == 'CHAT' else {'review__work__org_id': org_id})).aggregate(total=Sum(Coalesce('retained_byte_count', 'byte_count')), count=Count('pk'))
         stats = {key: stats[key] + (staged[key] or 0) for key in ('total', 'count')}
         from .work_models import WorkQueryRecipe
@@ -203,9 +215,12 @@ def _quota(conversation, org_id, added_bytes, *, preview_reservation=None, added
         reservations = PreviewReservation.objects.filter(**({'conversation_id': conversation.pk} if prefix == 'CHAT' else {'organization_id': org_id}))
         if preview_reservation is not None:
             reservations = reservations.exclude(pk=preview_reservation)
-        pending = reservations.count()
-        stats['total'] += pending * 16 * 1024 * 1024
-        stats['count'] += pending
+        res_stats = reservations.aggregate(
+            total=Sum(Coalesce('reserved_bytes', Value(16 * 1024 * 1024))),
+            count=Count('pk'),
+        )
+        stats['total'] += res_stats['total'] or 0
+        stats['count'] += res_stats['count'] or 0
         ceiling = max(1, int(getattr(settings, f"TRELLUM_WORK_{prefix}_BYTES", byte_default)))
         count_limit = max(1, int(getattr(settings, f"TRELLUM_WORK_{prefix}_REVISIONS", row_default)))
         if (stats["total"] or 0) + added_bytes > ceiling or stats["count"] + added_records > count_limit:
@@ -213,7 +228,7 @@ def _quota(conversation, org_id, added_bytes, *, preview_reservation=None, added
 
 
 @transaction.atomic
-def create_work(*, studio, actor, session, files, source_query_ids=None, dependencies=()):
+def create_work(*, studio, actor, session, files, source_query_ids=None, dependencies=(), captures=()):
     lock_scope()
     from .purposes import require_workspace
     require_workspace(session)
@@ -225,6 +240,12 @@ def create_work(*, studio, actor, session, files, source_query_ids=None, depende
     _quota(conversation, current.org_id, size)
     work = PrivateWork.objects.create(studio=current, user=user, session=conversation, org_id=current.org_id)
     revision = WorkRevision.objects.create(work=work, number=1, content=normalized, byte_count=size, file_count=len(normalized), source_hash=source_hash, source_kind=source_kind(normalized), provenance=pins, snapshot_query_ids=selected)
+    if captures:
+        from .document_models import RevisionCapture
+        RevisionCapture.objects.bulk_create([
+            RevisionCapture(revision=revision, capture_id=capture_id, stem=stem)
+            for capture_id, stem in captures
+        ])
     from .query_recipes import capture
     capture(work, pins, studio=current, actor=user, session=conversation)
     _audit(work, "created", revision_id=str(revision.pk), byte_count=size, file_count=len(normalized))
@@ -232,7 +253,7 @@ def create_work(*, studio, actor, session, files, source_query_ids=None, depende
 
 
 @transaction.atomic
-def append_revision(work, *, parent_revision, files, source_query_ids=None, dependencies=(), studio, actor, session):
+def append_revision(work, *, parent_revision, files, source_query_ids=None, dependencies=(), captures=(), studio, actor, session):
     lock_scope()
     from .purposes import require_workspace
     require_workspace(session)
@@ -248,6 +269,12 @@ def append_revision(work, *, parent_revision, files, source_query_ids=None, depe
     selected = selection(source_query_ids, pins)
     _quota(conversation, current.org_id, size)
     revision = WorkRevision.objects.create(work=fresh, parent=parent, number=parent.number + 1, content=normalized, byte_count=size, file_count=len(normalized), source_hash=source_hash, source_kind=source_kind(normalized), provenance=pins, snapshot_query_ids=selected)
+    if captures:
+        from .document_models import RevisionCapture
+        RevisionCapture.objects.bulk_create([
+            RevisionCapture(revision=revision, capture_id=capture_id, stem=stem)
+            for capture_id, stem in captures
+        ])
     from .query_recipes import capture
     capture(fresh, pins, studio=current, actor=user, session=conversation)
     _audit(fresh, "appended", revision_id=str(revision.pk), byte_count=size, file_count=len(normalized))
@@ -264,7 +291,8 @@ def keep_revision(work, revision, *, studio, actor, session):
     fresh.kept_revision = revision
     # Explicit source-only Keep does not carry an unrelated result pin forward.
     fresh.kept_preview = None
-    fresh.save(update_fields=["kept_revision", "kept_preview"])
+    fresh.kept_document_preview = None
+    fresh.save(update_fields=["kept_revision", "kept_preview", "kept_document_preview"])
     _audit(fresh, "kept", revision_id=str(revision.pk))
     return fresh
 

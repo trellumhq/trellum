@@ -59,6 +59,8 @@
     priorFocus = null;
     priorPosition = null;
     button.disabled = false;
+    button.classList.remove('loading');
+    button.setAttribute('aria-busy', 'false');
     result.setAttribute('aria-busy', 'false');
     if (clearResult) {
       result.hidden = true;
@@ -170,6 +172,8 @@
     previewRunning = true;
     interactionAtStart = interaction;
     button.disabled = true;
+    button.classList.add('loading');
+    button.setAttribute('aria-busy', 'true');
     result.hidden = true;
     result.setAttribute('aria-busy', 'true');
     clearErrors();
@@ -203,6 +207,8 @@
         controller = null;
         previewRunning = false;
         button.disabled = false;
+        button.classList.remove('loading');
+        button.setAttribute('aria-busy', 'false');
         result.setAttribute('aria-busy', 'false');
         var focusLost = document.activeElement === document.body || document.activeElement === button;
         if (interaction === interactionAtStart) {
@@ -224,6 +230,8 @@
       controller = null;
       previewRunning = false;
       button.disabled = false;
+      button.classList.remove('loading');
+      button.setAttribute('aria-busy', 'false');
       result.setAttribute('aria-busy', 'false');
     }
   }

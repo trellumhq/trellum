@@ -118,5 +118,9 @@ python -m trellum analysis import reports/cart-funnel-finding --inbox <capture-i
 ```
 
 Without an active analysis session, **Capture for analysis** downloads a JSON
-file that can be imported by file path. For a source-report-only preview, see
+capture file that can be imported by file path. When you prefer working in the
+browser instead of a local Git checkout, open **Analyses → Create analysis** in
+the portal AI workspace or choose **Send to AI workspace** directly from the
+capture dialog to author, preview, and publish an analysis with its frozen
+evidence. For a source-report-only preview, see
 [Refine reports in your browser](refine-reports.md).

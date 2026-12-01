@@ -41,14 +41,28 @@ def _row(identifier, ctx):
         raise PermissionDenied(work.DENIED) from None
 
 
+def _doc_binding(source, revision, ctx):
+    from . import document_captures, document_source
+    from .document_models import RevisionCapture
+    payload = work.read_revision(source, revision, **ctx)
+    ev_map = document_captures.materialize_for_revision(revision, **ctx, load_content=False)
+    cap_pairs = [(stem, item['capture']) for stem, item in sorted(ev_map.items())]
+    document_source.validate_analysis_document(payload['files'], captures=cap_pairs)
+    return document_source.document_binding(payload['files'], captures=cap_pairs)
+
+
 def _current(row, ctx):
     from . import publication_access
     publication_access.validate(row.request['audience'], row.request.get('audience_grant_bindings', []), ctx)
     verification = remote._row(row.verification_id, ctx)
     remote._current(verification, ctx)
-    if row.request['verification_digest'] != verification.digest:
+    if row.request['verification_digest'] != verification.digest or work.digest(row.request) != row.digest:
         raise work.WorkError('Review verification binding changed.')
-    if work.digest(row.request) != row.digest or row.request['candidate'] != str(_candidate(row.work_id, row.revision_id)):
+    if row.request.get('source_kind') == 'analysis_document':
+        if _doc_binding(row.work_id, row.revision_id, ctx) != row.request.get('document_binding'):
+            raise work.WorkError('The analysis document or attached evidence changed.')
+        return
+    if row.request['candidate'] != str(_candidate(row.work_id, row.revision_id)):
         raise work.WorkError('The selected candidate changed.')
     candidate = None if row.request['candidate'] == 'None' else row.request['candidate']
     if _candidate_binding(candidate, ctx) != row.request['candidate_binding']:
@@ -78,11 +92,24 @@ def _cancel_pending_preview(row):
     No source access or new execution authority is needed to stop its work.
     Completed previews and Keep pins remain independent private artifacts.
     """
-    from . import private_preview
+    from . import document_preview, private_preview
+    from .document_models import DocumentPreviewPreparation
     from .preview_models import PreviewPreparation
     request = row.request
     if work.digest(request) != row.digest:
         return  # A corrupt binding cannot authorize cancellation of another job.
+    doc_prep_id = request.get('document_preview_preparation')
+    if doc_prep_id is not None:
+        doc_job = DocumentPreviewPreparation.objects.filter(
+            pk=doc_prep_id,
+            idempotency_key='review:' + str(row.pk),
+            revision_id=row.revision_id,
+            revision__work_id=row.work_id,
+            state__in=document_preview.ACTIVE,
+        ).first()
+        if doc_job:
+            document_preview._cancel_job(doc_job)
+        return
     identifier = request.get('preview_preparation')
     if identifier is None:
         return
@@ -121,22 +148,43 @@ def _admit(source, revision, *, audience, identity, renderer, **kwargs):
     payload = work.read_revision(source, revision, **ctx)
     paths = [f['path'] for f in payload['files']]
     roots = {p.split('/')[1] for p in paths if p.startswith('reports/') and len(p.split('/')) >= 3}
-    if len(roots) != 1 or revision.source_kind != 'report':
+    if len(roots) != 1 or revision.source_kind not in ('report', 'analysis_document'):
         raise work.WorkError('Review requires a complete reports/<slug> directory.')
-    verification = remote.admit(source, revision, selected_paths=paths, slug=roots.pop(),
+    slug = roots.pop()
+    verification = remote.admit(source, revision, selected_paths=paths, slug=slug,
         idempotency_key='review:' + str(identity), **ctx)
-    candidate = _candidate(source, revision)
-    preparation = None
-    if candidate is not None and renderer is not None:
-        from . import private_preview
-        try:
-            preparation = private_preview._admit(candidate, idempotency_key='review:' + str(identity),
-                renderer=renderer, **ctx)
-        except work.WorkLimitReached:
-            pass  # Source review remains available without native validation.
-    request = {'preview_preparation': str(preparation.pk) if preparation else None,
-        'audience': audience, 'candidate': str(candidate),
-        'candidate_binding': _candidate_binding(candidate, ctx), 'verification_digest': verification.digest}
+    if revision.source_kind == 'analysis_document':
+        from . import document_preview
+        doc_binding = _doc_binding(source, revision, ctx)
+        prep = None
+        if renderer is not None:
+            try:
+                prep = document_preview._admit(source.pk, revision.pk,
+                    idempotency_key='review:' + str(identity), renderer=renderer, **ctx)
+            except work.WorkLimitReached:
+                pass
+        request = {
+            'source_kind': 'analysis_document',
+            'document_preview_preparation': str(prep.pk) if prep else None,
+            'document_binding': doc_binding,
+            'audience': audience,
+            'candidate': 'None',
+            'candidate_binding': None,
+            'verification_digest': verification.digest,
+        }
+    else:
+        candidate = _candidate(source, revision)
+        preparation = None
+        if candidate is not None and renderer is not None:
+            from . import private_preview
+            try:
+                preparation = private_preview._admit(candidate, idempotency_key='review:' + str(identity),
+                    renderer=renderer, **ctx)
+            except work.WorkLimitReached:
+                pass  # Source review remains available without native validation.
+        request = {'preview_preparation': str(preparation.pk) if preparation else None,
+            'audience': audience, 'candidate': str(candidate),
+            'candidate_binding': _candidate_binding(candidate, ctx), 'verification_digest': verification.digest}
     if audience_bindings:
         request['audience_grant_bindings'] = audience_bindings
     row = Preparation.objects.create(id=identity, work=source, revision=revision,
@@ -178,10 +226,19 @@ def cancel(identifier, **kwargs):
 
 
 def complete(identifier, **kwargs):
-    from .output_evidence import for_candidate, renderer_identity
+    from .output_evidence import for_candidate, for_document, renderer_identity
     renderer = renderer_identity()
     ctx = reviews._context(kwargs)
     row = _row(identifier, ctx)
+    if row.request.get('source_kind') == 'analysis_document':
+        doc_prep_id = row.request.get('document_preview_preparation')
+        doc_prep_state = None
+        if doc_prep_id:
+            from .document_models import DocumentPreviewPreparation
+            doc_prep_state = DocumentPreviewPreparation.objects.filter(pk=doc_prep_id).values_list('state', flat=True).first()
+        output = for_document(row.revision_id, renderer, ctx, preparation=doc_prep_id)
+        return _complete(identifier, renderer=renderer, native_output=None, document_output=output,
+                         preview_state=doc_prep_state, **kwargs)
     candidate = None if row.request['candidate'] == 'None' else row.request['candidate']
     preview_id, preview_state = row.request.get('preview_preparation'), None
     if preview_id:
@@ -192,7 +249,7 @@ def complete(identifier, **kwargs):
 
 
 @transaction.atomic
-def _complete(identifier, *, renderer, native_output, preview_state, **kwargs):
+def _complete(identifier, *, renderer, native_output, preview_state, document_output=None, **kwargs):
     reviews._lock_scope()
     ctx = reviews._context(kwargs)
     row = _row(identifier, ctx)
@@ -205,6 +262,23 @@ def _complete(identifier, *, renderer, native_output, preview_state, **kwargs):
         return
     if check['state'] != 'success':
         _transition(row, check['state'])
+        return
+    if row.request.get('source_kind') == 'analysis_document':
+        doc_prep_id = row.request.get('document_preview_preparation')
+        if doc_prep_id:
+            from .document_models import DocumentPreviewPreparation
+            doc_prep = DocumentPreviewPreparation.objects.filter(pk=doc_prep_id).first()
+            if doc_prep and doc_prep.state in ('accepted', 'running'):
+                return
+            if doc_prep and doc_prep.state == 'ready' and preview_state != 'ready' and document_output is None:
+                return
+        saved = verification.request
+        review = reviews._create_review(row.work_id, row.revision_id, selected_paths=saved['selection'],
+            slug=saved['slug'], audience=row.request['audience'],
+            audience_grant_bindings=row.request.get('audience_grant_bindings', []),
+            verification=row.verification_id, renderer=renderer,
+            preparation=doc_prep_id, document_output=document_output, **ctx)
+        _transition(row, 'done', review)
         return
     preview_id = row.request.get('preview_preparation')
     if preview_id:

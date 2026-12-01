@@ -19,7 +19,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from apps.assistant.models import SourceQuery as Job, SourceExecutionReservation as Reservation
-from apps.assistant.source_access import DENIED, eligible_context, policy_fingerprint, resolve_grant, resolved_fields
+from apps.assistant.source_access import DENIED, effective_relations, eligible_context, policy_fingerprint, resolve_grant, resolved_fields
 
 ACCEPTED_TTL = timedelta(minutes=5)
 KEY_RETENTION = timedelta(hours=24)
@@ -150,6 +150,7 @@ def admit(*, studio, actor, session, grant_id, sql="", kind="query", idempotency
             turns.check(session)
         current, user, conversation = eligible_context(studio, actor, session=session)
         grant = resolve_grant(current, user, grant_id, session=conversation)
+        allowed_targets = effective_relations(grant)
         from apps.assistant.source_models import TABULAR_TYPES
         if grant.datasource.type == "http_api":
             if kind != Job.API:
@@ -157,7 +158,7 @@ def admit(*, studio, actor, session, grant_id, sql="", kind="query", idempotency
             fields = resolved_fields(grant.datasource, current)
             http_exec = _http_executor()
             normalized = http_exec.validate_request_spec(
-                sql, grant.relations,
+                sql, allowed_targets,
                 allow_post=http_exec.parse_bool(fields.get("allow_post"), default=False),
                 auth_mode=str(fields.get("auth_mode") or "none"),
                 auth_param=str(fields.get("auth_param") or ""),
@@ -167,14 +168,14 @@ def admit(*, studio, actor, session, grant_id, sql="", kind="query", idempotency
                 normalized = ""
             elif kind == Job.TABULAR:
                 normalized = _tabular_executor().validate_tabular_request(
-                    sql, grant.relations, max_rows=MAX_QUERY_ROWS,
+                    sql, allowed_targets, max_rows=MAX_QUERY_ROWS,
                 )
             else:
                 raise QueryAdmissionError("File, Google Sheets, and OneDrive sources require describe_source or read_tabular_source.")
         else:
             if kind in (Job.API, Job.TABULAR):
                 raise QueryAdmissionError("PostgreSQL sources require describe_source or query_source.")
-            normalized = _executor().validate_query(sql, grant.relations) if kind == Job.QUERY else ""
+            normalized = _executor().validate_query(sql, allowed_targets) if kind == Job.QUERY else ""
         if len(normalized.encode()) > MAX_SQL_BYTES:
             raise QueryAdmissionError("The source query request is invalid or too large.")
         fingerprint = policy_fingerprint(grant)
@@ -447,6 +448,7 @@ def process_next(*, worker_id, pools=None):
     attempted = completed = False
     try:
         grant = _current_grant(job)
+        allowed_targets = effective_relations(grant)
         if cancelled():
             if revoked:
                 _finish(job, Job.FAILED, MSG_REVOKED)
@@ -461,7 +463,7 @@ def process_next(*, worker_id, pools=None):
             http_exec = _http_executor()
             allow_post = http_exec.parse_bool(fields.get("allow_post"), default=False)
             normalized = http_exec.validate_request_spec(
-                job.sql, grant.relations,
+                job.sql, allowed_targets,
                 allow_post=allow_post,
                 auth_mode=str(fields.get("auth_mode") or "none"),
                 auth_param=str(fields.get("auth_param") or ""),
@@ -474,7 +476,7 @@ def process_next(*, worker_id, pools=None):
             info["allow_post"] = allow_post
             attempted = True
             result = http_exec.execute_api_request(
-                info, job.sql, grant.relations,
+                info, job.sql, allowed_targets,
                 timeout_seconds=15, max_rows=MAX_QUERY_ROWS, max_bytes=MAX_RESULT_BYTES,
                 cancelled=cancelled,
             )
@@ -485,7 +487,7 @@ def process_next(*, worker_id, pools=None):
                 raise PermissionDenied(DENIED)
             tab_exec = _tabular_executor()
             if job.kind == Job.TABULAR:
-                normalized = tab_exec.validate_tabular_request(job.sql, grant.relations, max_rows=MAX_QUERY_ROWS)
+                normalized = tab_exec.validate_tabular_request(job.sql, allowed_targets, max_rows=MAX_QUERY_ROWS)
                 if normalized != job.sql:
                     raise PermissionDenied(MSG_REVOKED)
             info = {}
@@ -503,14 +505,14 @@ def process_next(*, worker_id, pools=None):
             attempted = True
             if job.kind == Job.DESCRIBE:
                 result = tab_exec.describe_tabular_source(
-                    grant.datasource.type, info, grant.relations,
+                    grant.datasource.type, info, allowed_targets,
                     source_label=grant.datasource.name, timeout_seconds=30,
                     max_bytes=MAX_RESULT_BYTES, cancelled=cancelled,
                     allow_credentials_path=False, allow_adc=False,
                 )
             else:
                 result = tab_exec.execute_tabular_request(
-                    grant.datasource.type, info, job.sql, grant.relations,
+                    grant.datasource.type, info, job.sql, allowed_targets,
                     source_label=grant.datasource.name, timeout_seconds=30,
                     max_rows=MAX_QUERY_ROWS, max_bytes=MAX_RESULT_BYTES, cancelled=cancelled,
                     allow_credentials_path=False, allow_adc=False,
@@ -522,7 +524,7 @@ def process_next(*, worker_id, pools=None):
                 raise PermissionDenied(DENIED)
             executor = _executor()
             if job.kind == Job.QUERY:
-                normalized = executor.validate_query(job.sql, grant.relations)
+                normalized = executor.validate_query(job.sql, allowed_targets)
                 if normalized != job.sql:
                     raise PermissionDenied(MSG_REVOKED)
             if grant.datasource.type != "postgres" or any(v for k, v in fields.items() if k.startswith("ssh_")):
@@ -533,9 +535,9 @@ def process_next(*, worker_id, pools=None):
                       "cancelled": cancelled, "on_started": on_started}
             attempted = True
             if job.kind == Job.DESCRIBE:
-                result = executor.describe_source(info, grant.relations, **kwargs)
+                result = executor.describe_source(info, allowed_targets, **kwargs)
             else:
-                result = executor.execute_query(info, job.sql, grant.relations, **kwargs)
+                result = executor.execute_query(info, job.sql, allowed_targets, **kwargs)
             completed = True
             _finish(job, Job.SUCCEEDED, "Source read completed.", _bounded_result(result))
     except PermissionDenied:

@@ -205,3 +205,35 @@ def test_date_bin_to_char_allowed_and_empty_select_rejected():
     assert "DATE_BIN" in normalized and "TO_CHAR" in normalized
     with pytest.raises(QueryRejected):
         validate_query("SELECT FROM analytics.sales", ["analytics.sales"])
+
+
+def test_wildcard_mode_allows_schema_qualified_reads_and_blocks_catalogs_and_dml():
+    from trellum.data.assistant_query import _wildcard_metadata_query
+
+    valid_queries = [
+        "SELECT * FROM analytics.sales",
+        "SELECT s.id, u.name FROM analytics.sales s JOIN finance.orders u ON s.id = u.id",
+        "WITH t AS (SELECT id FROM public.orders) SELECT count(*) FROM t",
+        "SELECT 1",
+    ]
+    for query in valid_queries:
+        normalized = validate_query(query, ["*"])
+        assert normalized
+
+    many_tables = " UNION ALL ".join(f"SELECT 1 FROM s.t{i}" for i in range(101))
+    bad_queries = [
+        "SELECT * FROM sales",
+        "SELECT * FROM pg_catalog.pg_class",
+        "SELECT * FROM pg_temp.tmp_tbl",
+        "SELECT * FROM information_schema.tables",
+        "DELETE FROM analytics.sales",
+        "WITH RECURSIVE x AS (SELECT 1 UNION ALL SELECT 1 FROM x) SELECT * FROM x",
+        many_tables,
+    ]
+    for query in bad_queries:
+        with pytest.raises(QueryRejected):
+            validate_query(query, ["*"])
+
+    meta_sql = _wildcard_metadata_query()
+    assert '"information_schema"."columns"' in meta_sql
+    assert "pg_catalog.has_table_privilege" in meta_sql

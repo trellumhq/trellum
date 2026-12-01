@@ -20,14 +20,28 @@ class PayloadQuerySet(RevisionQuerySet):
         lock_scope()
         if kwargs.get('update_conflicts'):
             raise ValidationError('Generated payloads cannot be replaced by an upsert.')
-        if self.model._meta.model_name in ('preparedpreview', 'privatepublicationoutput'):
+        if self.model._meta.model_name in ('preparedpreview', 'prepareddocumentpreview', 'privatepublicationoutput'):
             objs = list(objs)
             if len(objs) > 100:
                 raise ValidationError('Generated copy admission needs a bounded batch.')
-            from .analysis_models import AnalysisCandidate
-            if AnalysisCandidate.objects.filter(pk__in=[o.candidate_id for o in objs],
-                    data_expired_at__isnull=False).exists():
-                raise GeneratedDataExpired()
+            candidate_ids = [o.candidate_id for o in objs if getattr(o, 'candidate_id', None) is not None]
+            if candidate_ids:
+                from .analysis_models import AnalysisCandidate
+                if AnalysisCandidate.objects.filter(pk__in=candidate_ids,
+                        data_expired_at__isnull=False).exists():
+                    raise GeneratedDataExpired()
+            rev_ids = [o.revision_id for o in objs if getattr(o, 'revision_id', None) is not None]
+            if self.model._meta.model_name == 'prepareddocumentpreview' and rev_ids:
+                from .document_models import RevisionCapture
+                if RevisionCapture.objects.filter(revision_id__in=rev_ids,
+                        capture__data_expired_at__isnull=False).exists():
+                    raise GeneratedDataExpired()
+            doc_ids = [o.document_output_id for o in objs if getattr(o, 'document_output_id', None) is not None]
+            if doc_ids:
+                from .document_models import PreparedDocumentPreview
+                if PreparedDocumentPreview.objects.filter(pk__in=doc_ids,
+                        data_expired_at__isnull=False).exists():
+                    raise GeneratedDataExpired()
         return super().bulk_create(objs, **kwargs)
 
     def _erase_generated_payload(self, *, identity, expired_at):

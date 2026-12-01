@@ -19,12 +19,24 @@ SALT = 'assistant.explicit-repository-publication.v1'
 
 def eligibility(request, result):
     snap = result['snapshot']
-    eligible = (result['status'] != 'stale' and result['confirmed'] and result['remote_base_verified']
-        and result['native_output_validated'] and snap.get('schema') == 3
+    schema = snap.get('schema')
+    is_report = (
+        schema == 3
         and snap['evidence'].get('build') == 'native_preview_source_only'
         and snap['evidence'].get('layout') == 'preserved_report_directory_v1'
-        and snap['evidence'].get('extra_inputs') == 0)
-    reason = '' if eligible else 'Publication requires current confirmed source-only native validation and repository evidence.'
+        and snap['evidence'].get('extra_inputs') == 0
+    )
+    is_analysis = (
+        schema == 5
+        and snap['evidence'].get('build') == 'analysis_document_v1'
+        and snap['evidence'].get('layout') == 'analysis_document_directory_v1'
+        and snap.get('native_output', {}).get('contract') == 'installed_analysis_document_v1'
+    )
+    eligible = (
+        result['status'] != 'stale' and result['confirmed'] and result['remote_base_verified']
+        and result['native_output_validated'] and (is_report or is_analysis)
+    )
+    reason = '' if eligible else 'Publication requires current confirmed native validation and repository evidence.'
     if eligible:
         from apps.studios.models import StudioRepo
         from .publisher import _credential

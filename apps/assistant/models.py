@@ -423,7 +423,13 @@ class ProposedAction(models.Model):
         }
 
 # Separate module keeps source policy records independent of conversation state.
-from .source_models import SourceQuery, SourceReadGrant, SourceExecutionReservation  # noqa: E402,F401
+from .source_models import (  # noqa: E402,F401
+    OrgSourcePolicy,
+    SourceAccessRequest,
+    SourceExecutionReservation,
+    SourceQuery,
+    SourceReadGrant,
+)
 
 from .work_models import PrivateWork, WorkRevision, WorkQueryRecipe, WorkQueryRecipe  # noqa: E402,F401
 from .run_models import AgentRun, AgentExecutionReservation  # noqa: E402,F401
@@ -446,3 +452,4 @@ from .native_replacement_models import NativeSourceImport, NativeReplacementOper
 
 from .regeneration_models import RegenerationPreparation  # noqa: F401,E402
 from .disclosure_models import PublicationDisclosureIntent  # noqa: E402,F401
+from .document_models import WorkspaceCapture, RevisionCapture, DocumentPreviewPreparation, PreparedDocumentPreview  # noqa: E402,F401

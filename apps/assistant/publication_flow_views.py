@@ -21,6 +21,17 @@ def payload(request, identity, ctx):
     result = flows.read(identity, **ctx)
     result['status_url'] = _url(request, ctx, 'assistant-publication-flow', operation_id=identity)
     result['cancel_url'] = _url(request, ctx, 'assistant-publication-flow-cancel', operation_id=identity)
+    content_kind = 'report'
+    review_id = result.get('review_id')
+    if review_id:
+        from .review_models import SourceReview
+        source_kind = (
+            SourceReview.objects.filter(pk=review_id, work__studio=ctx['studio']).values_list(
+                'revision__source_kind', flat=True
+            ).first()
+        )
+        if source_kind == 'analysis_document':
+            content_kind = 'analysis'
     if result['repository_saved']:
         from .native_activation_views import active_payload
         availability = active_payload(request, identity, ctx)
@@ -31,20 +42,32 @@ def payload(request, identity, ctx):
                 availability = activation_payload(request, identity, ctx)
             else:
                 availability = {'state': 'unavailable', 'audience': None, 'hidden': False,
-                    'expired': False, 'report_url': None,
+                    'expired': False, 'report_url': None, 'content_kind': content_kind,
                     'message': 'The saved report is not available in the portal.'}
+        if availability.get('content_kind'):
+            content_kind = availability['content_kind']
         result['availability'] = availability
         result['live'] = bool(availability and availability['state'] == 'activated'
             and availability['report_url'] and not availability.get('hidden', False) and not availability.get('expired', False))
         if result['live']:
             result['state'] = 'succeeded'
-    messages = {'queued': 'Publication is queued.', 'checking': 'Checking the approved report.',
-        'publishing': 'Saving the approved report files.', 'activating': 'Making the saved report available.',
-        'succeeded': 'Report published.', 'saved': 'Report files saved. Portal availability is unfinished.',
-        'unconfirmed': 'The repository outcome is unconfirmed. The save will not be repeated.',
-        'refused': 'Publication could not proceed. Review the report and current setup.',
-        'expired': 'Publication approval expired. Review the report again.',
-        'cancelled': 'Publication stopped. Your private report work is retained.'}
+    result['content_kind'] = content_kind
+    if content_kind == 'analysis':
+        messages = {'queued': 'Publication is queued.', 'checking': 'Checking the approved analysis.',
+            'publishing': 'Saving the approved analysis files.', 'activating': 'Making the analysis available.',
+            'succeeded': 'Analysis published.', 'saved': 'Analysis files saved. Portal availability is unfinished.',
+            'unconfirmed': 'The repository outcome is unconfirmed. The save will not be repeated.',
+            'refused': 'Publication could not proceed. Review the analysis and current setup.',
+            'expired': 'Publication approval expired. Review the analysis again.',
+            'cancelled': 'Publication stopped. Your private analysis work is retained.'}
+    else:
+        messages = {'queued': 'Publication is queued.', 'checking': 'Checking the approved report.',
+            'publishing': 'Saving the approved report files.', 'activating': 'Making the saved report available.',
+            'succeeded': 'Report published.', 'saved': 'Report files saved. Portal availability is unfinished.',
+            'unconfirmed': 'The repository outcome is unconfirmed. The save will not be repeated.',
+            'refused': 'Publication could not proceed. Review the report and current setup.',
+            'expired': 'Publication approval expired. Review the report again.',
+            'cancelled': 'Publication stopped. Your private report work is retained.'}
     result['message'] = messages[result['state']]
     return result
 

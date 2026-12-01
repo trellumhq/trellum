@@ -201,9 +201,13 @@ def wire_request(request):
         seen.add(path)
         require(type(f['contents']) is str)
         data = base64.b64decode(f['contents'], validate=True)
-        data.decode('utf-8', errors='strict')
+        if re.fullmatch(r'reports/[a-z0-9][a-z0-9-]{0,199}/evidence/[A-Za-z0-9][A-Za-z0-9._-]{0,79}\.png', path):
+            require(0 < len(data) <= 1024 * 1024 and data.startswith(b'\x89PNG\r\n\x1a\n'))
+        else:
+            data.decode('utf-8', errors='strict')
+            require(len(data) <= 512 * 1024)
         total += len(data)
-        require(len(data) <= 512 * 1024 and total <= 2 * 1024 * 1024)
+        require(total <= 2 * 1024 * 1024)
     return {'branch': {'id': request['ref_node']}, 'expectedHeadOid': request['expected_parent'],
             'message': {'headline': message(request['marker'])}, 'fileChanges': {'additions': files},
             'clientMutationId': request['marker']}

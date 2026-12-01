@@ -1510,6 +1510,11 @@ def test_report_overlay_persistence_height_minimize_scroll_and_live_refresh(work
     page.route(f'**/sessions/{old.pk}/message', live_update_route)
     page.locator('#assistantInput').fill('Multiply KPI values by 10')
     page.locator('#assistantSend').click()
+    expect(page.locator('#privateReportVersion')).to_contain_text('v2')
+    page.wait_for_function(
+        "() => document.getElementById('privateReportFrame')?.dataset.nativeFit === 'true' && "
+        "document.querySelectorAll('#privateReportFrame iframe').length === 1"
+    )
     expect(native.locator('.fw-kpi-value')).to_have_text('1.0k')
     expect(page.locator('#assistantMessages')).to_contain_text('Updated your report to v2 cleanly.')
     expect(page.locator('[data-assistant-workspace].authoring-overlay-open')).to_have_count(1)

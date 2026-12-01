@@ -104,14 +104,29 @@ def _response(payload, limit=256 * 1024):
 
 
 def _summary(request, result):
+    from django.urls import reverse
     from .publication_views import eligibility
     from .regeneration_views import eligibility as replacement_eligibility
     snap = result['snapshot']
+    session_id = request.resolver_match.kwargs['session_id']
+    evidence_captures = []
+    for item in snap.get('evidence_captures', []):
+        cap = dict(item)
+        cap['image_url'] = reverse('assistant-document-capture-image', kwargs={
+            'org_slug': request.studio.org.slug,
+            'studio_slug': request.studio.slug,
+            'session_id': session_id,
+            'capture_id': cap['capture_id'],
+        })
+        evidence_captures.append(cap)
     return {key: result[key] for key in ('id', 'digest', 'status', 'reasons', 'expires_at', 'confirmed', 'confirmed_at', 'publishable', 'remote_base_verified', 'native_output_validated')} | {
         'revision': snap['revision'],
         'latest_revision': str(work.WorkRevision.objects.filter(work__source_reviews__pk=result['id']).order_by('-number').values_list('pk', flat=True).first()),
         'files': snap['manifest'], 'destination': snap['destination'].get('label', 'Earlier repository review; renew to display destination'),
         'branch': snap['destination']['branch'], 'path': snap['source_path'],
+        'content_kind': snap.get('content_kind', 'report'),
+        'document_format': snap.get('document_format'),
+        'evidence_captures': evidence_captures,
         'audience': snap['audience']['audience'], 'audience_grants': [str(pk) for pk in snap['audience']['grants']], 'evidence': {k: snap['evidence'][k] for k in ('build', 'layout', 'remote_base', 'activation')},
         'view_token': _token(request, result, 'summary') if result['status'] != 'stale' else None} | eligibility(request, result) | replacement_eligibility(request, result)
 
@@ -192,8 +207,8 @@ def work_status(request, org_slug, studio_slug, session_id, work_id):
     ctx = dict(studio=current, actor=actor, session=session)
     source = work._work(work_id, current, actor, session)
     latest = work.WorkRevision.objects.filter(work=source).order_by('-number').only('pk', 'source_kind', 'provenance').first()
-    if latest is None or latest.source_kind != 'report':
-        raise work.WorkError('Report source is unavailable.')
+    if latest is None or latest.source_kind not in ('report', 'analysis_document'):
+        raise work.WorkError('Report or analysis source is unavailable.')
     work.provenance_for((), inherited=latest.provenance, **ctx)
     rows = reviews.SourceReview.objects.filter(work=source)
     latest_review = rows.order_by('-created_at', '-pk').values_list('pk', flat=True).first()

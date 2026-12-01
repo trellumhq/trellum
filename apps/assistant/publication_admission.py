@@ -47,11 +47,21 @@ def _intent(identifier, ctx):
 def _eligible(review, digest, renderer, ctx, approval=None, *, validate=True):
     result = reviews.read_review(review, renderer=renderer, **ctx)
     snap = result['snapshot']
+    schema = snap.get('schema')
+    is_report = (
+        schema == 3
+        and snap['evidence'].get('build') == 'native_preview_source_only'
+        and snap['evidence'].get('layout') == 'preserved_report_directory_v1'
+        and snap['evidence'].get('extra_inputs') == 0
+    )
+    is_analysis = (
+        schema == 5
+        and snap['evidence'].get('build') == 'analysis_document_v1'
+        and snap['evidence'].get('layout') == 'analysis_document_directory_v1'
+        and snap.get('native_output', {}).get('contract') == output_evidence.DOCUMENT_CONTRACT
+    )
     if (result['digest'] != digest or (not result['confirmed'] if approval is None else False) or not result['remote_base_verified']
-            or not result['native_output_validated'] or snap.get('schema') != 3
-            or snap['evidence']['build'] != 'native_preview_source_only'
-            or snap['evidence']['layout'] != 'preserved_report_directory_v1'
-            or snap['evidence'].get('extra_inputs') != 0):
+            or not result['native_output_validated'] or not (is_report or is_analysis)):
         raise work.WorkError('Publication requires current confirmed source-only native validation and repository evidence.')
     reviews._audience(snap['audience'])
     if approval is not None and snap['audience']['audience'] == 'private':

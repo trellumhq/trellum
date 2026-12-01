@@ -155,7 +155,7 @@ def test_prompt_supplies_fresh_authorized_inventory_without_model_discovery(sour
     inventory = json.loads(fresh.split('<data source="authorized-query-sources">\n')[1].split('\n</data>')[0])
     assert inventory['sources'] == [{'source_id': source_context[3].pk,
                                     'name': 'warehouse', 'type': 'postgres',
-                                    'relations': ['analytics.sales']}]
+                                    'description': ''}]
     assert 'synthetic.invalid' not in fresh and 'test-only' not in fresh
     box.session.save()
     source_context[3].users.clear()

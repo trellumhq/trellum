@@ -8,6 +8,10 @@
         if (typeof asset.source !== 'string' || asset.source.length > 8192 ||
             !/^'sha256-[A-Za-z0-9+/]{43}='$/.test(asset.hash)) return documentHTML;
         var doc = new DOMParser().parseFromString(documentHTML, 'text/html');
+        if (doc.documentElement.getAttribute('data-theme') === 'trellum dark') {
+            doc.documentElement.style.colorScheme = 'dark';
+            doc.documentElement.style.background = '#111315';
+        }
         // Keep the stored output and its approval binding unchanged. Only this
         // fixed host asset is added at display time; no report-provided script
         // or origin is granted. Parent and document CSP both require its hash.
@@ -22,23 +26,86 @@
         frame.title = payload.title + (privateReport ? ' · private native report' : ' · report');
         frame.setAttribute('sandbox', 'allow-scripts');
         frame.referrerPolicy = 'no-referrer';
-        var port = null, layoutPort = null, pending = 0, scrollTimer = null, closed = false;
+        var previousFrames = (interaction && interaction.preservePrevious) ? Array.from(container.querySelectorAll('iframe')) : [];
+        var port = null, layoutPort = null, pending = 0, resizePending = 0, scrollTimer = null, closed = false;
         var state = interaction && interaction.state || {}, lastState = state;
         var restored = !(typeof state.pageScroll === 'number' && Number.isFinite(state.pageScroll) && state.pageScroll >= 0 && state.pageScroll <= 1000000);
-        var presented = !(interaction && interaction.onLayoutReady), presenting = false;
-        if (!presented) frame.style.visibility = 'hidden';
+        var presented = false, presenting = false, lastViewportHeight = 0;
+        function commitSwap() {
+            if (previousFrames.length) {
+                previousFrames.forEach(function (oldFrame) {
+                    if (oldFrame === frame) return;
+                    if (oldFrame.trellumInteraction) oldFrame.trellumInteraction.close();
+                    oldFrame.removeAttribute('srcdoc');
+                    oldFrame.remove();
+                });
+                previousFrames = [];
+                frame.style.position = '';
+                frame.style.top = '';
+                frame.style.left = '';
+                frame.style.width = '';
+                frame.style.pointerEvents = '';
+            }
+            container.dataset.nativeFit = 'true';
+        }
+        function viewportPayload() {
+            var vh = Math.max(480, Math.min(4000, Math.round(window.innerHeight || 900)));
+            return { type: 'viewport', height: vh, sticky: privateReport ? 156 : 112 };
+        }
+        function onParentResize() {
+            if (closed || !layoutPort || !frame.isConnected) return;
+            cancelAnimationFrame(resizePending);
+            resizePending = requestAnimationFrame(function () {
+                if (closed || !layoutPort || !frame.isConnected) return;
+                var vp = viewportPayload();
+                if (vp.height !== lastViewportHeight) {
+                    lastViewportHeight = vp.height;
+                    layoutPort.postMessage(vp);
+                }
+            });
+        }
+        frame.style.opacity = '0';
+        if (interaction && interaction.onLayoutReady) frame.style.visibility = 'hidden';
         function restoreScroll() {
             if (!closed && presented && !restored && frame.getClientRects().length) {
                 restored = true; window.scrollTo(0, state.pageScroll);
             }
         }
+        function reveal() {
+            if (closed || !frame.isConnected) return;
+            if (interaction && interaction.onLayoutReady) {
+                // Keep Chat hidden until dark srcdoc layout/paint settles, then clear
+                // visibility before finishOpening() reveals #privateReportPane.
+                if (!previousFrames.length) frame.style.visibility = '';
+                Promise.resolve(interaction.onLayoutReady()).then(function (allowed) {
+                    if (closed || !frame.isConnected || allowed === false) {
+                        if (previousFrames.length && frame.isConnected) {
+                            if (frame.trellumInteraction) frame.trellumInteraction.close();
+                            frame.removeAttribute('srcdoc');
+                            frame.remove();
+                        }
+                        return;
+                    }
+                    commitSwap();
+                    presented = true;
+                    frame.style.visibility = '';
+                    frame.style.opacity = '';
+                    restoreScroll();
+                });
+                return;
+            }
+            commitSwap();
+            presented = true;
+            frame.style.visibility = '';
+            frame.style.opacity = '';
+            restoreScroll();
+        }
         function present() {
             if (presented) { restoreScroll(); return; }
             if (presenting) return;
             presenting = true;
-            Promise.resolve(interaction.onLayoutReady()).then(function (allowed) {
-                if (closed || !frame.isConnected || allowed === false) return;
-                presented = true; frame.style.visibility = ''; restoreScroll();
+            requestAnimationFrame(function () {
+                requestAnimationFrame(reveal);
             });
         }
         function remember(value) {
@@ -63,22 +130,31 @@
                     if (closed || !frame.isConnected) return;
                     frame.style.height = message.value + 'px';
                     frame.setAttribute('scrolling', message.scrollable === true ? 'yes' : 'no');
-                    container.dataset.nativeFit = 'true';
+                    if (!previousFrames.length) container.dataset.nativeFit = 'true';
                     present();
                 });
             };
             layoutPort.start();
-            frame.contentWindow.postMessage({ type: 'trellum-native-layout', version: 1 }, '*', [sizing.port2]);
+            var initialVp = viewportPayload();
+            lastViewportHeight = initialVp.height;
+            frame.contentWindow.postMessage({
+                type: 'trellum-native-layout',
+                version: 1,
+                viewportHeight: initialVp.height,
+                stickyOffset: initialVp.sticky
+            }, '*', [sizing.port2]);
             if (interaction) {
                 if (port) port.close();
                 var channel = new MessageChannel(); port = channel.port1;
                 port.onmessage = function (event) {
-                    if (!frame.isConnected || !event.data || JSON.stringify(event.data).length > 65536) return;
+                    var maxLen = (event.data && event.data.type === 'chart_captured') ? 1800000 : 65536;
+                    if (!frame.isConnected || !event.data || JSON.stringify(event.data).length > maxLen) return;
                     var message = event.data;
                     if (message.type === 'ready' && message.value && message.value.version === 1) {
                         if (interaction.state) port.postMessage({ type: 'restore', value: interaction.state });
                         if (interaction.onReady) interaction.onReady();
                     } else if (message.type === 'selection' && interaction.onSelect) interaction.onSelect(message.value);
+                    else if (message.type === 'chart_captured' && interaction.onChartCaptured) interaction.onChartCaptured(message.value);
                     else if (message.type === 'queue_sync' && interaction.onQueueSync) interaction.onQueueSync(message.value);
                     else if (message.type === 'queue_send' && interaction.onQueueSend) interaction.onQueueSend(message.value);
                     else if (message.type === 'open_queue' && interaction.onOpenQueue) interaction.onOpenQueue(message.value === true);
@@ -93,18 +169,32 @@
         });
         frame.trellumInteraction = {
             select: function (on) { if (port) port.postMessage({ type: 'select', value: !!on }); },
+            captureChart: function (targetId, nonce) {
+                if (port) port.postMessage({ type: 'capture_chart', targetId: targetId, nonce: nonce });
+            },
             syncQueue: function (items) { if (port) port.postMessage({ type: 'queue_sync', value: Array.isArray(items) ? items : [] }); },
             close: function () {
-                closed = true; cancelAnimationFrame(pending); clearTimeout(scrollTimer);
+                closed = true; cancelAnimationFrame(pending); cancelAnimationFrame(resizePending); clearTimeout(scrollTimer);
                 if (port) port.close(); if (layoutPort) layoutPort.close(); port = layoutPort = null;
+                window.removeEventListener('resize', onParentResize);
                 window.removeEventListener('scroll', scrolled);
                 if (container.firstElementChild === frame) delete container.dataset.nativeFit;
             }
         };
+        window.addEventListener('resize', onParentResize, { passive: true });
         if (interaction) window.addEventListener('scroll', scrolled, { passive: true });
         frame.srcdoc = presentation(payload.html);
         delete container.dataset.nativeFit;
-        container.replaceChildren(frame);
+        if (previousFrames.length) {
+            frame.style.position = 'absolute';
+            frame.style.top = '0';
+            frame.style.left = '0';
+            frame.style.width = '100%';
+            frame.style.pointerEvents = 'none';
+            container.appendChild(frame);
+        } else {
+            container.replaceChildren(frame);
+        }
         return frame;
     };
 })();

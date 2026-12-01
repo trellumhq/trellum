@@ -255,6 +255,7 @@
 
     // Selection UI is temporary and is removed before html2canvas runs.
     var _analysisSelection = null;
+    var _analysisBusy = false;
     var _analysisNotice = null;
     var _analysisNoticeTimer = null;
     var _captureHideSelectors = _exportHideSelectors.concat(['.fw-analysis-capture-ui']);
@@ -403,7 +404,7 @@
         prompt.style.cssText = 'line-height:1.4;padding:10px;border:1px solid var(--border-color,#ccc);border-radius:6px';
         _analysisNotice.appendChild(prompt);
         var limit = document.createElement('p');
-        limit.textContent = 'The capture is a fixed picture, not raw data or a finished article. Use an AI tool with access to your report repository; the portal AI assistant cannot import captures or write articles yet.';
+        limit.textContent = 'The capture is a fixed picture, not raw data or a finished article. Attach it in your AI Workspace or import it with the CLI to turn it into an analysis.';
         limit.style.cssText = 'line-height:1.4;margin:10px 0';
         _analysisNotice.appendChild(limit);
         var advanced = document.createElement('details');
@@ -633,6 +634,11 @@
     }
 
     function _analysisDeliver(payload, filename) {
+        if (typeof window._fwAnalysisHostDeliver === 'function') {
+            return Promise.resolve(window._fwAnalysisHostDeliver(payload, filename, function() {
+                return _analysisDownloadPayload(payload, filename);
+            }));
+        }
         // The same-origin server decides whether an authenticated analysis
         // session exists, including access through a protected review proxy.
         if (!/^https?:$/.test(location.protocol))
@@ -647,18 +653,22 @@
                     var dialog = document.createElement('dialog');
                     dialog.className = 'fw-analysis-capture-ui';
                     dialog.setAttribute('aria-labelledby', 'fw-analysis-delivery-title');
-                    dialog.style.cssText = 'width:min(420px,calc(100vw - 48px));max-height:85vh;overflow:auto;margin:auto;padding:24px;border:1px solid var(--border-color);border-radius:8px;background:var(--bg-card);color:var(--text-main)';
+                    dialog.style.cssText = 'width:min(440px,calc(100vw - 32px));max-height:85vh;overflow:auto;margin:auto;padding:20px;border:1px solid var(--border-color);border-radius:12px;background:var(--bg-card);color:var(--text-main);font:400 13.5px/1.45 var(--font-family,inherit)';
                     var title = document.createElement('h2');
                     title.id = 'fw-analysis-delivery-title'; title.textContent = 'Capture for analysis';
+                    title.style.cssText = 'margin:0 0 8px;font-size:15px;font-weight:600';
                     var destination = document.createElement('p');
                     destination.textContent = 'Send this frozen evidence to ' + session.slug + '.';
+                    destination.style.cssText = 'margin:0 0 12px;font-size:13px;opacity:0.85';
                     var label = document.createElement('label');
                     label.textContent = 'Note for your agent (optional)';
+                    label.style.cssText = 'display:block;font-size:12px;font-weight:600';
                     var note = document.createElement('textarea');
                     note.maxLength = 2000; note.rows = 3;
-                    note.style.cssText = 'display:block;width:100%;box-sizing:border-box;margin:8px 0 16px;padding:8px;background:var(--bg-main);color:var(--text-main);border:1px solid var(--border-color);border-radius:4px';
+                    note.style.cssText = 'display:block;width:100%;box-sizing:border-box;margin:6px 0 14px;padding:8px 10px;background:var(--bg-main);color:var(--text-main);border:1px solid var(--border-color);border-radius:8px;font:inherit;font-size:13px';
                     label.appendChild(note);
                     var status = document.createElement('p'); status.setAttribute('role', 'status');
+                    status.style.cssText = 'margin:0 0 12px;font-size:12.5px';
                     var sending = false;
                     var requestBytes = new Uint8Array(16); window.crypto.getRandomValues(requestBytes);
                     var requestId = Array.from(requestBytes).map(function(n) { return n.toString(16).padStart(2, '0'); }).join('');
@@ -667,9 +677,12 @@
                         if (previousFocus && previousFocus.isConnected) previousFocus.focus();
                         resolve(result);
                     };
-                    var button = function(text, callback) {
+                    var actions = document.createElement('div');
+                    actions.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;margin-top:4px';
+                    var button = function(text, callback, primary) {
                         var el = document.createElement('button'); el.type = 'button'; el.textContent = text;
-                        el.style.cssText = 'padding:8px 12px;margin:4px 8px 4px 0;border:1px solid var(--border-color);border-radius:4px;background:var(--bg-card);color:var(--text-main);cursor:pointer';
+                        el.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;height:32px;padding:0 12px;border-radius:7px;font:500 12.5px/1 inherit;cursor:pointer;white-space:nowrap;'
+                            + (primary ? 'border:1px solid #0f766e;background:#0f766e;color:#fff;font-weight:600' : 'border:1px solid var(--border-color);background:var(--bg-main,transparent);color:var(--text-main)');
                         el.addEventListener('click', callback); return el;
                     };
                     var send = button('Send to agent', function() {
@@ -689,11 +702,12 @@
                             }).then(function() {
                                 sending = false; send.disabled = false; download.disabled = false; cancel.disabled = false; note.disabled = false;
                             });
-                    });
-                    var download = button('Download capture', function() { finish(_analysisDownloadPayload(payload, filename)); });
+                    }, true);
+                    var download = button('Download .json', function() { finish(_analysisDownloadPayload(payload, filename)); });
                     var cancel = button('Cancel', function() { finish(false); });
                     dialog.addEventListener('cancel', function(event) { event.preventDefault(); if (!sending) finish(false); });
-                    [title, destination, label, status, send, download, cancel].forEach(function(el) { dialog.appendChild(el); });
+                    actions.append(download, cancel, send);
+                    [title, destination, label, status, actions].forEach(function(el) { dialog.appendChild(el); });
                     document.body.appendChild(dialog); dialog.showModal(); note.focus();
                 });
             });
@@ -767,17 +781,24 @@
     function _fwCaptureElementForAnalysis(target) {
         if (!target || !target.nodeType || target.nodeType !== 1)
             return _analysisCaptureError('Choose a visible chart or report section.');
+        _analysisBusy = true;
         return _analysisRender(target).then(function(payload) {
             var slug = payload.source.report_slug;
             var componentId = payload.source.component_id;
             return _analysisDeliver(payload, (slug || 'report') + '-' + (componentId || 'component') + '.trellum-capture.json');
         }).catch(function(err) {
             return _analysisCaptureError((err && err.message) || 'Capture failed.');
+        }).then(function(result) {
+            _analysisBusy = false;
+            return result;
+        }, function(err) {
+            _analysisBusy = false;
+            throw err;
         });
     }
 
     function _fwCaptureForAnalysis() {
-        if (_analysisSelection) return Promise.resolve(false);
+        if (_analysisSelection || _analysisBusy) return Promise.resolve(false);
         var pending = _analysisPending();
         if (pending) return _analysisCaptureError(pending);
         var targets = _analysisTargets();
@@ -785,8 +806,8 @@
         return new Promise(function(resolve) {
             var oldTabIndex = [];
             var style = document.createElement('style');
-            style.className = 'fw-analysis-capture-ui';
-            style.textContent = '.fw-analysis-selectable{outline:3px solid var(--accent-yellow)!important;outline-offset:3px;cursor:pointer!important}.fw-analysis-selectable:hover,.fw-analysis-selectable:focus{outline-color:var(--accent-red)!important}';
+            style.className = 'fw-analysis-capture-ui fw-analysis-picker-ui';
+            style.textContent = '.fw-analysis-selectable{outline:3px solid var(--accent-yellow)!important;outline-offset:3px;cursor:pointer!important}.fw-analysis-selectable:hover,.fw-analysis-selectable:focus-visible{outline-color:var(--accent-red)!important}';
             document.head.appendChild(style);
             targets.forEach(function(el, i) {
                 oldTabIndex.push(el.getAttribute('tabindex'));
@@ -796,17 +817,18 @@
             _analysisSelection = {targets: targets, oldTabIndex: oldTabIndex, style: style,
                 resolve: resolve, previousFocus: document.activeElement};
             _analysisMessage('Choose a highlighted chart or section. The download is a frozen PNG with filters and source times, not raw rows or a written analysis. Press Escape to cancel.');
+            _analysisNotice.classList.add('fw-analysis-picker-ui');
             clearTimeout(_analysisNoticeTimer);
             _analysisNoticeTimer = null;
-            _analysisNotice.style.width = 'min(620px,calc(100vw - 32px))';
+            _analysisNotice.style.cssText += ';display:flex;align-items:center;justify-content:space-between;gap:12px;width:min(620px,calc(100vw - 32px));padding:10px 14px;border-radius:10px;font-size:13px';
             var cancel = document.createElement('button');
-            cancel.className = 'fw-analysis-capture-ui'; cancel.type = 'button'; cancel.textContent = 'Cancel';
-            cancel.style.cssText = 'flex:none;align-self:flex-start;padding:6px 10px;cursor:pointer;background:var(--bg-main,var(--bg-card,#fff));color:var(--text-main,#222);border:1px solid var(--border-color,#ccc);border-radius:6px';
+            cancel.className = 'fw-analysis-capture-ui fw-analysis-picker-ui'; cancel.type = 'button'; cancel.textContent = 'Cancel';
+            cancel.style.cssText = 'flex:none;display:inline-flex;align-items:center;justify-content:center;height:30px;padding:0 12px;cursor:pointer;background:var(--bg-main,var(--bg-card,#fff));color:var(--text-main,#222);border:1px solid var(--border-color,#ccc);border-radius:7px;font:500 12.5px/1 inherit;white-space:nowrap';
             cancel.addEventListener('click', function() { _analysisFinish(false); });
             _analysisNotice.appendChild(cancel);
             document.addEventListener('click', _analysisClick, true);
             document.addEventListener('keydown', _analysisKey, true);
-            targets[0].focus();
+            try { targets[0].focus({preventScroll: true}); } catch (e) { targets[0].focus(); }
         });
     }
 
@@ -822,10 +844,13 @@
             else el.setAttribute('tabindex', state.oldTabIndex[i]);
         });
         state.style.remove();
-        document.querySelectorAll('.fw-analysis-capture-ui').forEach(function(el) { el.remove(); });
+        document.querySelectorAll('.fw-analysis-picker-ui').forEach(function(el) { el.remove(); });
+        if (_analysisNotice) _analysisNotice.remove();
         _analysisNotice = null;
         _analysisSelection = null;
-        if (state.previousFocus && state.previousFocus.isConnected) state.previousFocus.focus();
+        if (state.previousFocus && state.previousFocus.isConnected) {
+            try { state.previousFocus.focus({preventScroll: true}); } catch (e) { state.previousFocus.focus(); }
+        }
         state.resolve(result);
     }
 

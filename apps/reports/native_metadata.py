@@ -9,9 +9,18 @@ from apps.assistant.work import WorkError
 
 
 def project(config):
-    for key, limit in (('name', 300), ('description', 8000), ('category', 200), ('slug', 200)):
-        if key in config and (type(config[key]) is not str or len(config[key]) > limit):
+    for key, limit in (('name', 300), ('description', 8000), ('category', 200), ('slug', 200), ('author', 200)):
+        if key in config and config[key] is not None and (type(config[key]) is not str or len(config[key]) > limit):
             raise WorkError('Report metadata is unsupported.')
+    kind = config.get('kind', 'report')
+    if kind not in ('report', 'analysis'):
+        raise WorkError('Report metadata is unsupported.')
+    if kind == 'analysis':
+        fmt = config.get('format', 'article')
+        if fmt not in ('article', 'presentation'):
+            raise WorkError('Analysis format metadata is unsupported.')
+        if 'presentation_view' in config and config['presentation_view'] not in ('document', 'slides'):
+            raise WorkError('Analysis presentation_view metadata is unsupported.')
     if ('hidden' in config and type(config['hidden']) is not bool
             or type(config.get('tags', [])) is not list or len(config.get('tags', [])) > 64
             or any(type(t) is not str or len(t) > 200 for t in config.get('tags', []))):
@@ -57,5 +66,14 @@ def project(config):
     # encrypted private review and cannot survive built-payload retention here.
     metadata = {key: config[key] for key in ('slug', 'name', 'description', 'category',
         'tags', 'hidden', 'expires_at', 'expiry_timezone') if key in config}
-    metadata.update(kind='report', display={'priority': priority})
+    if kind == 'analysis':
+        metadata['kind'] = 'analysis'
+        metadata['format'] = config.get('format', 'article')
+        if 'presentation_view' in config:
+            metadata['presentation_view'] = config['presentation_view']
+        if config.get('author') is not None:
+            metadata['author'] = config['author']
+        metadata['display'] = {'priority': priority}
+    else:
+        metadata.update(kind='report', display={'priority': priority})
     return metadata, {'expires_at': expires, 'expiry_timezone': zone}

@@ -725,21 +725,26 @@ def stream_turn(
                 return
             is_error = result.startswith("Error")
             framed = toolbox.frame(name, args, result)
-            provenance, proposal = getattr(toolbox, "provenance", None), getattr(toolbox, "proposal", None)
+            provenance = getattr(toolbox, "provenance", None)
+            proposal = getattr(toolbox, "proposal", None)
+            source_access_card = getattr(toolbox, "source_access_card", None)
             entry = {"role": "tool", "tool_use_id": block["id"], "name": name,
                      "input": args, "result": framed, "is_error": is_error,
                      "provenance": provenance, "ts": time.time()}
             if proposal:
                 entry["proposal"] = proposal
+            if source_access_card:
+                entry["source_access_card"] = source_access_card
             try:
                 storage.serialized(entry, maximum=storage.FRAME_BYTES)
             except storage.StorageError:
                 # Only read-only producers may use this typed size error. Every
                 # mutating producer has a bounded durable outcome contract.
                 result = 'Error: Tool result exceeds the chat frame limit.'
-                is_error, provenance, proposal = True, None, None
+                is_error, provenance, proposal, source_access_card = True, None, None, None
                 entry.update(result=result, is_error=True, provenance=None)
                 entry.pop('proposal', None)
+                entry.pop('source_access_card', None)
                 storage.serialized(entry, maximum=storage.FRAME_BYTES)
             transcript.append(entry)
             if tool_index == len(tools) - 1:
@@ -768,6 +773,8 @@ def stream_turn(
                    "excerpt": _excerpt(result, 400), "is_error": is_error, "provenance": provenance}
             if proposal:
                 yield {"type": "proposal", **proposal}
+            if source_access_card:
+                yield {"type": "source_access_card", **source_access_card}
             if getattr(toolbox, "source_pending", None):
                 yield {"type": "source_wait", **state["_source_pending"]}
                 return

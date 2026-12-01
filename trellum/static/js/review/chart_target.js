@@ -123,10 +123,8 @@
         hl.style.left = (r.left - 3) + 'px';
         hl.style.width = (r.w + 6) + 'px';
         hl.style.height = (r.h + 6) + 'px';
-        var hint = chartOf(e.target)
-            ? '<span class="fwrv-mono"> · Alt-click: data point · drag: range</span>' : '';
-        hlLbl.innerHTML = esc(t.kind) + (t.title ? ' · ' + esc(t.title) : '') +
-            '<span class="fwrv-mono">' + esc(t.selector) + '</span>' + hint;
+        hlLbl.textContent = '';
+        hlLbl.style.display = 'none';
     });
 
     document.addEventListener('mousedown', function (e) {

@@ -430,6 +430,16 @@ def test_caption_range_values_and_nulls_are_readable(value, expected):
     assert expected in _caption(source)
 
 
+def test_caption_omits_empty_dataset_filter_dicts():
+    from trellum.analysis import _caption
+    source = dict(report_slug="sla", report_name="Carrier SLA", component_id="fw_c1",
+                  component_title="Handoffs", url=None, captured_at="2026-10-07T10:00:00Z",
+                  source_built_at=None, filters={"carriers": {}})
+    caption = _caption(source)
+    assert "Filters:" not in caption
+    assert "carriers" not in caption
+
+
 def _run_cli(project: Path, *arguments: str, production: bool = False):
     # Retain only OS necessities: no inherited warehouse credentials or project settings.
     environment = {key: value for key, value in os.environ.items()

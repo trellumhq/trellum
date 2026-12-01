@@ -9,6 +9,7 @@
         <div class="ui-field"><label for="{{ form.name.id_for_label }}">{{ form.name.label }}</label>{{ form.name }}{% if form.name.errors %}<div class="ui-field-error" id="id_name_errors" role="alert">{{ form.name.errors }}</div>{% endif %}</div>
         <div class="ui-field"><label for="{{ form.type.id_for_label }}">{{ form.type.label }}</label>{{ form.type }}{% if form.type.errors %}<div class="ui-field-error" id="id_type_errors" role="alert">{{ form.type.errors }}</div>{% endif %}</div>
         <div class="ui-field ui-field-wide"><label for="{{ form.description.id_for_label }}">{{ form.description.label }}</label>{{ form.description }}{% if form.description.errors %}<div class="ui-field-error" id="id_description_errors" role="alert">{{ form.description.errors }}</div>{% endif %}</div>
+        <div class="ui-field ui-field-wide" data-ds-ai-discoverable><label for="{{ form.ai_discoverable.id_for_label }}">{{ form.ai_discoverable.label }}</label>{{ form.ai_discoverable }}{% if form.ai_discoverable.errors %}<div class="ui-field-error" id="id_ai_discoverable_errors" role="alert">{{ form.ai_discoverable.errors }}</div>{% endif %}<span class="ui-help" id="id_ai_discoverable_help">{{ form.ai_discoverable.help_text }}</span></div>
       </div>
       {% if not org_page %}
       <div class="ui-field ui-field-wide">

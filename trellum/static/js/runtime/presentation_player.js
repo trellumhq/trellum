@@ -68,8 +68,8 @@
             }
             position.textContent = 'Slide ' + (index + 1) + ' of ' + slides.length;
             previous.disabled = index === 0; next.disabled = index === slides.length - 1;
-            if (write && window.location.hash !== '#' + slides[index].id) {
-                history.pushState(history.state, '', '#' + slides[index].id);
+            if (write && window.location.origin !== 'null' && window.location.hash !== '#' + slides[index].id) {
+                try { history.pushState(history.state, '', '#' + slides[index].id); } catch (error) {}
             }
             if (focus) {
                 slides[index].querySelector('h2').focus({preventScroll: presenting || paged});

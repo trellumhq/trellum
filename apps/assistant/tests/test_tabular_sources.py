@@ -227,12 +227,12 @@ def test_portal_tabular_datasource_grant_describe_read_and_preview(django_user_m
     # Source appears in SourceGrantForm choices and validates cleanly.
     assert ds in list(source_choices(studio))
     grant_form = SourceGrantForm(
-        data={"datasource": str(ds.pk), "revision": "0", "relations": "*", "users": [str(user.pk)], "enabled": "on"},
+        data={"datasource": str(ds.pk), "revision": "0", "users": [str(user.pk)], "enabled": "on"},
         studio=studio, base_url="/s/tab-org/bi/settings/assistant-sources",
     )
     assert grant_form.is_valid(), grant_form.errors
 
-    grant = SourceReadGrant.objects.create(studio=studio, datasource=ds, enabled=True, relations=["*"])
+    grant = SourceReadGrant.objects.create(studio=studio, datasource=ds, enabled=True)
     grant.users.add(user)
 
     session = AssistantSession.objects.create(org=org, studio=studio, user=user, purpose="workspace")
@@ -245,7 +245,7 @@ def test_portal_tabular_datasource_grant_describe_read_and_preview(django_user_m
     assert src["name"] == "campaign_targets"
     assert src["type"] == "file"
     assert src["file_name"] == "campaigns.csv"
-    assert src["allowed_sheets"] == ["*"]
+    assert "allowed_sheets" not in src
     assert str(tmp_path) not in json.dumps(listed)
 
     # 2. describe_source works on file sources!
@@ -307,11 +307,11 @@ def test_portal_onedrive_and_google_sheets_full_grant_and_worker_pipeline(django
     )
     assert od_ds in list(source_choices(studio))
     od_form = SourceGrantForm(
-        data={"datasource": str(od_ds.pk), "revision": "0", "relations": "Budget", "users": [str(user.pk)], "enabled": "on"},
+        data={"datasource": str(od_ds.pk), "revision": "0", "users": [str(user.pk)], "enabled": "on"},
         studio=studio, base_url="/s/cloud-org/growth/settings/assistant-sources",
     )
     assert od_form.is_valid(), od_form.errors
-    od_grant = SourceReadGrant.objects.create(studio=studio, datasource=od_ds, enabled=True, relations=["Budget"])
+    od_grant = SourceReadGrant.objects.create(studio=studio, datasource=od_ds, enabled=True)
     od_grant.users.add(user)
 
     # 2. Google Sheets source through full SourceGrantForm + worker pipeline
@@ -323,11 +323,11 @@ def test_portal_onedrive_and_google_sheets_full_grant_and_worker_pipeline(django
     )
     assert gs_ds in list(source_choices(studio))
     gs_form = SourceGrantForm(
-        data={"datasource": str(gs_ds.pk), "revision": "0", "relations": "Weekly", "users": [str(user.pk)], "enabled": "on"},
+        data={"datasource": str(gs_ds.pk), "revision": "0", "users": [str(user.pk)], "enabled": "on"},
         studio=studio, base_url="/s/cloud-org/growth/settings/assistant-sources",
     )
     assert gs_form.is_valid(), gs_form.errors
-    gs_grant = SourceReadGrant.objects.create(studio=studio, datasource=gs_ds, enabled=True, relations=["Weekly"])
+    gs_grant = SourceReadGrant.objects.create(studio=studio, datasource=gs_ds, enabled=True)
     gs_grant.users.add(user)
 
     # Mock outbound Microsoft Graph + Google Sheets transport inside the worker
@@ -373,7 +373,7 @@ def test_portal_onedrive_and_google_sheets_full_grant_and_worker_pipeline(django
     storage.release(session)
     od_desc_job = SourceQuery.objects.get(pk=od_desc["id"])
     assert od_desc_job.state == SourceQuery.SUCCEEDED
-    assert all(r[0] == "Budget" for r in od_desc_job.result["rows"])
+    assert {r[0] for r in od_desc_job.result["rows"]} == {"Budget", "Salaries"}
 
     od_read = json.loads(source_tools.execute(box, "read_tabular_source", {"source_id": od_grant.pk, "sheet": "Budget"}))
     assert source_queries.process_next(worker_id="cloud-w") is True
@@ -383,16 +383,16 @@ def test_portal_onedrive_and_google_sheets_full_grant_and_worker_pipeline(django
     assert od_read_job.result["rows"] == [["Paid", 85000], ["Brand", 40000]]
     assert "ultra-secret-ms-cred" not in json.dumps(od_read_job.result)
 
-    od_denied = source_tools.execute(box, "read_tabular_source", {"source_id": od_grant.pk, "sheet": "Salaries"})
-    assert od_denied.startswith("Error:") and "outside the granted" in od_denied
+    od_bad_limit = source_tools.execute(box, "read_tabular_source", {"source_id": od_grant.pk, "sheet": "Budget", "offset": -1})
+    assert od_bad_limit.startswith("Error:") and "offset" in od_bad_limit
 
-    # Google Sheets: describe -> read Weekly -> reject PrivateTab -> verify answer_review cell registry
+    # Google Sheets: describe -> read Weekly -> verify answer_review cell registry
     gs_desc = json.loads(source_tools.execute(box, "describe_source", {"source_id": gs_grant.pk}))
     assert source_queries.process_next(worker_id="cloud-w") is True
     storage.release(session)
     gs_desc_job = SourceQuery.objects.get(pk=gs_desc["id"])
     assert gs_desc_job.state == SourceQuery.SUCCEEDED
-    assert all(r[0] == "Weekly" for r in gs_desc_job.result["rows"])
+    assert {r[0] for r in gs_desc_job.result["rows"]} == {"Weekly", "PrivateTab"}
 
     gs_read = json.loads(source_tools.execute(box, "read_tabular_source", {"source_id": gs_grant.pk, "sheet": "Weekly"}))
     assert source_queries.process_next(worker_id="cloud-w") is True
@@ -408,8 +408,8 @@ def test_portal_onedrive_and_google_sheets_full_grant_and_worker_pipeline(django
     })
     assert gs_ref is not None and gs_ref["context"]["rows_returned"] == 2
 
-    gs_denied = source_tools.execute(box, "read_tabular_source", {"source_id": gs_grant.pk, "sheet": "PrivateTab"})
-    assert gs_denied.startswith("Error:") and "outside the granted" in gs_denied
+    gs_bad_limit = source_tools.execute(box, "read_tabular_source", {"source_id": gs_grant.pk, "sheet": "Weekly", "limit": 999999})
+    assert gs_bad_limit.startswith("Error:") and "limit" in gs_bad_limit
 
 
 def test_audit_regressions_tabular_security_and_bounds(tmp_path, monkeypatch):

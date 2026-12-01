@@ -236,6 +236,38 @@ def test_framework_review_select_popover_pins_chart_point_and_send(workspace_bro
     expect(native.locator('#fwrvPop')).to_be_visible()
     expect(native.locator('#fwrvPopData')).to_be_visible()
     expect(native.locator('#fwrvPopData')).to_contain_text('POINT')
+    expect(native.locator('#fwrvPopCapture')).to_be_visible()
+    pop_geom = native.evaluate("""() => {
+      const pop = document.getElementById('fwrvPop').getBoundingClientRect();
+      const buttons = Array.from(document.querySelectorAll('#fwrvPop .fwrv-row button')).filter((el) => {
+        const st = getComputedStyle(el);
+        return st.display !== 'none' && st.visibility !== 'hidden' && el.getClientRects().length > 0;
+      });
+      return {
+        pop: { left: pop.left, right: pop.right, top: pop.top, bottom: pop.bottom, width: pop.width },
+        buttons: buttons.map((el) => {
+          const r = el.getBoundingClientRect();
+          return { id: el.id, left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+        }),
+      };
+    }""")
+    pop_box = pop_geom['pop']
+    buttons = pop_geom['buttons']
+    assert [b['id'] for b in buttons] == ['fwrvPopCancel', 'fwrvPopQueue', 'fwrvPopQueueSend', 'fwrvPopCapture']
+    for btn in buttons:
+      assert btn['left'] >= pop_box['left'] - 0.5, (btn, pop_box)
+      assert btn['right'] <= pop_box['right'] + 0.5, (btn, pop_box)
+      assert btn['top'] >= pop_box['top'] - 0.5, (btn, pop_box)
+      assert btn['bottom'] <= pop_box['bottom'] + 0.5, (btn, pop_box)
+    for idx, first in enumerate(buttons):
+      for second in buttons[idx + 1:]:
+        assert (
+          first['right'] <= second['left'] + 0.5
+          or second['right'] <= first['left'] + 0.5
+          or first['bottom'] <= second['top'] + 0.5
+          or second['bottom'] <= first['top'] + 0.5
+        ), (first, second)
+    assert buttons[3]['top'] >= max(b['bottom'] for b in buttons[:3]) - 0.5, buttons
     native.locator('#fwrvPopText').fill('Investigate this day')
     native.locator('#fwrvPopQueueSend').click()
 

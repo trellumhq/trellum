@@ -1,5 +1,17 @@
 # Framework Compatibility Policy
 
+## Unreleased: source-level assistant PostgreSQL wildcard
+
+`trellum.data.assistant_query` (`validate_query`, `execute_query`, and `describe_source`)
+now accepts `relations=["*"]` as an opt-in wildcard for portals that grant access
+at the whole data-source level. Under `["*"]`, `validate_query` still requires
+explicit schema-qualified table references, blocks `pg_catalog` and
+`information_schema`, enforces all read-only SQL AST/function/type bounds,
+locks the referenced tables with `LOCK TABLE ... IN ACCESS SHARE MODE`, and
+validates built-in UDT column types at runtime. Passing explicit
+`["schema.table", ...]` allowlists keeps exact existing behaviour, and zero
+Django or portal imports are added.
+
 ## Unreleased: inline chat chart compilation
 
 `trellum.preview.build_inline_chart(spec, columns, rows, *, currency=None)` compiles

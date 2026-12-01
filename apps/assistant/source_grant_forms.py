@@ -1,16 +1,16 @@
-"""Explicit studio source policy editor; credentials remain on the source."""
+"""Explicit studio and organization source policy editors; credentials remain on the source."""
 from django import forms
 from django.contrib.auth import get_user_model
 from django.db.models import Q
 
+from apps.assistant.models import OrgSourcePolicy
 from apps.assistant.source_models import (
     MAX_PRINCIPALS,
     SUPPORTED_ASSISTANT_TYPES,
     TABULAR_TYPES,
-    validate_api_paths,
-    validate_relations,
-    validate_sheet_targets,
+    validate_source_eligible,
 )
+from apps.core.choice_requests import choice_id
 from apps.datasources.models import DataSource, SSH_FIELDS
 from apps.orgs.models import PermissionGroup
 from apps.reports.recipient_choices import cap_model_choices
@@ -27,11 +27,31 @@ def source_choices(studio):
     ).order_by("name", "pk")
 
 
-def principal_choices(studio):
+def org_principal_choices(org):
     return (
-        get_user_model().objects.filter(org_memberships__org=studio.org, is_active=True).order_by("email", "pk"),
-        PermissionGroup.objects.filter(org=studio.org).order_by("name", "pk"),
+        get_user_model().objects.filter(org_memberships__org=org, is_active=True).order_by("email", "pk"),
+        PermissionGroup.objects.filter(org=org).order_by("name", "pk"),
     )
+
+
+def principal_choices(studio, *, org_policy=None):
+    if org_policy is None:
+        return org_principal_choices(studio.org)
+    return (
+        get_user_model()
+        .objects.filter(org_memberships__org=studio.org, is_active=True)
+        .filter(Q(org_source_policies=org_policy) | Q(permission_group_memberships__group__org_source_policies=org_policy))
+        .distinct()
+        .order_by("email", "pk"),
+        PermissionGroup.objects.filter(org=studio.org, org_source_policies=org_policy).order_by("name", "pk"),
+    )
+
+
+def _validate_source_eligibility(source, *, studio=None):
+    try:
+        validate_source_eligible(source, studio=studio)
+    except Exception as exc:
+        raise forms.ValidationError(str(exc)) from None
 
 
 class BoundedPrincipals(forms.ModelMultipleChoiceField):
@@ -44,99 +64,162 @@ class BoundedPrincipals(forms.ModelMultipleChoiceField):
 class SourceGrantForm(forms.Form):
     datasource = forms.ModelChoiceField(queryset=DataSource.objects.none(), label="Source")
     revision = forms.IntegerField(min_value=0, widget=forms.HiddenInput, initial=0)
-    relations = forms.CharField(widget=forms.Textarea(attrs={"rows": 5}), max_length=13000,
-                               label="Allowed tables, API paths, or sheets",
-                               help_text="PostgreSQL: one schema.table per line. HTTP API: one path prefix per line (e.g. /v1/ or /). Files / Google Sheets / OneDrive: sheet names (one per line) or * for all sheets / single-file CSV & Parquet.")
+    approve_request = forms.UUIDField(required=False, widget=forms.HiddenInput)
+    ai_discoverable = forms.ChoiceField(
+        required=False,
+        label="AI chat visibility",
+        choices=[
+            ("true", "Discoverable — unauthorized users can see it exists and request access"),
+            ("false", "Hidden — invisible to unauthorized users in AI chat"),
+        ],
+        initial="true",
+    )
     users = BoundedPrincipals(queryset=get_user_model().objects.none(), required=False, widget=forms.CheckboxSelectMultiple)
     groups = BoundedPrincipals(queryset=PermissionGroup.objects.none(), required=False, widget=forms.CheckboxSelectMultiple)
     enabled = forms.BooleanField(required=False, label="Enable source reads for the selected people and groups")
 
-    def __init__(self, *args, studio, grant=None, base_url, **kwargs):
+    def __init__(self, *args, studio, grant=None, base_url, approve_request=None, **kwargs):
         self.studio = studio
         initial = dict(kwargs.pop("initial", {}))
         if grant:
-            initial.update(datasource=grant.datasource_id, revision=grant.revision, relations="\n".join(grant.relations),
-                           enabled=grant.enabled, users=list(grant.users.values_list("pk", flat=True)[:MAX_PRINCIPALS]),
-                           groups=list(grant.groups.values_list("pk", flat=True)[:MAX_PRINCIPALS]))
+            initial.update(
+                datasource=grant.datasource_id,
+                revision=grant.revision,
+                enabled=grant.enabled,
+                users=list(grant.users.values_list("pk", flat=True)[:MAX_PRINCIPALS]),
+                groups=list(grant.groups.values_list("pk", flat=True)[:MAX_PRINCIPALS]),
+            )
+        bound = len(args) > 0 and args[0] is not None or kwargs.get("data") is not None
+        data_map = args[0] if (len(args) > 0 and args[0] is not None) else kwargs.get("data")
+        raw_ds_id = choice_id(data_map.get("datasource")) if bound and data_map is not None else choice_id(initial.get("datasource"))
+        sources_qs = source_choices(studio)
+        self.selected_source = sources_qs.filter(pk=raw_ds_id).first() if raw_ds_id else sources_qs.first()
+        self.org_policy = None
+        self.org_ceiling_missing = False
+        if self.selected_source is not None and self.selected_source.studio_id is None:
+            self.org_policy = OrgSourcePolicy.objects.filter(
+                datasource=self.selected_source, org=studio.org
+            ).first()
+            self.org_ceiling_missing = self.org_policy is None or not self.org_policy.enabled
+        if approve_request is not None and not bound:
+            initial["approve_request"] = str(approve_request.pk)
+            initial["enabled"] = True
+            existing_users = list(initial.get("users") or [])
+            if approve_request.requester_id not in existing_users:
+                existing_users.append(approve_request.requester_id)
+            initial["users"] = existing_users[:MAX_PRINCIPALS]
+        if self.selected_source is not None and self.selected_source.studio_id == studio.pk:
+            initial.setdefault("ai_discoverable", "false" if self.selected_source.ai_discoverable is False else "true")
         super().__init__(*args, initial=initial, **kwargs)
-        self.fields["datasource"].queryset = source_choices(studio)
+        self.fields["datasource"].queryset = sources_qs
         self.fields["datasource"].label_from_instance = lambda ds: ds.name
-        users, groups = principal_choices(studio)
+        if self.selected_source is None or self.selected_source.studio_id is None:
+            self.fields["ai_discoverable"].widget = forms.HiddenInput()
+        if self.selected_source is not None and self.selected_source.studio_id is None:
+            if self.org_ceiling_missing:
+                users, groups = get_user_model().objects.none(), PermissionGroup.objects.none()
+            else:
+                users, groups = principal_choices(studio, org_policy=self.org_policy)
+        else:
+            users, groups = principal_choices(studio)
         self.fields["users"].queryset = users
         self.fields["users"].label_from_instance = lambda u: f"{u.name} ({u.email})" if u.name else u.email
         self.fields["groups"].queryset = groups
         self.fields["groups"].label_from_instance = lambda g: g.name
+
         def selected(name):
             return self.data.getlist(name)[:MAX_PRINCIPALS] if self.is_bound else initial.get(name, [])
+
         if cap_model_choices(self.fields["datasource"], [self.data.get("datasource")] if self.is_bound else [initial.get("datasource")]):
             self.fields["datasource"].widget.attrs["data-choice-source"] = base_url + "/sources"
         self.recipient_source = ""
         large = cap_model_choices(self.fields["users"], lambda: selected("users"))
         large = cap_model_choices(self.fields["groups"], lambda: selected("groups")) or large
         if large:
-            self.recipient_source = base_url + "/principals"
+            suffix = f"?source={self.selected_source.pk}" if self.selected_source is not None else ""
+            self.recipient_source = base_url + "/principals" + suffix
 
     def clean_datasource(self):
         source = self.cleaned_data["datasource"]
-        from apps.assistant.source_access import resolved_fields
-        fields = resolved_fields(source, self.studio)
-        if source.type == "postgres" and any(v for k, v in fields.items() if k.startswith("ssh_")):
-            raise forms.ValidationError("Only direct PostgreSQL sources without SSH support assistant reads.")
-        if source.type not in SUPPORTED_ASSISTANT_TYPES:
-            raise forms.ValidationError("Only direct PostgreSQL, HTTP API, file, Google Sheets, and OneDrive sources support assistant reads.")
-        if source.type == "http_api":
-            from trellum.data.assistant_http_api import ApiRequestRejected, validate_base_url
-            try:
-                validate_base_url(str(fields.get("base_url") or ""))
-            except ApiRequestRejected as exc:
-                raise forms.ValidationError(str(exc)) from None
-        if source.type in TABULAR_TYPES:
-            path = str(fields.get("path") or "").strip()
-            if not path:
-                raise forms.ValidationError("Configure the file path or spreadsheet URL on the data source first.")
-            if source.type in ("file", "onedrive"):
-                import os
-                from trellum.data.assistant_tabular import SUPPORTED_FILE_EXTS
-                if os.path.splitext(path)[1].lower() not in SUPPORTED_FILE_EXTS:
-                    raise forms.ValidationError("Only .csv, .xlsx, and .parquet files support assistant reads.")
-            if source.type == "google_sheets":
-                if not str(fields.get("credentials_json") or "").strip():
-                    raise forms.ValidationError("Google Sheets assistant reads require inline service-account credentials JSON.")
-            if source.type == "onedrive":
-                if any(not str(fields.get(k) or "").strip() for k in ("tenant_id", "client_id", "client_secret", "site_url")):
-                    raise forms.ValidationError("OneDrive/SharePoint assistant reads require tenant_id, client_id, client_secret, site_url, and file path.")
-                from trellum.data.assistant_tabular import TabularRequestRejected, normalize_sharepoint_site_ref
-                try:
-                    normalize_sharepoint_site_ref(str(fields.get("site_url") or ""))
-                except TabularRequestRejected as exc:
-                    raise forms.ValidationError(str(exc)) from None
+        _validate_source_eligibility(source, studio=self.studio)
         return source
-
-    def clean_relations(self):
-        relations = self.cleaned_data["relations"].splitlines()
-        return [line.strip() for line in relations if line.strip()]
 
     def clean(self):
         data = super().clean()
         source = data.get("datasource")
-        relations = data.get("relations")
-        if source is not None and relations is not None:
-            try:
-                if source.type == "http_api":
-                    validate_api_paths(relations)
-                elif source.type in TABULAR_TYPES:
-                    validate_sheet_targets(relations)
-                    if source.type in ("file", "onedrive"):
-                        import os
-                        from apps.assistant.source_access import resolved_fields
-                        path = str(resolved_fields(source, self.studio).get("path") or "").strip()
-                        ext = os.path.splitext(path)[1].lower()
-                        if ext in (".csv", ".parquet") and "*" not in relations:
-                            raise forms.ValidationError("CSV and Parquet sources require '*' as the allowed target.")
-                else:
-                    validate_relations(relations)
-            except forms.ValidationError as exc:
-                self.add_error("relations", exc)
+        if source is not None and source.studio_id is None:
+            org_policy = OrgSourcePolicy.objects.filter(datasource=source, org=self.studio.org).first()
+            if org_policy is None or not org_policy.enabled:
+                if data.get("enabled"):
+                    raise forms.ValidationError(
+                        "An organization administrator must approve AI access on the organization data source before enabling it in this studio."
+                    )
+            else:
+                allowed_users, allowed_groups = principal_choices(self.studio, org_policy=org_policy)
+                if data.get("users") and allowed_users.filter(pk__in=[u.pk for u in data["users"]]).count() != len(data["users"]):
+                    self.add_error("users", "Selected users exceed the organization AI access policy.")
+                if data.get("groups") and allowed_groups.filter(pk__in=[g.pk for g in data["groups"]]).count() != len(data["groups"]):
+                    self.add_error("groups", "Selected groups exceed the organization AI access policy.")
         if data.get("enabled") and not (data.get("users") or data.get("groups")):
             raise forms.ValidationError("Select people or groups before enabling source reads.")
+        return data
+
+
+class OrgSourcePolicyForm(forms.Form):
+    revision = forms.IntegerField(min_value=0, widget=forms.HiddenInput, initial=0)
+    approve_request = forms.UUIDField(required=False, widget=forms.HiddenInput)
+    ai_discoverable = forms.ChoiceField(
+        required=False,
+        label="AI chat visibility",
+        choices=[
+            ("true", "Discoverable — unauthorized users can see it exists and request access"),
+            ("false", "Hidden — invisible to unauthorized users in AI chat"),
+        ],
+        initial="true",
+    )
+    users = BoundedPrincipals(queryset=get_user_model().objects.none(), required=False, widget=forms.CheckboxSelectMultiple)
+    groups = BoundedPrincipals(queryset=PermissionGroup.objects.none(), required=False, widget=forms.CheckboxSelectMultiple)
+    enabled = forms.BooleanField(required=False, label="Approve AI access for the selected people and groups")
+
+    def __init__(self, *args, org, datasource, policy=None, base_url, approve_request=None, **kwargs):
+        self.org = org
+        self.datasource = datasource
+        initial = dict(kwargs.pop("initial", {}))
+        if policy is not None:
+            initial.update(
+                revision=policy.revision,
+                enabled=policy.enabled,
+                users=list(policy.users.values_list("pk", flat=True)[:MAX_PRINCIPALS]),
+                groups=list(policy.groups.values_list("pk", flat=True)[:MAX_PRINCIPALS]),
+            )
+        bound = len(args) > 0 and args[0] is not None or kwargs.get("data") is not None
+        if approve_request is not None and not bound:
+            initial["approve_request"] = str(approve_request.pk)
+            initial["enabled"] = True
+            existing_users = list(initial.get("users") or [])
+            if approve_request.requester_id not in existing_users:
+                existing_users.append(approve_request.requester_id)
+            initial["users"] = existing_users[:MAX_PRINCIPALS]
+        initial.setdefault("ai_discoverable", "false" if datasource.ai_discoverable is False else "true")
+        super().__init__(*args, initial=initial, **kwargs)
+        users, groups = org_principal_choices(org)
+        self.fields["users"].queryset = users
+        self.fields["users"].label_from_instance = lambda u: f"{u.name} ({u.email})" if u.name else u.email
+        self.fields["groups"].queryset = groups
+        self.fields["groups"].label_from_instance = lambda g: g.name
+
+        def selected(name):
+            return self.data.getlist(name)[:MAX_PRINCIPALS] if self.is_bound else initial.get(name, [])
+
+        self.recipient_source = ""
+        large = cap_model_choices(self.fields["users"], lambda: selected("users"))
+        large = cap_model_choices(self.fields["groups"], lambda: selected("groups")) or large
+        if large:
+            self.recipient_source = base_url
+
+    def clean(self):
+        data = super().clean()
+        _validate_source_eligibility(self.datasource, studio=None)
+        if data.get("enabled") and not (data.get("users") or data.get("groups")):
+            raise forms.ValidationError("Select people or groups before approving organization AI access.")
         return data

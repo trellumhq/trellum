@@ -50,9 +50,14 @@ and writes an article around them. Review the text and the evidence before
 publishing. The published analysis then includes the image and source caption
 for its chosen audience. The picture stays fixed when the original report updates.
 
-The portal **AI assistant** can answer questions about reports, but cannot yet
-import capture files or write analysis articles. This authoring step uses a
-separate AI tool with access to the repository.
+Studio Developers and Administrators can also draft, preview, and publish
+analyses directly in the portal AI workspace: open **Analyses → Create analysis**
+to start a guided workspace session, choose **Capture for analysis → Send to AI workspace**
+from a live report, capture a chart from a private report draft, or upload a saved
+`.trellum-capture.json` file with **Attach evidence**. The workspace builds an isolated
+article or presentation preview without running custom repository code, then
+commits the Markdown or slide YAML plus `evidence/` PNGs and metadata and
+publishes the analysis to your chosen studio audience.
 
 ## Advanced: create an article with commands
 
@@ -211,6 +216,6 @@ it. Git keeps the revision history. Existing output-retention and repository
 removal behavior also apply to analyses; capture images in Git remain available
 to rebuild them.
 
-Analyses support articles and ordered presentations with still images.
-Interactive snapshot charts, PowerPoint export, and editing inside the portal
-are separate capabilities.
+Analyses support articles and ordered presentations with frozen evidence images,
+both from local analytics repositories and from the portal AI workspace.
+Interactive snapshot charts and PowerPoint export are separate capabilities.

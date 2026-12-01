@@ -7,6 +7,7 @@ from .run_models import AgentExecutionReservation, AgentRun
 from .work import KeptWorkError, lock_scope
 from .work_models import PrivateWork
 from .preview_models import PreviewPreparation, PreviewReservation
+from .document_models import DocumentPreviewPreparation, WorkspaceCapture, RevisionCapture
 
 
 @receiver(pre_delete, sender=PreviewPreparation)
@@ -15,6 +16,21 @@ def fence_deleted_preview(sender, instance, **kwargs):
     PreviewReservation.objects.filter(pk=instance.pk, started=False).delete()
     # Started capacity survives. The supervising worker sees the erased job,
     # terminates its process group and only then releases its exact reservation.
+
+
+@receiver(pre_delete, sender=DocumentPreviewPreparation)
+def fence_deleted_document_preview(sender, instance, **kwargs):
+    lock_scope()
+    PreviewReservation.objects.filter(pk=instance.pk, started=False).delete()
+
+
+@receiver(pre_delete, sender=WorkspaceCapture)
+def guard_bound_capture(sender, instance, origin=None, **kwargs):
+    lock_scope()
+    origin_model = getattr(origin, "model", type(origin))
+    if origin_model is WorkspaceCapture and RevisionCapture.objects.filter(capture_id=instance.pk).exists():
+        from django.core.exceptions import ValidationError
+        raise ValidationError("Captures bound to saved analysis revisions cannot be deleted directly.")
 
 
 @receiver(pre_delete, sender=AssistantSession)

@@ -1,5 +1,6 @@
 from django.urls import path
 from . import preview_views as views, review_views as reviews, publication_views as publication
+from . import document_views as documents
 
 from . import native_activation_views as activation
 
@@ -49,4 +50,12 @@ urlpatterns = [
     path(ROOT + 'previews/<uuid:preparation_id>/content', views.content, name='assistant-private-preview-content'),
     path(ROOT + 'previews/<uuid:preparation_id>/keep', views.keep, name='assistant-private-preview-keep'),
     path(ROOT + 'previews/<uuid:preparation_id>/cancel', views.cancel, name='assistant-private-preview-cancel'),
+    path(ROOT + 'captures', documents.captures, name='assistant-document-captures'),
+    path(ROOT + 'captures/<uuid:capture_id>', documents.capture_detail, name='assistant-document-capture-detail'),
+    path(ROOT + 'captures/<uuid:capture_id>/image', documents.capture_image, name='assistant-document-capture-image'),
+    path(ROOT + 'work/<uuid:work_id>/revisions/<uuid:revision_id>/prepare', documents.prepare, name='assistant-document-prepare'),
+    path(ROOT + 'document-preparations/<uuid:preparation_id>', documents.preparation_status, name='assistant-document-preparation-status'),
+    path(ROOT + 'document-previews/<uuid:preview_id>/content', documents.preview_content, name='assistant-document-preview-content'),
+    path(ROOT + 'document-preparations/<uuid:preparation_id>/keep', documents.keep, name='assistant-document-keep'),
+    path(ROOT + 'document-preparations/<uuid:preparation_id>/cancel', documents.cancel, name='assistant-document-cancel'),
 ]

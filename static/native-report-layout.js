@@ -3,10 +3,20 @@
     'use strict';
     if (window.parent === window) return;
     var port = null, observer = null, pending = 0, fallback = 0, lastHeight = 0;
+    function applyViewport(vh, sticky) {
+        var rootStyle = document.documentElement.style;
+        if (typeof vh === 'number' && isFinite(vh)) {
+            rootStyle.setProperty('--fw-viewport-height', Math.max(320, Math.min(4000, Math.round(vh))) + 'px');
+        }
+        if (typeof sticky === 'number' && isFinite(sticky)) {
+            rootStyle.setProperty('--fw-host-sticky-offset', Math.max(0, Math.min(600, Math.round(sticky))) + 'px');
+        }
+    }
     function measure() {
         pending = 0;
         if (fallback) { clearTimeout(fallback); fallback = 0; }
         if (!port || document.hidden) return;
+        if (document.body && document.body.classList.contains('fw-presenting')) return;
         var height = Math.ceil(document.body.getBoundingClientRect().height);
         if (height > 0 && height !== lastHeight) {
             lastHeight = height;
@@ -21,6 +31,15 @@
         if (port || event.source !== window.parent || !event.data ||
             event.data.type !== 'trellum-native-layout' || event.data.version !== 1 || event.ports.length !== 1) return;
         port = event.ports[0];
+        applyViewport(event.data.viewportHeight, event.data.stickyOffset);
+        port.onmessage = function (msg) {
+            var d = msg && msg.data;
+            if (d && d.type === 'viewport') {
+                applyViewport(d.height, d.sticky);
+                schedule();
+            }
+        };
+        port.start();
         // Intrinsic height must be independent of the iframe viewport, including
         // after filtering a long table down to a shorter result.
         document.body.style.minHeight = '0';

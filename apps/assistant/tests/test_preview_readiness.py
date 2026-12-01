@@ -137,3 +137,37 @@ def test_installed_metadata_and_package_version_must_match_portal(tmp_path, monk
     (site / 'editable.pth').write_text('/caller/source')
     with pytest.raises(process.InstallationIncompatible):
         process.installation()
+
+
+def test_installed_package_includes_analysis_document_scripts(tmp_path, monkeypatch):
+    import os
+    from pathlib import Path
+    from trellum_portal import __version__
+    site = tmp_path / 'lib/python3.12/site-packages'
+    package = site / 'trellum'
+    (package / 'preview').mkdir(parents=True)
+    (tmp_path / 'bin').mkdir()
+    (tmp_path / 'bin/python').write_bytes(b'python')
+    (tmp_path / 'pyvenv.cfg').write_text('synthetic noneditable venv')
+    (package / '__init__.py').write_text(f'__version__ = {__version__!r}')
+    (package / 'preview/worker.py').write_text('# synthetic installed worker')
+    (package / 'preview/script-hashes.json').write_text(json.dumps(["'sha256-" + 'a' * 43 + "='"]))
+    analysis_hashes = json.loads((Path(__file__).resolve().parents[3] / 'trellum/preview/analysis-script-hashes.json').read_text())
+    (package / 'preview/analysis-script-hashes.json').write_text(json.dumps(analysis_hashes))
+    metadata = site / f'trellum-{__version__}.dist-info'
+    metadata.mkdir()
+    (metadata / 'METADATA').write_text(f'Name: trellum\nVersion: {__version__}\n')
+    original = Path.stat
+    def image_stat(path, *args, **kwargs):
+        value = original(path, *args, **kwargs)
+        if path.is_relative_to(tmp_path):
+            fields = list(value)
+            fields[0] &= ~0o222
+            fields[4] = 0
+            return os.stat_result(fields)
+        return value
+    monkeypatch.setattr(Path, 'stat', image_stat)
+    monkeypatch.setattr(process, 'PREFIX', tmp_path)
+    installed = process.installation()
+    assert installed.document_scripts == tuple(sorted(set(analysis_hashes))) and len(installed.document_scripts) == 2
+

@@ -96,7 +96,7 @@ def states_for(studio, names, *, with_usage: bool = True) -> dict[str, SourceSta
     """name -> state, for exactly these names (batched, no studio-wide pass)."""
     names = list(names)
     declarations = {d.name: d for d in RepoDataSource.objects.filter(studio=studio, present=True, name__in=names)}
-    bindings = {b.name: b for b in effective_bindings(studio).filter(name__in=names)}
+    bindings = {b.name: b for b in effective_bindings(studio).select_related("org", "studio").filter(name__in=names)}
     usage = usage_for(studio, names) if with_usage else {}
     return {n: _state(n, declarations.get(n), bindings.get(n), usage.get(n, [])) for n in names}
 
@@ -163,7 +163,7 @@ def org_bindings(org, q: str = ""):
         RepoDataSource.objects.filter(name=OuterRef("name"), present=True, studio__org_id=OuterRef("org_id"))
         .order_by("studio_id").values("type")[:1]
     )
-    qs = DataSource.objects.filter(org=org).annotate(eff_type=Coalesce(declared_type, F("type")))
+    qs = DataSource.objects.filter(org=org).select_related("org").annotate(eff_type=Coalesce(declared_type, F("type")))
     if q:
         qs = qs.filter(_contains(q) | Q(description__icontains=q))
     return qs.order_by("name")

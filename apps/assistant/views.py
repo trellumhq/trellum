@@ -266,6 +266,7 @@ def studio_available(request, org_slug, studio_slug):  # noqa: ARG001
         "actor_id": str(request.user.pk),
         "configured": OrgAssistantConfig.objects.filter(org=request.org).exists(),
         "can_configure": can_configure,
+        "can_author_workspace": bool(not restricted and roles.at_least(request.studio_role, roles.DEVELOPER)),
         "settings_url": f"/orgs/{request.org.slug}/settings/assistant" if can_configure else None,
         "suggestions": _suggestions(toolbox, request.GET.get("path") or "") if ok else [],
         "deadline_s": settings.ASSISTANT_TURN_DEADLINE_S,
@@ -453,11 +454,14 @@ def session_detail(request, org_slug, studio_slug, session_id):  # noqa: ARG001
             return JsonResponse({"error": "The conversation could not be deleted. It is still saved."}, status=503)
         return JsonResponse({"ok": True})
     from apps.assistant.source_tools import check_history
+    from apps.assistant.source_views import hydrate_source_access_cards
     try:
         check_history(session, actor=request.user, studio=request.studio)
     except PermissionDenied:
         return JsonResponse({"error": "Source access changed. Start a new conversation with your current permissions."}, status=403)
-    response = JsonResponse(session.to_full())
+    full = session.to_full()
+    hydrate_source_access_cards(request.studio, request.user, full["transcript"])
+    response = JsonResponse(full)
     response["Cache-Control"] = "no-store"
     return response
 

@@ -13,6 +13,7 @@ from apps.assistant import views as assistant_views
 from apps.assistant import workspace_views as assistant_workspace_views
 from apps.assistant import history_management as assistant_history_management
 from apps.assistant import context_views as assistant_context_views
+from apps.assistant import source_grant_views
 from apps.assistant import source_views as assistant_source_views
 from apps.core import views as core_views
 from apps.core import shell_scope_views
@@ -140,6 +141,10 @@ studio_patterns = [
          private_run_views.run_status, name="studio-assistant-private-run"),
     path("api/assistant/sessions/<int:session_id>/source-queries/<uuid:query_id>",
          assistant_source_views.query_status, name="studio-assistant-source-query"),
+    path("api/assistant/source-access-requests",
+         assistant_source_views.source_access_requests, name="studio-assistant-source-access-requests"),
+    path("api/assistant/source-access-requests/<uuid:request_id>/cancel",
+         assistant_source_views.source_access_request_cancel, name="studio-assistant-source-access-request-cancel"),
     path(
         "api/assistant/sessions/<int:session_id>",
         assistant_views.session_detail,
@@ -393,6 +398,21 @@ urlpatterns = [
         "orgs/<slug:org_slug>/settings/datasources/new",
         datasource_views.org_create_page,
         name="org-datasource-new",
+    ),
+    path(
+        "orgs/<slug:org_slug>/settings/datasources/principals",
+        source_grant_views.org_principals,
+        name="org-datasource-principals",
+    ),
+    path(
+        "orgs/<slug:org_slug>/settings/datasources/access-requests/<uuid:request_id>/decide",
+        source_grant_views.org_decide_access_request,
+        name="org-datasource-access-decide",
+    ),
+    path(
+        "orgs/<slug:org_slug>/settings/datasources/<str:name>/access",
+        source_grant_views.org_policy_save,
+        name="org-datasource-access",
     ),
     path(
         "orgs/<slug:org_slug>/settings/datasources/<str:name>/edit",

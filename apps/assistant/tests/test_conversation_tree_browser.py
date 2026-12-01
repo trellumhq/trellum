@@ -361,7 +361,7 @@ def test_compact_tree_icons_actions_focus_and_refresh(workspace_browser, fast_re
         first.locator('.assistant-work-open').click()
     navigation(page)
     expect(first.locator('.assistant-work-open')).to_have_attribute('aria-current', 'page')
-    expect(first).to_have_class('is-selected')
+    expect(first).to_have_class(re.compile(r'\bis-selected\b'))
     expect(page.locator('#privateWorkDetail')).to_contain_text('Changes not kept')
     expect(page.locator('#privateWorkDetail')).to_contain_text('Latest source v2')
     expect(page.locator('#privateWorkDetail')).to_contain_text('Kept source v1')
@@ -377,14 +377,13 @@ def test_compact_tree_icons_actions_focus_and_refresh(workspace_browser, fast_re
     # The ready preview delivery refreshes work metadata while its sibling's
     # action panel is open. Neither selection nor keyboard focus may be lost.
     assert held
-    old_trigger = trigger.element_handle()
-    held.pop().fulfill(json=previews.deliver(jobs[0].pk, **ctx))
-    page.wait_for_function('(node) => !node.isConnected', arg=old_trigger)
+    with page.expect_response(lambda r: r.url.endswith('/work') or '/work?' in r.url):
+        held.pop().fulfill(json=previews.deliver(jobs[0].pk, **ctx))
     expect(page.locator('#privateReportFrame iframe')).to_have_count(1)
     expect(menu.get_by_role('button', name='Review publication', exact=True)).to_be_focused()
     expect(trigger).to_have_attribute('aria-expanded', 'true')
     expect(first.locator('.assistant-work-open')).to_have_attribute('aria-current', 'page')
-    expect(first).to_have_class('is-selected')
+    expect(first).to_have_class(re.compile(r'\bis-selected\b'))
     expect(page.locator('#privateWorkDetail')).to_contain_text('This exact output is kept.')
     box = menu.bounding_box()
     assert box['x'] >= 0 and box['x'] + box['width'] <= viewport['width']

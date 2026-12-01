@@ -1577,7 +1577,7 @@ class TestAnalysisCapture:
         assert "chart image (PNG) is inside" in result["initialText"]
         assert "Nothing has been published" in result["initialText"]
         assert "AI tool you use to write your Trellum reports" in result["initialText"]
-        assert "cannot import captures or write articles yet" in result["initialText"]
+        assert "Attach it in your AI Workspace or import it with the CLI to turn it into an analysis." in result["initialText"]
         assert result["advancedClosed"] is True
         assert "trellum analysis import" not in result["initialText"]
         assert "trellum analysis import" in result["successText"]

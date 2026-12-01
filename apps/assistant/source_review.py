@@ -92,6 +92,23 @@ def _select(payload, paths, slug):
     # separately verified layout contract; do not silently omit or relocate them.
     if len(set(paths)) != len(paths) or set(paths) != {f['path'] for f in files}:
         raise work.WorkError('Only the complete single-directory revision is supported.')
+    from . import document_source
+    if document_source.is_analysis_document_files(files):
+        doc_slug, by_path = document_source.parse_report_dir_paths(files)
+        if doc_slug != slug:
+            raise work.WorkError('The declared YAML slug must match the report directory.')
+        from trellum.preview.analysis_document import validate_analysis_manifest
+        manifest_path = f'reports/{slug}/report.yaml'
+        if manifest_path not in by_path:
+            raise work.WorkError(f'Missing {manifest_path}.')
+        try:
+            config = validate_analysis_manifest(by_path[manifest_path], expected_slug=slug)
+        except ValueError as exc:
+            raise work.WorkError(str(exc)) from None
+        body_name = 'slides.yaml' if config.get('format', 'article') == 'presentation' else 'content.md'
+        if set(by_path) != {manifest_path, f'reports/{slug}/{body_name}'}:
+            raise work.WorkError(f'Analysis source requires {manifest_path} and reports/{slug}/{body_name}.')
+        return files
     import ast
     root = PurePosixPath('reports') / slug
     if any(not PurePosixPath(f['path']).is_relative_to(root) for f in files):
@@ -142,7 +159,7 @@ def create_review(source, revision, *, selected_paths, slug, audience, candidate
 
 
 @transaction.atomic
-def _create_review(source, revision, *, selected_paths, slug, audience, candidate=None, verification=None, renderer=None, preparation=None, native_output=None, replacement=None, audience_grant_bindings=None, **kwargs):
+def _create_review(source, revision, *, selected_paths, slug, audience, candidate=None, verification=None, renderer=None, preparation=None, native_output=None, document_output=None, replacement=None, audience_grant_bindings=None, **kwargs):
     _lock_scope()
     ctx = _context(kwargs)
     from . import publication_access
@@ -163,7 +180,53 @@ def _create_review(source, revision, *, selected_paths, slug, audience, candidat
     destination = repository_snapshot(repo)
     evidence = {'build': 'missing', 'layout': 'unverified', 'remote_base': 'unverified' if repo.remote_sha else 'missing',
                 'disclosure': 'unresolved', 'activation': 'unavailable'}
-    if candidate is not None:
+    evidence_captures = []
+    manifest = [{'path': f['path'], 'sha256': hashlib.sha256(f['content'].encode()).hexdigest(),
+                 'byte_count': len(f['content'].encode()), 'destination': f['path']} for f in files]
+    doc_binding = None
+    doc_format = None
+    if rev.source_kind == 'analysis_document':
+        from . import document_captures, document_source
+        ev_map = document_captures.materialize_for_revision(rev, **ctx, load_content=False)
+        cap_pairs = [(stem, item['capture']) for stem, item in sorted(ev_map.items())]
+        doc_meta = document_source.validate_analysis_document(files, captures=cap_pairs)
+        doc_binding = document_source.document_binding(files, captures=cap_pairs)
+        doc_format = doc_meta['format']
+        evidence.update(
+            build='analysis_document_v1',
+            layout='analysis_document_directory_v1',
+            binding=doc_binding,
+            document_format=doc_format,
+            capture_count=len(cap_pairs),
+        )
+        for stem, item in sorted(ev_map.items()):
+            cap = item['capture']
+            evidence_captures.append({
+                'capture_id': str(cap.pk),
+                'stem': stem,
+                'label': cap.label,
+                'png_sha256': item['png_sha256'],
+                'png_byte_count': item['png_byte_count'],
+                'sidecar_sha256': item['sidecar_sha256'],
+                'sidecar_byte_count': item['sidecar_byte_count'],
+                'provenance_summary': item['provenance_summary'],
+            })
+            manifest.append({
+                'path': f'reports/{slug}/evidence/{stem}.png',
+                'sha256': item['png_sha256'],
+                'byte_count': item['png_byte_count'],
+                'destination': f'reports/{slug}/evidence/{stem}.png',
+                'binary': True,
+                'capture_id': str(cap.pk),
+            })
+            manifest.append({
+                'path': f'reports/{slug}/evidence/{stem}.json',
+                'sha256': item['sidecar_sha256'],
+                'byte_count': item['sidecar_byte_count'],
+                'destination': f'reports/{slug}/evidence/{stem}.json',
+                'capture_id': str(cap.pk),
+            })
+    elif candidate is not None:
         from .candidate_access import read_candidate
         row, candidate_revision, _, binding, _ = read_candidate(candidate, **ctx, max_bytes=16 * 1024 * 1024, kind='report')
         if candidate_revision.pk != rev.pk:
@@ -173,8 +236,6 @@ def _create_review(source, revision, *, selected_paths, slug, audience, candidat
         verified = candidate_evidence(row, candidate_revision, ctx)
         if verified:
             evidence.update(verified)
-    manifest = [{'path': f['path'], 'sha256': hashlib.sha256(f['content'].encode()).hexdigest(),
-                 'byte_count': len(f['content'].encode()), 'destination': f['path']} for f in files]
     # Addition diff is explicitly provisional: no fresh remote base has been
     # verified and a local checkout/last fetch is never outbound approval.
     diff = ''.join(''.join(difflib.unified_diff([], f['content'].splitlines(keepends=True),
@@ -188,6 +249,8 @@ def _create_review(source, revision, *, selected_paths, slug, audience, candidat
                 'expected_base': destination['observed_remote_head'], 'diff': diff,
                 'diff_base': 'unverified_new_target_additions', 'evidence': evidence,
                 'publishable': False}
+    if rev.source_kind == 'analysis_document':
+        snapshot.update(content_kind='analysis', document_format=doc_format, evidence_captures=evidence_captures)
     if audience_bindings:
         snapshot['audience_grant_bindings'] = audience_bindings
     if verification is not None:
@@ -197,7 +260,16 @@ def _create_review(source, revision, *, selected_paths, slug, audience, candidat
                         expected_base=binding['proof']['base'],
                         diff_base='verified_absent_target_additions_v1', remote_verification=binding)
         evidence['remote_base'] = 'verified_absent_target_v1'
-    if native_output is not None:
+    if document_output is not None:
+        if rev.source_kind != 'analysis_document' or verification is None:
+            raise work.WorkError('Analysis publication requires repository verification and document preview evidence.')
+        from .output_evidence import resolve_document
+        output = resolve_document(rev, doc_binding, renderer, ctx,
+            identifier=document_output['output'], preparation=preparation, check_content=False)
+        if output != document_output:
+            raise work.WorkError('Validated analysis preview changed during review preparation.')
+        snapshot.update(schema=5, native_output=output)
+    elif native_output is not None:
         from .output_evidence import resolve
         output = resolve(row, candidate_revision, evidence['binding'], renderer, ctx,
             identifier=native_output['output'], preparation=preparation, check_content=False)
@@ -260,7 +332,7 @@ def read_review(identifier, *, renderer=..., **kwargs):
     if work.digest(snapshot) != row.digest:
         raise work.WorkError('Private review integrity check failed.')
     repo = StudioRepo.objects.filter(studio=ctx['studio']).first()
-    if (snapshot.get('schema') in (2, 3) and 'remote_verification' in snapshot) or snapshot.get('schema') == 4:
+    if (snapshot.get('schema') in (2, 3, 5) and 'remote_verification' in snapshot) or snapshot.get('schema') == 4:
         from .remote_verification import stable_repository
         current = stable_repository(repo) if repo else None
     else:
@@ -276,12 +348,12 @@ def read_review(identifier, *, renderer=..., **kwargs):
         stale.append('author_authority_changed')
     if current != snapshot['destination']:
         stale.append('destination_or_observed_head_changed')
-    if snapshot.get('schema') in (2, 3) and 'remote_verification' in snapshot:
+    if snapshot.get('schema') in (2, 3, 5) and 'remote_verification' in snapshot:
         from .remote_verification import resolve
         try:
             bound = snapshot['remote_verification']
             fresh = resolve(bound['id'], source=row.work_id, revision=row.revision_id,
-                selected_paths=[f['path'] for f in snapshot['manifest']], slug=snapshot['slug'], **ctx)
+                selected_paths=[f['path'] for f in snapshot['files']], slug=snapshot['slug'], **ctx)
             if fresh != bound or snapshot['expected_base'] != fresh['proof']['base']:
                 stale.append('remote_verification_changed')
         except (PermissionDenied, ValueError, KeyError):
@@ -306,6 +378,34 @@ def read_review(identifier, *, renderer=..., **kwargs):
                 stale.append('native_output_changed')
         except (PermissionDenied, ValueError, KeyError):
             stale.append('native_output_unavailable')
+    if snapshot.get('schema') == 5:
+        from . import document_captures, document_source
+        from .output_evidence import renderer_identity, resolve_document
+        if renderer is ...:
+            renderer = renderer_identity()
+        try:
+            ev_map = document_captures.materialize_for_revision(row.revision, **ctx, load_content=False)
+            cap_pairs = [(stem, item['capture']) for stem, item in sorted(ev_map.items())]
+            expected_caps = [
+                (str(item['capture'].pk), stem, item['png_sha256'], item['sidecar_sha256'])
+                for stem, item in sorted(ev_map.items())
+            ]
+            saved_caps = [
+                (c['capture_id'], c['stem'], c['png_sha256'], c['sidecar_sha256'])
+                for c in snapshot.get('evidence_captures', [])
+            ]
+            if (expected_caps != saved_caps
+                    or document_source.document_binding(snapshot['files'], captures=cap_pairs) != snapshot['evidence'].get('binding')):
+                stale.append('capture_evidence_changed')
+        except (PermissionDenied, work.WorkError, ValueError, KeyError):
+            stale.append('capture_evidence_unavailable')
+        try:
+            bound_output = snapshot['native_output']
+            if resolve_document(row.revision_id, bound_output['binding'], renderer, ctx,
+                                identifier=bound_output['output'], check_content=not connection.in_atomic_block) != bound_output:
+                stale.append('native_output_changed')
+        except (PermissionDenied, work.WorkError, ValueError, KeyError):
+            stale.append('native_output_unavailable')
     candidate = snapshot['evidence'].get('candidate')
     if candidate:
         from .candidate_access import read_candidate
@@ -327,8 +427,8 @@ def read_review(identifier, *, renderer=..., **kwargs):
     return {'id': str(row.pk), 'digest': row.digest, 'snapshot': snapshot,
             'confirmed': confirmed, 'confirmed_at': consent.confirmed_at.isoformat() if confirmed else None,
             'status': 'stale' if stale else 'unverified', 'reasons': stale,
-            'remote_base_verified': snapshot.get('schema') in (2, 3) and 'remote_verification' in snapshot and not stale,
-            'native_output_validated': snapshot.get('schema') in (3, 4) and not stale,
+            'remote_base_verified': snapshot.get('schema') in (2, 3, 5) and 'remote_verification' in snapshot and not stale,
+            'native_output_validated': snapshot.get('schema') in (3, 4, 5) and not stale,
             'publishable': False, 'expires_at': row.expires_at.isoformat()}
 
 

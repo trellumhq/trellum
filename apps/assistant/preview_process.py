@@ -19,6 +19,8 @@ import time
 
 MAX_INPUT = 8 * 1024 * 1024
 MAX_OUTPUT = 16 * 1024 * 1024
+MAX_DOCUMENT_INPUT = 4 * 1024 * 1024
+MAX_DOCUMENT_OUTPUT = 8 * 1024 * 1024
 MAX_STDERR = 16 * 1024
 TIMEOUT = 25
 PROFILE = 'native-private-1:bwrap-v2:protocol-1'
@@ -46,6 +48,7 @@ class Installation:
     prefix: Path
     fingerprint: str
     scripts: tuple[str, ...]
+    document_scripts: tuple[str, ...] = ()
 
 
 @dataclass
@@ -121,14 +124,23 @@ def _installation(prefix, site):
         digest.update(path.parent.name.encode())
         digest.update(hashlib.sha256(path.read_bytes()).digest())
     import re
+    hash_re = re.compile(r"^'sha256-[A-Za-z0-9+/]{43}='$")
     try:
         scripts = json.loads((package / 'preview/script-hashes.json').read_bytes())
         if (type(scripts) is not list or not 1 <= len(scripts) <= 64
-                or any(type(s) is not str or not re.fullmatch(r"'sha256-[A-Za-z0-9+/]{43}='", s) for s in scripts)):
+                or any(type(s) is not str or not hash_re.fullmatch(s) for s in scripts)):
             raise ValueError('Manifest')
+        doc_path = package / 'preview/analysis-script-hashes.json'
+        doc_scripts = ()
+        if doc_path.is_file():
+            raw_doc = json.loads(doc_path.read_bytes())
+            if (type(raw_doc) is not list or not 1 <= len(raw_doc) <= 64
+                    or any(type(s) is not str or not hash_re.fullmatch(s) for s in raw_doc)):
+                raise ValueError('Analysis manifest')
+            doc_scripts = tuple(raw_doc)
     except (OSError, ValueError):
         raise InstallationIncompatible('The trusted preview package is incompatible.') from None
-    return Installation(prefix, digest.hexdigest(), tuple(scripts))
+    return Installation(prefix, digest.hexdigest(), tuple(scripts), doc_scripts)
 
 
 def _command(installed):
@@ -154,14 +166,16 @@ def _command(installed):
             '/runtime/bin/python', '-I', '-B', '-m', 'trellum.preview.worker']
 
 
-def render(payload, installed, *, alive, supervision=None):
+def render(payload, installed, *, alive, supervision=None, max_input=MAX_INPUT, max_output=MAX_OUTPUT):
     """Bound all pipes while checking cancellation; kill and reap before return.
 
     The process group and private PID namespace die together. Capacity belongs
     to the caller until this finally block has reaped the supervisor, regardless
     of lease expiry, permission loss or erasure. stderr is never disclosed.
     """
-    if type(payload) is not bytes or len(payload) > MAX_INPUT:
+    effective_input = min(int(max_input), MAX_INPUT)
+    effective_output = min(int(max_output), MAX_OUTPUT)
+    if type(payload) is not bytes or len(payload) > effective_input:
         raise PreviewUnavailable('The preview input exceeds its limit.')
     supervision = supervision if supervision is not None else Supervision()
     termination_lock = threading.Lock()
@@ -222,7 +236,7 @@ def render(payload, installed, *, alive, supervision=None):
                         if not data:
                             selector.unregister(pipe)
                             continue
-                        target, limit = (out, MAX_OUTPUT) if pipe is process.stdout else (err, MAX_STDERR)
+                        target, limit = (out, effective_output) if pipe is process.stdout else (err, MAX_STDERR)
                         if len(target) + len(data) > limit:
                             raise PreviewUnavailable('Preview preparation exceeded its output limit.')
                         target.extend(data)

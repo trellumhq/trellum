@@ -69,8 +69,9 @@ def _caption(source: dict) -> str:
     for label, key in (("Captured", "captured_at"), ("Source built", "source_built_at")):
         if source.get(key):
             parts.append(f"{label}: {html.escape(_caption_time(source[key]))}")
-    if source["filters"]:
-        parts.append(f"Filters: {html.escape(_caption_filters(source['filters']))}")
+    filter_text = _caption_filters(source["filters"]) if source.get("filters") else ""
+    if filter_text:
+        parts.append(f"Filters: {html.escape(filter_text)}")
     if source.get("url"):
         parts.append(f'<a href="{html.escape(source["url"], quote=True)}" '
                      'rel="noopener noreferrer">Source report</a>')
@@ -120,7 +121,9 @@ def _standard_filter(state: dict) -> str:
 def _caption_filters(filters: dict) -> str:
     labels = []
     for dataset, entries in filters.items():
-        if isinstance(entries, dict) and entries:
+        if isinstance(entries, dict):
+            if not entries:
+                continue
             states = list(entries.values())
             if all(isinstance(state, dict) and {"column", "mode", "value"} <= set(state)
                    and set(state) <= {"column", "mode", "value", "flagValue"}
@@ -139,10 +142,34 @@ def _link_allowed(url: str) -> bool:
             and parts.scheme.lower() in ("", "http", "https", "mailto"))
 
 
-def _article_markdown(root: Path, output: Path) -> str:
+def _install_safe_links(parser: MarkdownIt, *, allow_external_links: bool) -> None:
+    if allow_external_links:
+        return
+    original_link_open = parser.renderer.rules.get("link_open")
+
+    def link_open(tokens, index, options, env):
+        token = tokens[index]
+        href = token.attrGet("href") or ""
+        if not href.startswith("#"):
+            token.attrSet("rel", "noopener noreferrer")
+            token.attrSet("data-fw-external-link", "1")
+        if original_link_open is not None:
+            return original_link_open(tokens, index, options, env)
+        return parser.renderer.renderToken(tokens, index, options, env)
+
+    parser.renderer.rules["link_open"] = link_open
+
+
+def render_article_markdown(
+    content: str,
+    *,
+    resolve_asset,
+    allow_enlarge_link: bool = True,
+    allow_external_links: bool = True,
+) -> str:
     parser = MarkdownIt("commonmark", {"html": False}).enable("table")
     parser.validateLink = _link_allowed
-    content = confined_file(root, "content.md").read_text(encoding="utf-8")
+    _install_safe_links(parser, allow_external_links=allow_external_links)
     tokens = parser.parse(content)
     toc, used, assets = [], set(), {}
     for index, token in enumerate(tokens):
@@ -159,12 +186,28 @@ def _article_markdown(root: Path, output: Path) -> str:
     counters = {"passage": 0, "evidence": 0}
     _assign_review_targets(tokens, "article", used, counters)
     for token in tokens:
-        _prepare_images(token.children or [], root, assets)
-    parser.renderer.rules["image"] = _image_renderer(parser, assets)
+        _prepare_images(token.children or [], assets, resolve_asset)
+    parser.renderer.rules["image"] = _image_renderer(parser, assets, allow_enlarge_link=allow_enlarge_link)
     markup = parser.renderer.render(tokens, parser.options, {})
-    _copy_assets(output, assets)
     nav = '<nav class="fw-article-toc" aria-label="Contents"><strong>Contents</strong><ol>'
     return (nav + "".join(toc) + "</ol></nav>" if toc else "") + markup
+
+
+def _dir_asset_resolver(root: Path, disk_assets: dict):
+    def resolve(url: str):
+        relative = _prepare_asset(url, root, disk_assets)
+        _, source, _ = disk_assets[relative]
+        return relative, None, source
+
+    return resolve
+
+
+def _article_markdown(root: Path, output: Path) -> str:
+    content = confined_file(root, "content.md").read_text(encoding="utf-8")
+    disk_assets = {}
+    markup = render_article_markdown(content, resolve_asset=_dir_asset_resolver(root, disk_assets))
+    _copy_assets(output, disk_assets)
+    return markup
 
 
 def _copy_assets(output: Path, assets: dict) -> None:
@@ -196,13 +239,16 @@ def _prepare_asset(url: str, root: Path, assets: dict) -> str:
     return relative
 
 
-def _prepare_images(tokens, root: Path, assets: dict) -> None:
+def _prepare_images(tokens, assets: dict, resolve_asset) -> None:
     for token in tokens:
         if token.type == "image":
             url = token.attrGet("src") or ""
-            # Use URL encoding from the parser, but portable relative paths on disk.
-            token.meta["asset"] = _prepare_asset(url, root, assets)
-        _prepare_images(token.children or [], root, assets)
+            key, rendered_src, source = resolve_asset(url)
+            if rendered_src is not None:
+                token.attrSet("src", rendered_src)
+            token.meta["asset"] = key
+            assets[key] = source
+        _prepare_images(token.children or [], assets, resolve_asset)
 
 
 def _assign_review_targets(tokens, prefix: str, used: set, counters: dict) -> None:
@@ -232,36 +278,35 @@ def _reserve_review_id(base_id: str, used: set) -> str:
     return identifier
 
 
-def _image_renderer(parser, assets):
+def _image_renderer(parser, assets, *, allow_enlarge_link: bool = True):
     original = parser.renderer.rules["image"]
 
     def render(tokens, index, options, env):
         token = tokens[index]
         image = original(tokens, index, options, env)
-        source = assets[token.meta["asset"]][1]
+        source = assets[token.meta["asset"]]
         caption = _caption(source) if source is not None else ""
-        url = html.escape(token.attrGet("src") or "", quote=True)
-        # Avoid nesting an anchor when the author already linked the image.
-        linked = sum(t.type == "link_open" for t in tokens[:index]) > sum(
-            t.type == "link_close" for t in tokens[:index])
-        if not linked:
-            image = f'<a href="{url}" target="_blank" rel="noopener" title="Enlarge image">{image}</a>'
+        if allow_enlarge_link:
+            url = html.escape(token.attrGet("src") or "", quote=True)
+            # Avoid nesting an anchor when the author already linked the image.
+            linked = sum(t.type == "link_open" for t in tokens[:index]) > sum(
+                t.type == "link_close" for t in tokens[:index])
+            if not linked:
+                image = f'<a href="{url}" target="_blank" rel="noopener" title="Enlarge image">{image}</a>'
         return f'<span class="fw-evidence">{image}{caption}</span>'
 
     return render
 
 
-def _presentation_slides(root: Path) -> list[dict]:
-    try:
-        document = yaml.safe_load(read_bounded(confined_file(root, "slides.yaml"), 1024 * 1024))
-    except yaml.YAMLError as exc:
-        raise ValueError(f"slides.yaml must be valid YAML: {exc}") from exc
+def validate_slides_document(document: object, *, max_slides: int = 64) -> list[dict]:
     if (not isinstance(document, dict) or set(document) != {"version", "slides"}
             or type(document.get("version")) is not int or document["version"] != 1):
         raise ValueError("slides.yaml requires version: 1 and slides only")
     slides = document["slides"]
     if not isinstance(slides, list) or not slides:
         raise ValueError("slides.yaml slides must be a non-empty ordered list")
+    if len(slides) > max_slides:
+        raise ValueError(f"slides.yaml supports at most {max_slides} slides")
     used = set()
     for index, slide in enumerate(slides, 1):
         label = f"Slide {index}"
@@ -293,12 +338,27 @@ def _presentation_slides(root: Path) -> list[dict]:
     return slides
 
 
-def _presentation_markup(root: Path, output: Path, view: str = "document") -> str:
+def _presentation_slides(root: Path) -> list[dict]:
+    try:
+        document = yaml.safe_load(read_bounded(confined_file(root, "slides.yaml"), 1024 * 1024))
+    except yaml.YAMLError as exc:
+        raise ValueError(f"slides.yaml must be valid YAML: {exc}") from exc
+    return validate_slides_document(document, max_slides=1024)
+
+
+def render_presentation_markup(
+    slides: list[dict],
+    *,
+    resolve_asset,
+    view: str = "document",
+    allow_enlarge_link: bool = True,
+    allow_external_links: bool = True,
+) -> str:
     parser = MarkdownIt("commonmark", {"html": False}).enable("table")
     parser.validateLink = _link_allowed
+    _install_safe_links(parser, allow_external_links=allow_external_links)
     assets, sections, links = {}, [], []
-    parser.renderer.rules["image"] = _image_renderer(parser, assets)
-    slides = _presentation_slides(root)
+    parser.renderer.rules["image"] = _image_renderer(parser, assets, allow_enlarge_link=allow_enlarge_link)
     used = {f"slide-{slide['id']}" for slide in slides}
     used.update(f"slide-{slide['id']}-title" for slide in slides)
     for index, slide in enumerate(slides, 1):
@@ -310,24 +370,27 @@ def _presentation_markup(root: Path, output: Path, view: str = "document") -> st
             tokens = parser.parse(slide["text"])
             _assign_review_targets(tokens, anchor, used, counters)
             for token in tokens:
-                _prepare_images(token.children or [], root, assets)
+                _prepare_images(token.children or [], assets, resolve_asset)
             text = '<div class="fw-slide-text">' + parser.renderer.render(tokens, parser.options, {}) + '</div>'
         evidence = ""
         if "image" in slide:
             try:
-                relative = _prepare_asset(slide["image"], root, assets)
+                key, rendered_src, source = resolve_asset(slide["image"])
+                assets[key] = source
             except (OSError, ValueError) as exc:
                 raise ValueError(f"Slide {slide['id']!r} image: {exc}") from exc
-            image_url = html.escape(quote(relative, safe="/"), quote=True)
+            image_url = html.escape(rendered_src if rendered_src is not None else quote(key, safe="/"), quote=True)
             alt = html.escape(slide["alt"], quote=True)
-            source = assets[relative][1]
             caption = _caption(source) if source is not None else ""
             counters["evidence"] = counters.get("evidence", 0) + 1
             evidence_id = f"{anchor}-evidence-{counters['evidence']}"
             evidence_id = _reserve_review_id(evidence_id, used)
-            evidence = (f'<figure class="fw-slide-evidence"><a href="{image_url}" target="_blank" '
-                        f'rel="noopener" title="Enlarge image"><img id="{html.escape(evidence_id, quote=True)}" '
-                        f'data-fw-kind="Evidence" data-fw-title="{alt}" src="{image_url}" alt="{alt}"></a>'
+            img_html = (f'<img id="{html.escape(evidence_id, quote=True)}" '
+                        f'data-fw-kind="Evidence" data-fw-title="{alt}" src="{image_url}" alt="{alt}">')
+            if allow_enlarge_link:
+                img_html = (f'<a href="{image_url}" target="_blank" '
+                            f'rel="noopener" title="Enlarge image">{img_html}</a>')
+            evidence = (f'<figure class="fw-slide-evidence">{img_html}'
                         + (f'<figcaption>{caption}</figcaption>' if caption else "") + '</figure>')
         number = (f'<span class="fw-slide-number" aria-hidden="true">{index:02} / {len(slides):02}</span>'
                   if view == "slides" else "")
@@ -337,9 +400,16 @@ def _presentation_markup(root: Path, output: Path, view: str = "document") -> st
                         f'<div class="fw-slide-body">{text}{evidence}</div></section>')
         link_title = f'<span class="fw-slide-link-title">{title}</span>' if view == "slides" else title
         links.append(f'<li><a href="#{anchor}">{link_title}</a></li>')
-    _copy_assets(output, assets)
     return ('<nav class="fw-presentation-toc" aria-label="Slides"><strong>Slides</strong><ol>'
             + "".join(links) + '</ol></nav>' + "".join(sections))
+
+
+def _presentation_markup(root: Path, output: Path, view: str = "document") -> str:
+    slides = _presentation_slides(root)
+    disk_assets = {}
+    markup = render_presentation_markup(slides, resolve_asset=_dir_asset_resolver(root, disk_assets), view=view)
+    _copy_assets(output, disk_assets)
+    return markup
 
 
 class AnalysisReport(BaseReport):

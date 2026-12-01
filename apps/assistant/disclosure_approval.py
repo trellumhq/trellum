@@ -56,6 +56,9 @@ def summary(identifier, *, browser, _allow_stale=False, **kwargs):
     return {'review_id': result['id'], 'digest': result['digest'], 'policy': POLICY,
         'notice': NOTICE, 'destination': snap['destination'].get('label'),
         'branch': snap['destination']['branch'], 'path': snap['source_path'],
+        'content_kind': snap.get('content_kind', 'report'),
+        'document_format': snap.get('document_format'),
+        'evidence_captures': snap.get('evidence_captures', []),
         'audience': snap['audience'], 'expires_at': result['expires_at'],
         'approval_token': signing.dumps(value, salt=SALT, compress=True),
         'dispatch_available': False}

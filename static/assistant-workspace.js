@@ -557,6 +557,7 @@
                     if (String(selected) === id) {
                         reports.setWorking(true);
                         if (opts.reload) select(id, { pop: true, initial: true, preserveScroll: true, silent: true });
+                        if (assistant.refreshCaptures) assistant.refreshCaptures();
                     }
                     if (!(opts && opts.deferRefresh)) { refresh(false, true); reports.refresh(); }
                     scheduleHistoryPoll();
@@ -568,6 +569,7 @@
                     reports.setWorking(false);
                     markSeen(id, nowIso);
                     if (opts && opts.reload) select(id, { pop: true, initial: true, preserveScroll: true, silent: true });
+                    if (assistant.refreshCaptures) assistant.refreshCaptures();
                 } else if (!(opts && (opts.cancelled || opts.error))) {
                     localUnread.add(id);
                     updateRowState(id);

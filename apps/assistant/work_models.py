@@ -16,6 +16,7 @@ class PrivateWork(models.Model):
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
     kept_revision = models.ForeignKey("assistant.WorkRevision", null=True, blank=True, on_delete=models.RESTRICT, related_name="+")
     kept_preview = models.ForeignKey("assistant.PreparedPreview", null=True, blank=True, on_delete=models.RESTRICT, related_name="+", db_index=False)
+    kept_document_preview = models.ForeignKey("assistant.PreparedDocumentPreview", null=True, blank=True, on_delete=models.RESTRICT, related_name="+", db_index=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
 

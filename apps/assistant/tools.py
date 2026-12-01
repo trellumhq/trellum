@@ -459,6 +459,7 @@ class AssistantToolbox:
         #: The proposal the LAST execute() created (its card payload), else
         #: None -- the same side channel as ``provenance``.
         self.proposal: dict | None = None
+        self.source_access_card: dict | None = None
         #: ``[(schema, handler), ...]`` a caller adds for one turn only, e.g.
         #: the alert evaluator's ``decide``. A handler takes the args dict and
         #: returns the result string; its result is not framed as data.
@@ -749,6 +750,7 @@ class AssistantToolbox:
             fn = self._extra[name][1]
         self.provenance = None
         self.proposal = None
+        self.source_access_card = None
         self.source_pending = None
         from apps.assistant.source_tools import SOURCE_NAMES, execute as execute_source
         if name in SOURCE_NAMES:

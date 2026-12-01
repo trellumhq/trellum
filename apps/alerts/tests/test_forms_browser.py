@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 
 import pytest
 from playwright.sync_api import expect, sync_playwright
@@ -79,4 +80,68 @@ def test_canceling_delivery_reconciliation_sends_no_request(rule, login):
         page.on("dialog", lambda dialog: dialog.dismiss())
         page.get_by_role("button", name="Confirm nothing was accepted").click()
         assert "POST" not in requests and page.url == "https://example.test" + url
+        browser.close()
+
+
+def test_alert_detail_test_now_shows_animated_feedback_under_enforced_csp(rule, login, settings):
+    settings.CSP_REPORT_ONLY = False
+    url = f"/s/{rule.org.slug}/{rule.studio.slug}/alerts/{rule.pk}"
+    response = login(rule.created_by).get(url)
+    csp = response.headers["Content-Security-Policy"]
+    assert "script-src 'self'" in csp and "script-src 'self' 'unsafe-inline'" not in csp
+    html = response.content.decode()
+    script = (ROOT / "static/alert-detail.js").read_text(encoding="utf-8")
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        page = browser.new_page()
+        page.route("**/*", lambda route: route.abort())
+        page.route(
+            "https://example.test" + url,
+            lambda route: route.fulfill(body=html, content_type="text/html", headers={"Content-Security-Policy": csp}),
+        )
+        page.route(
+            re.compile(r"https://example\.test/static/.*alert-detail.*\.js(\?.*)?$"),
+            lambda route: route.fulfill(body=script, content_type="application/javascript"),
+        )
+        posts = []
+
+        def _handle_test_post(route):
+            posts.append(route.request.method)
+            route.fulfill(status=204)
+
+        page.route(
+            f"https://example.test{url}/test",
+            _handle_test_post,
+        )
+        pageerrors = []
+        csp_errors = []
+        page.on("pageerror", lambda err: pageerrors.append(str(err)))
+        page.on(
+            "console",
+            lambda msg: csp_errors.append(msg.text)
+            if msg.type == "error"
+            and ("Content Security Policy" in msg.text or "Refused to" in msg.text)
+            else None,
+        )
+
+        page.goto("https://example.test" + url)
+        btn = page.locator("form[data-test-now] button[type='submit']")
+        btn.click(no_wait_after=True)
+        pending_row = page.locator("[data-al-pending]")
+        expect(pending_row).to_be_visible()
+        page.locator("form[data-test-now]").evaluate("f => f.requestSubmit()")
+        page.wait_for_timeout(50)
+
+        assert not pageerrors and not csp_errors, (pageerrors, csp_errors)
+        assert posts == ["POST"]
+        expect(btn).to_be_disabled()
+        expect(btn).to_have_attribute("aria-busy", "true")
+        expect(btn).to_contain_text("Testing\u2026")
+        expect(btn.locator(".al-spin")).to_be_visible()
+
+        expect(pending_row).to_be_visible()
+        expect(pending_row).to_contain_text("Testing alert rule\u2026")
+        expect(pending_row.locator(".al-spin")).to_be_visible()
+        expect(page.locator("[data-al-empty]")).to_be_hidden()
         browser.close()

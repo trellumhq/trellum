@@ -207,6 +207,38 @@ def _effective_member(request, group):
             group__in=member_groups, studio_id__in=studio_ids
         ).annotate(report_count=Count("report_grants"))
     }
+    from apps.assistant.models import OrgSourcePolicy, SourceReadGrant
+
+    grants_qs = (
+        SourceReadGrant.objects.filter(studio_id__in=studio_ids, enabled=True)
+        .filter(Q(users=user) | Q(groups__in=member_groups))
+        .distinct()
+        .select_related("datasource", "datasource__org_assistant_policy")
+        .prefetch_related("datasource__org_assistant_policy__users", "datasource__org_assistant_policy__groups")
+        .order_by("datasource__name", "pk")
+    )
+    member_group_ids = {g.pk for g in member_groups}
+    ai_by_studio: dict[int, list[dict]] = {}
+    for sg in grants_qs:
+        ds = sg.datasource
+        if ds.studio_id is None:
+            try:
+                pol = ds.org_assistant_policy
+            except OrgSourcePolicy.DoesNotExist:
+                pol = None
+            if pol is None or not pol.enabled or pol.org_id != request.org.pk:
+                continue
+            pol_covered = (
+                any(u.pk == user.pk for u in pol.users.all())
+                or any(g.pk in member_group_ids for g in pol.groups.all())
+            )
+            if not pol_covered:
+                continue
+        ai_by_studio.setdefault(sg.studio_id, []).append({
+            "name": ds.name,
+            "scope": ds.scope,
+        })
+
     rows = []
     for studio in studios:
         role = er.role_for(studio)
@@ -257,6 +289,7 @@ def _effective_member(request, group):
                 "full": full,
                 "reports": reports,
                 "reports_count": reports_count,
+                "ai_sources": ai_by_studio.get(studio.pk, []),
                 "sources": sources,
             }
         )
@@ -430,7 +463,16 @@ def group_detail(request, org_slug, group_id):  # noqa: ARG001
         "access_rows": [], "grants": [],
     }
     if tab == "overview":
+        from apps.assistant.models import OrgSourcePolicy, SourceReadGrant
         context["grants"] = list(group.grants.select_related("studio").order_by("studio__slug", "pk")[: present.CHOICE_LIMIT])
+        context["ai_org_policies"] = list(
+            OrgSourcePolicy.objects.filter(org=request.org, groups=group, enabled=True)
+            .select_related("datasource").order_by("datasource__name")[:25]
+        )
+        context["ai_studio_grants"] = list(
+            SourceReadGrant.objects.filter(studio__org=request.org, groups=group, enabled=True)
+            .select_related("studio", "datasource").order_by("studio__slug", "datasource__name")[:25]
+        )
     elif tab == "members":
         members = group.memberships.select_related("user").order_by("user__email", "pk")
         if context["q"]:
@@ -440,12 +482,24 @@ def group_detail(request, org_slug, group_id):  # noqa: ARG001
         context.update(member_page=member_page, member_total=member_page.paginator.count,
                        addable_members=addable, addable_remote=addable_remote)
     elif tab == "access":
+        from apps.assistant.models import OrgSourcePolicy, SourceReadGrant
         rows, studios_more = present.access_rows(
             request.org, group,
             lambda studio, initial: StudioAccessForm(org=request.org, studio=studio, initial=initial),
             access_form,
         )
-        context.update(access_rows=rows, studios_more=studios_more, studio_limit=present.STUDIO_LIMIT)
+        ai_org_policies = list(
+            OrgSourcePolicy.objects.filter(org=request.org, groups=group)
+            .select_related("datasource").order_by("datasource__name")[:25]
+        )
+        ai_studio_grants = list(
+            SourceReadGrant.objects.filter(studio__org=request.org, groups=group)
+            .select_related("studio", "datasource").order_by("studio__slug", "datasource__name")[:50]
+        )
+        context.update(
+            access_rows=rows, studios_more=studios_more, studio_limit=present.STUDIO_LIMIT,
+            ai_org_policies=ai_org_policies, ai_studio_grants=ai_studio_grants,
+        )
     elif tab == "effective":
         selected_member, effective_rows = _effective_member(request, group)
         members, members_remote = present.limited(group.memberships.select_related("user").order_by("user__email", "pk"))

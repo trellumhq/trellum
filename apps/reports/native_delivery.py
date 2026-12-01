@@ -31,14 +31,19 @@ def host(request, report):
     _authorize(request, report)
     from apps.assistant.native_frame import frame_policy, layout_asset
     from apps.assistant.preview_process import installation, PreviewUnavailable
+    from apps.core.request_access import request_org_access
+    org_access = request_org_access(request, request.org)
+    access = org_access.studio_access(request.studio)
     context = {'report': report, 'native_frame_layout': layout_asset()}
-    if report.data_expired_at is not None:
+    if access.full and access.role == roles.ADMIN:
+        context['access_url'] = reverse('report-access', kwargs={'org_slug': request.org.slug,
+            'studio_slug': request.studio.slug, 'slug': report.slug})
+    if report.data_expired_at is not None and report.kind == report.KIND_ANALYSIS:
+        context['regeneration_reason'] = 'This analysis preview expired. Repository source is retained.'
+    elif report.data_expired_at is not None:
         from apps.assistant import authoring_access
         from apps.core.impersonation import is_impersonating
-        from apps.core.request_access import request_org_access
         from apps.orgs.models import OrgAssistantConfig
-        org_access = request_org_access(request, request.org)
-        access = org_access.studio_access(request.studio)
         context['regeneration_reason'] = 'Ask a studio developer.'
         try:
             if not access.full or access.role not in (roles.DEVELOPER, roles.ADMIN):
@@ -76,7 +81,13 @@ def host(request, report):
         'native_content_url': reverse('report-native-content', kwargs={'org_slug': request.org.slug,
             'studio_slug': request.studio.slug, 'slug': report.slug})}))
     try:
-        frame_policy(response, installation().scripts)
+        installed = installation()
+        scripts = (
+            installed.document_scripts
+            if report.kind == report.KIND_ANALYSIS and installed.document_scripts
+            else installed.scripts
+        )
+        frame_policy(response, scripts)
     except PreviewUnavailable:
         pass
     return response
@@ -93,7 +104,8 @@ def content(request, org_slug, studio_slug, slug):
     if artifact is None:
         raise Http404
     renderer = output_evidence.renderer_identity()
-    if (not renderer or renderer != artifact.renderer or not 0 < artifact.byte_count <= 16 * 1024 * 1024
+    max_bytes = 8 * 1024 * 1024 if report.kind == report.KIND_ANALYSIS else 16 * 1024 * 1024
+    if (not renderer or renderer != artifact.renderer or not 0 < artifact.byte_count <= max_bytes
             or report.data_expired_at is not None):
         return _headers(JsonResponse({'error': 'This report version is unavailable.'}, status=409))
     if request.method == 'HEAD':

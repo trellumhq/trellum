@@ -1,5 +1,4 @@
 /* Shared console chrome. Tokens stay scoped so mounted reports keep their palette. */
-html { scrollbar-gutter: stable; }
 .settings-form-status { margin-left: 8px; color: var(--text2); font-size: 13px; }
 .settings-form-status:empty { display: none; }
 .is-dirty .settings-form-status { color: var(--warn); }
@@ -59,7 +58,7 @@ html[data-theme="dark"] .tl-console-shell:not([data-console-theme]),
 .tl-console-popover a, .tl-console-account-menu a, .tl-console-account-menu form button { display: block; width: 100%; min-height: 36px; padding: 8px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--tl-console-text); font: inherit; text-align: left; text-decoration: none; cursor: pointer; }
 .tl-console-popover a:hover, .tl-console-account-menu a:hover, .tl-console-account-menu form button:hover { background: var(--tl-console-hover); }
 .tl-console-popover a.active { color: var(--tl-console-accent); font-weight: 600; }
-.tl-console-nav { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 12px 0; }
+.tl-console-nav { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; overscroll-behavior: contain; padding: 12px 0; }
 .tl-console-nav { scrollbar-width: thin; scrollbar-color: var(--tl-console-border) transparent; }
 .tl-console-nav:hover { scrollbar-color: var(--tl-console-text2) transparent; }
 .tl-console-nav::-webkit-scrollbar { width: 6px; }

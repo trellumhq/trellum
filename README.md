@@ -6,7 +6,7 @@
 
 <p align="center">
   Build interactive reports, explain findings, and present decisions.<br>
-  Build with your agent, refine in the report, review every definition in Git, and self-host when a team needs a shared home.
+  Build with your coding agent or the self-hosted AI workspace, refine in the browser, review every definition in Git, and share with your team.
 </p>
 
 <p align="center">
@@ -24,18 +24,29 @@
   <img src="https://img.shields.io/badge/license-AGPL--3.0--only-0F766E" alt="AGPL-3.0-only">
 </p>
 
-Trellum turns data from spreadsheets, files, APIs, and databases into reports
-that people can explore in a browser. SQL is optional. Report authors use
-Python to load data and compose reports, with definitions kept in ordinary
-project files. Trellum supplies interactive filters, charts, KPI cards, tables, themes, exports,
-validation, and portable HTML output. The source stays readable to people,
-coding agents, and code review tools.
+Trellum turns data from spreadsheets, files, HTTP APIs, and databases into
+reports, written analyses, and slide presentations that people can explore in a
+browser. SQL is optional. Report authors and coding agents use Python to load
+data and compose reports, with definitions kept in ordinary project files.
+Trellum supplies interactive filters, charts, KPI cards, tables, themes,
+exports, validation, and portable HTML output. The source stays readable to
+people, coding agents, and code review tools.
 
-Build with your agent. Refine in the report. Share with your team. Open a
-report in local review mode, click a chart or type what you want changed, and
-send the request to your coding agent. The agent updates the report definition
-and source files, rebuilds the report, and the preview refreshes while the
-source stays reviewable in Git.
+## Walkthrough: build and refine a report
+
+<!-- Paste uploaded GitHub user-attachment MP4 URL for trellum-desktop-walkthrough-story.mp4 to enable inline video playback in the GitHub README. -->
+<p align="center">
+  <img src="docs/assets/walkthrough-report.png" alt="Trellum AI workspace showing an interactive Q3 Revenue and Fulfilment report draft built from conversation, with filters, KPIs, combo trends, stacked channel breakdowns, and click-to-refine controls">
+  <br>
+  <sub>Interactive report built in a single session and refined visually in the browser (<a href="docs/customer/workflow/working-with-ai-agents.md">coding-agent workflow</a> · <a href="docs/customer/workflow/refine-reports.md">browser refinement guide</a>).</sub>
+</p>
+
+Start whichever way fits your workflow — both produce standard Git-reviewable Trellum report code:
+
+1. **In your own coding harness with passive skills (your existing subscription):**
+   Run `trellum init` or `trellum setup project` once in a repository. Trellum installs bundled passive skills ([`trellum-analyst`](trellum/skills/trellum-analyst/SKILL.md) and [`trellum-design`](trellum/skills/trellum-design/SKILL.md) into `.agents/skills/` and `.claude/skills/`), project instructions (`AGENTS.md` / `CLAUDE.md`), and hooks. Ask your coding agent (Claude Code, Codex, Cursor, Gemini CLI) for a report: it runs on your existing subscription with no extra API key, executes the build and validation CLI script, and launches an interactive browser review (`python -m trellum review start reports/<slug>`) where you click any chart or section to refine it live while Git records the diff.
+2. **In the self-hosted Portal AI Workspace:**
+   Ask a question against governed organization or studio data sources, verify the answer in an inline Trellum chart, click **Build full report** right on the chart to draft a complete multi-chart dashboard, select any component visually to refine it in place, and review before publishing to Git.
 
 ## Explore reports on desktop and mobile
 
@@ -53,60 +64,55 @@ source stays reviewable in Git.
 Both examples use synthetic data. Explore interactive charts, filters, and
 tables in the [report demos](https://trellum.dev/demo/).
 
-## Explain the findings with an analysis
+## Explain findings and present decisions with an analysis
 
-Turn a report view into a written story: the question, what the evidence shows,
-assumptions, and a recommended next step. Capture a chart or section with its
-selected filters, then work with your coding agent to write and refine the
-analysis. The Markdown and captured evidence stay together in Git; refreshing
-the source report does not change the evidence behind a published finding.
+<!-- Paste uploaded GitHub user-attachment MP4 URLs for trellum-portal-analysis-capture-and-build.mp4 and trellum-portal-analysis-all-entry-flows.mp4 here for inline video playback. -->
+<p align="center">
+  <img src="docs/assets/walkthrough-analysis.png" alt="Trellum presentation draft generated from captured report evidence, showing frozen source provenance, navigation slides, and Present mode controls">
+  <br>
+  <sub>Multi-slide decision presentation authored from frozen report captures with full source provenance (<a href="docs/customer/workflow/published-analyses.md">published analyses guide</a> · <a href="docs/customer/workflow/local-analysis.md">local analysis workspace</a>).</sub>
+</p>
+
+Turn one or more filtered report views into a written story or an ordered slide
+presentation: the question, captured chart evidence, assumptions, and a
+recommended next step.
+
+- **Capture straight from any report:** Open a report, set the filters, choose
+  **Capture for analysis**, and send it directly to the portal AI workspace with
+  your question or context (**Send to AI workspace**), start from **Analyses →
+  Create analysis**, or upload saved captures with **Attach evidence**.
+- **Present or read:** Build a long-form Markdown article or a slide presentation
+  (`title`, `text`, `image`, and `image-text` layouts) with **Present** mode
+  for meetings, document reading, and print-ready layouts.
+- **Frozen evidence in Git:** Captured PNGs and source context (`evidence/`) stay
+  committed alongside your Markdown or YAML; refreshing source reports never
+  mutates the evidence behind a published finding.
 
 Read [Where Northwind loses buyers](https://trellum.dev/demo/checkout-findings/),
-a fictional checkout analysis with mobile and desktop evidence, caveats, and a
-recommended investigation. Its [Markdown and evidence](trellum/demo/reports/checkout-findings/)
-show how the published article is built.
+or open the [Northwind checkout presentation](https://trellum.dev/demo/checkout-presentation/)
+and choose **Present** to try the synthetic four-slide walkthrough. See its
+[Markdown source](trellum/demo/reports/checkout-findings/),
+[slide YAML](trellum/demo/reports/checkout-presentation/slides.yaml), and
+[the analysis and presentation guide](docs/customer/workflow/published-analyses.md).
 
-## Present the decision as a slideshow
+## Walkthroughs across the rest of the platform
 
-Analyses can also be presentations. Arrange title, text, image, and image-with-text
-slides to tell your story, from a short decision brief to a walkthrough of your
-findings. Choose **Present** to show one slide at a time, navigate with arrow
-keys or swipes, and share the browser window in a meeting. Readers can also
-browse the slides as a document or print them.
-
-Open the [Northwind checkout presentation](https://trellum.dev/demo/checkout-presentation/)
-and choose **Present** to try the four-slide synthetic example. See its
-[slide source](trellum/demo/reports/checkout-presentation/slides.yaml) or follow
-[the analysis and presentation guide](docs/customer/workflow/published-analyses.md)
-to create your own.
-
-Use the standalone framework on a laptop, in CI, or behind your own web server.
-Add the optional self-hosted platform when reports need scheduled builds,
-authentication, controlled sharing, and a place for a team to find them.
-Visit the [Trellum website](https://trellum.dev/) for the product overview,
-report gallery, and installation guides.
-
-The public [demo gallery](https://trellum.dev/demo/) includes interactive
-reports, a written analysis, and a presentation, all built from synthetic data.
-The gallery is not a hosted portal. The optional portal is self-hosted and needs
-its own backend; [try it locally
-with Docker](docs/customer/install/try-it.md#try-the-self-hosted-portal) for a
-shared team home.
+| Workflow | Coverage | Status &amp; Guide |
+|---|---|---|
+| Build &amp; refine reports (AI Workspace + visual Select) | Query governed data → verified inline chart → **Build full report** → Select &amp; refine → Git review | Recorded (`walkthrough-report.png`) · [Browser refinement](docs/customer/workflow/refine-reports.md) |
+| Analyses &amp; presentations (capture, entry flows &amp; Publish) | **Capture for analysis** → **Send to AI workspace** with context / **Create analysis** / **Attach evidence** → slides &amp; **Present** | Recorded (`walkthrough-analysis.png`) · [Publish an analysis](docs/customer/workflow/published-analyses.md) |
+| Coding harness + passive skills + browser launch | `trellum setup project` passive skills (`trellum-analyst`, `trellum-design`), CLI build script, local browser launch on your own subscription | Guide ready (video queued) · [Working with AI agents](docs/customer/workflow/working-with-ai-agents.md) |
+| Plain-language AI alerts | Natural-language anomaly rules on built reports, scheduled/post-build evaluation, and **Test now** diagnostics | Guide ready (video queued) · [Alerts](docs/customer/portal/alerts.md) |
+| Scheduled email deliveries | Per-report inline summary emails and themed PDF snapshots delivered on cron schedules | Guide ready (video queued) · [Email delivery](docs/customer/portal/email-delivery.md) |
+| Scheduled builds &amp; Operations | Cron schedules, isolated worker runs, validator checks, logs, and build inspection | Guide ready (video queued) · [Operations &amp; monitoring](docs/customer/operations/logs-and-monitoring.md) |
+| Source-level AI data governance | Organization vs. studio sources, user/group visibility, org-admin ceilings, and one-click in-chat access requests | Guide ready (video queued) · [AI assistant](docs/customer/portal/ai-assistant.md) · [Data sources](docs/customer/portal/connecting-your-data-sources.md) |
+| Metrics, Experiments, Annotations &amp; Share links | Shared `metrics.yaml`, CUPED experiment overview, timeline markers, scoped/passworded external links | Interactive tour · [Portal product tour](https://trellum.dev/tour/) |
 
 <p align="center">
-  <a href="https://trellum.dev/tour/"><img src="docs/assets/portal-reports.png" alt="Nova Play report library in the Trellum portal, with successful builds and the Ask AI affordance"></a>
+  <a href="https://trellum.dev/tour/"><img src="docs/assets/portal-reports.png" alt="Nova Play report library in the Trellum portal, with successful builds and AI access"></a>
   <br>
   <sub>Nova Play's synthetic report library. <a href="https://trellum.dev/tour/">Explore the interactive portal tour</a> or <a href="https://trellum.dev/docs/latest/install/try-it/">try Trellum locally</a>.</sub>
 </p>
-
-The framework turns report definitions and source data into interactive,
-portable reports, and Markdown plus captured images into published analyses.
-An author or coding agent can inspect sources and shared metric definitions,
-build and validate a report or article, then review its changes in Git. The
-optional self-hosted portal gives a team a shared place for reports, analyses, metrics, experiments,
-annotations, data sources, operations and builds, permissions, and sharing.
-Optional alerts and the separate Buddy assistant can use an administrator-
-configured AI provider.
 
 ## What Trellum gives you
 
@@ -123,11 +129,9 @@ configured AI provider.
 - **Portable builds.** A report compiles to HTML, JSON, and local assets that
   can be served from a simple web server, object storage, or the Trellum
   platform.
-- **Published analyses.** Keep a written finding, its assumptions and
-  recommendation beside fixed report captures. Review and publish the Markdown
-  and evidence through Git; later report refreshes do not change the article.
-- **Presentations.** Turn findings and frozen evidence into an ordered slideshow
-  with browser presentation controls, document reading, and printing.
+- **Published analyses &amp; presentations.** Keep written findings, assumptions,
+  ordered slides, and frozen report captures together in Git; later report
+  refreshes do not change published evidence.
 - **A normal Git workflow.** Review report definitions and source files in a
   pull request, see why a number changed, rebuild an earlier commit, or revert
   a report change with the tools your team already uses.
@@ -142,7 +146,8 @@ source .venv/bin/activate  # Windows PowerShell: .venv\Scripts\Activate.ps1
 python -m pip install trellum
 ```
 
-Install the synthetic demo, build one report, and start a local preview:
+Install the synthetic demo, initialize passive agent skills, build one report,
+and start a local browser preview:
 
 ```bash
 python -m trellum.demo --dest trellum-demo
@@ -161,15 +166,14 @@ assets exist at the domain root.
 
 ### Refine the report in your browser
 
-After the first preview, ask your coding agent to keep a live review open:
+Ask your coding agent to keep a live browser review open on your local repo:
 
 > Start a live review of reports/store-health. Keep listening for my browser
 > feedback, update and rebuild the report, and reply in the review panel.
 
 Follow the [browser refinement guide](docs/customer/workflow/refine-reports.md)
 for the command loop and the boundary between local source editing and the
-optional portal assistant.
-
+self-hosted portal AI workspace.
 
 SQLite and the demo work with the base install. Install the optional data
 drivers when you need the supported warehouses, cloud files, or object storage:
@@ -180,34 +184,42 @@ python -m pip install "trellum[drivers]"
 
 ## Build with Codex, Claude Code, Cursor, or any coding agent
 
-Trellum does not require a particular agent, editor, model, account, or hosted
-integration. Codex, Claude Code, Cursor, another coding agent, or a person at a
-terminal all work with the same repository files and commands.
+Trellum works cleanly inside your existing coding harness on your existing
+subscription — Codex, Claude Code, Cursor, Gemini CLI, or a human in a terminal
+all operate on the same Python files and CLI scripts.
 
-The framework describes itself through its CLI, so an agent can inspect the
-current installed version instead of relying on a stale prompt:
+`trellum setup project` wires a repository passively without replacing your own
+configuration:
+
+- **Passive bundled skills** in `.agents/skills/` and `.claude/skills/`
+  ([`trellum-analyst`](trellum/skills/trellum-analyst/SKILL.md) for root-cause
+  rigor and ratio hygiene; [`trellum-design`](trellum/skills/trellum-design/SKILL.md)
+  for executive inverted-pyramid composition and visual validation);
+- **Agent guidance** in `AGENTS.md` and `CLAUDE.md`, plus Claude session/tool
+  hooks that keep CLI contract docs fresh;
+- **Optional portal MCP connection** (`trellum setup portal`) so your coding
+  agent can read published outputs, queue builds, or manage alerts over a scoped
+  personal API key while keeping credentials out of agent transcripts.
 
 ```bash
+trellum setup project
 python -m trellum
 python -m trellum guide queries format components validation
 python -m trellum data
 python -m trellum metrics
 ```
 
-Those commands explain the report contract, show configured sources and their
-columns, and list shared metric definitions before anyone writes
-data-loading or calculation logic. The included demo provides working reports
-and fabricated data to copy from. A typical edit loop is equally ordinary:
+A standard build, validate, and browser-launch loop from any coding agent run:
 
 ```bash
 python -m trellum.run reports/my-report --test --no-serve
 python -m trellum.run reports/my-report --no-serve
 python -m trellum validate output/my-report
+python -m trellum review start reports/my-report
 ```
 
-An agent can propose a change, run the same validation as CI, and leave a small
-diff of the report code for review. Credentials remain in the local, ignored `.env`;
-the report source and `.env.example` can stay in Git.
+Credentials stay in your local, Git-ignored `.env`; the report source, passive
+skills context, and `.env.example` stay reviewable in Git.
 
 ## What a report looks like
 
@@ -222,8 +234,8 @@ reports/revenue-overview/
 
 `generator.py` composes data sources, filters, KPI rows, charts, tables, panels,
 and annotations. Standard components share the browser runtime and validation
-rules; custom Python and HTML remain available for work that does not fit a
-built-in component. See the complete
+rules; custom Python and HTML (`RawHTML`) remain available for visualizations
+beyond built-in components. See the complete
 [framework guide](trellum/README.md) for the component and authoring APIs.
 
 Projects can also keep reusable definitions in `metrics.yaml`. A report claims
@@ -242,7 +254,8 @@ claiming an ID does not automatically execute the metric's documented SQL.
 Built-in SQL drivers cover PostgreSQL, MySQL, Amazon Redshift, SQL Server,
 Vertica, ClickHouse, Snowflake, BigQuery, Trino, Databricks SQL, SQLite, and
 DuckDB. File and cloud readers cover Excel, CSV, Parquet, Google Sheets, and
-Excel files in OneDrive or SharePoint. Trellum also includes an HTTP API helper.
+Excel files in OneDrive or SharePoint. Trellum also includes a read-only HTTP
+API helper.
 
 Not every source is zero-configuration. Remote services still need the matching
 optional client library, credentials, and service-specific settings. Start by
@@ -261,9 +274,8 @@ For another system, use its Python SDK in `queries.py` or a small project
 adapter and return a pandas DataFrame. For data in documents, use a Python
 reader or extraction library to prepare the needed rows and columns for the
 report. Database-like sources can implement the framework's `ConnectionDriver`
-protocol and register a new type. Custom sources
-stay in ordinary Python, where each service can use its own authentication,
-pagination, and query model.
+protocol and register a new type. Custom sources stay in ordinary Python, where
+each service can use its own authentication, pagination, and query model.
 
 ## Git-native from the first report
 
@@ -279,10 +291,19 @@ their normal CI and deployment process to publish them.
 The framework is host-independent and does not import the platform. When a team
 needs more than portable files, the included Docker platform adds:
 
-- organizations, studios, roles, MFA, SSO, and audit history;
-- Git repository publishing, scheduled and on-demand builds, and build status;
-- isolated report workers, encrypted data-source credentials, and backups;
-- controlled share links, delivery, annotations, and a searchable report home.
+- **AI Workspace &amp; report/analysis authoring:** Governed natural-language
+  queries across SQL databases, HTTP APIs, and tabular files/sheets, verified
+  inline Trellum charts, private report drafts with visual click-to-refine
+  editing, and Git-reviewed publishing of reports, analyses, and presentations;
+- **Source-level AI governance:** Users and permission groups scoped cleanly per
+  data source, organization-admin principal ceilings on org sources, one-click
+  in-chat access requests, and strict read-only SQL/SSRF/file guards;
+- **Organizations, studios &amp; security:** Roles, MFA, SSO, personal API keys,
+  encrypted data-source credentials, and append-only audit logs;
+- **Scheduling, Operations &amp; proactive monitoring:** Git repository
+  publishing, cron builds on isolated workers, build inspection, scheduled email
+  and PDF deliveries, plain-language AI alerts, shared annotations, and scoped
+  external share links.
 
 The portal, coordinator, and runners can run as separate services. Across
 servers, they use the same PostgreSQL database, and web, coordinator, and runner services
@@ -315,10 +336,10 @@ covers production configuration, report sandboxing, backups, and upgrades.
 
 | Standalone Python framework | Optional self-hosted platform |
 |---|---|
-| Build and validate reports | Schedule and monitor builds |
-| Serve or publish portable HTML | Connect Git repositories and data sources |
-| Interactive filters, charts, tables, themes | Organize reports for teams |
-| CLI, Python APIs, and agent-readable guides | Roles, authentication, audit, and controlled sharing |
+| Build and validate reports &amp; analyses | Team home for reports, analyses &amp; presentations |
+| Passive coding-harness skills + live browser review | AI Workspace with inline charts &amp; source-level governance |
+| Interactive filters, charts, tables, themes | Scheduled builds, email/PDF deliveries &amp; AI alerts |
+| CLI, Python APIs, and agent-readable guides | SSO, MFA, audit logs, and scoped share links |
 
 ## Install from a checkout
 

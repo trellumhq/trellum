@@ -27,6 +27,36 @@
    alone Chrome keeps reporting the overflow in `scrollWidth`; the pair
    clips it for real. Chrome 90+, Firefox 81+, Safari 16+. */
 html, body { overflow-x: clip; }
+html {
+    background: var(--bg-main);
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-color) transparent;
+}
+html[data-theme="trellum light"],
+html[data-theme="light"],
+html[data-theme="blossom"] { color-scheme: light; }
+html[data-theme="trellum dark"],
+html[data-theme="dark"],
+html[data-theme="money"],
+html[data-theme="midnight"],
+html[data-theme="sunset"],
+html[data-theme="nord"],
+html[data-theme="dracula"],
+html[data-theme="solarized"],
+html[data-theme="ocean"],
+html[data-theme="monokai"] { color-scheme: dark; }
+html::-webkit-scrollbar { width: 8px; height: 8px; }
+html::-webkit-scrollbar-track { background: transparent; }
+html::-webkit-scrollbar-thumb {
+    background: var(--border-color);
+    border-radius: 999px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+}
+html::-webkit-scrollbar-thumb:hover {
+    background: var(--text-muted);
+    background-clip: content-box;
+}
 body {
     font-family: var(--font-family);
     background: var(--bg-main);

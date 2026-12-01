@@ -145,6 +145,7 @@ packages = [
   "THIRD-PARTY.md",
   "docs/*.md",
   "preview/script-hashes.json",
+  "preview/analysis-script-hashes.json",
   "docs/images/report-upgrade/*.png",
   "skills/**/*",
   "static/**/*",

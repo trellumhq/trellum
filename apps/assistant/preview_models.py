@@ -38,6 +38,7 @@ class PreviewReservation(models.Model):
     conversation_id = models.BigIntegerField(db_index=True)
     started = models.BooleanField(default=False)
     lease_token = models.UUIDField(null=True)
+    reserved_bytes = models.PositiveIntegerField(null=True)
 
 
 class PreparedPreview(models.Model):

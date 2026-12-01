@@ -197,7 +197,7 @@ class Command(BaseCommand):
         self.stdout.write('Seeded synthetic report, warehouse source grant and local personas. AI is disabled; no key or live call was used.')
 
     def worker(self):
-        from apps.assistant import private_preview, private_runs, source_queries
+        from apps.assistant import document_captures, document_preview, private_preview, private_runs, source_queries
         from apps.runner.models import WorkerHeartbeat
 
         guard()
@@ -227,6 +227,10 @@ class Command(BaseCommand):
                 if private_runs.process_next():
                     worked = True
                 if private_preview.run_once():
+                    worked = True
+                if document_captures.run_once():
+                    worked = True
+                if document_preview.run_once():
                     worked = True
             except Exception as exc:
                 self.stderr.write(f'Live review worker tick failed: {type(exc).__name__}: {exc}')

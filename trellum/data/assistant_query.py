@@ -95,6 +95,10 @@ def _parse(sql):
         raise QueryRejected("Query syntax or complexity is unsupported.") from None
 
 
+def _is_wildcard(relations) -> bool:
+    return isinstance(relations, list) and relations == ["*"]
+
+
 def _relations(relations):
     if not isinstance(relations, list) or not 1 <= len(relations) <= 100:
         raise QueryRejected("Explicit schema-qualified relation grants are required.")
@@ -116,12 +120,14 @@ def _relations(relations):
     return allowed
 
 
-def validate_query(sql: str, relations: list[str]) -> str:
-    """Return normalized PostgreSQL SQL or reject it with a fixed safe message."""
-    allowed = _relations(relations)
+def _validate_and_extract(sql: str, relations: list[str]) -> tuple[str, set[tuple[str, str]]]:
+    """Return (normalized PostgreSQL SQL, referenced (schema, table) pairs) or reject."""
+    wildcard = _is_wildcard(relations)
+    allowed = None if wildcard else _relations(relations)
     tree = _parse(sql)
     if type(tree) not in (exp.Select, exp.Union, exp.Intersect, exp.Except):
         raise QueryRejected("Only a single analytical SELECT is supported.")
+    referenced: set[tuple[str, str]] = set()
     try:
         for node in tree.walk():
             name = type(node).__name__
@@ -149,17 +155,36 @@ def validate_query(sql: str, relations: list[str]) -> str:
                     if isinstance(node, exp.Table):
                         seen.add(id(node))
                     continue
-                if not isinstance(source, exp.Table) or (source.db, source.name) not in allowed:
+                if not isinstance(source, exp.Table):
+                    raise ValueError
+                if wildcard:
+                    if not isinstance(source.args.get("db"), exp.Identifier):
+                        raise ValueError
+                    if source.db.startswith("pg_") or source.db == "information_schema":
+                        raise ValueError
+                    referenced.add((source.db, source.name))
+                elif (source.db, source.name) not in allowed:
                     raise ValueError
                 seen.add(id(source))
+        if wildcard and len(referenced) > 100:
+            raise ValueError
         if any(id(table) not in seen for table in tree.find_all(exp.Table)):
             raise ValueError
         # Re-render rather than forwarding the original text or comments. Fail
         # closed when the PostgreSQL generator cannot represent an AST feature.
-        return tree.sql(dialect="postgres", identify=True, comments=False,
-                        unsupported_level=sqlglot.ErrorLevel.RAISE)
+        normalized = tree.sql(
+            dialect="postgres", identify=True, comments=False,
+            unsupported_level=sqlglot.ErrorLevel.RAISE,
+        )
+        return normalized, referenced
     except Exception:
         raise QueryRejected("Query uses an unsupported operation or relation.") from None
+
+
+def validate_query(sql: str, relations: list[str]) -> str:
+    """Return normalized PostgreSQL SQL or reject it with a fixed safe message."""
+    normalized, _ = _validate_and_extract(sql, relations)
+    return normalized
 
 
 def _connection_options(conn_info, timeout):
@@ -241,6 +266,22 @@ def _metadata_query(allowed):
             .sql(dialect="postgres", identify=True, comments=False))
 
 
+def _wildcard_metadata_query() -> str:
+    return (
+        'SELECT "c"."table_schema", "c"."table_name", "c"."column_name", "c"."data_type", '
+        '"c"."udt_schema", "c"."udt_name", "c"."domain_name", "c"."ordinal_position" '
+        'FROM "information_schema"."columns" AS "c" '
+        'JOIN "pg_catalog"."pg_namespace" AS "n" ON "n"."nspname" = "c"."table_schema" '
+        'JOIN "pg_catalog"."pg_class" AS "cls" ON "cls"."relnamespace" = "n"."oid" '
+        'AND "cls"."relname" = "c"."table_name" '
+        "WHERE \"n\".\"nspname\" NOT LIKE 'pg_%' "
+        "AND \"n\".\"nspname\" <> 'information_schema' "
+        "AND \"cls\".\"relkind\" IN ('r', 'p', 'v', 'm', 'f') "
+        "AND pg_catalog.has_table_privilege(\"cls\".\"oid\", 'SELECT') "
+        'ORDER BY "c"."table_schema", "c"."table_name", "c"."ordinal_position"'
+    )
+
+
 async def _watch(conn, operation, deadline, cancelled):
     """Poll without worker threads; cancellation targets this connection's key."""
     try:
@@ -309,18 +350,19 @@ async def _execute(options, query, allowed, timeout, max_rows, max_bytes, cancel
                              "pg_catalog.has_table_privilege(c.oid, 'INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER'))")
         if (await writable.fetchone())[0]:
             raise QueryRejected("A dedicated read-only PostgreSQL identity is required.")
-        # Stabilize relation definitions across metadata validation and both
-        # cursor plans. The lock also refuses unsupported foreign relations.
-        locks = compose.SQL(", ").join(compose.Identifier(schema, table) for schema, table in sorted(allowed))
-        await run(compose.SQL("LOCK TABLE {} IN ACCESS SHARE MODE").format(locks))
-        # A bounded catalog preflight prevents overloaded operators/casts on
-        # custom source types. Granted views themselves remain trusted.
-        types = await run("SELECT table_schema, table_name, udt_schema, udt_name, domain_name "
-                          "FROM (" + _metadata_query(allowed) + ") AS source_columns LIMIT 2001")
-        columns = await types.fetchmany(2001)
-        if (len(columns) > 2000 or {(r[0], r[1]) for r in columns} != allowed
-                or (not metadata and any(r[2] != "pg_catalog" or r[3] not in _UDT or r[4] is not None for r in columns))):
-            raise QueryRejected("Source relations or column types are unsupported.")
+        if allowed:
+            # Stabilize relation definitions across metadata validation and both
+            # cursor plans. The lock also refuses unsupported foreign relations.
+            locks = compose.SQL(", ").join(compose.Identifier(schema, table) for schema, table in sorted(allowed))
+            await run(compose.SQL("LOCK TABLE {} IN ACCESS SHARE MODE").format(locks))
+            # A bounded catalog preflight prevents overloaded operators/casts on
+            # custom source types. Granted views themselves remain trusted.
+            types = await run("SELECT table_schema, table_name, udt_schema, udt_name, domain_name "
+                              "FROM (" + _metadata_query(allowed) + ") AS source_columns LIMIT 2001")
+            columns = await types.fetchmany(2001)
+            if (len(columns) > 2000 or {(r[0], r[1]) for r in columns} != allowed
+                    or (not metadata and any(r[2] != "pg_catalog" or r[3] not in _UDT or r[4] is not None for r in columns))):
+                raise QueryRejected("Source relations or column types are unsupported.")
         if cancelled and await asyncio.to_thread(cancelled):
             raise QueryExecutionError("Query cancelled.", confirmed=True, cancelled=True)
         if on_started:
@@ -414,12 +456,15 @@ def _dispatch(conn_info, query, allowed, *, timeout_seconds=10, max_rows=200,
 def execute_query(conn_info: dict, sql: str, relations: list[str], *, timeout_seconds=10,
                   max_rows=200, max_bytes=65536, cancelled=None, on_started=None) -> dict:
     """Execute a validated query with server deadlines and bounded result bytes."""
-    query = validate_query(sql, relations)
-    return _dispatch(conn_info, query, _relations(relations), timeout_seconds=timeout_seconds,
+    query, referenced = _validate_and_extract(sql, relations)
+    allowed = referenced if _is_wildcard(relations) else _relations(relations)
+    return _dispatch(conn_info, query, allowed, timeout_seconds=timeout_seconds,
                      max_rows=max_rows, max_bytes=max_bytes, cancelled=cancelled, on_started=on_started)
 
 
 def describe_source(conn_info: dict, relations: list[str], **kwargs) -> dict:
-    """Read only granted column metadata through the same bounded executor."""
+    """Read permitted table and column metadata through the same bounded executor."""
+    if _is_wildcard(relations):
+        return _dispatch(conn_info, _wildcard_metadata_query(), None, metadata=True, **kwargs)
     allowed = _relations(relations)
     return _dispatch(conn_info, _metadata_query(allowed), allowed, metadata=True, **kwargs)

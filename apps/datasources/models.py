@@ -225,6 +225,11 @@ class DataSource(models.Model):
     #: Set on rows that predate declaration sync; cleared by the studio's first
     #: sync so an undeclared row reads as "not in repo" only once that is known.
     awaiting_first_sync = models.BooleanField(default=False)
+    ai_discoverable = models.BooleanField(
+        null=True,
+        blank=True,
+        help_text="When false, unauthorized users and AI chat are not told this source exists.",
+    )
 
     class Meta:
         constraints = [
@@ -247,6 +252,10 @@ class DataSource(models.Model):
     @property
     def owner_org(self):
         return self.org if self.org_id else self.studio.org
+
+    @property
+    def is_ai_discoverable(self) -> bool:
+        return self.ai_discoverable is not False
 
     def __str__(self) -> str:
         owner = self.studio if self.studio_id else self.org

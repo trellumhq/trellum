@@ -476,6 +476,36 @@
         function valid(g) {
             return g === generation && !panel.hidden && panel.isConnected && hooks.prefix() === prefix && root.dataset.assistantUser === actor;
         }
+        function paintProgress() {
+            var msg = status.textContent || '';
+            var isSuccess = !!(flow && flow.live === true);
+            var isBusy = !!(flow && (['queued', 'checking', 'publishing', 'activating', 'continuing'].indexOf(flow.state) >= 0
+                || (flow.state === 'unconfirmed' && flow.reconciling) || uncertain))
+                || (!flow && (busy || (preparation && preparation.state === 'pending') || /^Checking\b/.test(msg)));
+            var isReady = !!(!flow && !isBusy && !uncertain && disclosure && disclosure.dispatch_available === true
+                && safeURL(disclosure.publish_url) && msg === 'Ready for your approval.');
+            var isError = !!(!isSuccess && !isBusy && !isReady && (flow || uncertain
+                || /unavailable|cancelled|expired|changed|needs a fresh check|cannot keep|not set up/i.test(msg)));
+            status.dataset.busy = isBusy ? 'true' : 'false';
+            status.dataset.state = isSuccess ? 'success' : isBusy ? 'busy' : isReady ? 'ready' : isError ? 'error' : 'idle';
+            var states = ['pending', 'pending', 'pending'];
+            if (flow) {
+                if (flow.live === true) states = ['done', 'done', 'done'];
+                else if (flow.state === 'publishing') states = ['done', 'active', 'pending'];
+                else if (flow.state === 'activating' || flow.state === 'continuing') states = ['done', 'done', 'active'];
+                else if (flow.state === 'queued' || flow.state === 'checking' || (!flow.state && uncertain)) states = ['active', 'pending', 'pending'];
+                else if (flow.state === 'saved') states = ['done', 'done', 'error'];
+                else if (flow.state === 'unconfirmed') states = flow.repository_saved ? ['done', 'done', flow.reconciling ? 'active' : 'error'] : ['done', flow.reconciling ? 'active' : 'error', 'pending'];
+                else if (flow.state === 'refused' || flow.state === 'expired' || flow.state === 'cancelled') states = flow.repository_saved ? ['done', 'done', 'error'] : ['error', 'pending', 'pending'];
+            }
+            var items = el('Progress').querySelectorAll('li');
+            for (var i = 0; i < items.length; i++) {
+                var st = states[i] || 'pending';
+                items[i].dataset.stepState = st;
+                if (st === 'active') items[i].setAttribute('aria-current', 'step');
+                else items[i].removeAttribute('aria-current');
+            }
+        }
         function invalidate() { approval.checked = false; disclosure = null; el('Notice').textContent = 'Checking sharing information…'; controls(); }
         function controls() {
             var published = flow && flow.state === 'succeeded' && flow.live === true;
@@ -493,6 +523,7 @@
             el('Form').hidden = !!flow || uncertain;
             el('Progress').hidden = !flow;
             if (flow) el('Check').hidden = !(flow.repository_saved === false && flow.live === false && ['refused', 'expired', 'cancelled'].indexOf(flow.state) >= 0);
+            paintProgress();
         }
         function later(next, delay) { resume = next; clearTimeout(timer); if (!document.hidden) timer = setTimeout(next, delay || 1500); }
         // Missing optional adapters may return an HTML 404 before a JSON view exists.
@@ -540,11 +571,50 @@
                 controls(); recover();
             });
         }
+        function isAnalysis() { return !!(row && (row.output_kind === 'analysis_document' || (review && review.content_kind === 'analysis'))); }
+        function defaultAudience() {
+            if (!metadata) return null;
+            return isAnalysis() ? (metadata.default_analysis_audience || metadata.default_audience) : metadata.default_audience;
+        }
+        function noun() { return isAnalysis() ? 'analysis' : 'report'; }
+        function Noun() { return isAnalysis() ? 'Analysis' : 'Report'; }
+        function renderEvidence() {
+            var box = el('Evidence'), list = el('EvidenceList');
+            if (!box || !list) return;
+            var caps = (isAnalysis() && review && Array.isArray(review.evidence_captures)) ? review.evidence_captures : [];
+            list.replaceChildren();
+            if (!caps.length) { box.hidden = true; return; }
+            box.hidden = false;
+            caps.forEach(function (cap) {
+                var li = document.createElement('li');
+                if (safeURL(cap.image_url)) {
+                    var img = document.createElement('img');
+                    img.src = cap.image_url;
+                    img.alt = cap.label || cap.stem || 'Analysis evidence';
+                    img.loading = 'lazy';
+                    li.appendChild(img);
+                }
+                var meta = document.createElement('div');
+                meta.className = 'compact-evidence-meta';
+                var title = document.createElement('strong');
+                title.textContent = cap.label || cap.stem || 'Evidence';
+                var sub = document.createElement('small');
+                var ps = (cap.provenance_summary && typeof cap.provenance_summary === 'object') ? cap.provenance_summary : {};
+                var parts = [];
+                if (ps.badge) parts.push(ps.badge);
+                if (ps.report_name) parts.push(ps.report_name);
+                parts.push('evidence/' + (cap.stem || 'chart') + '.png');
+                sub.textContent = parts.join(' · ');
+                meta.append(title, sub);
+                li.appendChild(meta);
+                list.appendChild(li);
+            });
+        }
         function accessSummary() {
             if (!selection) return;
             var restricted = selection.audience === 'private';
             el('AccessSummary').textContent = restricted ? (selection.grants.length ? 'Restricted · ' + selection.grants.length + (selection.grants.length === 1 ? ' selected group' : ' selected groups') : 'Restricted') : 'Studio viewers';
-            el('AccessDescription').textContent = restricted ? (selection.grants.length ? 'Selected groups, administrators and developers can open this report. Group access follows membership.' : 'Administrators and developers can open this report.') : 'Administrators, developers and viewers with full studio access can open this report.';
+            el('AccessDescription').textContent = restricted ? (selection.grants.length ? 'Selected groups, administrators and developers can open this ' + noun() + '. Group access follows membership.' : 'Administrators and developers can open this ' + noun() + '.') : 'Administrators, developers and viewers with full studio access can open this ' + noun() + '.';
             panel.querySelectorAll('input[name="compactAccess"]').forEach(function (input) { input.checked = input.value === selection.audience; });
             el('Groups').querySelectorAll('input[type=checkbox]').forEach(function (input) { input.checked = selection.grants.indexOf(input.value) >= 0; });
             var picker = el('Groups').firstElementChild; if (picker && picker._trellumRecipients) picker._trellumRecipients.refresh();
@@ -599,14 +669,24 @@
         function technical() {
             el('Files').replaceChildren(); el('Source').textContent = '';
             (review.files || []).forEach(function (file, index) {
-                var li = document.createElement('li'), button = document.createElement('button'); button.type = 'button'; button.className = 'ui-btn ghost'; button.textContent = file.path;
-                button.addEventListener('click', function () {
-                    read(prefix + '/reviews/' + encodeURIComponent(review.id) + '/files/' + index, function (j) {
-                        el('Source').textContent = j.source;
-                        // Optional display only: no receipt is saved or sent as approval evidence.
-                        later(loadDisclosure, 5000);
+                var li = document.createElement('li');
+                if (file.binary) {
+                    var tag = document.createElement('span');
+                    tag.className = 'compact-subtle';
+                    tag.textContent = file.path + ' (binary PNG · ' + (file.byte_count || 0) + ' B)';
+                    li.appendChild(tag);
+                } else {
+                    var button = document.createElement('button'); button.type = 'button'; button.className = 'ui-btn ghost'; button.textContent = file.path;
+                    button.addEventListener('click', function () {
+                        read(prefix + '/reviews/' + encodeURIComponent(review.id) + '/files/' + index, function (j) {
+                            el('Source').textContent = j.source;
+                            // Optional display only: no receipt is saved or sent as approval evidence.
+                            later(loadDisclosure, 5000);
+                        });
                     });
-                }); li.appendChild(button); el('Files').appendChild(li);
+                    li.appendChild(button);
+                }
+                el('Files').appendChild(li);
             });
         }
         function loadDisclosure() {
@@ -615,7 +695,7 @@
                 var exact = j.review_id === review.id && j.digest === review.digest && j.audience && selection && j.audience.audience === selection.audience
                     && JSON.stringify(grantIds(j.audience.grants)) === JSON.stringify(grantIds(selection.grants));
                 if (!exact || typeof j.notice !== 'string' || !j.notice || !j.policy || !j.approval_token) {
-                    invalidate(); status.textContent = 'Sharing information changed. Check the report again before approving.'; el('Check').hidden = false; return;
+                    invalidate(); status.textContent = 'Sharing information changed. Check the report again before approving.'; el('Check').hidden = false; paintProgress(); return;
                 }
                 if (!disclosure || disclosure.digest !== j.digest || disclosure.policy !== j.policy || disclosure.notice !== j.notice || JSON.stringify(disclosure.audience) !== JSON.stringify(j.audience)) approval.checked = false;
                 disclosure = j; el('Notice').textContent = j.notice;
@@ -674,7 +754,7 @@
                 if (j.replacement || j.confirmed) { switchLegacy(); return; }
                 review = j;
                 if (!selection) selection = {audience: j.audience, grants: grantIds(j.audience_grants)};
-                accessSummary(); technical();
+                accessSummary(); technical(); renderEvidence();
                 if (j.status === 'stale' || j.status === 'expired' || j.latest_revision && j.latest_revision !== j.revision) {
                     row.latest_revision = j.latest_revision || row.latest_revision; prepare(); return;
                 }
@@ -684,7 +764,7 @@
         function prepare() {
             if (!metadata || !selection || busy || flow || uncertain) return;
             invalidate(); el('Check').hidden = true;
-            if (!row.latest_revision) { status.textContent = 'Create a report before publishing.'; return; }
+            if (!row.latest_revision) { status.textContent = 'Create a report before publishing.'; paintProgress(); return; }
             var id = uuid(); remember('compact-review', id); preparation = {operation_id: id, state: 'pending'};
             status.textContent = 'Checking the report and its destination…';
             write(prefix + '/work/' + encodeURIComponent(row.id) + '/review', {revision: row.latest_revision, audience: {audience: selection.audience, grants: selection.audience === 'private' ? selection.grants : []}, operation_id: id}, function (j) {
@@ -693,8 +773,8 @@
         }
         function paintFlow(j) {
             flow = j; uncertain = false; invalidate();
-            var labels = {queued: 'Waiting to publish…', checking: 'Checking the report and its destination…', publishing: 'Saving report files…', activating: 'Making the report available in the portal…', saved: 'Saved, but not available in the portal.', unconfirmed: 'Publication outcome unconfirmed. No save will be repeated.', refused: 'Publishing could not continue. Your report and chat are kept.', expired: 'The publication check expired. Your report and chat are kept.', cancelled: 'Publishing stopped. Already-saved files cannot be undone here.'};
-            status.textContent = j.live === true ? 'Report published' : j.repository_saved === true && ['queued', 'checking', 'publishing', 'activating'].indexOf(j.state) < 0 ? 'Saved, but not available in the portal.' : labels[j.state] || 'Publication outcome unconfirmed. No save will be repeated.';
+            var labels = {queued: 'Waiting to publish…', checking: 'Checking the ' + noun() + ' and its destination…', publishing: 'Saving ' + noun() + ' files…', activating: 'Making the ' + noun() + ' available in the portal…', saved: 'Saved, but not available in the portal.', unconfirmed: 'Publication outcome unconfirmed. No save will be repeated.', refused: 'Publishing could not continue. Your ' + noun() + ' and chat are kept.', expired: 'The publication check expired. Your ' + noun() + ' and chat are kept.', cancelled: 'Publishing stopped. Already-saved files cannot be undone here.'};
+            status.textContent = j.live === true ? (Noun() + ' published') : j.repository_saved === true && ['queued', 'checking', 'publishing', 'activating'].indexOf(j.state) < 0 ? 'Saved, but not available in the portal.' : labels[j.state] || 'Publication outcome unconfirmed. No save will be repeated.';
             if (j.cancel_requested && j.state !== 'cancelled') status.textContent += ' Stop requested; already-saved files cannot be undone.';
             var reportURL = j.live === true && j.availability && safeURL(j.availability.report_url);
             el('Open').hidden = !reportURL; if (reportURL) el('Open').href = reportURL;
@@ -725,6 +805,7 @@
                     if (++failedReads >= 5) {
                         flowPoller.stop(); status.textContent = 'Publication outcome unconfirmed. Close and reopen to check; no save will be repeated.';
                     }
+                    paintProgress();
                 }
             });
             flowPoller.start();
@@ -750,8 +831,9 @@
                             var pending = stored('compact-review') || (work.operation_ids || [])[0];
                             if (pending) { preparation = {operation_id: pending, state: 'pending'}; readPreparation(pending); }
                             else {
-                                if (j.default_audience !== 'private' && j.default_audience !== 'studio') { status.textContent = 'Studio access is unavailable. Your work is kept.'; return; }
-                                selection = {audience: j.default_audience, grants: []}; accessSummary(); readGroups(prepare);
+                                var initAud = defaultAudience();
+                                if (initAud !== 'private' && initAud !== 'studio') { status.textContent = 'Studio access is unavailable. Your work is kept.'; paintProgress(); return; }
+                                selection = {audience: initAud, grants: []}; accessSummary(); readGroups(prepare);
                             }
                         }
                     });
@@ -769,6 +851,10 @@
             closeGroups();
             metadata = selection = review = disclosure = preparation = flow = null; uncertain = false; failures = 0;
             approval.checked = false; el('Source').textContent = ''; el('Files').replaceChildren(); el('Groups').replaceChildren();
+            if (el('Evidence')) el('Evidence').hidden = true;
+            if (el('EvidenceList')) el('EvidenceList').replaceChildren();
+            delete status.dataset.busy; delete status.dataset.state;
+            el('Progress').querySelectorAll('li').forEach(function (li) { delete li.dataset.stepState; li.removeAttribute('aria-current'); });
         }
         function close() { legacy.close(); closeCompact(); }
         function open(value) {
@@ -777,12 +863,30 @@
             mode = 'compact'; row = value; prefix = hooks.prefix(); actor = root.dataset.assistantUser;
             panel.hidden = false; root.querySelector('#privateReportStatus').hidden = true;
             hooks.pause();
-            el('Heading').textContent = 'Publish report'; el('ReportName').textContent = value.title || value.label || value.name || 'Report draft';
-            el('Studio').textContent = root.dataset.publicationStudio + ' · Reports';
+            var analysis = isAnalysis();
+            el('Heading').textContent = analysis ? 'Publish analysis' : 'Publish report';
+            var subtitle = panel.querySelector(':scope > p.compact-subtle');
+            if (subtitle) subtitle.textContent = analysis ? 'Make this analysis available in your studio.' : 'Make this report available in your studio.';
+            var noticeHeading = panel.querySelector('.compact-notice > strong');
+            if (noticeHeading) noticeHeading.textContent = analysis ? 'Analysis files are also saved to the repository' : 'Report files are also saved to the repository';
+            var approvalSpan = approval.parentElement && approval.parentElement.querySelector('span');
+            if (approvalSpan) approvalSpan.textContent = analysis ? 'I approve sharing this analysis and its saved files.' : 'I approve sharing this report and its saved files.';
+            var stepItems = el('Progress').querySelectorAll('li');
+            if (stepItems.length >= 2) {
+                stepItems[0].textContent = analysis ? 'Check the analysis' : 'Check the report';
+                stepItems[1].textContent = analysis ? 'Save analysis files' : 'Save report files';
+            }
+            el('Open').textContent = analysis ? 'Open analysis' : 'Open report';
+            el('Publish').textContent = analysis ? 'Publish analysis' : 'Publish report';
+            el('Check').textContent = analysis ? 'Check analysis again' : 'Check report again';
+            el('Back').textContent = analysis ? 'Back to analysis' : 'Back to report';
+            if (el('Evidence')) el('Evidence').hidden = true;
+            el('ReportName').textContent = value.title || value.label || value.name || (analysis ? 'Analysis draft' : 'Report draft');
+            el('Studio').textContent = root.dataset.publicationStudio + (analysis ? ' · Analyses' : ' · Reports');
             el('Technical').open = false; el('AccessOptions').hidden = true; el('Change').setAttribute('aria-expanded', 'false');
             el('AccessSummary').textContent = 'Loading access…'; el('AccessDescription').textContent = ''; el('Notice').textContent = 'Checking sharing information…';
             el('Destination').textContent = ''; el('Check').hidden = true; el('Open').hidden = true;
-            status.textContent = 'Checking the report…'; controls(); el('Heading').focus({preventScroll: true}); discovery();
+            status.textContent = analysis ? 'Checking the analysis…' : 'Checking the report…'; controls(); el('Heading').focus({preventScroll: true}); discovery();
         }
         el('Change').addEventListener('click', function () { var expanded = el('AccessOptions').hidden; if (!expanded) closeGroups(); el('AccessOptions').hidden = !expanded; el('Change').setAttribute('aria-expanded', String(expanded)); });
         panel.querySelectorAll('input[name="compactAccess"]').forEach(function (input) { input.addEventListener('change', function () { selection.audience = input.value; if (input.value === 'studio') selection.grants = []; changedAccess(); }); });
@@ -817,7 +921,7 @@
         publish.addEventListener('click', function () {
             controls(); if (publish.disabled) return;
             var approved = disclosure, id = uuid();
-            if (!remember('compact-publication', id)) { invalidate(); status.textContent = 'This browser cannot keep publication status. Allow site storage before publishing.'; return; }
+            if (!remember('compact-publication', id)) { invalidate(); status.textContent = 'This browser cannot keep publication status. Allow site storage before publishing.'; paintProgress(); return; }
             flow = {operation_id: id, state: 'queued'}; uncertain = true; approval.checked = false;
             status.textContent = 'Starting publication…'; controls();
             write(safeURL(approved.publish_url), {operation_id: id, approval_token: approved.approval_token, acknowledged: true, policy: approved.policy}, function (j) {
@@ -827,7 +931,7 @@
         el('Cancel').addEventListener('click', function () {
             if (el('Cancel').disabled || !valid(generation)) return;
             if (flow) { var id = flow.operation_id; write(prefix + '/publication-flows/' + encodeURIComponent(id) + '/cancel', {}, paintFlow, function () { readFlow(id); }); }
-            else if (preparation) { var check = preparation.operation_id; write(prefix + '/review-operations/' + encodeURIComponent(check) + '/cancel', {}, function () { invalidate(); preparation = null; status.textContent = 'Check cancelled. Your report and chat are kept.'; el('Check').hidden = false; }, function () { readPreparation(check); }); }
+            else if (preparation) { var check = preparation.operation_id; write(prefix + '/review-operations/' + encodeURIComponent(check) + '/cancel', {}, function () { invalidate(); preparation = null; status.textContent = 'Check cancelled. Your report and chat are kept.'; el('Check').hidden = false; paintProgress(); }, function () { readPreparation(check); }); }
         });
         el('Back').addEventListener('click', function () {
             closeCompact(); root.querySelector('#privateReportStatus').hidden = false; hooks.restore(true);

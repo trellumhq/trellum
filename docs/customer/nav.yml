@@ -43,6 +43,8 @@
       slug: install/storage
     - title: Report sandboxing
       slug: install/report-sandboxing
+    - title: Analysis sandboxing
+      slug: install/analysis-sandboxing
     - title: Configuration reference
       slug: install/configuration
     - title: Verify what you received
@@ -89,6 +91,8 @@
       slug: portal/annotations-calendar
     - title: The AI assistant
       slug: portal/ai-assistant
+    - title: Manage stored chats
+      slug: portal/chat-history
     - title: Evaluating assistant answers
       slug: portal/assistant-evaluation
 

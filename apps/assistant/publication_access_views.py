@@ -30,7 +30,9 @@ def metadata(request, org_slug, studio_slug, session_id):
     if request.GET:
         raise work.WorkError('Invalid publication access request.')
     admin, ready = _admin(request), selected_report_access_ready()
-    return JsonResponse({'can_assign_groups': admin, 'default_audience': request.studio.default_report_audience,
+    return JsonResponse({'can_assign_groups': admin,
+        'default_audience': request.studio.default_report_audience,
+        'default_analysis_audience': request.studio.default_analysis_audience,
         'selected_access_available': ready,
         'unavailable_reason': '' if ready else 'Selected report access is unavailable. Contact an administrator.',
         'groups_url': reverse('assistant-publication-access-groups', kwargs={'org_slug': org_slug,

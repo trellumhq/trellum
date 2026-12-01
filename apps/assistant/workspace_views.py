@@ -36,7 +36,7 @@ def workspace(request, org_slug, studio_slug):
     except PreviewUnavailable:
         installed = None
     if installed:
-        frame_policy(response, installed.scripts)
+        frame_policy(response, tuple(dict.fromkeys((*installed.scripts, *installed.document_scripts))))
     response["Cache-Control"] = "private, no-store"
     return response
 

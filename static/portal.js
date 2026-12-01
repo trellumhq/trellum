@@ -422,6 +422,9 @@ function renderSummary() {
             + '<button class="list-sort-direction" id="listSortDirection" aria-label="Reverse sort order" title="Reverse sort order">'
             + (sortAsc ? '↑' : '↓') + '</button>';
     }
+    if (IS_ANALYSES_PAGE && P && P.user && (P.user.role === 'developer' || P.user.role === 'admin')) {
+        rightHtml += '<a class="ui-btn primary" id="createAnalysisBtn" href="' + escAttr(P.prefix + '/chat?intent=analysis') + '" data-console-nav>Create analysis</a>';
+    }
     rightHtml += '<button class="shell-icon-btn" id="errorLogBtn" onclick="toggleErrorLog(this)"'
         + ' title="Error log" aria-label="Error log">'
         + '<svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clip-rule="evenodd"/></svg>'
@@ -617,7 +620,7 @@ function cardHtml(r) {
         +   refreshPausedBadgeHtml(r)
         + '</div>'
         + '<div class="card-footer">'
-        +   '<span>' + (r.native ? 'Frozen report version' : r.last_run ? 'Updated ' + relativeTime(r.last_run) : 'Not yet run') + '</span>'
+        +   '<span>' + (r.native ? (r.kind === 'analysis' ? 'Frozen analysis version' : 'Frozen report version') : r.last_run ? 'Updated ' + relativeTime(r.last_run) : 'Not yet run') + '</span>'
         +   '<span>' + cronLabel(r.schedule) + '</span>'
         + '</div>'
         + '<div class="card-views">' + esc(viewsMetaText(r)) + '</div>'
@@ -641,7 +644,7 @@ function sourceFailure(text) {
    on a data source, or is built but its source fails now (the build still
    serves); red for a failure of the build itself; grey never built; green. */
 function statusDot(r) {
-    if (r.native) return {cls: r.has_output ? 'success' : 'not_run', label: r.has_output ? 'Available in portal' : 'Report version unavailable', title: 'Frozen report version'};
+    if (r.native) return {cls: r.has_output ? 'success' : 'not_run', label: r.has_output ? 'Available in portal' : (r.kind === 'analysis' ? 'Analysis version unavailable' : 'Report version unavailable'), title: r.kind === 'analysis' ? 'Frozen analysis version' : 'Frozen report version'};
     var status = r.last_status || 'not_run';
     if (r.waiting) {
         return { cls: 'waiting', label: 'Needs setup',
@@ -987,8 +990,13 @@ function emptyStateHtml(isSearching) {
         return '<div class="empty-state">' + SEARCH_SVG + '<p>Loading favorites…</p></div>';
     }
     if (IS_ANALYSES_PAGE && !isSearching && dashboardReports().length === 0) {
+        var cta = (P && P.user && (P.user.role === 'developer' || P.user.role === 'admin'))
+            ? '<p style="margin-top:12px"><a class="ui-btn primary" data-console-nav href="'
+                + escAttr(P.prefix + '/chat?intent=analysis') + '">Create analysis</a></p>'
+            : '';
         return '<div class="empty-state">' + SEARCH_SVG
-            + '<p>No analyses yet. Publish an article from your analytics repository to share a finding here.</p></div>';
+            + '<p>No analyses yet. Create an analysis in AI workspace or publish one from your analytics repository to share a finding here.</p>'
+            + cta + '</div>';
     }
     /* First run: the studio has no reports at all. Point an admin at the one
        action that fixes it — connecting the studio's reports repository. */

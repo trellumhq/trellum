@@ -8,6 +8,7 @@ from apps.assistant import private_preview as previews, work
 from apps.assistant.models import AssistantSession
 from apps.assistant.tests.test_workspace_browser import workspace_browser  # noqa: F401
 from apps.assistant.tests.private_preview_fixtures import synthetic_candidate, installed_package, trusted_install, fast_renderer  # noqa: F401
+import trellum
 from trellum.preview import export_preview
 from trellum.testing.test_native_preview import synthetic_context
 
@@ -102,7 +103,7 @@ def test_two_native_reports_keep_reopen_inline_and_opaque_frame(workspace_browse
     assert not popups and frame.url=='about:srcdoc'
     assert native.locator('img,script[src],iframe,object,embed').count()==0
     assert frame.evaluate('window.pwned') is None
-    expect(page.locator('#privateReportSource')).to_have_attribute('href','https://github.com/trellumhq/trellum/tree/v0.10.1')
+    expect(page.locator('#privateReportSource')).to_have_attribute('href',f'https://github.com/trellumhq/trellum/tree/v{trellum.__version__}')
     assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
     frame.evaluate('scrollTo(0,0)')
     capture(page,tmp_path,'synthetic-private-report-desktop-1600x900.png')

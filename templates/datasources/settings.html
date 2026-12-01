@@ -5,17 +5,25 @@
 {% if org_page %}
 <header class="page-head">
   <div class="ui-label page-kicker scope-org">Organization · {{ org.name }}</div>
-  <h1>Data sources</h1>
+  <div class="page-head-row">
+    <h1>Data sources</h1>
+    <span class="spacer"></span>
+    <a class="ui-btn primary" data-console-nav href="/orgs/{{ org.slug }}/settings/datasources/new">Add data source</a>
+  </div>
   <p class="muted page-sub">Shared credentials and files every studio in {{ org.name }} can use.
     A studio-level source with the same name shadows the shared one. Upload a data
     file here and every studio's reports can read it by name — nothing has to be
     committed to a repository.</p>
-  <a class="ui-btn primary" data-console-nav href="/orgs/{{ org.slug }}/settings/datasources/new">Add data source</a>
 </header>
 {% else %}
 <header class="page-head">
   <div class="ui-label page-kicker scope-studio">Studio · {{ studio.name }}</div>
-  <h1>Data sources</h1>
+  <div class="page-head-row">
+    <h1>Data sources</h1>
+    <span class="spacer"></span>
+    <a class="ui-btn ghost" data-console-nav href="/s/{{ org.slug }}/{{ studio.slug }}/settings/assistant-sources">Assistant source access</a>
+    <a class="ui-btn primary" data-console-nav href="/s/{{ org.slug }}/{{ studio.slug }}/settings/datasources/new">Add data source</a>
+  </div>
   <p class="muted page-sub">{% if has_repo %}Declared by your repository at
     <code>data-sources/config.yaml</code>. Add the credentials here.{% else %}Connect a
     <a data-console-nav href="/s/{{ org.slug }}/{{ studio.slug }}/settings/repo">repository</a> to declare
@@ -23,8 +31,6 @@
     Sources marked <span class="scope-chip org mini">organization</span> are managed in
     <a data-console-nav href="/orgs/{{ org.slug }}/settings/datasources">Organization settings</a>.
     Credentials are stored encrypted and injected only into report builds.</p>
-  <a class="ui-btn primary" data-console-nav href="/s/{{ org.slug }}/{{ studio.slug }}/settings/datasources/new">Add data source</a>
-  <a class="ui-btn ghost" data-console-nav href="/s/{{ org.slug }}/{{ studio.slug }}/settings/assistant-sources">Assistant source access</a>
 </header>
 {% endif %}
 
@@ -49,11 +55,48 @@
 {% endif %}
 
 {% include "_list_toolbar.html" with q=q placeholder="Search data sources…" total=total %}
+<div data-settings-refresh="source-pending-requests">
+{% if pending_access_requests %}
+<section class="ui-panel" style="margin-bottom:16px" aria-label="Pending AI access requests">
+  <h2 style="margin:0 0 12px">Pending AI access requests</h2>
+  <div class="ui-table-scroll">
+  <table class="ui-table" data-mobile-cards>
+    <thead><tr><th>Requester</th><th>Source</th>{% if org_page %}<th>Studio</th>{% endif %}<th>Reason</th><th>Requested</th><th></th></tr></thead>
+    <tbody>
+    {% for item in pending_access_requests %}
+      <tr>
+        <td data-label="Requester"><strong>{{ item.req.requester.display_name }}</strong>{% if item.req.requester.display_name != item.req.requester.email %}<br><span class="muted">{{ item.req.requester.email }}</span>{% endif %}</td>
+        <td data-label="Source"><code>{{ item.req.datasource.name }}</code></td>
+        {% if org_page %}<td data-label="Studio">{{ item.req.studio.name }}</td>{% endif %}
+        <td data-label="Reason">{{ item.req.reason|default:"No reason entered" }}</td>
+        <td data-label="Requested" class="muted">{{ item.req.created_at|timesince }} ago</td>
+        <td data-label="Actions" class="ui-row-actions">
+          {% if item.can_quick_approve %}
+          <form class="inline" method="post" action="{{ item.decide_url }}">
+            {% csrf_token %}<input type="hidden" name="action" value="approve"><input type="hidden" name="next" value="{{ request.get_full_path }}">
+            <button class="ui-btn primary" type="submit">Approve</button>
+          </form>
+          {% elif item.blocked_reason %}
+          <span class="ui-badge warn">{{ item.blocked_reason }}</span>
+          {% endif %}
+          <form class="inline" method="post" action="{{ item.decide_url }}">
+            {% csrf_token %}<input type="hidden" name="action" value="deny"><input type="hidden" name="next" value="{{ request.get_full_path }}">
+            <button class="ui-btn ghost" type="submit">Deny</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% endif %}
+</div>
 <div class="panel">
 <div class="ui-table-scroll" data-settings-refresh="datasources">
 <table class="ui-table ds-table" data-mobile-cards>
   <thead>
-    <tr><th>Source</th><th>Scope</th><th>Type</th><th>Status</th><th>Used by</th><th></th></tr>
+    <tr><th>Source</th><th>Scope</th><th>Type</th><th>Status</th><th>Used by</th><th>AI access</th><th></th></tr>
   </thead>
   <tbody>
   {% for row in rows %}
@@ -104,6 +147,18 @@
           {% else %}<span class="muted">Not declared by any studio</span>{% endif %}
         {% elif row.used_by %}{{ row.used_by }} report{{ row.used_by|pluralize }}
         {% else %}<span class="muted">0 reports</span>{% endif %}</td>
+    <td data-label="AI access">
+      {% if row.ai_supported %}
+        <div class="ds-ai-badges">
+          {% if row.ai_badge %}<span class="ui-badge {{ row.ai_badge }}">{{ row.ai_label }}</span>{% else %}<span class="ui-badge">{{ row.ai_label }}</span>{% endif %}
+          {% if row.ai_hidden %}<span class="ui-chip">Hidden</span>{% endif %}
+          {% if row.ai_pending %}<span class="ui-badge warn">{{ row.ai_pending }} pending</span>{% endif %}
+        </div>
+        {% if row.ai_detail %}<span class="muted ds-ai-detail">{{ row.ai_detail }}</span>{% endif %}
+      {% else %}
+        <span class="muted">{{ row.ai_label }}</span>
+      {% endif %}
+    </td>
     <td class="ui-row-actions ds-actions" data-label="Actions">
       {% if row.state.state == "needs_credentials" and row.configurable %}
         {# A link, so ghost: the page's primary action is the form it opens. #}
@@ -112,6 +167,9 @@
       {% else %}
         <button type="button" class="ui-btn ghost" data-ds-more popovertarget="ds-actions-{{ forloop.counter }}" aria-expanded="false" aria-controls="ds-actions-{{ forloop.counter }}" aria-label="More actions for {{ row.name }}">More <span aria-hidden="true">⋯</span></button>
         <div id="ds-actions-{{ forloop.counter }}" class="ds-action-menu" data-ds-action-menu popover role="group" aria-label="Actions for {{ row.name }}">
+        {% if row.ai_url %}
+        <a class="ui-btn ghost" data-ds-ai-access data-console-nav href="{{ row.ai_url }}">AI access</a>
+        {% endif %}
         {% if row.download_url %}
         <a class="ui-btn ghost" data-ds-download href="{{ row.download_url }}">Download</a>
         {% endif %}
@@ -148,7 +206,7 @@
     </td>
   </tr>
   {% empty %}
-  <tr><td colspan="6"><div class="ui-empty">
+  <tr><td colspan="7"><div class="ui-empty">
     {% if org_page %}No shared data sources yet. Add one to make it available to
       studios that declare a source with the same name.
     {% elif has_repo %}No data sources declared. Add them to
@@ -245,6 +303,11 @@
     }
     if (typeSelect.value === 'secret') relevant = relevant.filter(function (name) { return name !== 'secret'; });
     document.querySelectorAll('[data-ds-connection-only]').forEach(function (node) { node.hidden = scalar; node.style.display = scalar ? 'none' : ''; });
+    var aiSupported = ['postgres', 'http_api', 'file', 'google_sheets', 'onedrive'].indexOf(typeSelect.value) !== -1;
+    form.querySelectorAll('[data-ds-ai-discoverable]').forEach(function (row) {
+      row.hidden = !aiSupported;
+      row.style.display = aiSupported ? '' : 'none';
+    });
 
     form.querySelectorAll('[data-f]').forEach(function (row) {
       row.style.display = relevant.indexOf(row.getAttribute('data-f')) === -1 ? 'none' : '';
@@ -650,11 +713,16 @@ function dsSavedRow(data) {
     || rows.find(function (r) { return r.dataset.sourceName === data.source_name; });
   if (!row) {
     row = document.createElement('tr');
-    ['Source', 'Scope', 'Type', 'Status', 'Used by', 'Actions'].forEach(function (name) {
+    var hasAiCol = document.querySelectorAll('table.ds-table thead th').length >= 7;
+    var cols = hasAiCol
+      ? ['Source', 'Scope', 'Type', 'Status', 'Used by', 'AI access', 'Actions']
+      : ['Source', 'Scope', 'Type', 'Status', 'Used by', 'Actions'];
+    cols.forEach(function (name) {
       var cell = document.createElement('td');
       cell.dataset.label = name;
       row.appendChild(cell);
     });
+    if (hasAiCol) row.querySelector('[data-label="AI access"]').textContent = '—';
     var badge = document.createElement('span');
     badge.dataset.dsBadge = '';
     var detail = document.createElement('span');

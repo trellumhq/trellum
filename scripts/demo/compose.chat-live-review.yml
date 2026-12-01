@@ -63,7 +63,7 @@ services:
     volumes:
       - live-data:/data
       - /var/run/docker.sock:/var/run/docker.sock
-    networks: [review, model-outbound]
+    networks: [review]
     security_opt:
       - seccomp=unconfined
       - apparmor=unconfined

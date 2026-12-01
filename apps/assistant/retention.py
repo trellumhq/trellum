@@ -149,6 +149,7 @@ def _protection(session):
     from .run_models import AgentRun, AgentExecutionReservation
     from .source_models import SourceExecutionReservation
     from .preview_models import PreviewPreparation, PreviewReservation
+    from .document_models import DocumentPreviewPreparation, WorkspaceCapture
     from .private_run_models import PrivateRunContinuation
     from .remote_verify_models import RemoteVerification, RemoteVerificationSlot
     from .review_preparation_models import ReviewPreparation
@@ -166,8 +167,12 @@ def _protection(session):
     queries = SourceQuery.objects.filter(session_id=sid)
     runs = AgentRun.objects.filter(session_id=sid)
     previews = PreviewPreparation.objects.filter(candidate__run__session_id=sid)
+    doc_previews = DocumentPreviewPreparation.objects.filter(revision__work__session_id=sid)
+    captures = WorkspaceCapture.objects.filter(session_id=sid)
     if (queries.filter(state='unconfirmed').exists() or runs.filter(state='unconfirmed').exists()
             or previews.filter(state='unconfirmed').exists()
+            or doc_previews.filter(state='unconfirmed').exists()
+            or captures.filter(state='unconfirmed').exists()
             or SourceExecutionReservation.objects.filter(pk__in=queries.values('pk')).exists()
             or AgentExecutionReservation.objects.filter(conversation_id=sid, started=True).exists()
             or PreviewReservation.objects.filter(conversation_id=sid, started=True).exists()):
@@ -175,6 +180,8 @@ def _protection(session):
     if (queries.filter(state__in=SourceQuery.ACTIVE_STATES).exists()
             or runs.filter(state__in=('accepted', 'running')).exists()
             or previews.filter(state__in=('accepted', 'running')).exists()
+            or doc_previews.filter(state__in=('accepted', 'running')).exists()
+            or captures.filter(state__in=('accepted', 'running')).exists()
             or PrivateRunContinuation.objects.filter(run__session_id=sid, consumed=False).exists()
             or ProposedAction.objects.filter(session_id=sid, status=ProposedAction.APPROVED).exists()):
         return 'deferred_active'

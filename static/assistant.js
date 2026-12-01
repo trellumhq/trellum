@@ -196,9 +196,14 @@
         '    <div class="assistant-reply-bar-body" id="assistantReplyJump" title="Scroll to original response"><div class="assistant-reply-bar-title">Replying to assistant</div><div class="assistant-reply-bar-excerpt" id="assistantReplyExcerpt"></div></div>' +
         '    <button type="button" class="assistant-reply-close" id="assistantReplyClear" aria-label="Remove reply reference" title="Remove reply reference">×</button>' +
         '  </div>' +
+        '  <div class="assistant-capture-chips" id="assistantCaptureChips" aria-label="Attached analysis evidence" hidden></div>' +
         '  <div class="assistant-context-chips" id="assistantContextChips" aria-label="Context for your next message"></div>' +
         '  <textarea id="assistantInput" rows="1" placeholder="Ask the AI assistant…" aria-label="Your question"></textarea>' +
-        '  <div class="assistant-composer-actions"><button type="button" id="assistantAddContext" aria-expanded="false" aria-controls="assistantContextPicker" title="Add context"><svg class="assistant-context-plus" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg><span>Add context</span><span class="assistant-context-count" aria-hidden="true" hidden></span></button><button id="assistantSend" aria-label="Send">Send</button></div>' +
+        '  <div class="assistant-composer-actions"><div class="assistant-composer-left"><button type="button" id="assistantAddContext" aria-expanded="false" aria-controls="assistantContextPicker" title="Add context"><svg class="assistant-context-plus" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg><span>Add context</span><span class="assistant-context-count" aria-hidden="true" hidden></span></button>' +
+        (workspace && workspace.dataset.regenerationAuthor === '1'
+            ? '<button type="button" id="assistantAttachEvidence" class="assistant-attach-btn" title="Attach .trellum-capture.json evidence"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5"/><circle cx="5.5" cy="6.5" r="1"/><path d="M3 11.5 6.5 8l2.5 2.5L11 8.5l2 3"/></svg><span>Attach evidence</span></button><input type="file" id="assistantCaptureFile" accept=".json,application/json" hidden>'
+            : '') +
+        '</div><button id="assistantSend" aria-label="Send">Send</button></div>' +
         '</div>';
 
     var contextRefs = [], contextAbort = null, contextSerial = 0, contextTimer = null;
@@ -518,6 +523,151 @@
         }
     }
 
+    function workspaceIntent() {
+        try { return workspace ? (new URLSearchParams(window.location.search).get('intent') || '') : ''; }
+        catch (e) { return ''; }
+    }
+    var _captures = [], _captureAbort = null, _capturePoll = null, _capturePollSerial = 0;
+    function makeCaptureUuid() {
+        if (window.crypto && typeof window.crypto.randomUUID === 'function') return window.crypto.randomUUID();
+        return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
+            var r = Math.random() * 16 | 0;
+            return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
+        });
+    }
+    function clearCaptures() {
+        ++_capturePollSerial;
+        if (_capturePoll) { clearTimeout(_capturePoll); _capturePoll = null; }
+        if (_captureAbort) { _captureAbort.abort(); _captureAbort = null; }
+        _captures = [];
+        paintCaptures();
+    }
+    function paintCaptures() {
+        var tray = byId('assistantCaptureChips');
+        if (!tray) return;
+        tray.replaceChildren();
+        if (!_captures.length) { tray.hidden = true; return; }
+        tray.hidden = false;
+        _captures.forEach(function (c) {
+            var ps = (c.provenance_summary && typeof c.provenance_summary === 'object') ? c.provenance_summary : {};
+            var displayLabel = c.label || c.stem_hint || 'Capture';
+            var chip = el('div', 'assistant-capture-chip');
+            chip.dataset.captureId = String(c.id || '');
+            chip.dataset.captureState = String(c.state || '');
+            if (c.state === 'ready' && c.image_url) {
+                var img = document.createElement('img');
+                img.className = 'assistant-capture-chip-thumb';
+                img.src = c.image_url;
+                img.alt = displayLabel;
+                img.width = 44;
+                img.height = 30;
+                chip.appendChild(img);
+            }
+            var body = el('div', 'assistant-capture-chip-body');
+            var title = el('strong', '', displayLabel);
+            var metaParts = [];
+            if (ps.badge) metaParts.push(ps.badge);
+            if (ps.report_name && ps.report_name !== c.label) metaParts.push(ps.report_name);
+            if (c.state === 'accepted' || c.state === 'running') metaParts.push('Processing…');
+            else if (c.state === 'failed' || c.state === 'unconfirmed') metaParts.push(c.message || 'Capture failed');
+            else if (c.state === 'data_expired' || c.data_expired_at) metaParts.push('Expired');
+            else if (c.bound) metaParts.push('Used in draft');
+            var meta = el('small', '', metaParts.join(' · '));
+            body.append(title, meta);
+            if (typeof c.note === 'string' && c.note.trim()) {
+                var noteEl = el('span', 'assistant-capture-chip-note', c.note.trim());
+                noteEl.title = c.note.trim();
+                body.appendChild(noteEl);
+            }
+            chip.appendChild(body);
+            var del = el('button', 'assistant-capture-chip-x', '×');
+            del.type = 'button';
+            del.disabled = !!c.bound;
+            del.title = c.bound ? 'Included in a saved draft' : 'Remove evidence';
+            del.setAttribute('aria-label', (c.bound ? 'Locked evidence: ' : 'Remove evidence: ') + (c.label || c.stem_hint || 'capture'));
+            del.addEventListener('click', function () {
+                if (c.bound || !sessionId) return;
+                del.disabled = true;
+                var sid = String(sessionId);
+                _fetch(API_BASE + '/sessions/' + encodeURIComponent(sid) + '/captures/' + encodeURIComponent(c.id), {
+                    method: 'DELETE'
+                }).then(function (r) {
+                    return r.json().catch(function () { return {}; }).then(function (j) {
+                        if (!r.ok) throw new Error((j && j.error) || 'Could not remove evidence.');
+                        return j;
+                    });
+                }).then(function () {
+                    if (String(sessionId) === sid) loadCaptures(sid);
+                }).catch(function (err) {
+                    if (String(sessionId) === sid) del.disabled = !!c.bound;
+                    appendErrorBanner((err && err.message) || 'Could not remove evidence.');
+                });
+            });
+            chip.appendChild(del);
+            tray.appendChild(chip);
+        });
+    }
+    function loadCaptures(sid) {
+        if (!workspace || !sid) return;
+        if (_capturePoll) { clearTimeout(_capturePoll); _capturePoll = null; }
+        if (_captureAbort) _captureAbort.abort();
+        var controller = _captureAbort = new AbortController();
+        var pollSerial = ++_capturePollSerial;
+        var targetSid = String(sid);
+        _fetch(API_BASE + '/sessions/' + encodeURIComponent(targetSid) + '/captures', {
+            signal: controller.signal
+        }).then(function (r) {
+            if (!r.ok) return null;
+            return r.json();
+        }).then(function (j) {
+            if (!j || controller.signal.aborted || String(sessionId) !== targetSid || pollSerial !== _capturePollSerial) return;
+            _captures = Array.isArray(j.captures) ? j.captures : [];
+            paintCaptures();
+            if (_captures.some(function (c) { return c.state === 'accepted' || c.state === 'running'; }) && !document.hidden) {
+                _capturePoll = setTimeout(function () {
+                    if (String(sessionId) === targetSid && pollSerial === _capturePollSerial && panel.isConnected && !document.hidden) {
+                        loadCaptures(targetSid);
+                    }
+                }, 600);
+            }
+        }).catch(function () {});
+    }
+    function uploadCaptureFile(file) {
+        if (!file || !workspace) return;
+        if (file.size > 2000000) {
+            appendErrorBanner('Capture file exceeds the 2 MiB upload limit.');
+            return;
+        }
+        var attachBtn = byId('assistantAttachEvidence');
+        if (attachBtn) attachBtn.disabled = true;
+        file.text().then(function (raw) {
+            var parsed;
+            try { parsed = JSON.parse(raw); } catch (e) { throw new Error('Invalid JSON in capture file.'); }
+            if (!parsed || typeof parsed !== 'object' || parsed.format !== 'trellum-analysis-capture' || !parsed.image || !parsed.image.data_base64) {
+                throw new Error('Only .trellum-capture.json analysis capture files are supported.');
+            }
+            return ensureSession().then(function (sid) {
+                return _fetch(API_BASE + '/sessions/' + encodeURIComponent(sid) + '/captures', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ operation_uuid: makeCaptureUuid(), origin: 'import', payload: parsed })
+                }).then(function (r) {
+                    return r.json().catch(function () { return {}; }).then(function (j) {
+                        if (!r.ok) throw new Error((j && j.error) || 'Could not attach capture file.');
+                        return { sid: sid, capture: j };
+                    });
+                });
+            });
+        }).then(function (res) {
+            loadCaptures(res.sid);
+            if (workspaceUI && workspaceUI.refresh) workspaceUI.refresh();
+        }).catch(function (err) {
+            appendErrorBanner((err && err.message) || 'Could not attach capture file.');
+        }).finally(function () {
+            if (attachBtn && attachBtn.isConnected) attachBtn.disabled = false;
+        });
+    }
+
     function mount() {
         function bindReplyBar() {
             var clearBtn = byId('assistantReplyClear');
@@ -533,6 +683,27 @@
             workspace.querySelector('[data-assistant-mount]').appendChild(panel);
             mountContextPicker();
             bindReplyBar();
+            if (workspaceIntent() === 'analysis') {
+                input().placeholder = 'Describe the finding or analysis you want to build…';
+            }
+            var attachBtn = byId('assistantAttachEvidence');
+            var captureFile = byId('assistantCaptureFile');
+            if (attachBtn && captureFile) {
+                attachBtn.addEventListener('click', function () { captureFile.click(); });
+                captureFile.addEventListener('change', function () {
+                    var chosen = captureFile.files && captureFile.files[0];
+                    captureFile.value = '';
+                    if (chosen) uploadCaptureFile(chosen);
+                });
+            }
+            document.addEventListener('visibilitychange', function () {
+                if (!panel.isConnected) return;
+                if (document.hidden) {
+                    if (_capturePoll) { clearTimeout(_capturePoll); _capturePoll = null; }
+                } else if (sessionId && _captures.some(function (c) { return c.state === 'accepted' || c.state === 'running'; })) {
+                    loadCaptures(sessionId);
+                }
+            });
             byId('assistantSend').addEventListener('click', send);
             input().addEventListener('keydown', function (ev) {
                 if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); send(); }
@@ -760,7 +931,13 @@
     }
     function appendEmptyHint(intro) {
         var hint = el('div', 'assistant-empty');
-        if (workspace) { hint.textContent = intro || 'What would you like to do?'; messages().appendChild(hint); return; }
+        if (workspace) {
+            hint.textContent = intro || (workspaceIntent() === 'analysis'
+                ? 'Attach captured charts or ask the assistant to create an analysis article or presentation.'
+                : 'What would you like to do?');
+            messages().appendChild(hint);
+            return;
+        }
         hint.innerHTML = intro || ('Hi! I can help you find the right report, ' +
             'explain what a chart shows, or pull numbers from the data.');
         if (_suggestions.length) {
@@ -779,8 +956,9 @@
         messages().appendChild(hint);
     }
 
-    var _scrollRaf = 0;
+    var _scrollRaf = 0, _scrollSmooth = false;
     function cancelScrollDown() {
+        _scrollSmooth = false;
         if (_scrollRaf && typeof window.cancelAnimationFrame === 'function') {
             window.cancelAnimationFrame(_scrollRaf);
         }
@@ -788,12 +966,36 @@
     }
     function isNearBottom(m) {
         if (!m) m = messages();
-        return !m || (m.scrollHeight - m.scrollTop - m.clientHeight) <= 80;
+        return _scrollSmooth || !m || (m.scrollHeight - m.scrollTop - m.clientHeight) <= 80;
     }
-    function scrollDown(force) {
+    function scrollDown(force, opts) {
         var m = messages();
         if (!m || (force === false && !isNearBottom(m))) return;
         cancelScrollDown();
+        var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (opts && opts.smooth && !reduced && typeof window.requestAnimationFrame === 'function') {
+            var startTarget = Math.max(0, m.scrollHeight - m.clientHeight);
+            var startDiff = startTarget - m.scrollTop;
+            if (startDiff > 2 && startDiff <= 900) {
+                _scrollSmooth = true;
+                var step = function () {
+                    _scrollRaf = 0;
+                    var box = messages();
+                    if (!box) { _scrollSmooth = false; return; }
+                    var target = Math.max(0, box.scrollHeight - box.clientHeight);
+                    var remain = target - box.scrollTop;
+                    if (Math.abs(remain) <= 1.5 || remain < 0) {
+                        box.scrollTop = target;
+                        _scrollSmooth = false;
+                        return;
+                    }
+                    box.scrollTop += Math.max(2, remain * 0.34);
+                    _scrollRaf = window.requestAnimationFrame(step);
+                };
+                _scrollRaf = window.requestAnimationFrame(step);
+                return;
+            }
+        }
         m.scrollTop = m.scrollHeight;
         if (typeof window.requestAnimationFrame === 'function') {
             _scrollRaf = window.requestAnimationFrame(function () {
@@ -802,6 +1004,14 @@
                 if (box) box.scrollTop = box.scrollHeight;
             });
         }
+    }
+    function markLive(node) {
+        if (!node) return node;
+        node.dataset.live = '1';
+        var clear = function () { delete node.dataset.live; };
+        node.addEventListener('animationend', clear, { once: true });
+        setTimeout(clear, 340);
+        return node;
     }
 
     // ── Minimal markdown renderer (links, tables, code, bold/italic) ──
@@ -949,6 +1159,7 @@
         query_report_data: 'Reading report data',
         read_doc: 'Reading documentation',
         list_data_sources: 'Checking available data sources',
+        suggest_source_access_request: 'Preparing access request card',
         describe_source: 'Inspecting data source schema',
         query_source: 'Running an exploratory query',
         fetch_api_source: 'Reading API data source',
@@ -1062,7 +1273,7 @@
         if (ex) ex.textContent = '';
         syncReplyButtons();
     }
-    function appendUser(text, replyTo) {
+    function appendUser(text, replyTo, opts) {
         clearEmptyHint();
         var d = speakerMessage('user', text);
         if (replyTo && typeof replyTo.excerpt === 'string' && replyTo.excerpt.trim()) {
@@ -1080,12 +1291,17 @@
             q.addEventListener('click', function () { jumpToAssistantIndex(replyTo.index); });
             d.insertBefore(q, d.querySelector('.assistant-message-body'));
         }
-        d.dataset.live = '1';
-        messages().appendChild(d); scrollDown(); return d;
+        var historical = !!(opts && opts.historical);
+        if (!historical) markLive(d);
+        messages().appendChild(d);
+        scrollDown(true, historical ? undefined : { smooth: true });
+        return d;
     }
-    function mountCharts(msgEl, charts) {
+    function mountCharts(msgEl, charts, opts) {
         if (!msgEl || !Array.isArray(charts) || !charts.length || !window.TrellumAssistantCharts) return;
         var stick = isNearBottom();
+        var live = !!(opts && opts.live);
+        var scrollOpts = live ? { smooth: true } : undefined;
         window.TrellumAssistantCharts.mount(msgEl, charts, {
             canBuildReport: !!workspace,
             onReply: function (detail) {
@@ -1100,10 +1316,11 @@
                 input().focus({ preventScroll: true });
             },
             onRendered: function () {
-                if (stick) scrollDown(true);
+                if (stick) scrollDown(true, scrollOpts);
             }
         });
-        if (stick) scrollDown(true);
+        if (live) markLive(msgEl.querySelector('.assistant-inline-charts'));
+        if (stick) scrollDown(true, scrollOpts);
     }
     function appendAssistant(mdText, charts) {
         var d = speakerMessage('assistant', mdText);
@@ -1124,18 +1341,18 @@
         if (!_live) return;
         var stick = isNearBottom();
         _live.querySelector('.assistant-message-body').innerHTML = renderAssistantHtml(_liveMd);
-        if (stick) scrollDown(true);
+        if (stick) scrollDown(true, { smooth: true });
     }
 
     function appendAssistantDelta(text) {
         if (!_live) {
             var stick = isNearBottom();
             _live = speakerMessage('assistant', '');
-            _live.dataset.live = '1';
+            markLive(_live);
             _live.setAttribute('aria-busy', 'true');
             _liveMd = '';
             messages().appendChild(_live);
-            if (stick) scrollDown(true);
+            if (stick) scrollDown(true, { smooth: true });
         }
         _liveMd += text;
         if (typeof window.requestAnimationFrame === 'function') {
@@ -1157,7 +1374,7 @@
                 decorate(_live, _liveMd);
             }
             _live.removeAttribute('aria-busy');
-            if (stick) scrollDown(true);
+            if (stick) scrollDown(true, { smooth: true });
         }
         _live = null;
         _liveMd = '';
@@ -1212,6 +1429,7 @@
         }
         var work = el('details', 'assistant-turn-work');
         work.dataset.turnWork = '1';
+        if (opts.working) markLive(work);
         var sum = el('summary', 'assistant-turn-work-summary');
         sum.appendChild(el('span', 'assistant-turn-work-dot'));
         sum.appendChild(el('span', 'assistant-turn-work-label', opts.working ? 'Working…' : 'Activity'));
@@ -1294,18 +1512,18 @@
             existing.lastChild.textContent = label + (opts.done && opts.isError ? ' hit a problem' : '');
             if (id) existing.dataset.id = id;
             updateWorkSummary(work, !opts.historical);
-            if (stick) scrollDown(true);
+            if (stick) scrollDown(true, !opts.historical ? { smooth: true } : undefined);
             return existing;
         }
         var d = el('div', 'assistant-tool' + (opts.done ? (opts.isError ? ' error' : ' done') : ''));
-        if (!opts.historical) d.dataset.live = '1';
+        if (!opts.historical) markLive(d);
         d.innerHTML = SPARK + '<span></span>';
         d.lastChild.textContent = label + (opts.done && opts.isError ? ' hit a problem' : '');
         d.dataset.tool = name;
         if (id) d.dataset.id = id;
         body.appendChild(d);
         updateWorkSummary(work, !opts.historical);
-        if (stick) scrollDown(true);
+        if (stick) scrollDown(true, !opts.historical ? { smooth: true } : undefined);
         return d;
     }
 
@@ -1498,6 +1716,175 @@
         return d;
     }
 
+    // ── Restricted data source access requests ──────────────────────
+    function appendSourceAccessCard(card) {
+        if (!card || !card.datasource_name) return null;
+        var d = el('div', 'assistant-source-access-card');
+        d.dataset.sourceName = card.datasource_name;
+        var approverText = card.approver_role === 'organization_admin'
+            ? 'Organization Admin approval required'
+            : 'Studio Admin approval required';
+        var title = el('div', 'assistant-source-access-title');
+        var heading = el('span', 'assistant-source-access-name', card.datasource_name);
+        var scopeLabel = (card.scope === 'org' ? 'Organization' : 'Studio') + ' · ' + String(card.datasource_type || 'source').replace(/_/g, ' ');
+        var chip = el('span', 'assistant-source-access-chip', scopeLabel);
+        title.appendChild(heading);
+        title.appendChild(chip);
+        d.appendChild(title);
+
+        if (card.description) {
+            d.appendChild(el('div', 'assistant-source-access-desc', card.description));
+        }
+        d.appendChild(el('div', 'assistant-source-access-role', approverText));
+
+        var reasonLabel = el('label', 'assistant-source-access-reason-label', 'Reason for access (optional)');
+        var reasonInput = el('input', 'assistant-source-access-reason');
+        reasonInput.type = 'text';
+        reasonInput.maxLength = 500;
+        reasonInput.placeholder = 'Explain what data or report you need this source for…';
+        reasonInput.value = card.suggested_reason || '';
+        reasonLabel.appendChild(reasonInput);
+        d.appendChild(reasonLabel);
+
+        var row = el('div', 'assistant-source-access-actions');
+        var requestBtn = el('button', 'assistant-approve', 'Request access');
+        requestBtn.type = 'button';
+        var cancelBtn = el('button', 'assistant-reject', 'Cancel request');
+        cancelBtn.type = 'button';
+        row.appendChild(requestBtn);
+        row.appendChild(cancelBtn);
+        d.appendChild(row);
+
+        var status = el('div', 'assistant-source-access-status');
+        status.setAttribute('role', 'status');
+        d.appendChild(status);
+
+        var pending = false;
+        var currentCancelUrl = card.cancel_url || '';
+
+        function renderState(state, note) {
+            d.dataset.status = state;
+            d.classList.remove('settled');
+            if (state === 'approved' || card.already_authorized) {
+                d.classList.add('settled');
+                reasonLabel.hidden = true;
+                requestBtn.hidden = true;
+                cancelBtn.hidden = true;
+                status.textContent = 'Access granted — start a new question to query this source.';
+                return;
+            }
+            if (state === 'pending') {
+                reasonLabel.hidden = true;
+                requestBtn.hidden = true;
+                cancelBtn.hidden = !currentCancelUrl;
+                cancelBtn.disabled = false;
+                status.textContent = 'Request pending administrator review.';
+                return;
+            }
+            if (state === 'denied') {
+                reasonLabel.hidden = false;
+                reasonInput.disabled = false;
+                requestBtn.hidden = false;
+                requestBtn.disabled = false;
+                requestBtn.textContent = 'Request access again';
+                cancelBtn.hidden = true;
+                status.textContent = 'Previous request denied' + (note ? ' — ' + note : '.');
+                return;
+            }
+            reasonLabel.hidden = false;
+            reasonInput.disabled = false;
+            requestBtn.hidden = false;
+            requestBtn.disabled = false;
+            requestBtn.textContent = 'Request access';
+            cancelBtn.hidden = true;
+            status.textContent = state === 'cancelled'
+                ? 'Request cancelled.'
+                : 'No data is exposed until an administrator approves access.';
+        }
+
+        renderState(card.already_authorized ? 'approved' : (card.request_status || 'none'), card.decision_note || '');
+
+        requestBtn.addEventListener('click', function () {
+            if (pending || !card.request_url) return;
+            var serial = _sessionSerial;
+            pending = true;
+            requestBtn.disabled = true;
+            reasonInput.disabled = true;
+            status.textContent = 'Submitting access request…';
+            _fetch(card.request_url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    datasource_name: card.datasource_name,
+                    reason: reasonInput.value.trim(),
+                    session_id: card.session_id || sessionId || null,
+                }),
+            }).then(function (r) {
+                if (serial !== _sessionSerial) return;
+                if (r.status === 401) throw AuthError();
+                return r.json().then(function (j) {
+                    if (serial !== _sessionSerial) return;
+                    if (!r.ok) {
+                        var errMsg = (j && j.error) ? j.error : ('Request failed (' + r.status + ')');
+                        if (r.status === 409) {
+                            card.already_authorized = true;
+                            renderState('approved');
+                            return;
+                        }
+                        throw new Error(errMsg);
+                    }
+                    currentCancelUrl = j.cancel_url || '';
+                    card.pending_request_id = j.id;
+                    card.request_status = j.status || 'pending';
+                    renderState('pending');
+                });
+            }).catch(function (e) {
+                if (serial !== _sessionSerial) return;
+                if (e && e.isAuth) { revokeVisible(); appendLoginPrompt(); return; }
+                requestBtn.disabled = false;
+                reasonInput.disabled = false;
+                status.textContent = (e && e.message) ? e.message : 'Unable to submit request. Try again.';
+            }).finally(function () {
+                if (serial === _sessionSerial) pending = false;
+            });
+        });
+
+        cancelBtn.addEventListener('click', function () {
+            if (pending || !currentCancelUrl) return;
+            var serial = _sessionSerial;
+            pending = true;
+            cancelBtn.disabled = true;
+            status.textContent = 'Cancelling request…';
+            _fetch(currentCancelUrl, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({}),
+            }).then(function (r) {
+                if (serial !== _sessionSerial) return;
+                if (r.status === 401) throw AuthError();
+                return r.json().then(function (j) {
+                    if (serial !== _sessionSerial) return;
+                    if (!r.ok) throw new Error((j && j.error) ? j.error : ('Cancel failed (' + r.status + ')'));
+                    currentCancelUrl = '';
+                    card.pending_request_id = null;
+                    card.request_status = 'cancelled';
+                    renderState('cancelled');
+                });
+            }).catch(function (e) {
+                if (serial !== _sessionSerial) return;
+                if (e && e.isAuth) { revokeVisible(); appendLoginPrompt(); return; }
+                cancelBtn.disabled = false;
+                status.textContent = (e && e.message) ? e.message : 'Unable to cancel request.';
+            }).finally(function () {
+                if (serial === _sessionSerial) pending = false;
+            });
+        });
+
+        messages().appendChild(d);
+        scrollDown();
+        return d;
+    }
+
     // Session expired / never logged in: the panel says so and offers the
     // way back instead of failing silently.
     function appendLoginPrompt() {
@@ -1600,19 +1987,31 @@
         return all[all.length - 1] || null;
     }
 
+    function hideActivity() {
+        if (_source || (_sourceProgress && _sourceProgress.isConnected)) return;
+        var act = byId('assistantActivity');
+        if (act) { act.hidden = true; act.textContent = ''; }
+    }
+
     var _thinkingEl = null;
     function showThinking() {
         if (_thinkingEl && _thinkingEl.isConnected) return;
         _thinkingEl = el('div', 'assistant-thinking');
-        _thinkingEl.dataset.live = '1';
+        markLive(_thinkingEl);
         _thinkingEl.innerHTML = '<span>Thinking</span><span class="assistant-thinking-dots" aria-hidden="true"><i></i><i></i><i></i></span>';
-        byId('assistantActivity').hidden = false; byId('assistantActivity').textContent = 'Waiting for a reply…';
+        if (!(_sourceProgress && _sourceProgress.isConnected)) {
+            byId('assistantActivity').hidden = false;
+            byId('assistantActivity').textContent = 'Waiting for a reply…';
+        }
         messages().appendChild(_thinkingEl);
-        scrollDown(true);
+        scrollDown(true, { smooth: true });
     }
     function hideThinking() {
         if (_thinkingEl) { _thinkingEl.remove(); _thinkingEl = null; }
-        if (!busy && !_source) byId('assistantActivity').hidden = true;
+        if (!busy && !_source && !(_sourceProgress && _sourceProgress.isConnected)) {
+            var act = byId('assistantActivity');
+            if (act) { act.hidden = true; act.textContent = ''; }
+        }
     }
 
     // ── Backend plumbing ──────────────────────────────────────────────
@@ -1831,7 +2230,7 @@
                 if (String(s.id) !== String(id) || (s.purpose && s.purpose !== purpose()) || (workspace && s.scope !== 'full') ||
                     (s.scope === 'report' && s.report !== _contextReport)) throw new Error('This conversation is unavailable in this context.');
                 var sig = JSON.stringify([s.id, s.alert_title || '', s.transcript || []]);
-                var unchanged = silent && sig === _lastTranscriptSig && !s.source_pending && !s.private_run_pending && !s.private_continuation;
+                var unchanged = silent && sig === _lastTranscriptSig && messages().children.length > 0;
                 _inFlightDelay = 2000;
                 sessionId = s.id;
                 sessionScope = s.scope;
@@ -1841,6 +2240,7 @@
                 clearBgPending(String(s.id));
                 if (!workspace) restoreWidgetDraft();
                 if (workspace && !silent && !(options && options.refsKnown) && Array.isArray(s.context_refs)) { contextRefs = s.context_refs.filter(validRef).slice(0, 8); paintContext(); input().dispatchEvent(new Event('input')); }
+                if (workspace && !silent) loadCaptures(s.id);
                 if (!unchanged) {
                     hideThinking();
                     if (window.TrellumAssistantCharts) window.TrellumAssistantCharts.destroyIn(messages());
@@ -1962,6 +2362,7 @@
         stop(false, keepRunning);
         clearSource();
         clearPrivateReads();
+        clearCaptures();
         if (!keepRunning) abortAllBackgroundStreams();
         sessionId = null;
         sessionScope = null;
@@ -2394,7 +2795,7 @@
         transcript.forEach(function (entry) {
             if (entry.role === 'user' && typeof entry.content === 'string') {
                 flush();
-                appendUser(entry.content, entry.reply_to || null);
+                appendUser(entry.content, entry.reply_to || null, { historical: true });
                 turnStartTs = typeof entry.ts === 'number' ? entry.ts : null;
                 lastVisibleEntry = entry;
             } else if (entry.role === 'assistant') {
@@ -2421,6 +2822,10 @@
                 if (typeof entry.ts === 'number') turnEndTs = entry.ts;
                 finalizeWork();
                 appendProposal(entry.proposal);
+            } else if (entry.role === 'tool' && entry.source_access_card) {
+                if (typeof entry.ts === 'number') turnEndTs = entry.ts;
+                finalizeWork();
+                appendSourceAccessCard(entry.source_access_card);
             } else if (entry.role === 'tool') {
                 if (typeof entry.ts === 'number') turnEndTs = entry.ts;
                 if (entry.provenance) {
@@ -2468,11 +2873,13 @@
                 break;
             case 'text_delta':
                 hideThinking();
+                hideActivity();
                 if (_activeWork && _activeWork.classList.contains('is-working')) finishTurnWork();
                 _gotText = true;
                 appendAssistantDelta(ev.text);
                 break;
             case 'done':
+                hideActivity();
                 var doneText = _liveMd;
                 var doneTarget = _live || lastAnswer();
                 renderProvenance(doneTarget, _prov);
@@ -2480,7 +2887,7 @@
                 finishTurnWork();
                 closeAssistant();
                 if (Array.isArray(ev.charts) && ev.charts.length && doneTarget) {
-                    mountCharts(doneTarget, ev.charts);
+                    mountCharts(doneTarget, ev.charts, { live: true });
                 }
                 renderPins();
                 if (ev.clarification || (doneText && doneText.indexOf(_CLARIFY_PREFIX) === 0)) {
@@ -2521,6 +2928,10 @@
             case 'proposal':
                 closeAssistant();
                 appendProposal(ev);
+                break;
+            case 'source_access_card':
+                closeAssistant();
+                appendSourceAccessCard(ev);
                 break;
             case 'rate_limit':
                 showThinking();
@@ -2594,7 +3005,15 @@
         var act = byId('assistantActivity');
         var stick = !!(on && act && act.hidden && isNearBottom());
         busy = on;
-        if (act) { act.hidden = !on; if (on && !act.textContent) act.textContent = 'Waiting for a reply…'; }
+        if (act) {
+            if (on) {
+                act.hidden = false;
+                if (!act.textContent) act.textContent = 'Waiting for a reply…';
+            } else if (!_source && !(_sourceProgress && _sourceProgress.isConnected)) {
+                act.hidden = true;
+                act.textContent = '';
+            }
+        }
         if (stick) scrollDown(true);
         var b = byId('assistantSend');
         // Hosted report frames may unload before their assistant mounts.
@@ -3414,7 +3833,7 @@
         }
         if (result.kind === 'report') {
             card.dataset.work = result.work || '';
-            if (fresh) card.dataset.live = '1';
+            if (fresh) markLive(card);
             buildOutputCard(card, {
                 kind: 'report',
                 title: result.title || 'Report · ' + String(result.work || result.candidate).slice(0, 8),
@@ -3424,18 +3843,18 @@
             });
             if (fresh && result.work && workspaceUI && workspaceUI.onReportResult) workspaceUI.onReportResult(result);
             // Opening a ready result is explicit navigation; a late result cannot steal the current view.
-            if (fresh || stick) scrollDown(true);
+            if (fresh || stick) scrollDown(true, fresh ? { smooth: true } : undefined);
             return;
         }
         if (result.kind !== 'analysis') {
-            if (fresh || stick) scrollDown(true);
+            if (fresh || stick) scrollDown(true, fresh ? { smooth: true } : undefined);
             return;
         }
         card.textContent = 'Loading exploratory observations…';
         var item = { result: result, card: card, session: sessionId, serial: _resultSerial, loaded: false, loading: false, eager: fresh || hydrate };
         _resultCards.push(item);
         if (fresh || hydrate) _resultReads.push(item);
-        if (fresh || stick) scrollDown(true);
+        if (fresh || stick) scrollDown(true, fresh ? { smooth: true } : undefined);
         readPrivateNext();
     }
     function workOutputs(rows) {
@@ -3750,6 +4169,9 @@
         mount();
         setPurposeLabel();
         if (!workspace) { restoreWidgetDraft(); input().addEventListener('input', saveWidgetDraft); window.addEventListener('pagehide', saveWidgetDraft); }
+        ['wheel', 'touchstart', 'pointerdown'].forEach(function (evt) {
+            messages().addEventListener(evt, cancelScrollDown, { passive: true });
+        });
         messages().addEventListener('scroll', readVisiblePrivateResults, { passive: true });
         messages().addEventListener('toggle', function (e) {
             var d = e.target;
@@ -3809,6 +4231,7 @@
                 refs: function (value) { if (value !== undefined) { contextRefs = (Array.isArray(value) ? value : []).filter(validRef).slice(0, 8); _chart = (contextRefs.find(function (ref) { return ref.chart; }) || {}).chart || null; paintContext(); } return contextRefs; },
                 contextWork: workReference, cancelContext: invalidateContext,
                 context: function (ref, chart) { addContext(ref); if (chart) _chart = chart; },
+                refreshCaptures: function () { if (workspace && sessionId) loadCaptures(sessionId); },
                 focus: function () { input().focus(); },
                 scrollToBottom: function () { scrollDown(true); }
             });

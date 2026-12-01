@@ -17,7 +17,11 @@ from pathlib import Path
 from trellum import __version__
 from trellum.licensing import LICENSE_ID, source_url
 from trellum.preview import PreviewError, render_preview, validate_preview
-from trellum.validation.private_preview import MAX_BYTES
+from trellum.preview.analysis_document import (
+    DOCUMENT_KIND, MAX_DOCUMENT_INPUT_BYTES, MAX_DOCUMENT_OUTPUT_BYTES,
+    render_analysis_document,
+)
+from trellum.validation.private_preview import MAX_BYTES, _parse
 
 MAX_OUTPUT = 16 * 1024 * 1024
 PROTOCOL = 1
@@ -34,10 +38,17 @@ class _Scripts(HTMLParser):
         self.active = False
         self.parts = []
         self.hashes = []
+        self.unsafe = False
 
     def handle_starttag(self, tag, attrs):
+        attr_map = dict(attrs)
+        for name in attr_map:
+            if isinstance(name, str) and name.lower().startswith('on'):
+                self.unsafe = True
         if tag == 'script':
-            self.active = dict(attrs).get('type') != 'application/json'
+            if 'src' in attr_map:
+                self.unsafe = True
+            self.active = attr_map.get('type') != 'application/json'
             self.parts = []
 
     def handle_data(self, data):
@@ -51,27 +62,48 @@ class _Scripts(HTMLParser):
             self.active = False
 
 
+def _inject_csp(document, hashes, *, img_src):
+    policy = ("default-src 'none'; connect-src 'none'; object-src 'none'; "
+              "base-uri 'none'; form-action 'none'; frame-src 'none'; "
+              f"worker-src 'none'; img-src {img_src}; font-src 'none'; media-src 'none'; "
+              "script-src " + ' '.join(sorted(set(hashes))) + "; "
+              "script-src-attr 'none'; style-src 'unsafe-inline'")
+    return document.replace('<head>', '<head><meta http-equiv="Content-Security-Policy" content="'
+                            + escape(policy, quote=True) + '">', 1)
+
+
+def _envelope(title, document, *, max_output):
+    result = {'protocol': PROTOCOL, 'title': title, 'html': document,
+              'runtime': __version__, 'source_url': source_url(), 'licence': LICENSE_ID,
+              'licence_text': Path(__file__).resolve().parents[1].joinpath('LICENSE').read_text()}
+    if len(json.dumps(result, ensure_ascii=True).encode()) > max_output:
+        raise ValueError('Output limit')
+    return result
+
+
 def prepare(payload):
-    doc = validate_preview(payload)
+    parsed = _parse(payload)
+    if isinstance(parsed, dict) and parsed.get('kind') == DOCUMENT_KIND:
+        if isinstance(payload, (bytes, bytearray)) and len(payload) > MAX_DOCUMENT_INPUT_BYTES:
+            raise PreviewError('$', 'document payload exceeds 4 MiB', 'resource-limit')
+        title, document = render_analysis_document(parsed)
+        scripts = _Scripts()
+        scripts.feed(document)
+        expected = json.loads(Path(__file__).with_name('analysis-script-hashes.json').read_text())
+        if scripts.unsafe or len(scripts.hashes) != len(expected) or set(scripts.hashes) != set(expected):
+            raise ValueError('Installed analysis script hash manifest is stale')
+        document = _inject_csp(document, scripts.hashes, img_src='data:')
+        return _envelope(title, document, max_output=MAX_DOCUMENT_OUTPUT_BYTES)
+
+    doc = validate_preview(parsed)
     document = render_preview(doc)
     scripts = _Scripts()
     scripts.feed(document)
     expected = json.loads(Path(__file__).with_name('script-hashes.json').read_text())
-    if set(scripts.hashes) != set(expected):
+    if scripts.unsafe or set(scripts.hashes) != set(expected):
         raise ValueError('Installed script hash manifest is stale')
-    policy = ("default-src 'none'; connect-src 'none'; object-src 'none'; "
-              "base-uri 'none'; form-action 'none'; frame-src 'none'; "
-              "worker-src 'none'; img-src 'none'; font-src 'none'; media-src 'none'; "
-              "script-src " + ' '.join(sorted(set(scripts.hashes))) + "; "
-              "script-src-attr 'none'; style-src 'unsafe-inline'")
-    document = document.replace('<head>', '<head><meta http-equiv="Content-Security-Policy" content="'
-                                + escape(policy, quote=True) + '">', 1)
-    result = {'protocol': PROTOCOL, 'title': doc['title'], 'html': document,
-              'runtime': __version__, 'source_url': source_url(), 'licence': LICENSE_ID,
-              'licence_text': Path(__file__).resolve().parents[1].joinpath('LICENSE').read_text()}
-    if len(json.dumps(result, ensure_ascii=True).encode()) > MAX_OUTPUT:
-        raise ValueError('Output limit')
-    return result
+    document = _inject_csp(document, scripts.hashes, img_src="'none'")
+    return _envelope(doc['title'], document, max_output=MAX_OUTPUT)
 
 
 def main():

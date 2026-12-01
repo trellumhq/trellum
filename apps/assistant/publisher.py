@@ -84,6 +84,37 @@ def _current(identifier, ctx, renderer):
     return intent, result, repo, request
 
 
+def _git_files(result, ctx):
+    snap = result['snapshot']
+    files = list(snap['files'])
+    if snap.get('schema') != 5:
+        return files
+    from . import document_captures
+    revision = work.WorkRevision.objects.filter(
+        pk=snap['revision'],
+        work__studio=ctx['studio'],
+        work__user=ctx['actor'],
+        work__session=ctx['session'],
+    ).first()
+    if revision is None:
+        raise work.WorkError('Analysis source revision is unavailable.')
+    ev_map = document_captures.materialize_for_revision(revision, **ctx, load_content=True)
+    saved_caps = snap.get('evidence_captures', [])
+    if len(ev_map) != len(saved_caps):
+        raise work.WorkError('Bound evidence captures changed during publication.')
+    slug = snap['slug']
+    for item in saved_caps:
+        stem = item['stem']
+        live = ev_map.get(stem)
+        if (live is None or str(live['capture'].pk) != item['capture_id']
+                or live['png_sha256'] != item['png_sha256']
+                or live['sidecar_sha256'] != item['sidecar_sha256']):
+            raise work.WorkError('Bound evidence capture integrity check failed.')
+        files.append({'path': f'reports/{slug}/evidence/{stem}.png', 'content_base64': live['png_base64']})
+        files.append({'path': f'reports/{slug}/evidence/{stem}.json', 'content': live['sidecar_json']})
+    return files
+
+
 def _observation(value, request, files):
     if (type(value) is not dict or set(value) != {'repository_node', 'repository_number', 'ref_node',
             'qualified_ref', 'expected_parent', 'root', 'reports'}
@@ -191,7 +222,7 @@ def _prepared(identifier, worker, slot, renderer, ctx, observed, staged):
     if not _alive(identifier, worker, slot, ctx) or Attempt.objects.filter(pk=identifier).exists():
         raise work.WorkError('Publication preparation is no longer current.')
     snap = result['snapshot']
-    expected_tree, approved = _observation(observed, request, snap['files'])
+    expected_tree, approved = _observation(observed, request, _git_files(result, ctx))
     content, size, sealed = staged
     if (any(content[k] != observed[k] for k in ('repository_node', 'repository_number',
             'ref_node', 'qualified_ref', 'expected_parent'))
@@ -239,7 +270,7 @@ def prepare(identity, **kwargs):
             try:
                 proof = _call('observe', request, _credential(repo), deadline,
                               lambda: _alive(identifier, worker, slot, ctx), (slot, identifier, worker))
-                expected_tree, approved = _observation(proof, request, result['snapshot']['files'])
+                expected_tree, approved = _observation(proof, request, _git_files(initial, ctx))
                 plan = {k: proof[k] for k in ('repository_node', 'repository_number', 'ref_node', 'qualified_ref', 'expected_parent')}
                 plan.update(protocol='github_create_commit_on_branch_v1', expected_tree=expected_tree,
                     additions=approved, marker=str(uuid.uuid4()))
@@ -268,7 +299,7 @@ def _permit(identifier, worker, slot, renderer, ctx, observed, staged):
     if (row.state != 'checking' or row.worker != worker or row.lease_until <= timezone.now()
             or not _alive(identifier, worker, slot, ctx) or row.intent_digest != intent.digest):
         raise work.WorkError('Publication dispatch is no longer authorized.')
-    expected_tree, approved = _observation(observed, request, result['snapshot']['files'])
+    expected_tree, approved = _observation(observed, request, _git_files(result, ctx))
     content = _plan(row)
     if (not PrivatePublicationOutput.objects.filter(pk=identifier, review_id=intent.review_id,
             digest=staged['digest'], expires_at__gt=timezone.now()).exists()
