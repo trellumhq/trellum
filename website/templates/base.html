@@ -10,7 +10,7 @@
 <link rel="icon" href="{% static 'brand/favicon-32.png' %}" type="image/png" sizes="32x32">
 <link rel="canonical" href="{{ SITE_BASE_URL }}{{ request.path }}">
 <meta property="og:site_name" content="{{ BRAND }}">
-<meta property="og:title" content="{% block og_title %}{{ BRAND }} — {{ TAGLINE }}{% endblock %}">
+<meta property="og:title" content="{% block og_title %}{{ BRAND }}: {{ TAGLINE }}{% endblock %}">
 <meta property="og:type" content="website">
 <meta property="og:url" content="{{ SITE_BASE_URL }}{{ request.path }}">
 <meta property="og:image" content="{{ SITE_BASE_URL }}{% static 'media/nova-play-social.png' %}">

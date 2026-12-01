@@ -1,464 +1,317 @@
 {% extends "base.html" %}
 
-{% comment %}The product landing page: server-rendered, hand-written CSS from
-the tokens in static/site.css, and vanilla JS in block scripts.{% endcomment %}
+{% comment %}Product landing page: slimmer AI data studio hero, interactive walkthrough video, 3-way workflow switcher, portal features, security, and 30s quickstart.{% endcomment %}
 
-{% block title %}{{ BRAND }} — {{ TAGLINE }}{% endblock %}
-{% block description %}Ask your AI agent to set up Trellum, build an interactive report from sample data or your own sources, and open it for review. Refine it together in your browser, then add the optional self-hosted portal for team access and scheduling.{% endblock %}
+{% block title %}{{ BRAND }}: Build data reports with AI, keep everything in Git{% endblock %}
+{% block description %}Build interactive reports, slide decks, scheduled emails, and alerts from any data source with AI. Review everything in Git and self-host it free on your own servers.{% endblock %}
 
 {% block content %}
 
-{% comment %}The hero band and synthetic console use the portal's neutral dark palette.{% endcomment %}
 <header class="hb">
-  <div class="rail">
+  <div class="rail rail-hero">
 
-    <div class="hb-hero">
-      <h1>Ask your AI agent.<br>Get a <span class="grad">professional dashboard.</span></h1>
-      <p class="hb-lead">Tell your coding agent what you want to understand. It sets up Trellum, builds and checks your report, and opens it in your browser. Start with sample data or bring a spreadsheet, file, API, or database. Point at what you want changed and refine it together.</p>
-      <div class="hb-ctas">
-        <a class="btn primary" href="#framework">Get started <span class="arr">→</span></a>
-        <a class="btn" href="/docs/" rel="noopener">Read the docs</a>
-        <a class="btn" href="/tour/">Explore the portal tour</a>
-      </div>
-      <p class="pipline"><span class="note">For a manual install: </span><b>python -m pip install trellum</b></p>
-
-      <div class="hb-strip">
-        <div class="hl">made by anyone</div>
-        <div class="row">
-          <span class="hmark"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" class="ic-teal"><circle cx="9" cy="7" r="3.5" fill="currentColor"/><path d="M2 20c0-4 3-6 7-6s7 2 7 6" fill="currentColor"/><path d="M19 12.5l3.2 3.2-3.2 3.2-3.2-3.2z" fill="var(--hb-accent-ink)"/></svg>Product</span>
-          <span class="hmark"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" class="ic-violet"><circle cx="9" cy="7" r="3.5" fill="currentColor"/><path d="M2 20c0-4 3-6 7-6s7 2 7 6" fill="currentColor"/><circle cx="18" cy="15.5" r="3" fill="none" stroke="var(--hb-accent-ink)" stroke-width="1.8"/><line x1="20.3" y1="17.8" x2="23" y2="20.5" stroke="var(--hb-accent-ink)" stroke-width="1.8" stroke-linecap="round"/></svg>QA</span>
-          <span class="hmark"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" class="ic-teal"><circle cx="9" cy="7" r="3.5" fill="currentColor"/><path d="M2 20c0-4 3-6 7-6s7 2 7 6" fill="currentColor"/><g fill="var(--hb-accent-ink)"><rect x="15.5" y="16" width="2" height="5" rx="1"/><rect x="18.6" y="13" width="2" height="8" rx="1"/><rect x="21.7" y="15" width="2" height="6" rx="1"/></g></svg>Analysts</span>
-          <span class="hmark"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" class="ic-violet"><circle cx="9" cy="7.5" r="3.5" fill="currentColor"/><path d="M2 20c0-4 3-6 7-6s7 2 7 6" fill="currentColor"/><path d="M4.2 7a4.8 4.8 0 0 1 9.6 0" fill="none" stroke="var(--hb-accent-ink)" stroke-width="1.8" stroke-linecap="round"/><rect x="3.2" y="6.6" width="2" height="3.4" rx="1" fill="var(--hb-accent-ink)"/><rect x="12.8" y="6.6" width="2" height="3.4" rx="1" fill="var(--hb-accent-ink)"/></svg>Support</span>
-          <span class="hmark"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" class="ic-teal"><circle cx="9" cy="7" r="3.5" fill="currentColor"/><path d="M2 20c0-4 3-6 7-6s7 2 7 6" fill="currentColor"/><path d="M15.5 16.2l7-3.4v7.6l-7-3.4z" fill="var(--hb-accent-ink)"/><rect x="15.5" y="15.4" width="1.8" height="4.4" rx="0.9" fill="var(--hb-accent-ink)"/></svg>Marketing</span>
-          <span class="hmark"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" class="ic-violet"><circle cx="9" cy="7" r="3.5" fill="currentColor"/><path d="M2 20c0-4 3-6 7-6s7 2 7 6" fill="currentColor"/><path d="M19 12l1.2 2.6 2.8.3-2.1 1.9.6 2.8-2.5-1.5-2.5 1.5.6-2.8-2.1-1.9 2.8-.3z" fill="var(--hb-accent-ink)"/></svg>Founders</span>
-        </div>
+    <div class="hb-hero hb-hero-slim">
+      <div class="hb-eyebrow">
+        <span class="pill-vio">Open-source BI</span>
+        <span class="sep">·</span>
+        <span class="pill-teal">Free &amp; open source</span>
+        <span class="sep">·</span>
+        <span>Self-hosted</span>
       </div>
 
+      <h1>Your AI data studio, <span class="grad">powered by Git.</span></h1>
 
-      <p class="hb-point">▼ the synthetic portal preview below is <b>interactive</b>. Click a card, it opens.</p>
+      <p class="hb-lead">Build interactive reports with your favorite AI coding tool, a cloud agent, or browser chat. Connect any data source in Python, review changes in Git, and run schedules, deliveries, and alerts <b>free, open-source, and self-hosted</b>.</p>
+
+      <div class="hb-bar">
+        <a class="btn primary" href="/docs/latest/install/try-it/">Self-host free <span class="arr">→</span></a>
+        <a class="btn" href="{{ demo_href }}" rel="noopener">Explore live demos</a>
+        <a class="btn" href="#framework">Start in 30s ↓</a>
+        <div class="pipline inline"><span class="note">Install anywhere:</span> <b>python -m pip install trellum</b></div>
+      </div>
     </div>
 
-    {% comment %}The console: the portal's own layout with fixture data. It
-    behaves — the cards open, the themes cycle, the live report ticks — because
-    a picture of a product proves nothing about it.{% endcomment %}
-    <div class="console" id="console">
-      <div class="cs-top">
-        {% include "_lattice.html" with size=16 %}
-        <b>{{ BRAND }}</b>
-        <span class="cs-chip org">■ acme</span><span class="cs-sep">▸</span><span class="cs-chip studio">■ growth ▾</span>
-        <span class="cs-search">Search reports… (Ctrl+K)</span>
-        <span class="cs-acct">amara@acme.com ▾</span>
+    <div class="vid-stage vid-hero-max" id="walkthrough">
+      <div class="vid-top">
+        <span class="crumb">{% include "_lattice.html" with size=16 %}Product walkthrough</span>
+        <span>Question → verified report → analyses, metrics, annotations, deliveries &amp; AI alerts</span>
+        <span class="vid-meta" id="vid-meta">2:01 · 1280×800 capture</span>
       </div>
-      <div class="cs-tabs" aria-hidden="true">
-        <span class="on">Reports</span><span>Operations</span><span>Analytics</span><span>Metrics</span><span>Experiments</span><span>Annotations</span>
-        <span class="cs-set">⚙ Settings</span>
+      <div class="vid-frame">
+        <video id="walkthrough-video" playsinline preload="none" poster="/static/media/report-walkthrough-poster.png" width="1280" height="800" data-duration="2:01" data-src-1280="/static/media/report-walkthrough.mp4" data-src-1600="/static/media/report-walkthrough-1600.mp4" data-src-1920="/static/media/report-walkthrough-1920.mp4" data-src-2560="/static/media/report-walkthrough-2560.mp4" data-poster-1280="/static/media/report-walkthrough-poster.png" data-poster-2560="/static/media/report-walkthrough-poster-2560.png">
+          <source src="/static/media/report-walkthrough.mp4" type="video/mp4">
+        </video>
+        <button type="button" class="vid-play" id="vid-play-btn" aria-label="Play product walkthrough video">
+          <span>▶</span> Watch walkthrough · 2:01
+        </button>
       </div>
-      <div class="cs-folders" aria-hidden="true">
-        <span class="on">📁 All <b>12</b></span><span>★ Favorites <b>3</b></span><span>Product <b>2</b></span><span>Experiments <b>4</b></span><span>Revenue <b>2</b></span>
+      <div class="vid-chapters" role="tablist" aria-label="Walkthrough chapters">
+        <button type="button" class="vid-chap on" role="tab" aria-selected="true" data-seek="0"><b>0:00</b><span>1. AI chat</span></button>
+        <button type="button" class="vid-chap" role="tab" aria-selected="false" data-seek="18"><b>0:18</b><span>2. Refine live</span></button>
+        <button type="button" class="vid-chap" role="tab" aria-selected="false" data-seek="30"><b>0:30</b><span>3. Publish</span></button>
+        <button type="button" class="vid-chap" role="tab" aria-selected="false" data-seek="44"><b>0:44</b><span>4. Analyses</span></button>
+        <button type="button" class="vid-chap" role="tab" aria-selected="false" data-seek="57"><b>0:57</b><span>5. Metrics</span></button>
+        <button type="button" class="vid-chap" role="tab" aria-selected="false" data-seek="68"><b>1:08</b><span>6. Annotations</span></button>
+        <button type="button" class="vid-chap" role="tab" aria-selected="false" data-seek="75"><b>1:15</b><span>7. Deliveries</span></button>
+        <button type="button" class="vid-chap" role="tab" aria-selected="false" data-seek="86"><b>1:26</b><span>8. Operations</span></button>
+        <button type="button" class="vid-chap" role="tab" aria-selected="false" data-seek="100"><b>1:40</b><span>9. AI alerts</span></button>
       </div>
-
-      <div class="cs-stage">
-      <div id="cs-dash">
-        <div class="cs-meta"><b>12</b> reports · <span class="ok">● 12 healthy</span> · <span>0 errors</span><span class="hint">click a card, it opens</span></div>
-        <div class="cs-sec">★ favorites</div>
-        <div class="cs-grid">
-          <button class="cs-card" type="button" data-rep="weekly">
-            <span class="t">Weekly Revenue <span class="ic">✉ ★ <i class="dot"></i></span></span>
-            <span class="d">The week's money by channel. Built every Monday at 07:00 from the same reviewed calculation.</span>
-            <span class="tags"><span class="tg hot">revenue</span><span class="tg">scheduled</span></span>
-            <span class="f">Updated 07:00 · sent to 12 people<span>Weekly</span></span>
-          </button>
-          <button class="cs-card" type="button" data-rep="live">
-            <span class="t">Revenue Today <span class="ic">☆ <i class="dot v"></i></span></span>
-            <span class="d">This minute's numbers. Viewers pick the region and window themselves.</span>
-            <span class="tags"><span class="tg vio">live</span><span class="tg">revenue</span></span>
-            <span class="f">Live at view · 9 views (30d)<span class="livef">● live</span></span>
-          </button>
-          <button class="cs-card" type="button" data-rep="ab">
-            <span class="t">Checkout Experiment <span class="ic">✉ ★ <i class="dot"></i></span></span>
-            <span class="d">A/B of checkout_v2 with CUPED variance reduction and bootstrap intervals.</span>
-            <span class="tags"><span class="tg">experiment</span><span class="tg">statistics</span></span>
-            <span class="f">Updated 07:00 · ✓ significant<span>Daily</span></span>
-          </button>
-        </div>
+      <div class="cs-cap">
+        <span>Recorded on a real self-hosted Trellum portal. Pick a chapter to jump ahead, or open fullscreen for crisp 2560×1600.</span>
+        <span><a href="/docs/latest/install/try-it/">Self-host locally →</a></span>
       </div>
-
-      <div id="cs-report" hidden>
-        <div class="cs-rbar">
-          <button class="cs-back" type="button" id="cs-back">← all reports</button>
-          <span class="lab">theme</span>
-          <button class="thchip" type="button" data-th="acme">acme dark</button>
-          <button class="thchip on" type="button" data-th="light">{{ BRAND }} light</button>
-          <button class="thchip" type="button" data-th="blossom">blossom</button>
-          <button class="thchip custom" type="button" data-th="custom">yours ✦</button>
-          <span class="auto" id="cs-auto">cycling. click to hold</span>
-        </div>
-        <div class="cs-rwrap">
-          <div class="report" id="cs-rp" data-th="light">
-            <div class="rp-head"><b id="cs-title">Weekly Revenue</b><span id="cs-submeta">· W35 · built 07:00 · deterministic</span></div>
-            <div class="kpis">
-              <div class="kpi"><div class="l">Revenue</div><div class="v">€412k</div><div class="d">▲ 6.2% vs prev</div></div>
-              <div class="kpi"><div class="l">Orders</div><div class="v">9,180</div><div class="d">▲ 4.8%</div></div>
-              <div class="kpi"><div class="l">AOV</div><div class="v">€44.9</div><div class="d">▲ 1.3%</div></div>
-            </div>
-            <div class="rp-chart">
-              <div class="t"><span id="cs-charttitle">Weekly revenue</span> <span id="cs-fresh"></span></div>
-              <svg id="cs-chart" viewBox="0 0 560 110" width="100%" height="110" preserveAspectRatio="none" aria-hidden="true"></svg>
-              <span class="rp-anno"><b>⚑ W8</b> pricing change. A shared annotation shown on matching report charts.</span>
-            </div>
-            <div class="rp-row">
-              <div class="rp-box"><b>A/B · pricing v2</b><br>uplift +4.1% · CI [1.2, 7.0] · CUPED</div>
-              <div class="rp-box"><b>Export</b><br>PDF · CSV · share link (scoped)</div>
-              <button class="rp-box rp-mail on" type="button" id="cs-mail" role="switch" aria-checked="true"><span class="sw"></span><span><b>✉ email a copy</b> · <span id="cs-mailwho">12 recipients</span></span></button>
-            </div>
-          </div>
-        </div>
-      </div>
-      </div>
-
-      <p class="cs-cap"><i>synthetic preview</i>. Try the interactions here; for the full portal, follow the <a href="/docs/latest/install/try-it/">local try-it guide</a>.</p>
     </div>
+
   </div>
 </header>
 
-{% comment %}The agent-led start. #framework remains the shell nav anchor.{% endcomment %}
-<section class="sect reveal" id="framework">
-  <div class="rail cols">
-    <div>
-      <div class="kick">start here · free &amp; open source</div>
-      <h2>Ask your coding agent to set it up.</h2>
-      <p class="lead">Open your project in Claude Code, Cursor, Codex, Gemini CLI, or another coding agent, and paste this prompt. Your agent handles installation, setup, and checks. You describe the report you want and review the result. SQL is optional, and the report’s source stays in your project so every change can be reviewed.</p>
-      <p class="lead">After the first preview opens, ask questions and describe what to change. The agent can update the report and rebuild it while you review the result in your browser. <a href="/docs/latest/framework/the-framework/">Read the framework guide</a> for the technical details; the self-hosted portal is optional for managed schedules, authentication, and team sharing.</p>
-    </div>
-    <div class="chatmock agent-prompt-card">
-      <div class="who">Copy this prompt into your coding agent</div>
-      <pre class="prompt" id="agent-prompt">Set up Trellum in this project. Build my first interactive report with the included sample data, run the relevant checks, and open a live browser review. Keep listening for my feedback so we can refine it together.
-
-Trellum: https://trellum.dev
-Setup guide: https://github.com/trellumhq/trellum</pre>
-      <button class="copybtn" type="button" data-copy="agent-prompt">Copy prompt</button>
-    </div>
-  </div>
+{% comment %}Section 1: 3-Way Authoring Workflow Switcher.{% endcomment %}
+<section class="sect" id="git-flow">
   <div class="rail">
-    <div class="review-story">
-      <div class="kick">local browser review</div>
-      <h3>Refine the report in your browser</h3>
-      <p class="lead">Build with your agent. Refine in the report. Share with your team. Open a local review, point at a chart or type what you want changed, and send it to your coding agent. It updates the report code or definitions, rebuilds, and the preview refreshes. <a href="/docs/latest/framework/capabilities/">See the framework capabilities</a>.</p>
-      <div class="review-figures">
-        <figure><a href="/static/media/report-review-before.png"><img loading="lazy" src="/static/media/report-review-before.png" width="2880" height="2000" alt="Store Health report with a review request to rename Sellers vs Senders-Back to Products driving returns"></a><figcaption>Point or type a change. <a class="review-full" href="/static/media/report-review-before.png">View full-size</a></figcaption></figure>
-        <figure><a href="/static/media/report-review-after.png"><img loading="lazy" src="/static/media/report-review-after.png" width="2880" height="2000" alt="Store Health report showing Products driving returns after the agent rebuilt it and replied"></a><figcaption>The rebuilt preview shows the renamed heading. <a class="review-full" href="/static/media/report-review-after.png">View full-size</a></figcaption></figure>
+    <div class="kick">Work your way · Powered by Git</div>
+    <h2>Build anywhere. Review in Git. Share in the Portal.</h2>
+    <p class="lead">Your reports stay as plain files in your own repo, never locked inside a cloud tool. Pick how you want to work and the Portal builds and serves the rest.</p>
+
+    <div class="flow-tabs" role="tablist" aria-label="Authoring workflow selector">
+      <button type="button" class="flow-tab on" role="tab" aria-selected="true" data-flow="local">1 · Local coding tool</button>
+      <button type="button" class="flow-tab" role="tab" aria-selected="false" data-flow="cloud">2 · Cloud agent or CI</button>
+      <button type="button" class="flow-tab" role="tab" aria-selected="false" data-flow="portal">3 · Browser AI workspace</button>
+    </div>
+
+    <div class="flow-pipeline" id="flow-pipeline">
+      <div class="flow-node">
+        <span class="fn-k">01 · Start anywhere</span>
+        <b id="fn-1-t">Claude Code, Codex, Cursor, or Gemini CLI</b>
+        <p id="fn-1-p">Use the AI coding subscription you already pay for. No extra API keys needed.</p>
+        <code id="fn-1-c">trellum init</code>
       </div>
+      <div class="flow-arr" aria-hidden="true">→</div>
+      <div class="flow-node">
+        <span class="fn-k">02 · Build &amp; preview</span>
+        <b id="fn-2-t">Python + any data source + live review</b>
+        <p id="fn-2-p">Pull data from databases, APIs, spreadsheets, or files in Python. Check charts live and click anything to tweak it.</p>
+        <code id="fn-2-c">review start reports/sales</code>
+      </div>
+      <div class="flow-arr" aria-hidden="true">→</div>
+      <div class="flow-node">
+        <span class="fn-k">03 · Review in Git</span>
+        <b id="fn-3-t">Clean pull request or commit</b>
+        <p id="fn-3-p">Every calculation, metric definition, and chart snapshot is a normal file your team can review and version.</p>
+        <code id="fn-3-c">git push origin main</code>
+      </div>
+      <div class="flow-arr" aria-hidden="true">→</div>
+      <div class="flow-node hi">
+        <span class="fn-k">04 · Share in Portal</span>
+        <b id="fn-4-t">Live for your whole team</b>
+        <p id="fn-4-p">Your self-hosted Portal handles scheduled refreshes, build logs, email and PDF delivery, alerts, and permissions.</p>
+        <code id="fn-4-c">Review what ships → Publish</code>
+      </div>
+    </div>
+
+    <div class="flow-foot">
+      <span>Plain files in your repo: <code>reports/*/generator.py</code> · <code>report.yaml</code> · <code>metrics.yaml</code> · <code>events.yaml</code> · <code>slides.yaml</code></span>
+      <a href="/docs/latest/workflow/two-workflows/">Compare workflows in docs →</a>
     </div>
   </div>
 </section>
 
-{% comment %}The pipeline. #workflow is the shell nav's "Product" anchor.{% endcomment %}
-<section class="sect alt pipeline reveal" id="workflow">
-  <div class="rail">
-    <div class="kick">how a report is actually built</div>
-    <h2>Your sources. Joined in Python. <span class="grad">One report.</span></h2>
-    <p class="lead">Use built-in connectors for supported databases and files. For other services, call their Python SDKs. Your report code chooses what to load, how to transform it, and which reusable datasets feed each component.</p>
-
-    <div class="pflow">
-      <div class="pcol reveal from-l">
-        <div class="pl">load the sources you configure</div>
-        <div class="srcs">
-          <span class="src"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3" fill="none" stroke="currentColor" stroke-width="2"/></svg>Postgres &amp; SQL</span>
-          <span class="src"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M7.602 12.4c.038-.151.076-.304.076-.456 0-.114-.038-.228-.038-.342-.114-.343-.304-.647-.646-.838l-4.87-2.777c-.685-.38-1.56-.152-1.94.533-.381.685-.153 1.56.532 1.94l2.701 1.56-2.701 1.56c-.685.38-.913 1.256-.533 1.94.38.685 1.256.914 1.94.533l4.832-2.777c.343-.267.571-.533.647-.876zm1.332 2.626c-.266-.038-.57.038-.837.19l-4.832 2.777c-.685.38-.913 1.256-.532 1.94.38.686 1.255.914 1.94.533l2.701-1.56v3.12c0 .8.647 1.408 1.446 1.408.799 0 1.407-.647 1.407-1.408v-5.592c0-.761-.57-1.37-1.293-1.408zm4.946-6.088c.266.038.57-.038.837-.19l4.832-2.777c.685-.38.913-1.256.532-1.94-.38-.686-1.255-.914-1.94-.533l-2.701 1.56V1.975c0-.799-.647-1.408-1.446-1.408-.799 0-1.446.609-1.446 1.408V7.53c0 .76.609 1.37 1.332 1.407zM3.265 5.97l4.832 2.777c.266.152.533.19.837.19.723-.038 1.331-.684 1.331-1.407V1.975c0-.799-.646-1.408-1.407-1.408-.799 0-1.446.647-1.446 1.408v3.12l-2.701-1.56c-.685-.38-1.56-.152-1.94.533-.419.646-.19 1.521.494 1.902zm14.686 12.011l-4.832-2.777c-.266-.152-.57-.19-.837-.152-.723.038-1.332.684-1.332 1.408v5.554c0 .8.647 1.408 1.408 1.408.799 0 1.446-.647 1.446-1.408v-3.12l2.7 1.56c.686.38 1.561.152 1.941-.533.419-.646.19-1.521-.494-1.94zm2.549-7.533l-2.701 1.56 2.7 1.56c.686.38.914 1.256.533 1.94-.38.685-1.255.913-1.94.533l-4.832-2.778a1.644 1.644 0 0 1-.647-.798c-.037-.153-.076-.305-.076-.457 0-.114.039-.228.039-.342.114-.343.342-.647.646-.837l4.832-2.778c.685-.38 1.56-.152 1.94.533.457.609.19 1.484-.494 1.864"/></svg>Snowflake</span>
-          <span class="src"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M5.676 10.595h2.052v5.244a5.892 5.892 0 0 1-2.052-2.088v-3.156zm18.179 10.836a.504.504 0 0 1 0 .708l-1.716 1.716a.504.504 0 0 1-.708 0l-4.248-4.248a.206.206 0 0 1-.007-.007c-.02-.02-.028-.045-.043-.066a10.736 10.736 0 0 1-6.334 2.065C4.835 21.599 0 16.764 0 10.799S4.835 0 10.8 0s10.799 4.835 10.799 10.8c0 2.369-.772 4.553-2.066 6.333.025.017.052.028.074.05l4.248 4.248zm-5.028-10.632a8.015 8.015 0 1 0-8.028 8.028h.024a8.016 8.016 0 0 0 8.004-8.028zm-4.86 4.98a6.002 6.002 0 0 0 2.04-2.184v-1.764h-2.04v3.948zm-4.5.948c.442.057.887.08 1.332.072.4.025.8.025 1.2 0V7.692H9.468v9.035z"/></svg>BigQuery</span>
-          <span class="src"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M12 0C5.363 0 0 5.363 0 12s5.363 12 12 12 12-5.363 12-12S18.637 0 12 0zM9.502 7.03a4.974 4.974 0 0 1 4.97 4.97 4.974 4.974 0 0 1-4.97 4.97A4.974 4.974 0 0 1 4.532 12a4.974 4.974 0 0 1 4.97-4.97zm6.563 3.183h2.351c.98 0 1.787.782 1.787 1.762s-.807 1.789-1.787 1.789h-2.351v-3.551z"/></svg>DuckDB</span>
-          <span class="src"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M6 2h8l5 5v15H6z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M14 2v5h5" fill="none" stroke="currentColor" stroke-width="2"/></svg>CSV &amp; Parquet</span>
-          <span class="src"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M11.318 12.545H7.91v-1.909h3.41v1.91zM14.728 0v6h6l-6-6zm1.363 10.636h-3.41v1.91h3.41v-1.91zm0 3.273h-3.41v1.91h3.41v-1.91zM20.727 6.5v15.864c0 .904-.732 1.636-1.636 1.636H4.909a1.636 1.636 0 0 1-1.636-1.636V1.636C3.273.732 4.005 0 4.909 0h9.318v6.5h6.5zm-3.273 2.773H6.545v7.909h10.91v-7.91zm-6.136 4.636H7.91v1.91h3.41v-1.91z"/></svg>Excel files</span>
-          <span class="src"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M9 4c-2 0-2 2-2 4 0 2-2 2-2 4s2 2 2 4c0 2 0 4 2 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M15 4c2 0 2 2 2 4 0 2 2 2 2 4s-2 2-2 4c0 2 0 4-2 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>custom Python</span>
-          <span class="src">+ more databases</span>
-        </div>
-        <p class="combine"><b>Bring your sources together.</b> Use built-in readers for supported files, sheets, and databases, or a Python SDK for another service. Data from documents can join a report once a Python reader or extraction library prepares it as rows and columns.</p>
-      </div>
-      <div class="conn" aria-hidden="true"><i></i><i></i><i></i></div>
-      <div class="pcol dsnode reveal">
-        <div class="pl">into report datasets</div>
-        <svg viewBox="0 0 120 44" width="110" aria-hidden="true"><g fill="var(--accent)"><rect x="10" y="6" width="14" height="32" rx="3" opacity=".9"/><rect x="30" y="12" width="14" height="26" rx="3" opacity=".65"/><rect x="50" y="4" width="14" height="34" rx="3" opacity=".8"/><rect x="70" y="16" width="14" height="22" rx="3" opacity=".5"/><rect x="90" y="9" width="14" height="29" rx="3" opacity=".7"/></g></svg>
-        <div class="dst">report dataset</div>
-        <div class="dss">columnar · cacheable · built by your code</div>
-        <span class="tmp">built and stored where you choose</span>
-      </div>
-      <div class="conn" aria-hidden="true"><i></i><i></i><i></i></div>
-      <div class="pcol reveal from-r">
-        <div class="pl">components read your datasets</div>
-        <div class="pchip">
-          <div class="ps-head">weekly-revenue <span class="ps-dots"><i class="s1"></i><i class="s2"></i><i class="s3"></i></span></div>
-          <div class="ps-kpis"><span>€412k <b>▲</b></span><span>9,180 <b>▲</b></span><span>€44.9 <b>▲</b></span></div>
-          <svg viewBox="0 0 120 44" width="100%" aria-hidden="true"><g fill="var(--w-s1)"><rect x="10" y="16" width="14" height="22" rx="3" opacity=".9"/><rect x="30" y="22" width="14" height="16" rx="3" opacity=".65"/><rect x="50" y="12" width="14" height="26" rx="3" opacity=".8"/><rect x="70" y="24" width="14" height="14" rx="3" opacity=".5"/><rect x="90" y="8" width="14" height="30" rx="3" opacity=".7"/></g><polyline points="17,22 37,26 57,16 77,27 97,11" fill="none" stroke="var(--w-s2)" stroke-width="2"/></svg>
-        </div>
-        <p class="fast">✓ configured caches can speed up repeated local builds</p>
-      </div>
-    </div>
-
-    <div class="truths reveal stagger">
-      <div class="truth"><b>Your deployment stays yours.</b> Run locally, in CI, or on infrastructure you control. You choose where generated report data is stored and served.</div>
-      <div class="truth"><b>Transform in plain Python.</b> Joins and reshaping are explicit DataFrame operations in your report code, so reviewers can see what changed.</div>
-      <div class="truth"><b>Cache when it helps.</b> Configure query caching for repeated builds. Changed SQL, expired entries, or a cache bypass can query the source again.</div>
-    </div>
-
-    <p class="livepath"><b>⚡ live is an option, per report:</b> for reports that need fresh data at view time, configure a live-query backend and let viewers choose their parameters.</p>
-  </div>
-</section>
-
-<section class="sect turn reveal">
-  <div class="rail">
-    <h2>The framework builds the report.<br>The portal is <span class="grad">optional</span>.</h2>
-    <p>Build, validate, schedule, and host portable reports with the tools you already use. Add the self-hosted portal when you want managed schedules, authentication, repository builds, and team sharing in one place.</p>
-  </div>
-</section>
-
+{% comment %}Section 2: Full Operational Portal Suite.{% endcomment %}
 <section class="sect alt show" id="features">
   <div class="rail">
-    <div class="reveal">
-      <div class="kick studio">the portal, feature by feature</div>
-      <h2>Everything the portal does.</h2>
-      <p class="lead">Illustrations of portal features. The numbers below are synthetic; explore the interactive tour for real portal screenshots.</p>
-    </div>
+    <div class="kick studio">Self-hosted Portal · Everything included</div>
+    <h2>Everything a BI tool does, built around AI and Git.</h2>
+    <p class="lead">Schedule refreshes, check build logs, send email and PDF briefs, watch metrics with AI alerts, and share findings with your team.</p>
+
     <div class="fgrid">
-
-      <div class="ft reveal"><h3>Custom themes, everywhere</h3>
-        <p>Defined once. Every report, email and PDF follows your brand.</p>
+      <div class="ft">
+        <h3>Review what ships &amp; Operations</h3>
+        <p>Review what ships before publishing, refresh reports on a schedule, and watch live build logs in one place.</p>
         <div class="pchip">
-          <div class="ps-swatches"><span class="ps-sw acme">acme dark</span><span class="ps-sw light">{{ BRAND }} light</span><span class="ps-sw blossom">blossom</span><span class="ps-sw custom">yours ✦</span></div>
-          <div class="ps-claims"><span><b>13 built in</b>charts, emails, PDFs</span><span><b>+ yours</b>tokens, type, palette</span></div>
-          <div class="ps-cap">open a report in the console above and watch these cycle</div>
+          <div class="ps-clock"><span class="ps-face"><span class="ps-hand"></span></span>mon 07:00 · 1.4s · checks passed</div>
+          <span class="ps-upd"><i></i>q3-revenue-fulfilment · healthy ✓</span>
+          <div class="ps-cap left">live terminal &amp; run history</div>
         </div>
       </div>
 
-      <div class="ft reveal"><h3>The metrics layer</h3>
-        <p>Reuse named definitions of revenue across reports, with the SQL and calculation rules available for review.</p>
+      <div class="ft">
+        <h3>Email &amp; PDF deliveries</h3>
+        <p>Send KPI summaries straight to inboxes with full-report PDF attachments on any schedule.</p>
         <div class="pchip">
-          <span class="ps-code">metrics.yaml · <b>gross_revenue</b> · v2 · iap + ad · €</span>
-          <div class="ps-claims"><span><b>weekly-revenue<br>€412k <i>✓</i></b>claims gross_revenue</span><span><b>board-pack<br>€412k <i>✓</i></b>claims gross_revenue</span></div>
-          <div class="ps-cap">shared aggregation settings and definition versions; authors supply and review the data</div>
-        </div>
-      </div>
-
-      <div class="ft reveal"><h3>Live reports</h3>
-        <p>Queried at view time; the viewer picks the parameters.</p>
-        <div class="pchip">
-          <div class="ps-head"><span class="ps-live"><i></i>LIVE</span> revenue-today <span class="ps-params"><b class="on">all</b><b>EU</b><b>NA</b></span></div>
-          <div class="ps-num">€41.2k<small>fresh as of <span id="tile-age">0</span>s ago</small></div>
-          <svg id="tile-live" viewBox="0 0 300 52" width="100%" height="52" preserveAspectRatio="none" aria-hidden="true"></svg>
-        </div>
-      </div>
-
-      <div class="ft reveal"><h3>Runs on a schedule</h3>
-        <p>Built on the clock. The published report is simply current.</p>
-        <div class="pchip">
-          <div class="ps-clock"><span class="ps-face"><span class="ps-hand"></span></span>mon 07:00 — refresh 41s · build 4.1s</div>
-          <span class="ps-upd"><i></i>weekly-revenue · updated ✓</span>
-          <div class="ps-cap left">email a copy? an option, per report</div>
-        </div>
-      </div>
-
-      <div class="ft reveal"><h3>Email delivery, built in</h3>
-        <p>Themed email with the numbers inline, and the PDF attached when you want it.</p>
-        <div class="pchip">
-          <div class="ps-row"><i></i>✉ weekly-revenue → leadership<span class="mt">07:02</span></div>
-          <div class="ps-row"><i></i>⎙ board-pack.pdf → the board<span class="mt">07:02</span></div>
+          <div class="ps-row"><i></i>✉ q3-revenue → all-developers<span class="mt">08:30</span></div>
+          <div class="ps-row"><i></i>⎙ board-pack.pdf → exec-team<span class="mt">07:00</span></div>
           <div class="ps-row"><i></i>✉ churn-cohorts → growth<span class="mt">mon</span></div>
         </div>
       </div>
 
-      <div class="ft reveal"><h3>Shared annotations</h3>
-        <p>Add "W8 · pricing change" once. Matching date-based charts show it when annotations are enabled.</p>
+      <div class="ft">
+        <h3>Plain-English AI alerts</h3>
+        <p>Describe what to watch for in plain English, run a test right away, and evaluate rules after every build.</p>
         <div class="pchip">
-          <div class="ps-flag">⚑ W8 · pricing change. added once:</div>
-          <div class="ps-pair">
-            <svg viewBox="0 0 130 44" aria-hidden="true"><text x="2" y="8" font-size="7.5" fill="var(--w-mut)">weekly-revenue</text><polyline points="4,36 26,33 48,34 70,24 92,27 126,14" fill="none" stroke="var(--w-s1)" stroke-width="2"/><line x1="65" y1="10" x2="65" y2="42" stroke="var(--w-s3)" stroke-width="1.5" stroke-dasharray="3 2"/></svg>
-            <svg viewBox="0 0 130 44" aria-hidden="true"><text x="2" y="8" font-size="7.5" fill="var(--w-mut)">churn-cohorts</text><g fill="var(--w-s2)"><rect x="6" y="26" width="12" height="12" rx="2"/><rect x="24" y="20" width="12" height="18" rx="2" opacity=".8"/><rect x="42" y="30" width="12" height="8" rx="2" opacity=".6"/><rect x="60" y="16" width="12" height="22" rx="2"/><rect x="78" y="22" width="12" height="16" rx="2" opacity=".7"/><rect x="96" y="27" width="12" height="11" rx="2" opacity=".55"/></g><line x1="65" y1="10" x2="65" y2="42" stroke="var(--w-s3)" stroke-width="1.5" stroke-dasharray="3 2"/></svg>
-          </div>
-          <div class="ps-cap">…appears on both. plus a studio calendar of every event</div>
+          <span class="ps-code">Rule: <b>“Alert if any region exceeds 10% late”</b></span>
+          <div class="ps-row ps-row-tight"><i></i>Test now · North 13.7% breached<span class="mt">08:00</span></div>
+          <div class="ps-cap left">full run log with supporting numbers</div>
         </div>
       </div>
 
-      <div class="ft reveal"><h3>A/B testing, honest</h3>
-        <p>Not just "B looks bigger". An uplift with an interval you can sign.</p>
+      <div class="ft">
+        <h3>Shared metrics &amp; experiments</h3>
+        <p>Define metrics once in <code>metrics.yaml</code>, inspect live trends and breakdowns for every metric, and track A/B experiments.</p>
         <div class="pchip">
-          <svg viewBox="0 0 280 62" width="100%" aria-hidden="true">
-            <text x="2" y="14" font-size="9" fill="var(--w-mut)">control</text><rect x="52" y="6" width="118" height="11" rx="3" fill="var(--w-mut)" opacity=".55"/><line x1="158" y1="11.5" x2="184" y2="11.5" stroke="var(--w-ink2)" stroke-width="1.5"/><line x1="158" y1="7" x2="158" y2="16" stroke="var(--w-ink2)" stroke-width="1.5"/><line x1="184" y1="7" x2="184" y2="16" stroke="var(--w-ink2)" stroke-width="1.5"/>
-            <text x="2" y="37" font-size="9" fill="var(--w-s2)" font-weight="700">variant B</text><rect x="52" y="29" width="152" height="11" rx="3" fill="var(--w-s2)"/><line x1="192" y1="34.5" x2="220" y2="34.5" stroke="var(--w-ink2)" stroke-width="1.5"/><line x1="192" y1="30" x2="192" y2="39" stroke="var(--w-ink2)" stroke-width="1.5"/><line x1="220" y1="30" x2="220" y2="39" stroke="var(--w-ink2)" stroke-width="1.5"/>
-            <text x="2" y="58" font-size="9.5" fill="var(--w-ink)" font-weight="700">+4.1% uplift · 95% CI [1.2, 7.0] · <tspan fill="var(--w-good)">✓ significant</tspan></text>
-          </svg>
-          <div class="ps-cap">CUPED built in · plus the Experiments overview: every test, one page</div>
+          <span class="ps-code">metrics.yaml · <b>gross_revenue</b> v2 · USD</span>
+          <div class="ps-claims"><span><b>q3-fulfilment <i>✓</i></b>uses v2</span><span><b>checkout_v2</b>+4.1% uplift</span></div>
         </div>
       </div>
 
-      <div class="ft reveal"><h3>Buddy, the AI assistant</h3>
-        <p>Ask the portal about your own reports. It answers from the builds, with sources.</p>
+      <div class="ft">
+        <h3>Shared annotations</h3>
+        <p>Log launches, promos, and incidents once in <code>events.yaml</code>. They show by default on every report chart and in one studio calendar.</p>
         <div class="pchip">
-          <div class="ps-bub them">why did EU revenue dip in W12?</div>
-          <div class="ps-bub you">Paid spend paused 5 days in W12 — EU Paid only. <span class="ref">→ weekly-revenue, W12, EU</span></div>
-          <div class="ps-cap">answers link to the exact report, filter and week</div>
+          <span class="ps-code">events.yaml · <b>studio: shared</b></span>
+          <div class="ps-row"><i class="err"></i>Sep 11 · North carrier cutover<span class="mt">incident</span></div>
+          <div class="ps-row"><i class="vio"></i>Aug 14 · Checkout v2 rollout<span class="mt">release</span></div>
+          <div class="ps-row"><i class="warn"></i>Jul 18 · Summer promo<span class="mt">campaign</span></div>
+          <div class="ps-cap left">shown on every report chart by default</div>
         </div>
       </div>
 
-      <div class="ft reveal"><h3>Share links, safely</h3>
-        <p>Send a report outside the studio. Scoped, password protected, revocable.</p>
+      <div class="ft">
+        <h3>Write-ups, decks &amp; live filters</h3>
+        <p>Share findings as write-ups or arrow-key slide decks, filter live data on the fly, pick from 13+ themes, or connect via <code>/mcp</code>.</p>
         <div class="pchip">
-          <span class="ps-code">{{ BRAND }}.dev/s/w-rev-8f3a1 · <b>weekly-revenue</b></span>
-          <div class="ps-claims"><span><b>🔒 password</b>set by you</span><span><b>⏳ expires</b>in 14 days</span><span><b>⌫ revoke</b>one click</span></div>
-          <div class="ps-cap">a link, not an attachment. always the current build, never a stale copy</div>
+          <div class="ps-head"><span class="ps-live"><i></i>LIVE</span> revenue-today <span class="ps-params"><b class="on">all</b><b>EU</b><b>NA</b></span></div>
+          <div class="ps-num">41.2k EUR<small>fresh <span id="tile-age">0</span>s ago</small></div>
+          <svg id="tile-live" viewBox="0 0 300 44" width="100%" height="44" preserveAspectRatio="none" aria-hidden="true"></svg>
         </div>
       </div>
+    </div>
 
-      <div class="ft reveal"><h3>Review what ships</h3>
-        <p>Fetch repository changes, inspect the diff, and publish the exact commit you reviewed.</p>
-        <div class="pchip">
-          <div class="ps-row"><i></i>remote main fetched<span class="mt">3 commits</span></div>
-          <div class="ps-row"><i class="vio"></i>reports changed<span class="mt">4</span></div>
-          <div class="ps-row"><i class="warn"></i>reviewed head<span class="mt">publish</span></div>
-        </div>
-      </div>
-
-      <div class="ft reveal"><h3>One overview</h3>
-        <p>Every report, every studio, state at a glance.</p>
-        <div class="pchip">
-          <div class="ps-row"><i></i>weekly-revenue · ✓ current<span class="mt">mon 07:00</span></div>
-          <div class="ps-row"><i class="vio"></i>revenue-today · live<span class="mt">now</span></div>
-          <div class="ps-row"><i class="warn"></i>churn-v2 · ⎇ in review<span class="mt">preview ✓</span></div>
-        </div>
-      </div>
-
-      <div class="ft reveal"><h3>Published analyses</h3>
-        <p>Keep a written finding, its assumptions, recommendation, and fixed report evidence together in a Git-reviewed article. {% if analysis_demo_available %}<a href="{{ demo_href }}checkout-findings/">Read the demo analysis →</a>{% else %}<a href="{{ demo_href }}">Explore demos →</a>{% endif %}</p>
-        <div class="pchip">
-          <div class="ps-row"><i></i>Where Northwind loses buyers<span class="mt">analysis</span></div>
-          <div class="ps-row"><i class="vio"></i>2 captured views<span class="mt">PNG + source context</span></div>
-          <div class="ps-cap">shown in the studio's Analyses section; evidence stays fixed as source reports refresh</div>
-        </div>
-      </div>
-
-      <div class="ft reveal"><h3>Governed &amp; observed</h3>
-        <p>Your directory signs people in; the org frames studios; the audit log remembers.</p>
-        <div class="pchip">
-          <div class="ps-gov"><span class="sso"><b>SSO</b> →</span><div class="org"><span class="ot">ORG · ACME</span><div class="studios"><span>growth · 8</span><span>finance · 5</span></div></div></div>
-          <div class="ps-cap">SSO, MFA and audit logging included</div>
-        </div>
-      </div>
-
+    <div class="ana-links">
+      {% if analysis_demo_available %}<a href="{{ demo_href }}checkout-findings/">Read the demo analysis →</a>{% else %}<a href="{{ demo_href }}">Explore demos →</a>{% endif %}
+      <a href="/tour/">Take the 14-slide portal tour →</a>
+      <a href="/docs/latest/portal/organizations-and-studios/">Read portal docs →</a>
     </div>
   </div>
 </section>
 
-<section class="sect toolbox" id="toolbox">
+{% comment %}Section 3: Data Access Control & Self-Hosted Security.{% endcomment %}
+<section class="sect" id="governance">
   <div class="rail">
-    <div class="reveal">
-      <div class="kick">the toolbox · from the framework</div>
-      <h2>Every chart you'd reach for.<br>And zero walls when you don't.</h2>
-      <p class="lead">Built in so you never build them. And never a limit on what your agent can invent on top.</p>
-    </div>
+    <div class="kick studio">Access control &amp; security · Self-hosted</div>
+    <h2>Clear data access rules. Full self-hosted control.</h2>
+    <p class="lead">AI stays off until an admin turns it on. Set company-wide access limits, approve data sources per team, require SSO and MFA, and keep every query read-only.</p>
 
-    <div class="wall reveal stagger" aria-hidden="true">
-      <div class="tile"><svg viewBox="0 0 120 64" preserveAspectRatio="none"><path d="M4,50 24,42 44,46 64,30 84,34 104,16 116,12 L116,60 4,60 Z" fill="var(--ch1)" opacity=".12"/><polyline points="4,50 24,42 44,46 64,30 84,34 104,16 116,12" fill="none" stroke="var(--ch1)" stroke-width="3"/><polyline points="4,56 24,52 44,54 64,46 84,48 104,38 116,36" fill="none" stroke="var(--ch2)" stroke-width="2.5"/></svg><div class="tl">Line</div></div>
-      <div class="tile"><svg viewBox="0 0 120 64" preserveAspectRatio="none"><path d="M4,52 24,44 44,48 64,32 84,36 104,20 116,16 L116,60 4,60 Z" fill="var(--ch1)" opacity=".35"/><path d="M4,52 24,44 44,48 64,32 84,36 104,20 116,16" fill="none" stroke="var(--ch1)" stroke-width="2"/></svg><div class="tl">Area</div></div>
-      <div class="tile"><svg viewBox="0 0 120 64" preserveAspectRatio="none"><rect x="8" y="20" width="16" height="40" rx="2" fill="var(--ch1)"/><rect x="34" y="32" width="16" height="28" rx="2" fill="var(--ch2)"/><rect x="60" y="12" width="16" height="48" rx="2" fill="var(--ch1)"/><rect x="86" y="40" width="16" height="20" rx="2" fill="var(--ch3)"/></svg><div class="tl">Bar</div></div>
-      <div class="tile"><svg viewBox="0 0 120 64" preserveAspectRatio="none"><rect x="8" y="34" width="16" height="26" fill="var(--ch1)"/><rect x="8" y="20" width="16" height="14" fill="var(--ch2)"/><rect x="34" y="40" width="16" height="20" fill="var(--ch1)"/><rect x="34" y="26" width="16" height="14" fill="var(--ch2)"/><rect x="60" y="30" width="16" height="30" fill="var(--ch1)"/><rect x="60" y="14" width="16" height="16" fill="var(--ch2)"/><rect x="86" y="44" width="16" height="16" fill="var(--ch1)"/><rect x="86" y="32" width="16" height="12" fill="var(--ch2)"/></svg><div class="tl">Stacked bar</div></div>
-      <div class="tile"><svg viewBox="0 0 120 64" preserveAspectRatio="none"><rect x="10" y="28" width="14" height="32" rx="2" fill="var(--ch2)" opacity=".7"/><rect x="38" y="36" width="14" height="24" rx="2" fill="var(--ch2)" opacity=".7"/><rect x="66" y="22" width="14" height="38" rx="2" fill="var(--ch2)" opacity=".7"/><rect x="94" y="30" width="14" height="30" rx="2" fill="var(--ch2)" opacity=".7"/><polyline points="17,36 45,28 73,14 101,20" fill="none" stroke="var(--ch3)" stroke-width="2.5"/></svg><div class="tl">Combo</div></div>
-      <div class="tile"><svg viewBox="0 0 120 64"><g transform="translate(60,32)"><circle r="22" fill="none" stroke="var(--ch1)" stroke-width="11" stroke-dasharray="62 138"/><circle r="22" fill="none" stroke="var(--ch2)" stroke-width="11" stroke-dasharray="45 155" stroke-dashoffset="-62"/><circle r="22" fill="none" stroke="var(--ch3)" stroke-width="11" stroke-dasharray="31 169" stroke-dashoffset="-107"/></g></svg><div class="tl">Doughnut</div></div>
-      <div class="tile"><svg viewBox="0 0 120 64"><g fill="var(--ch1)"><rect x="8" y="8" width="24" height="14" opacity=".95"/><rect x="36" y="8" width="24" height="14" opacity=".5"/><rect x="64" y="8" width="24" height="14" opacity=".25"/><rect x="92" y="8" width="24" height="14" opacity=".7"/><rect x="8" y="26" width="24" height="14" opacity=".35"/><rect x="36" y="26" width="24" height="14" opacity=".85"/><rect x="64" y="26" width="24" height="14" opacity=".6"/><rect x="92" y="26" width="24" height="14" opacity=".2"/><rect x="8" y="44" width="24" height="14" opacity=".6"/><rect x="36" y="44" width="24" height="14" opacity=".3"/><rect x="64" y="44" width="24" height="14" opacity=".9"/><rect x="92" y="44" width="24" height="14" opacity=".45"/></g></svg><div class="tl">Heatmap</div></div>
-      <div class="tile"><svg viewBox="0 0 120 64" preserveAspectRatio="none"><path d="M10,8 110,8 96,22 24,22 Z" fill="var(--ch1)"/><path d="M24,26 96,26 84,40 36,40 Z" fill="var(--ch2)"/><path d="M36,44 84,44 74,58 46,58 Z" fill="var(--ch3)"/></svg><div class="tl">Funnel</div></div>
-      <div class="tile"><svg viewBox="0 0 120 64" preserveAspectRatio="none"><rect x="6" y="6" width="52" height="52" fill="var(--ch1)" opacity=".85"/><rect x="62" y="6" width="34" height="30" fill="var(--ch2)" opacity=".8"/><rect x="100" y="6" width="14" height="30" fill="var(--ch2)" opacity=".5"/><rect x="62" y="40" width="26" height="18" fill="var(--ch3)" opacity=".7"/><rect x="92" y="40" width="22" height="18" fill="var(--ch1)" opacity=".4"/></svg><div class="tl">Treemap</div></div>
-      <div class="tile"><svg viewBox="0 0 120 64"><g fill="var(--ch1)"><circle cx="18" cy="46" r="4"/><circle cx="34" cy="38" r="4"/><circle cx="46" cy="44" r="4"/><circle cx="58" cy="28" r="4"/><circle cx="72" cy="32" r="4"/></g><g fill="var(--ch2)"><circle cx="66" cy="18" r="4"/><circle cx="84" cy="22" r="4"/><circle cx="94" cy="14" r="4"/><circle cx="104" cy="24" r="4"/><circle cx="88" cy="40" r="4"/></g></svg><div class="tl">Scatter</div></div>
-      <div class="tile"><svg viewBox="0 0 120 64" preserveAspectRatio="none"><rect x="6" y="12" width="34" height="40" rx="4" fill="none" stroke="var(--border)" stroke-width="2"/><rect x="43" y="12" width="34" height="40" rx="4" fill="none" stroke="var(--border)" stroke-width="2"/><rect x="80" y="12" width="34" height="40" rx="4" fill="none" stroke="var(--border)" stroke-width="2"/><rect x="11" y="30" width="24" height="6" rx="2" fill="var(--ch1)"/><rect x="48" y="30" width="24" height="6" rx="2" fill="var(--ch2)"/><rect x="85" y="30" width="24" height="6" rx="2" fill="var(--ch3)"/></svg><div class="tl">KPI rows</div></div>
-      <div class="tile"><svg viewBox="0 0 120 64" preserveAspectRatio="none"><g stroke="var(--border)" stroke-width="1.5"><line x1="6" y1="18" x2="114" y2="18"/><line x1="6" y1="32" x2="114" y2="32"/><line x1="6" y1="46" x2="114" y2="46"/><line x1="44" y1="8" x2="44" y2="58"/><line x1="80" y1="8" x2="80" y2="58"/></g><rect x="6" y="8" width="108" height="10" fill="var(--ch1)" opacity=".25"/><rect x="48" y="36" width="28" height="6" rx="2" fill="var(--ch2)" opacity=".7"/><rect x="84" y="50" width="22" height="6" rx="2" fill="var(--ch3)" opacity=".7"/></svg><div class="tl">Tables &amp; pivots</div></div>
-      <div class="tile"><svg viewBox="0 0 120 64" preserveAspectRatio="none"><rect x="20" y="26" width="24" height="34" rx="2" fill="var(--ch1)"/><line x1="32" y1="16" x2="32" y2="36" stroke="var(--ch1)" stroke-width="2"/><line x1="26" y1="16" x2="38" y2="16" stroke="var(--ch1)" stroke-width="2"/><rect x="72" y="14" width="24" height="46" rx="2" fill="var(--ch2)"/><line x1="84" y1="6" x2="84" y2="24" stroke="var(--ch2)" stroke-width="2"/><line x1="78" y1="6" x2="90" y2="6" stroke="var(--ch2)" stroke-width="2"/></svg><div class="tl">A/B compare</div></div>
-      <div class="tile"><svg viewBox="0 0 120 64" preserveAspectRatio="none"><rect x="44" y="8" width="32" height="52" fill="var(--ch2)" opacity=".15"/><line x1="60" y1="8" x2="60" y2="60" stroke="var(--ch2)" stroke-width="1.5" stroke-dasharray="3 3"/><path d="M6,58 C30,58 40,10 60,10 C80,10 90,58 114,58" fill="none" stroke="var(--ch2)" stroke-width="2.5"/></svg><div class="tl">CUPED &amp; bootstrap CIs</div></div>
-      <div class="tile"><svg viewBox="0 0 120 64"><rect x="14" y="8" width="92" height="48" rx="6" fill="none" stroke="var(--border)" stroke-width="2"/><rect x="14" y="8" width="4" height="48" rx="2" fill="var(--ch1)"/><path d="M30,20 l2.4,6 6,2.4 -6,2.4 -2.4,6 -2.4,-6 -6,-2.4 6,-2.4 Z" fill="var(--ch3)"/><rect x="46" y="20" width="48" height="5" rx="2.5" fill="var(--ch1)" opacity=".55"/><rect x="46" y="30" width="56" height="5" rx="2.5" fill="var(--ch1)" opacity=".3"/><rect x="46" y="40" width="40" height="5" rx="2.5" fill="var(--ch1)" opacity=".3"/></svg><div class="tl">AI context widgets</div></div>
-      <div class="tile"><svg viewBox="0 0 120 64"><path d="M44,6 h22 l12,12 v40 h-34 Z" fill="none" stroke="var(--ch3)" stroke-width="2.5"/><path d="M66,6 v12 h12" fill="none" stroke="var(--ch3)" stroke-width="2.5"/><line x1="61" y1="26" x2="61" y2="42" stroke="var(--ch1)" stroke-width="3"/><path d="M54,37 61,45 68,37" fill="none" stroke="var(--ch1)" stroke-width="3"/></svg><div class="tl">PDF export</div></div>
-    </div>
-
-    <div class="nowall studio reveal">
-      <div class="nw-head">
-        <h3>None of them fit? <span class="grad">There is no wall.</span></h3>
-        <p>A report is code, so you can add HTML, JavaScript, or a visualization that does not exist yet. Use the framework APIs to wire its data, theme, and filters yourself. No plugin approval is required; the integration stays explicit in your repository.</p>
-      </div>
-      <div class="nw-body">
-        <div class="code"><span class="c"># your agent, mid-conversation:</span>
-self.add(<span class="k">RawHTML</span>(<span class="s">"""
-  &lt;canvas id="anything"&gt; … &lt;/canvas&gt;
-"""</span>))  <span class="c"># any HTML it can imagine</span></div>
-        <svg class="farrow" viewBox="0 0 24 10" width="30" height="13" aria-hidden="true"><path d="M0 5 H18 M14 1.5 L19 5 L14 8.5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
-        <div class="nw-opts">
-          <div class="pchip">
-            <div class="ps-head">3D surface <span class="ps-dots"><i class="s1"></i><i class="s2"></i><i class="s3"></i></span></div>
-            <svg viewBox="0 0 120 40" aria-hidden="true"><polyline points="6,34 20,30 34,24 48,20 62,23 76,28 90,31 104,32 114,33" fill="none" stroke="var(--w-s1)" stroke-width="1.8"/><polyline points="12,29 26,24 40,17 54,12 68,16 82,22 96,26 110,27" fill="none" stroke="var(--w-s2)" stroke-width="1.8"/><polyline points="18,25 32,20 46,12 60,7 74,11 88,17 102,22 116,23" fill="none" stroke="var(--w-s3)" stroke-width="1.8" opacity=".8"/></svg>
-            <div class="ps-cap">themed · filterable · shared data</div>
-          </div>
-          <div class="pchip">
-            <div class="ps-head">flow diagram <span class="ps-dots"><i class="s1"></i><i class="s2"></i><i class="s3"></i></span></div>
-            <svg viewBox="0 0 120 40" aria-hidden="true"><rect x="4" y="4" width="8" height="14" rx="2" fill="var(--w-s1)"/><rect x="4" y="22" width="8" height="10" rx="2" fill="var(--w-s2)"/><rect x="108" y="4" width="8" height="9" rx="2" fill="var(--w-s1)"/><rect x="108" y="17" width="8" height="8" rx="2" fill="var(--w-s3)"/><rect x="108" y="29" width="8" height="7" rx="2" fill="var(--w-s2)"/><path d="M12,5 C60,5 60,5 108,5 L108,12 C60,12 60,12 12,12 Z" fill="var(--w-s1)" opacity=".3"/><path d="M12,12 C60,12 60,18 108,18 L108,24 C60,24 60,18 12,18 Z" fill="var(--w-s3)" opacity=".3"/><path d="M12,22 C60,22 60,29 108,29 L108,35 C60,35 60,31 12,31 Z" fill="var(--w-s2)" opacity=".3"/></svg>
-            <div class="ps-cap">themed · filterable · shared data</div>
-          </div>
-          <div class="pchip game">
-            <div class="ps-head">…even a game <span class="ps-dots"><i class="vio"></i><i class="s1"></i><i class="s3"></i></span></div>
-            <svg viewBox="0 0 120 40" aria-hidden="true"><g fill="var(--w-s2)"><rect x="46" y="2" width="5" height="5"/><rect x="67" y="2" width="5" height="5"/><rect x="51" y="7" width="5" height="5"/><rect x="62" y="7" width="5" height="5"/><rect x="41" y="12" width="36" height="5"/><rect x="36" y="17" width="10" height="5"/><rect x="51" y="17" width="16" height="5"/><rect x="72" y="17" width="10" height="5"/><rect x="36" y="22" width="46" height="5"/><rect x="36" y="27" width="5" height="5"/><rect x="77" y="27" width="5" height="5"/></g><rect x="52" y="34" width="14" height="4" rx="1" fill="var(--w-s1)"/></svg>
-            <div class="ps-cap">playable · in a report · yes really</div>
+    <div class="gov-layout">
+      <div class="gov-diagram" aria-label="Data access and security model">
+        <div class="gov-tier org">
+          <div class="gov-tier-h"><b>1. Company limits</b><span>Org level</span></div>
+          <p>Org admins decide which people and groups can use each data source. Studios can only narrow from there.</p>
+          <div class="gov-pills">
+            <span class="gov-pill ok">✓ Analytics group</span>
+            <span class="gov-pill ok">✓ Commerce leads</span>
+            <span class="gov-pill">✗ Unapproved users blocked</span>
           </div>
         </div>
-      </div>
-    </div>
 
-    <div class="wallchips reveal">
-      <span class="gchip"><i></i>filters &amp; cross-filtering</span>
-      <span class="gchip"><i></i>date selectors</span>
-      <span class="gchip"><i></i>tab groups</span>
-      <span class="gchip"><i></i>comparison tables</span>
-      <span class="gchip"><i></i>CSV export</span>
-      <span class="gchip"><i></i>themes &amp; custom themes</span>
-      <span class="gchip"><i></i>shared annotations</span>
+        <div class="gov-arrow" aria-hidden="true">↓ teams narrow inside company limits</div>
+
+        <div class="gov-tier studio">
+          <div class="gov-tier-h"><b>2. Team data-source access</b><span>Studio level</span></div>
+          <p>Grant read access to whole databases, APIs, or files without maintaining fragile per-table rules.</p>
+          <div class="gov-pills">
+            <span class="gov-pill vio">postgres.warehouse</span>
+            <span class="gov-pill vio">stripe_api</span>
+            <span class="gov-pill vio">forecast.xlsx</span>
+          </div>
+        </div>
+
+        <div class="gov-arrow" aria-hidden="true">↓ safe discovery without exposing data</div>
+
+        <div class="gov-tier req">
+          <div class="gov-tier-h"><b>3. Safe discovery &amp; access requests</b><span>In chat</span></div>
+          <p>People without access only see safe descriptions and a one-click <b>Request access</b> card right in chat.</p>
+        </div>
+      </div>
+
+      <div class="gov-cards">
+        <div class="gov-card">
+          <b>Read-only by default</b>
+          <p>Database queries block writes automatically, and API calls stay limited to approved endpoints with server-side auth.</p>
+        </div>
+        <div class="gov-card">
+          <b>SSO &amp; MFA</b>
+          <p>Sign in with OIDC or SAML and require MFA for your company or individual studios. <a href="/docs/latest/portal/access-control/">Access docs →</a></p>
+        </div>
+        <div class="gov-card">
+          <b>Full audit history</b>
+          <p>Every access grant, approval, Git publish, MCP call, and share link is recorded in an append-only log.</p>
+        </div>
+        <div class="gov-card">
+          <b>Encrypted credentials</b>
+          <p>Database, API, and Git secrets stay encrypted on your own server and are never sent to AI models.</p>
+        </div>
+      </div>
     </div>
   </div>
 </section>
 
+{% comment %}Section 4: 30-Second Quickstart + Browser Review.{% endcomment %}
+<section class="sect alt" id="framework">
+  <div class="rail">
+    <div class="kick">Quickstart</div>
+    <h2>Start from your terminal or cloud agent in 30 seconds.</h2>
+    <p class="lead">Run <code>trellum init</code> in any repo to set up built-in analyst and design guides for your AI coding tool. No extra API keys needed, and easy to remove anytime.</p>
+
+    <div class="flow-prompt-wrap">
+      <div class="chatmock agent-prompt-card">
+        <div class="chatmock-head">
+          <span class="who">Paste into Claude Code, Codex, Cursor, Gemini CLI, or any cloud agent</span>
+          <button class="copybtn" type="button" data-copy="agent-prompt">Copy prompt</button>
+        </div>
+        <pre class="prompt" id="agent-prompt">Set up Trellum in this project. Build my first interactive report with the included sample data, run the relevant checks, and open a live browser review. Keep listening for my feedback so we can refine it together.
+
+Trellum: https://trellum.dev
+Setup guide: https://github.com/trellumhq/trellum</pre>
+      </div>
+
+      <div class="flow-files">
+        <b>What <code>trellum init</code> sets up for your AI tool:</b>
+        <code>.agents/skills/trellum-analyst/</code>
+        <span>Checks data accuracy, joins, and metric definitions.</span>
+        <code>.agents/skills/trellum-design/</code>
+        <span>Clean chart layouts, readable units, and live browser review.</span>
+        <code>AGENTS.md · CLAUDE.md · metrics.yaml · events.yaml</code>
+        <span>Project context, shared metric definitions, and team-wide chart annotations your team owns. <a href="/docs/latest/workflow/working-with-ai-agents/">Agent docs →</a></span>
+      </div>
+    </div>
+
+    <div class="review-story">
+      <div class="kick">Live browser review</div>
+      <h3>Click any chart to leave feedback. Refine it together. <a class="review-full" href="/docs/latest/workflow/refine-reports/">How it works →</a></h3>
+      <div class="review-figures">
+        <figure><a href="/static/media/report-review-before.png"><img loading="lazy" src="/static/media/report-review-before.png" width="2880" height="2000" alt="Q3 Revenue and Fulfilment report with the North bar clicked and a review request to split late deliveries by channel"></a><figcaption>1. Click a chart and describe what you want changed. <a class="review-full" href="/static/media/report-review-before.png">Full size</a></figcaption></figure>
+        <figure><a href="/static/media/report-review-after.png"><img loading="lazy" src="/static/media/report-review-after.png" width="2880" height="2000" alt="Q3 Revenue and Fulfilment report updated in place to a stacked bar chart split by Direct and Partner channels with the review chat panel open on the right showing the agent reply"></a><figcaption>2. Your AI updates the report code, checks the data, and reloads. <a class="review-full" href="/static/media/report-review-after.png">Full size</a></figcaption></figure>
+      </div>
+    </div>
+  </div>
+</section>
+
+{% comment %}Section 5: Concise Closing CTA Band.{% endcomment %}
 <section class="hb closing-band">
   <div class="rail">
-    <h2>Start in your repository.<br>End with a <span class="grad">report you can ship.</span></h2>
-    <p class="hb-lead">Ask your coding agent to set up Trellum and build a report in your repository, then review and refine it in a live browser preview. Explore the report demos and Northwind analysis, and add the optional portal if your team needs managed services.</p>
-
-    <div class="mini-demo reveal" id="mini-demo">
-      <div class="cs-top">
-        {% include "_lattice.html" with size=15 %}
-        <span class="crumb"><b>{{ BRAND }}</b><span class="cs-sep">▸</span>demo<span class="cs-sep">▸</span><span class="cs-chip studio">tour ▾</span></span>
-        <span class="cs-acct plain">themes still cycling →</span>
-      </div>
-      <div class="cs-rwrap">
-        <div class="report" id="mini-rp" data-th="light">
-          <div class="rp-head"><b>trellum.dev/demo/</b><span>· generated reports. click a bar, flip a theme</span></div>
-          <div class="kpis">
-            <div class="kpi"><div class="l">Reports</div><div class="v">Gallery</div><div class="d">interactive + exportable</div></div>
-            <div class="kpi"><div class="l">Sources</div><div class="v">Offline</div><div class="d">synthetic demo data</div></div>
-            <div class="kpi"><div class="l">Themes</div><div class="v">13+1</div><div class="d">including yours</div></div>
-          </div>
-          <div class="rp-chart">
-            <div class="t">the same report, still running</div>
-            <svg viewBox="0 0 560 76" width="100%" height="76" preserveAspectRatio="none" aria-hidden="true"><polyline points="6,62 62,55 118,58 174,44 230,48 286,34 342,38 398,26 454,30 550,14" fill="none" stroke="var(--rp-s1)" stroke-width="2.5"/><polyline points="6,70 62,66 118,68 174,60 230,62 286,54 342,56 398,49 454,51 550,42" fill="none" stroke="var(--rp-s2)" stroke-width="2" opacity=".75"/><circle r="4" fill="var(--rp-s1)" cx="550" cy="14"/></svg>
-          </div>
-        </div>
-      </div>
+    <div class="hb-eyebrow">
+      <span class="pill-vio">Open-source BI</span>
+      <span class="sep">·</span>
+      <span class="pill-teal">Free &amp; open source</span>
+      <span class="sep">·</span>
+      <span>AGPL-3.0-only</span>
     </div>
+    <h2>Self-host free. <span class="grad">Own your data studio.</span></h2>
+    <p class="hb-lead">Run the full portal on your own infrastructure with no seat fees and no cloud lock-in. Every report, metric, and slide deck stays in your Git repo.</p>
 
-    <div class="hb-ctas center">
-      <a class="btn primary" href="/docs/latest/framework/the-framework/">Framework guide <span class="arr">→</span></a>
-      <a class="btn" href="{{ demo_href }}" rel="noopener">Explore report demos</a>
-    </div>
-
-    <div class="paths">
-      <div class="path teal">
-        <div class="t">The framework · open source</div>
-        <p>Ask your coding agent to install Trellum, build and validate a report, then open its browser preview. Keep report code and definitions in Git.</p>
-        <div class="cmd">Python framework · <a href="{{ github_href }}" rel="noopener">view on GitHub →</a></div>
-      </div>
-      <div class="path violet">
-        <div class="t">The portal · optional and self-hosted</div>
-        <p>Add managed schedules, authentication, repository builds, and team sharing.</p>
-        <div class="cmd">AGPL-3.0-only · <a href="/docs/latest/install/try-it/">try the portal locally →</a></div>
-      </div>
+    <div class="hb-ctas">
+      <a class="btn primary" href="/docs/latest/install/try-it/">Self-host with Docker <span class="arr">→</span></a>
+      <a class="btn" href="{{ demo_href }}" rel="noopener">Explore live demos</a>
+      <a class="btn" href="#framework">Copy agent prompt ↑</a>
     </div>
   </div>
 </section>
@@ -467,160 +320,251 @@ self.add(<span class="k">RawHTML</span>(<span class="s">"""
 
 {% block scripts %}
 <script>
-/* The landing page's behaviour: the console widget, the ambient ticks and the
- * scroll choreography. Vanilla, no build step, and no colour literals — every
- * stroke is a --rp-* / --w-* custom property defined in site.css, so a report
- * surface recolours with the theme it is showing. Data is a fixture; the point
- * is the behaviour, not the numbers. */
+/* Landing page behaviour: HiDPI walkthrough chapter player, interactive 3-path
+ * Git flow switcher, and ambient live metric tile. Vanilla JS, zero colour literals. */
 (function () {
   'use strict';
-  var console_ = document.getElementById('console');
-  if (!console_) { return; }
-
-  var reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   var $ = function (id) { return document.getElementById(id); };
+  var reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  /* ---- reveals ---------------------------------------------------------
-   * The hidden state is applied by script, so a page whose JS never runs is
-   * fully visible rather than blank. */
-  document.documentElement.classList.add('js-reveal');
-  var reveals = new IntersectionObserver(function (entries) {
-    entries.forEach(function (entry) {
-      if (!entry.isIntersecting) { return; }
-      if (entry.target.classList.contains('stagger')) {
-        Array.prototype.forEach.call(entry.target.children, function (child, i) {
-          child.style.transitionDelay = (i * 55) + 'ms';
-        });
+  /* ---- Walkthrough video + DPI-matched tier selection & chapters ------- */
+  var video = $('walkthrough-video');
+  var playBtn = $('vid-play-btn');
+  var vidMeta = $('vid-meta');
+  var chaps = document.querySelectorAll('.vid-chap');
+
+  if (video) {
+    var durLabel = video.getAttribute('data-duration') || '2:01';
+    var poster1280 = video.getAttribute('data-poster-1280') || video.getAttribute('poster') || '';
+    var poster2560 = video.getAttribute('data-poster-2560') || poster1280;
+    var TIERS = {
+      '1280': { id: '1280', width: 1280, height: 800, src: video.getAttribute('data-src-1280') || '', poster: poster1280 },
+      '1600': { id: '1600', width: 1600, height: 1000, src: video.getAttribute('data-src-1600') || '', poster: poster2560 },
+      '1920': { id: '1920', width: 1920, height: 1200, src: video.getAttribute('data-src-1920') || '', poster: poster2560 },
+      '2560': { id: '2560', width: 2560, height: 1600, src: video.getAttribute('data-src-2560') || '', poster: poster2560 }
+    };
+    var currentTier = null;
+    var tierSwitching = false;
+    var pendingSeek = null;
+    var dprMql = null;
+
+    function isFullscreen() {
+      return Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+    }
+
+    function pickTier() {
+      if (isFullscreen()) { return TIERS['2560']; }
+      var dpr = window.devicePixelRatio || 1;
+      var rect = video.getBoundingClientRect();
+      var cssW = rect.width > 0 ? rect.width : Math.min(1280, Math.max(320, document.documentElement.clientWidth - 48));
+      var physW = Math.round(cssW * dpr);
+      if (physW <= 1360 && TIERS['1280'].src) { return TIERS['1280']; }
+      if (physW <= 1720 && TIERS['1600'].src) { return TIERS['1600']; }
+      if (physW <= 2100 && TIERS['1920'].src) { return TIERS['1920']; }
+      return TIERS['2560'].src ? TIERS['2560'] : TIERS['1280'];
+    }
+
+    function updateMeta(tier) {
+      if (!vidMeta || !tier) { return; }
+      vidMeta.textContent = durLabel + ' · ' + tier.width + '×' + tier.height + (isFullscreen() ? ' fullscreen' : ' capture');
+    }
+
+    function applyTier() {
+      var tier = pickTier();
+      if (!tier || !tier.src) { return; }
+      updateMeta(tier);
+      var activeSrc = video.getAttribute('src');
+      if (currentTier && currentTier.id === tier.id && activeSrc === tier.src) {
+        return;
       }
-      entry.target.classList.add('in');
-      reveals.unobserve(entry.target);
-    });
-  }, { threshold: 0.12 });
-  Array.prototype.forEach.call(
-    document.querySelectorAll('.reveal, .stagger'),
-    function (el) { reveals.observe(el); }
-  );
+      var hadSrc = Boolean(activeSrc);
+      var savedTime = hadSrc && isFinite(video.currentTime) ? video.currentTime : 0;
+      var wasPlaying = hadSrc ? (!video.paused && !video.ended) : false;
 
-  /* ---- ambient loops pause off-screen ----------------------------------
-   * .offstage pauses CSS animations; the interval callbacks below check the
-   * same flag, so nothing animates or recomputes for a section nobody sees. */
+      currentTier = tier;
+      video.dataset.activeTier = tier.id;
+      if (tier.poster) { video.poster = tier.poster; }
+      video.preload = 'metadata';
+      video.setAttribute('src', tier.src);
+
+      if (!hadSrc) {
+        video.load();
+        return;
+      }
+
+      tierSwitching = true;
+      video.addEventListener('loadedmetadata', function onTierMeta() {
+        video.removeEventListener('loadedmetadata', onTierMeta);
+        tierSwitching = false;
+        var seekTo = pendingSeek !== null ? pendingSeek : savedTime;
+        pendingSeek = null;
+        if (seekTo > 0 && isFinite(video.duration)) {
+          try {
+            video.currentTime = Math.min(seekTo, Math.max(0, video.duration - 0.05));
+          } catch (e) {}
+        }
+        if (wasPlaying) {
+          var p = video.play();
+          if (p && typeof p.catch === 'function') { p.catch(function () {}); }
+        }
+      });
+      video.load();
+    }
+
+    function bindDprWatcher() {
+      if (dprMql && dprMql.removeEventListener) {
+        dprMql.removeEventListener('change', onDprChange);
+      }
+      var dpr = window.devicePixelRatio || 1;
+      if (typeof window.matchMedia === 'function') {
+        dprMql = window.matchMedia('(resolution: ' + dpr + 'dppx)');
+        if (dprMql.addEventListener) {
+          dprMql.addEventListener('change', onDprChange, { once: true });
+        }
+      }
+    }
+
+    function onDprChange() {
+      bindDprWatcher();
+      applyTier();
+    }
+
+    function setChapByTime(t) {
+      var active = null;
+      Array.prototype.forEach.call(chaps, function (btn) {
+        var start = Number(btn.getAttribute('data-seek')) || 0;
+        if (t >= start - 0.3) { active = btn; }
+      });
+      Array.prototype.forEach.call(chaps, function (btn) {
+        var on = btn === active;
+        btn.classList.toggle('on', on);
+        btn.setAttribute('aria-selected', String(on));
+      });
+    }
+
+    function startPlayback(seekSec) {
+      video.controls = true;
+      if (playBtn) { playBtn.classList.add('hidden'); }
+      if (typeof seekSec === 'number') {
+        setChapByTime(seekSec);
+        if (!tierSwitching && video.readyState >= 1) {
+          try { video.currentTime = seekSec; } catch (e) {}
+        } else {
+          pendingSeek = seekSec;
+          video.addEventListener('loadedmetadata', function onMeta() {
+            video.removeEventListener('loadedmetadata', onMeta);
+            if (pendingSeek !== null) {
+              var t = pendingSeek;
+              pendingSeek = null;
+              try { video.currentTime = t; } catch (e) {}
+            }
+          });
+        }
+      }
+      var p = video.play();
+      if (p && typeof p.catch === 'function') { p.catch(function () {}); }
+    }
+
+    if (playBtn) {
+      playBtn.addEventListener('click', function () { startPlayback(); });
+    }
+    video.addEventListener('click', function () {
+      if (!video.controls) { startPlayback(); }
+    });
+    video.addEventListener('play', function () {
+      video.controls = true;
+      if (playBtn) { playBtn.classList.add('hidden'); }
+    });
+    video.addEventListener('ended', function () {
+      if (playBtn) { playBtn.classList.remove('hidden'); }
+    });
+    video.addEventListener('timeupdate', function () {
+      setChapByTime(video.currentTime);
+    });
+
+    Array.prototype.forEach.call(chaps, function (btn) {
+      btn.addEventListener('click', function () {
+        startPlayback(Number(btn.getAttribute('data-seek')) || 0);
+      });
+    });
+
+    document.addEventListener('fullscreenchange', applyTier);
+    document.addEventListener('webkitfullscreenchange', applyTier);
+    window.addEventListener('resize', applyTier);
+    if (typeof ResizeObserver === 'function') {
+      new ResizeObserver(function () { applyTier(); }).observe(video);
+    }
+
+    bindDprWatcher();
+    applyTier();
+  }
+
+  /* ---- Interactive 3-way workflow switcher ------------------------------- */
+  var FLOWS = {
+    local: [
+      ['Claude Code, Codex, Cursor, or Gemini CLI', 'Use the AI coding subscription you already pay for. No extra API keys needed.', 'trellum init'],
+      ['Python + any data source + live review', 'Pull data from databases, APIs, spreadsheets, or files in Python. Check charts live and click anything to tweak it.', 'review start reports/sales'],
+      ['Clean pull request or commit', 'Every calculation, metric definition, and chart snapshot is a normal file your team can review and version.', 'git push origin main'],
+      ['Live for your whole team', 'Your self-hosted Portal handles scheduled refreshes, build logs, email and PDF delivery, alerts, and permissions.', 'Review what ships → Publish']
+    ],
+    cloud: [
+      ['Start from any cloud agent or CI runner', 'Point a remote coding agent at your repo with read-only access to the data sources it needs.', 'pip install trellum && trellum init'],
+      ['Generate reports, write-ups, or slide decks', 'The agent connects your data in Python, builds interactive pages, and runs automatic checks before finishing.', 'trellum validate reports/sales'],
+      ['Review plain files with saved previews', 'Teammates inspect readable Python and YAML diffs alongside saved chart screenshots right in Git.', 'gh pr create --fill'],
+      ['Published automatically on merge', 'Once merged, your self-hosted Portal picks up the update, runs schedules on time, and alerts the team.', 'Portal Operations → Healthy ✓']
+    ],
+    portal: [
+      ['Explore data in browser AI chat', 'Teammates ask questions in plain English against approved databases, APIs, Excel files, and Google Sheets.', 'Ask → Live inline chart'],
+      ['Turn answers into full reports', 'Promote any chart into a full report, then click elements directly to request edits and watch them update.', 'Click chart → Queue & send'],
+      ['Inspect changes and commit from the UI', 'Preview the generated files and check results, then publish straight to your Git repository in one click.', 'Publish report → Git commit'],
+      ['Ready for viewers, schedules, and alerts', 'Control who can view it, schedule email or PDF deliveries, and attach plain-English alerts right away.', 'Live + Scheduled · Checked ✓']
+    ]
+  };
+  var flowTabs = document.querySelectorAll('[data-flow]');
+  Array.prototype.forEach.call(flowTabs, function (tab) {
+    tab.addEventListener('click', function () {
+      var spec = FLOWS[tab.dataset.flow];
+      if (!spec) { return; }
+      Array.prototype.forEach.call(flowTabs, function (b) {
+        var on = b === tab;
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-selected', String(on));
+      });
+      spec.forEach(function (step, idx) {
+        var n = idx + 1;
+        $('fn-' + n + '-t').textContent = step[0];
+        $('fn-' + n + '-p').textContent = step[1];
+        $('fn-' + n + '-c').textContent = step[2];
+      });
+    });
+  });
+
+  /* ---- Live feature tile sparkline -------------------------------------- */
   var staged = new IntersectionObserver(function (entries) {
     entries.forEach(function (entry) {
       entry.target.classList.toggle('offstage', !entry.isIntersecting);
     });
   }, { threshold: 0 });
   Array.prototype.forEach.call(
-    document.querySelectorAll('#console, .pipeline, .show, #mini-demo'),
+    document.querySelectorAll('.show'),
     function (el) { staged.observe(el); }
   );
   function onstage(el) { return el && !el.closest('.offstage'); }
 
-  /* ---- report themes ---------------------------------------------------- */
-  var THEMES = ['acme', 'light', 'blossom', 'custom'];
-  var report = $('cs-rp');
-  var mini = $('mini-rp');
-  var auto = $('cs-auto');
-  var chips = document.querySelectorAll('.thchip');
-  var theme = 1;
-  var held = false;
-
-  function setTheme(i) {
-    theme = i;
-    report.dataset.th = THEMES[i];
-    if (mini) { mini.dataset.th = THEMES[(i + 1) % THEMES.length]; }
-    Array.prototype.forEach.call(chips, function (chip, j) {
-      chip.classList.toggle('on', j === i);
-    });
-  }
-  Array.prototype.forEach.call(chips, function (chip, i) {
-    chip.addEventListener('click', function () {
-      held = true;
-      auto.textContent = 'held — your pick';
-      setTheme(i);
-    });
-  });
-
-  /* ---- the report's chart, themed and gently ticking --------------------- */
-  var chart = $('cs-chart');
-  var series = [31, 33, 32, 36, 35, 39, 38, 42, 41, 45, 44, 48];
-  var MAX = 52;
-
-  function y(v) { return (104 - (v / MAX) * 92).toFixed(1); }
-  function drawChart() {
-    var step = 560 / (series.length - 1);
-    var line = function (scale) {
-      return series.map(function (v, i) {
-        return (i * step).toFixed(1) + ',' + y(v * scale);
-      }).join(' ');
-    };
-    chart.innerHTML =
-      '<polyline points="' + line(1) + '" fill="none" stroke="var(--rp-s1)" stroke-width="2.5"/>' +
-      '<polyline points="' + line(0.55) + '" fill="none" stroke="var(--rp-s2)" stroke-width="2" opacity=".75"/>' +
-      '<line x1="336" y1="6" x2="336" y2="104" stroke="var(--rp-s3)" stroke-width="1.5" stroke-dasharray="3 3"/>' +
-      '<circle r="4" fill="var(--rp-s1)" cx="560" cy="' + y(series[series.length - 1]) + '"/>';
-  }
-  drawChart();
-
-  /* ---- dashboard ⇄ report ----------------------------------------------- */
-  var REPORTS = {
-    weekly: { title: 'Weekly Revenue', meta: '· W35 · built 07:00 · deterministic', chart: 'Weekly revenue', live: false },
-    live: { title: 'Revenue Today', meta: '· queried at view time · viewer-picked filters', chart: 'Revenue today', live: true },
-    ab: { title: 'Checkout Experiment', meta: '· W35 · built 07:00 · CUPED', chart: 'Conversion by arm', live: false }
-  };
-  var dash = $('cs-dash');
-  var view = $('cs-report');
-  var fresh = $('cs-fresh');
-  var liveMode = false;
-  var touched = false;
-  var age = 0;
-
-  function open(key) {
-    var spec = REPORTS[key];
-    if (!spec) { return; }
-    $('cs-title').textContent = spec.title;
-    $('cs-submeta').textContent = spec.meta;
-    $('cs-charttitle').textContent = spec.chart;
-    liveMode = spec.live;
-    age = 0;
-    fresh.textContent = liveMode ? 'fresh as of 0s ago' : '';
-    dash.hidden = true;
-    view.hidden = false;
-    drawChart();
-  }
-  Array.prototype.forEach.call(document.querySelectorAll('.cs-card'), function (card) {
-    card.addEventListener('click', function () {
-      touched = true;
-      open(card.dataset.rep);
-    });
-  });
-  $('cs-back').addEventListener('click', function () {
-    view.hidden = true;
-    dash.hidden = false;
-    liveMode = false;
-  });
-
-  /* ---- email delivery toggle -------------------------------------------- */
-  var mail = $('cs-mail');
-  mail.addEventListener('click', function () {
-    var on = mail.classList.toggle('on');
-    mail.setAttribute('aria-checked', String(on));
-    $('cs-mailwho').textContent = on ? '12 recipients' : 'off — report stays current anyway';
-  });
-
-  /* ---- the live feature tile -------------------------------------------- */
   var tile = $('tile-live');
   var tileAge = $('tile-age');
   var ticks = [38, 40, 39, 43, 42, 46, 45, 49];
   var tileSeconds = 0;
 
   function drawTile() {
+    if (!tile) { return; }
     var step = 300 / (ticks.length - 1);
     var points = ticks.map(function (v, i) {
-      return (i * step).toFixed(1) + ',' + (48 - (v / 54) * 42).toFixed(1);
+      return (i * step).toFixed(1) + ',' + (40 - (v / 54) * 34).toFixed(1);
     }).join(' ');
     tile.innerHTML =
       '<polyline points="' + points + '" fill="none" stroke="var(--accent-ink)" stroke-width="2.5"/>' +
-      '<circle r="3.5" fill="var(--accent-ink)" cx="300" cy="' + (48 - (ticks[ticks.length - 1] / 54) * 42).toFixed(1) + '"/>';
+      '<circle r="3.5" fill="var(--accent-ink)" cx="300" cy="' + (40 - (ticks[ticks.length - 1] / 54) * 34).toFixed(1) + '"/>';
   }
   drawTile();
 
@@ -630,28 +574,17 @@ self.add(<span class="k">RawHTML</span>(<span class="s">"""
     values.shift();
   }
 
-  /* ---- the clocks -------------------------------------------------------
-   * Reduced motion gets the same page, standing still: no cycling, no ticking
-   * and no report opening itself. */
   if (reduced) { return; }
 
-  setInterval(function () { if (!held && onstage(report)) { setTheme((theme + 1) % THEMES.length); } }, 3600);
-  setInterval(function () {
-    if (!onstage(chart)) { return; }
-    drift(series, 30, 50);
-    drawChart();
-  }, 2400);
   setInterval(function () {
     if (!onstage(tile)) { return; }
     drift(ticks, 34, 52);
     tileSeconds = 0;
     drawTile();
-  }, 2000);
+  }, 2200);
   setInterval(function () {
-    if (onstage(tile)) { tileSeconds += 1; tileAge.textContent = String(tileSeconds); }
-    if (liveMode && !view.hidden) { age += 1; fresh.textContent = 'fresh as of ' + age + 's ago'; }
+    if (onstage(tile) && tileAge) { tileSeconds += 1; tileAge.textContent = String(tileSeconds); }
   }, 1000);
-  setTimeout(function () { if (!touched) { open('weekly'); } }, 6000);
 })();
 </script>
 {% endblock %}
