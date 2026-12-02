@@ -46,9 +46,8 @@
             '</div></div></div>' +
         '<div class="fwrv-lasso" id="fwrvLasso"></div>' +
         '<div class="fwrv-pop" id="fwrvPop">' +
-          '<div class="fwrv-chip" id="fwrvPopChip"></div>' +
           '<div class="fwrv-chip" id="fwrvPopData" style="display:none"></div>' +
-          '<textarea id="fwrvPopText" placeholder="What should change here?"></textarea>' +
+          '<textarea id="fwrvPopText" maxlength="2000" placeholder="What should change here?"></textarea>' +
           '<div class="fwrv-hint" style="margin:6px 0 2px 2px">Enter queue · Ctrl+Enter send · Esc cancel</div>' +
           '<div class="fwrv-row">' +
             '<button type="button" class="fwrv-b" id="fwrvPopCancel">Cancel</button>' +
@@ -62,7 +61,7 @@
 
     function $(id) { return document.getElementById(id); }
     var bar = $('fwrvBar'), panel = $('fwrvPanel'), hl = $('fwrvHl'), hlLbl = $('fwrvHlLbl'),
-        pop = $('fwrvPop'), popChip = $('fwrvPopChip'), popText = $('fwrvPopText'),
+        pop = $('fwrvPop'), popText = $('fwrvPopText'),
         pins = $('fwrvPins'), list = $('fwrvList'), log = $('fwrvLog'), note = $('fwrvNote'),
         toast = $('fwrvToast'), flash = $('fwrvFlash'), endbar = $('fwrvEndbar'),
         countEl = $('fwrvCount'), barSend = $('fwrvBarSend'),

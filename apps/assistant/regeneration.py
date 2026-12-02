@@ -2,18 +2,16 @@
 
 Never admits execution. Durable status reads do not dispatch or recover work.
 """
-import logging
-import threading
 import uuid
 from django.core.exceptions import PermissionDenied
-from django.db import close_old_connections, connections, transaction
+from django.db import OperationalError, transaction
 from django.utils import timezone
-from . import native_source, native_replacement, private_preview, review_preparation, source_review, work
+from apps.reports import quarantine
+from . import native_source, native_replacement, private_preview, remote_verification, review_preparation, source_review, work
 from .models import AssistantSession
 from .native_replacement_models import NativeSourceImport, NativeReplacementOperation
 from .regeneration_models import RegenerationPreparation as Preparation
 
-logger = logging.getLogger(__name__)
 BATCH = 2
 
 
@@ -69,12 +67,12 @@ def cancel(identifier, **ctx):
 
 def process_next(*, pools=None, shutdown=None):
     """Finite admitted queues, sharing existing remote recovery and process slots."""
-    from . import remote_verification
     remote_verification.recover()
+    native_replacement.purge_expired(limit=100)
     worked = False
     queues = (
         (NativeSourceImport.objects.filter(state='pending'), 'session', 'import'),
-        (Preparation.objects.filter(state='pending'), 'source_import__session', 'prepare'),
+        (Preparation.objects.filter(state='pending').exclude(preview__state__in=('accepted', 'running')), 'source_import__session', 'prepare'),
         (NativeReplacementOperation.objects.filter(state='accepted', expires_at__gt=timezone.now()), 'review__work__session', 'replace'),
     )
     for rows, relation, kind in queues:
@@ -85,6 +83,7 @@ def process_next(*, pools=None, shutdown=None):
         for identifier in ids:
             if shutdown is not None and shutdown.is_set():
                 return worked
+            row = None
             try:
                 row = rows.get(pk=identifier)
                 session_id = (row.session_id if kind == 'import' else row.source_import.session_id
@@ -95,8 +94,14 @@ def process_next(*, pools=None, shutdown=None):
                     worked = native_source.run_once(identifier, shutdown=shutdown, **ctx) is not None or worked
                 elif kind == 'replace':
                     # Admission is explicit; status reads never call finalize.
-                    if native_replacement.read(identifier, **ctx)['state'] == 'accepted':
+                    state = native_replacement.read(identifier, **ctx)['state']
+                    if state == 'accepted':
                         native_replacement.finalize(identifier, **ctx)
+                        worked = True
+                    elif state in ('expired', 'needs_input', 'revoked_access'):
+                        with transaction.atomic():
+                            native_source.lock_scope()
+                            NativeReplacementOperation.objects.filter(pk=identifier, state='accepted').update(state=state)
                         worked = True
                 else:
                     preview = private_preview.status(row.preview_id, **ctx)
@@ -114,45 +119,34 @@ def process_next(*, pools=None, shutdown=None):
                             row.state = 'needs_input'
                         row.save(update_fields=['review', 'state'])
                     worked = True
-            except source_review.ReviewBusy:
+            except (source_review.ReviewBusy, quarantine.QuarantineBusy, OperationalError):
                 continue
-            except (PermissionDenied, work.WorkError):
+            except (PermissionDenied, work.WorkError, remote_verification.Refused) as exc:
                 # No replay of terminal imports or uncertain replacements; holds
                 # remain in the backend. Preparation is local and owns no runtime.
-                if kind == 'prepare':
+                try:
                     with transaction.atomic():
                         source_review._lock_scope()
-                        Preparation.objects.filter(pk=identifier, state='pending').update(state='needs_input')
+                        if kind == 'prepare':
+                            Preparation.objects.filter(pk=identifier, state='pending').update(state='needs_input')
+                        elif kind == 'import':
+                            NativeSourceImport.objects.filter(pk=identifier, state='pending').update(state='refused')
+                        else:
+                            new_state = ('revoked_access' if isinstance(exc, PermissionDenied)
+                                         else 'expired' if row is not None and row.expires_at <= timezone.now()
+                                         else 'needs_input')
+                            NativeReplacementOperation.objects.filter(pk=identifier, state='accepted').update(state=new_state)
+                    worked = True
+                except (source_review.ReviewBusy, OperationalError):
+                    continue
             except (AssistantSession.DoesNotExist, rows.model.DoesNotExist):
                 continue
     return worked
 
 
-class RegenerationThread(threading.Thread):
+class RegenerationThread(review_preparation.ReviewThread):
     def __init__(self, pools):
-        super().__init__(name='native-regeneration', daemon=True)
-        self.pools, self.shutdown = pools, threading.Event()
-
-    def stop(self):
-        self.shutdown.set()
-        self.join(timeout=30)
-        if self.is_alive():
-            logger.warning('Regeneration worker shutdown timed out; reservations retained')
-
-    def run(self):
-        try:
-            while not self.shutdown.is_set():
-                close_old_connections()
-                try:
-                    worked = process_next(pools=self.pools, shutdown=self.shutdown)
-                except Exception:  # noqa: BLE001 - never log private exception bodies
-                    worked = False
-                finally:
-                    connections.close_all()
-                if not worked:
-                    self.shutdown.wait(1)
-        finally:
-            connections.close_all()
+        super().__init__(pools, name='native-regeneration', tick=process_next)
 
 
 def start_for_worker(*, is_runner, pools):

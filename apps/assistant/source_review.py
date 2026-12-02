@@ -7,6 +7,7 @@ structurally valid snapshot remains unpublishable.
 import difflib
 import hashlib
 import json
+import re
 from datetime import timedelta
 from pathlib import PurePosixPath
 from urllib.parse import urlsplit
@@ -98,6 +99,7 @@ def _select(payload, paths, slug):
         if doc_slug != slug:
             raise work.WorkError('The declared YAML slug must match the report directory.')
         from trellum.preview.analysis_document import validate_analysis_manifest
+        from apps.reports.native_metadata import project
         manifest_path = f'reports/{slug}/report.yaml'
         if manifest_path not in by_path:
             raise work.WorkError(f'Missing {manifest_path}.')
@@ -105,6 +107,7 @@ def _select(payload, paths, slug):
             config = validate_analysis_manifest(by_path[manifest_path], expected_slug=slug)
         except ValueError as exc:
             raise work.WorkError(str(exc)) from None
+        project(config)
         body_name = 'slides.yaml' if config.get('format', 'article') == 'presentation' else 'content.md'
         if set(by_path) != {manifest_path, f'reports/{slug}/{body_name}'}:
             raise work.WorkError(f'Analysis source requires {manifest_path} and reports/{slug}/{body_name}.')
@@ -113,6 +116,17 @@ def _select(payload, paths, slug):
     root = PurePosixPath('reports') / slug
     if any(not PurePosixPath(f['path']).is_relative_to(root) for f in files):
         raise work.WorkError('All source must remain inside the selected report directory.')
+    root_prefix = f'reports/{slug}/'
+    prefixes = {}
+    for item in files:
+        parts = item['path'][len(root_prefix):].split('/')
+        if (len(parts) > 8
+                or not all(re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,199}', p) and p not in ('.', '..') for p in parts)):
+            raise work.WorkError('This selection contains unsupported report paths.')
+        for depth in range(1, len(parts) + 1):
+            prefix = '/'.join(parts[:depth])
+            if prefixes.setdefault(prefix.casefold(), prefix) != prefix:
+                raise work.WorkError('This selection contains case-conflicting report paths.')
     if not {str(root / 'generator.py'), str(root / 'report.yaml')} <= set(paths):
         raise work.WorkError('The selected report requires generator.py and report.yaml.')
     if any(not (p.endswith('.py') or p == str(root / 'report.yaml')) for p in paths):
@@ -137,12 +151,30 @@ def _select(payload, paths, slug):
             if any(name == 'reports' or (name.startswith('reports.') and
                    not (name == f'reports.{slug}' or name.startswith(f'reports.{slug}.'))) for name in names):
                 raise work.WorkError('External or sibling report helpers are not supported.')
+    from apps.reports.native_metadata import project
     from .analysis_controller import _validate_report_manifest
     manifest = next(f['content'] for f in files if f['path'] == str(root / 'report.yaml'))
     config = _validate_report_manifest(manifest)
+    project(config)
     if config.get('slug') != slug:
         raise work.WorkError('The declared YAML slug must match the report directory.')
     return files
+
+
+def captures_match(revision, files, snap, ctx):
+    from . import document_captures, document_source
+    ev_map = document_captures.materialize_for_revision(revision, **ctx, load_content=False)
+    cap_pairs = [(stem, item['capture']) for stem, item in sorted(ev_map.items())]
+    expected_caps = [
+        (str(item['capture'].pk), stem, item['png_sha256'], item['sidecar_sha256'])
+        for stem, item in sorted(ev_map.items())
+    ]
+    saved_caps = [
+        (c['capture_id'], c['stem'], c['png_sha256'], c['sidecar_sha256'])
+        for c in snap.get('evidence_captures', [])
+    ]
+    return (expected_caps == saved_caps
+            and document_source.document_binding(files, captures=cap_pairs) == snap['evidence'].get('binding'))
 
 
 def _audience(value):
@@ -293,17 +325,20 @@ def _create_review(source, revision, *, selected_paths, slug, audience, candidat
             expected_base=bound['proof']['commit'], diff='', diff_base='unchanged_repository_source_v1')
         evidence['remote_base'] = 'verified_existing_native_source_v1'
     digest = work.digest(snapshot)
+    now = timezone.now()
     old = SourceReview.objects.filter(work=current, digest=digest).first()
     if old:
-        if old.expires_at <= timezone.now():
-            raise work.WorkError('This exact review expired; erase it before recreating.')
-        return old
+        if old.expires_at <= now:
+            old.delete()
+        else:
+            return old
     size = len(json.dumps(snapshot, ensure_ascii=False).encode())
     if size > MAX_BYTES:
         raise work.WorkError('The encrypted review exceeds its byte bound.')
+    SourceReview.objects.filter(work__session=ctx['session'], expires_at__lte=now).delete()
     for rows, count_limit, byte_limit in (
         (SourceReview.objects.filter(work__session=ctx['session']), MAX_REVIEWS, MAX_REVIEWS * MAX_BYTES),
-        (SourceReview.objects.filter(work__org_id=ctx['studio'].org_id), MAX_ORG_REVIEWS, MAX_ORG_REVIEWS * MAX_BYTES),
+        (SourceReview.objects.filter(work__org_id=ctx['studio'].org_id, expires_at__gt=now), MAX_ORG_REVIEWS, MAX_ORG_REVIEWS * MAX_BYTES),
     ):
         stats = rows.aggregate(count=Count('pk'), size=Sum('byte_count'))
         if stats['count'] >= count_limit or (stats['size'] or 0) + size > byte_limit:
@@ -379,23 +414,11 @@ def read_review(identifier, *, renderer=..., **kwargs):
         except (PermissionDenied, ValueError, KeyError):
             stale.append('native_output_unavailable')
     if snapshot.get('schema') == 5:
-        from . import document_captures, document_source
         from .output_evidence import renderer_identity, resolve_document
         if renderer is ...:
             renderer = renderer_identity()
         try:
-            ev_map = document_captures.materialize_for_revision(row.revision, **ctx, load_content=False)
-            cap_pairs = [(stem, item['capture']) for stem, item in sorted(ev_map.items())]
-            expected_caps = [
-                (str(item['capture'].pk), stem, item['png_sha256'], item['sidecar_sha256'])
-                for stem, item in sorted(ev_map.items())
-            ]
-            saved_caps = [
-                (c['capture_id'], c['stem'], c['png_sha256'], c['sidecar_sha256'])
-                for c in snapshot.get('evidence_captures', [])
-            ]
-            if (expected_caps != saved_caps
-                    or document_source.document_binding(snapshot['files'], captures=cap_pairs) != snapshot['evidence'].get('binding')):
+            if not captures_match(row.revision, snapshot['files'], snapshot, ctx):
                 stale.append('capture_evidence_changed')
         except (PermissionDenied, work.WorkError, ValueError, KeyError):
             stale.append('capture_evidence_unavailable')

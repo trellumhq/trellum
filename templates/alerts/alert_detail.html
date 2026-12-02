@@ -59,7 +59,7 @@
     This delivery may still be running. Automatic delivery is held until its outcome is confirmed; recovery does not release an unresolved claim.
     {% if can_edit %}
     <p>Check the mail provider and evaluation outcome before resolving. These actions send no mail.</p>
-    <form method="post" action="{{ prefix }}/{{ rule.pk }}/reconcile" onsubmit="return confirm('Check the provider first. Marking notified starts cooldown now. Confirming nothing was accepted allows a future evaluation to send, which risks duplicates if the provider actually accepted it. Continue?')">
+    <form method="post" action="{{ prefix }}/{{ rule.pk }}/reconcile" data-confirm="Check the provider first. Marking notified starts cooldown now. Confirming nothing was accepted allows a future evaluation to send, which risks duplicates if the provider actually accepted it. Continue?">
       {% csrf_token %}<input type="hidden" name="run_id" value="{{ rule.live_state.claim.run_id }}"><input type="hidden" name="token" value="{{ rule.live_state.claim.token }}">
       <button class="ui-btn" name="resolution" value="notified">Mark as notified</button>
       <button class="ui-btn danger" name="resolution" value="not_accepted">Confirm nothing was accepted</button>

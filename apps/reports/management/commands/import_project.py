@@ -49,9 +49,10 @@ class Command(BaseCommand):
                 from apps.runner.safe_copy import reject_symlinks
                 reject_symlinks(src, root=src)
                 held = held_slugs(studio)
-                for child in (src / "reports").iterdir():
-                    if child.is_dir():
-                        check_directory(studio, child, held=held)
+                if (src / "reports").is_dir():
+                    for child in (src / "reports").iterdir():
+                        if child.is_dir():
+                            check_directory(studio, child, held=held)
                 self._copy(studio, src)
             return
 

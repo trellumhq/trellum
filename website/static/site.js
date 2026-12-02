@@ -63,9 +63,12 @@
       var source = document.getElementById(btn.getAttribute('data-copy'));
       if (!source) { return; }
       var text = source.textContent;
+      var orig = btn.dataset.copyLabel || btn.textContent;
+      btn.dataset.copyLabel = orig;
       function done() {
         btn.textContent = 'copied ✓';
-        setTimeout(function () { btn.textContent = 'copy'; }, 1600);
+        clearTimeout(btn._copyTimer);
+        btn._copyTimer = setTimeout(function () { btn.textContent = orig; }, 1600);
       }
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(text).then(done, done);

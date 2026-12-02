@@ -12,6 +12,7 @@ from django.views.decorators.http import require_http_methods, require_POST
 from apps.assistant import source_queries, storage
 from apps.assistant.models import AssistantSession, OrgSourcePolicy, SourceAccessRequest, SourceQuery, SourceReadGrant
 from apps.assistant.source_access import actor_has_source_grant, supported_sources_queryset
+from apps.assistant.source_models import is_source_eligible
 from apps.assistant.source_tools import evidence
 from apps.assistant.views import _get_session, _session_only
 from apps.core import roles
@@ -91,8 +92,10 @@ def hydrate_source_access_cards(studio, actor, transcript: list) -> None:
             card["cancel_url"] = ""
             continue
         req = latest_by_name.get(name)
-        if req is None:
+        card["already_authorized"] = False
+        if req is None or req.status == SourceAccessRequest.APPROVED:
             card["request_status"] = "none"
+            card["decision_note"] = ""
             card["pending_request_id"] = None
             card["cancel_url"] = ""
             continue
@@ -172,13 +175,8 @@ def source_access_requests(request, org_slug, studio_slug):
         return JsonResponse({"error": "Data source not found."}, status=404)
 
     ds = supported_sources_queryset(studio).exclude(ai_discoverable=False).filter(name=datasource_name).first()
-    if ds is not None and ds.type == "postgres":
-        pg_no_ssh = Q()
-        for field in SSH_FIELDS:
-            if field not in {"ssh_password", "ssh_private_key"}:
-                pg_no_ssh &= Q(**{f"config__{field}__isnull": True}) | Q(**{f"config__{field}": ""})
-        if RepoDataSource.objects.filter(studio=studio, present=True, name=ds.name).exclude(pg_no_ssh).exists():
-            ds = None
+    if ds is not None and not is_source_eligible(ds, studio=studio):
+        ds = None
     if ds is None:
         return JsonResponse({"error": "Data source not found."}, status=404)
 

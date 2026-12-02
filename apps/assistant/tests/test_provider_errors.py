@@ -170,3 +170,78 @@ def test_actual_sdk_preserves_raw_structured_fields_for_normalization(api, body)
     expected = 'quota' if body == {'type': 'insufficient_quota'} else 'rate_limit'
     assert normalize_error(caught.value).kind == expected
     assert SECRET not in json.dumps(llm._provider_error(caught.value))
+
+
+def test_anthropic_stream_multi_chunk_snapshots_do_not_exhaust_frame_budget(monkeypatch):
+    from types import SimpleNamespace
+    from apps.assistant import transport
+
+    chunks = [f'word{i:04d} ' * 20 for i in range(400)]
+    stream_events = []
+    running = ''
+    for chunk in chunks:
+        running += chunk
+        stream_events.append(SimpleNamespace(type='content_block_delta', delta=SimpleNamespace(type='text_delta', text=chunk)))
+        # SDK emits snapshot-carrying events whose snapshot grows O(N^2) across chunks.
+        stream_events.append(SimpleNamespace(type='text', text=chunk, snapshot=running))
+        stream_events.append(SimpleNamespace(type='input_json', partial_json='{"a":1}', snapshot={'a': running[:200]}))
+    stream_events.append(SimpleNamespace(type='message_stop'))
+    final_message = SimpleNamespace(
+        content=[SimpleNamespace(
+            type='text',
+            text=running[:1000],
+            model_dump=lambda: {'type': 'text', 'text': running[:1000]},
+        )],
+        usage=SimpleNamespace(
+            input_tokens=10,
+            output_tokens=20,
+            cache_read_input_tokens=0,
+            cache_creation_input_tokens=0,
+        ),
+        stop_reason='end_turn',
+    )
+
+    class FakeStream:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def __iter__(self):
+            return iter(stream_events)
+
+        def get_final_message(self):
+            return final_message
+
+    class FakeAnthropic:
+        def __init__(self, **kwargs):
+            self.messages = SimpleNamespace(stream=lambda **kw: FakeStream())
+
+    monkeypatch.setattr(llm, '_anthropic_client', lambda config: FakeAnthropic())
+    out = list(transport.stream_anthropic(
+        CONFIG,
+        messages=[{'role': 'user', 'content': 'hi'}],
+        system_blocks=[{'type': 'text', 'text': 'sys'}],
+        schemas=[],
+        max_tokens=1024,
+    ))
+    assert any(e['type'] == 'response' for e in out)
+
+
+@pytest.mark.parametrize(('err_type', 'expected_kind'), [
+    ('rate_limit_error', 'rate_limit'),
+    ('api_error', 'server'),
+])
+def test_anthropic_sse_200_stream_error_maps_rate_limit_and_server(err_type, expected_kind):
+    import anthropic
+
+    req = httpx.Request('POST', 'https://api.anthropic.com/v1/messages')
+    resp = httpx.Response(200, request=req)
+    err = anthropic.APIStatusError(
+        'stream error',
+        response=resp,
+        body={'type': 'error', 'error': {'type': err_type, 'message': 'boom'}},
+    )
+    assert normalize_error(err).kind == expected_kind
+

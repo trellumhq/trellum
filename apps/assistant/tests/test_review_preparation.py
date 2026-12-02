@@ -21,6 +21,11 @@ from apps.assistant.models import (
     ReviewPreparation,
     SourceReview,
 )
+from apps.assistant.tests.private_preview_fixtures import (  # noqa: F401
+    fast_renderer,
+    installed_package,
+    trusted_install,
+)
 from apps.assistant.tests.test_analysis_controller import backend  # noqa: F401
 from apps.assistant.tests.test_remote_verification import PROOF, prepared  # noqa: F401
 from apps.assistant.tests.test_source_access import source_context  # noqa: F401
@@ -376,3 +381,29 @@ def test_candidate_revocation_is_rechecked_before_network(prepared, backend):
     with pytest.raises(PermissionDenied): prepare.read(row, **ctx)
     assert run().call_count == 0
     assert ReviewPreparation.objects.get(pk=row.pk).state == 'stale'
+
+
+def test_waiting_previews_do_not_starve_ready_preparations(prepared, backend, fast_renderer, settings):
+    from apps.assistant import private_preview
+    from apps.assistant.tests.test_build_evidence import executed
+    settings.TRELLUM_WORK_CHAT_BYTES = 256 * 1024 * 1024
+    settings.TRELLUM_WORK_ORG_BYTES = 512 * 1024 * 1024
+    ctx, repo, _, _ = prepared
+    source, revision, candidate = executed(ctx, backend)
+    waiting = []
+    for _ in range(2):
+        row = prepare.admit(source, revision, audience='private', identity=uuid.uuid4(), **ctx)
+        assert row.request['preview_preparation'] is not None
+        with patch.object(remote_verify_process, 'run', return_value={'state': 'success', 'proof': PROOF}):
+            remote.run_once(row.verification_id, **ctx)
+        waiting.append(row)
+    assert all(remote.read(r.verification_id, **ctx)['state'] == 'success' for r in waiting)
+    # 3rd preparation has no waiting preview (or fresh work) and must not be starved by the 2 waiting rows.
+    source2, rev2 = work.create_work(files=FILES, **ctx)
+    ready_row = prepare.admit(source2, rev2, audience='studio', identity=uuid.uuid4(), **ctx)
+    with patch.object(remote_verify_process, 'run', return_value={'state': 'success', 'proof': PROOF}):
+        assert prepare.process_next() is True
+    ready_row.refresh_from_db()
+    assert ready_row.state == 'done'
+    assert all(ReviewPreparation.objects.get(pk=r.pk).state == 'pending' for r in waiting)
+    assert private_preview.run_once() is True

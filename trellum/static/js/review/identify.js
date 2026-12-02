@@ -85,15 +85,6 @@
         };
     }
 
-    function chipHtml(t) {
-        var loc = t.section && t.section.title && t.kind !== 'Section'
-            ? ' in “' + esc(t.section.title) + '”' : '';
-        var purpose = WORKSPACE && WORKSPACE.kind === 'report' ? 'Add to analysis · ' : '';
-        return '<span class="fwrv-k">' + purpose + esc(t.kind) + '</span><span>' +
-            (t.title ? '“' + esc(t.title) + '”' : '') + loc +
-            '</span><span class="fwrv-sel">' + esc(t.selector) + '</span>';
-    }
-
     function docRect(node) {
         var r = node.getBoundingClientRect();
         return { top: r.top + window.scrollY, left: r.left + window.scrollX, w: r.width, h: r.height };

@@ -180,3 +180,91 @@ def test_native_preview_collapsible_section_toggles():
         expect(body).to_be_hidden()
         assert requests == [] and errors == []
         browser.close()
+
+
+def test_native_preview_nested_identity_and_review_retarget_and_horizontal_range():
+    from datetime import date
+    import pandas as pd
+    from trellum.components import BarChart, DataSource, Grid, KpiRow, Panel, RenderContext, Section
+    from trellum.report import ReportContext
+    from trellum.themes import DefaultTheme
+
+    df = pd.DataFrame({
+        'day': [date(2026, 1, 1), date(2026, 1, 2), date(2026, 1, 3)],
+        'region': ['North', 'East', 'South'],
+        'value': [10, 30, 20],
+    })
+    rctx = RenderContext(theme=DefaultTheme)
+    grid = Grid([Panel([BarChart(df, 'region', 'value', title='Horizontal bars', horizontal=True)], title='Bar panel')], columns=1)
+    rendered_grid = rctx.render_child(grid)
+    assert 'id="fw_c1" data-fw-kind="BarChart"' in rendered_grid
+    assert rendered_grid.count('data-fw-kind=') == 1
+
+    # Collapsible Section from trellum/components/layout.py exposes button a11y + inert body.
+    coll_html = rctx.render_child(
+        Section('Notes', ['<a href="#inside">Inside</a>'], collapsible=True, default_collapsed=True)
+    )
+    assert 'role="button"' in coll_html
+    assert 'tabindex="0"' in coll_html
+    assert 'aria-expanded="false"' in coll_html
+    assert ' inert>' in coll_html
+
+    ctx = ReportContext({'name': 'Nested Review Smoke'}, 'nested-review', '/unused')
+    ctx.add_section('', [DataSource('d', df)])
+    ctx.add_section('Summary', [
+        KpiRow([{'label': 'Total', 'column': 'value', 'agg': 'sum', 'format': 'number'}], dataset_id='d'),
+        Grid([Panel([BarChart(df, 'region', 'value', title='Horizontal bars', dataset_id='d', horizontal=True)], title='Bar panel')], columns=1),
+    ])
+    raw_html = render_preview(export_preview(ctx))
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(viewport={'width': 1280, 'height': 900})
+        errors = []
+        page.on('pageerror', lambda exc: errors.append(str(exc)))
+        page.route('**/*', lambda route: route.abort())
+        page.set_content('<iframe id="previewHost" sandbox="allow-scripts" style="width:1200px;height:860px;border:0"></iframe>')
+        page.locator('#previewHost').evaluate('(el, doc) => { el.srcdoc = doc; }', raw_html)
+        frame = page.frame_locator('#previewHost')
+        expect(frame.locator('.fw-kpi-card').first).to_be_visible()
+        handle = page.locator('#previewHost').element_handle().content_frame()
+        handle.wait_for_function('window._fwPreviewReady === true && !!document.getElementById("fwrvSelect")')
+        page.evaluate("""() => {
+            const ifr = document.getElementById('previewHost');
+            window._testReviewMsgs = [];
+            window._testReviewChannel = new MessageChannel();
+            window._testReviewChannel.port1.onmessage = (e) => {
+                window._testReviewMsgs.push(e.data);
+                if (e.data && e.data.type === 'ready') {
+                    window._testReviewChannel.port1.postMessage({type: 'select', value: true});
+                }
+            };
+            window._testReviewChannel.port1.start();
+            ifr.contentWindow.postMessage({type: 'fw-native-connect', version: 1}, '*', [window._testReviewChannel.port2]);
+        }""")
+        handle.wait_for_function('document.body.classList.contains("fwrv-selecting")')
+
+        # Click lower target first so the popover below it leaves the upper KPI uncovered,
+        # then click the upper KPI while #fwrvPop is open to verify retargeting.
+        kpi = frame.locator('.fw-kpi-card').first
+        chart_title = frame.locator('.fw-chart-title').first
+        chart_title.click()
+        expect(frame.locator('#fwrvPop')).to_be_visible()
+        kpi.click()
+        expect(frame.locator('#fwrvPop')).to_be_visible()
+        frame.locator('#fwrvPopText').fill('Update KPI card')
+        frame.locator('#fwrvPopQueue').click()
+        page.wait_for_function("() => window._testReviewMsgs.some(m => m && m.type === 'queue_sync' && Array.isArray(m.value) && m.value.length === 1)")
+        synced = page.evaluate("() => window._testReviewMsgs.filter(m => m && m.type === 'queue_sync').pop().value")
+        assert synced[0]['kind'] == 'KPI'
+
+        # Horizontal bar chart vertical drag selects category range.
+        canvas = frame.locator('canvas').first
+        box = canvas.bounding_box()
+        page.mouse.move(box['x'] + box['width'] * 0.5, box['y'] + box['height'] * 0.25)
+        page.mouse.down()
+        page.mouse.move(box['x'] + box['width'] * 0.5, box['y'] + box['height'] * 0.75, steps=5)
+        page.mouse.up()
+        expect(frame.locator('#fwrvPopData')).to_be_visible()
+        expect(frame.locator('#fwrvPopData')).to_contain_text('RANGE')
+        assert errors == []
+        browser.close()

@@ -195,6 +195,9 @@
     .fw-theme-select { font-size: var(--font-size-interface); padding: 6px 24px 6px 8px; }
     .fw-report-chrome .fw-theme-select { padding: 4px 16px 4px 6px; }
 }
+@media (max-width: 767px) {
+    .fw-theme-select, .fw-report-chrome .fw-theme-select { font-size: 16px; min-height: 44px; }
+}
 .fw-anno-bar {
     display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
     padding: 6px 24px;

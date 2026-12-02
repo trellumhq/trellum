@@ -6,11 +6,13 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.core.exceptions import PermissionDenied
-from django.db import transaction
+from django.db import OperationalError, transaction
 from django.utils import timezone
 from django.utils.crypto import constant_time_compare
 
 from apps.core.audit import audit_system
+from apps.reports import quarantine
+from apps.studios.models import StudioRepo
 
 from .models import AssistantSession
 
@@ -82,11 +84,7 @@ def current_for_engine(identifier, ctx):
         browser_current(row, ctx)
 
 
-def read(identifier, **kwargs):
-    # Ownership/fresh access, not expired disclosure, authorizes this local read.
-    studio, actor, session = work.context(**kwargs)
-    row = owned(identifier, dict(studio=studio, actor=actor, session=session))
-    attempt = Attempt.objects.filter(pk=row.pk).first()
+def _read(row, attempt):
     state = row.state
     if attempt:
         state = attempt.state
@@ -103,6 +101,14 @@ def read(identifier, **kwargs):
         'state': state, 'repository_commit': attempt.observed_commit if attempt else None,
         'live': False, 'cancel_requested': row.state == 'cancelled',
         'reconciling': state == 'unconfirmed' and row.checks < MAX_CHECKS and row.state in ACTIVE}
+
+
+def read(identifier, **kwargs):
+    # Ownership/fresh access, not expired disclosure, authorizes this local read.
+    studio, actor, session = work.context(**kwargs)
+    row = owned(identifier, dict(studio=studio, actor=actor, session=session))
+    attempt = Attempt.objects.filter(pk=row.pk).first()
+    return _read(row, attempt)
 
 
 @transaction.atomic
@@ -201,15 +207,33 @@ def process_next(*, pools=None, shutdown=None):
                 else attempt.state if attempt else 'queued')
             _finish(identifier, worker, {'prepared': 'queued', 'dispatching': 'publishing'}.get(state, state))
             worked = True
-        except (reviews.ReviewBusy, work.WorkLimitReached):
-            if worker:
-                _finish(identifier, worker, 'queued')
-        except Operation.DoesNotExist:
-            pass  # Private erasure is final; independent slots are untouched.
-        except (PermissionDenied, work.WorkError, publisher.Refused, admission.Intent.DoesNotExist):
+        except (reviews.ReviewBusy, work.WorkLimitReached, quarantine.QuarantineBusy, OperationalError):
             if worker:
                 attempt = Attempt.objects.filter(pk=identifier).first()
-                _finish(identifier, worker, 'unconfirmed_done' if attempt and attempt.permitted_at else 'refused')
+                retry_state = ('continuing' if attempt and attempt.state == 'succeeded'
+                               else 'unconfirmed' if attempt and attempt.permitted_at
+                               else 'queued')
+                _finish(identifier, worker, retry_state)
+        except Operation.DoesNotExist:
+            pass  # Private erasure is final; independent slots are untouched.
+        except (PermissionDenied, work.WorkError, publisher.Refused, admission.Intent.DoesNotExist, StudioRepo.DoesNotExist):
+            if worker:
+                attempt = Attempt.objects.filter(pk=identifier).first()
+                if attempt and attempt.state == 'succeeded':
+                    saved = Operation.objects.filter(pk=identifier).values_list('policy', flat=True).first()
+                    from . import disclosure_approval as disclosure
+                    terminal = 'saved' if saved == disclosure.POLICY else 'succeeded'
+                else:
+                    terminal = 'unconfirmed_done' if attempt and attempt.permitted_at else 'refused'
+                _finish(identifier, worker, terminal)
+    return worked
+
+
+def _publication_tick(*, pools, shutdown):
+    worked = process_next(pools=pools, shutdown=shutdown)
+    from . import native_activation
+    native_activation.process_next(pools=pools)
+    native_activation.purge_expired(limit=2)
     return worked
 
 
@@ -217,25 +241,6 @@ def start_for_worker(*, is_runner, pools):
     if not is_runner:
         return None
     from .review_preparation import ReviewThread
-    class PublicationThread(ReviewThread):
-        def run(self):
-            from django.db import close_old_connections, connections
-            try:
-                while not self.shutdown.is_set():
-                    close_old_connections()
-                    try:
-                        process_next(pools=self.pools, shutdown=self.shutdown)
-                        from . import native_activation
-                        native_activation.process_next(pools=self.pools)
-                        native_activation.purge_expired(limit=2)
-                    except Exception:
-                        pass  # Durable claims/backoff survive; no private traceback.
-                    finally:
-                        connections.close_all()
-                    self.shutdown.wait(1)
-            finally:
-                connections.close_all()
-    thread = PublicationThread(pools)
-    thread.name = 'private-publication'
+    thread = ReviewThread(pools, name='private-publication', tick=_publication_tick)
     thread.start()
     return thread

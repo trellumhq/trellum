@@ -213,7 +213,7 @@ def _protection(session):
         return 'deferred_active'
     from .storage_models import ChatStorageReservation
     if ChatStorageReservation.objects.filter(session_id=sid, recovery_bytes__gt=0).exclude(
-            call_id='').exclude(call_id__startswith='proposal:').exists():
+            call_id='').exclude(call_id__startswith='proposal:').exclude(call_id__startswith='decision:').exists():
         return 'deferred_uncertain'
     return None
 

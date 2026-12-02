@@ -377,9 +377,9 @@ def release(session, *, provider=False):
             acknowledged = SourceQuery.objects.filter(session_id=row.pk,
                 idempotency_key=record.call_id[len('source:'):],
                 state__in=['succeeded', 'failed', 'cancelled']).exists()
-        if record.call_id.startswith('proposal:'):
+        if record.call_id.startswith(('proposal:', 'decision:')):
             from .models import ProposedAction
-            acknowledged = ProposedAction.objects.filter(pk=record.call_id.split(':')[1],
+            acknowledged = ProposedAction.objects.filter(pk=record.call_id.split(':', 1)[1],
                 status__in=['executed', 'failed', 'rejected', 'expired']).exists()
         if (provider and not record.call_id) or (acknowledged and not pending):
             eligible.append(record)
@@ -413,6 +413,7 @@ def tool_admission(toolbox, name, args):
 
 _PRIVATE_EFFECT_TOOLS = frozenset({'create_private_source', 'append_private_source', 'run_private_source'})
 _SOURCE_EFFECT_TOOLS = frozenset({'describe_source', 'query_source', 'fetch_api_source', 'read_tabular_source'})
+_PROPOSAL_TOOLS = frozenset({'configure_data_source', 'test_data_source', 'run_report', 'publish_repo_changes', 'create_alert', 'update_alert'})
 
 
 def _is_effect_tool(toolbox, name):
@@ -421,6 +422,8 @@ def _is_effect_tool(toolbox, name):
     extra = getattr(toolbox, '_extra', {}).get(name)
     if extra and extra[0].get('mutates'):
         return True
+    if name in _PROPOSAL_TOOLS:
+        return False
     from .tools import _MUTATING
     if name in _MUTATING:
         return True
@@ -493,12 +496,34 @@ def record_receipt(instance, session_id, payload):
 @transaction.atomic
 def erased(session_id):
     """Content accounting rolls back with deletion; uncertain reservations survive."""
-    from .models import AssistantSession
+    from .models import AssistantSession, ProposedAction
     row = _lock(AssistantSession(pk=session_id))
     ledger = _ledger(row.org_id)
     if row.storage_bytes is not None:
         ledger.ordinary_bytes -= row.storage_bytes - (row.storage_recovery_bytes or 0)
         ledger.recovery_bytes -= row.storage_recovery_bytes or 0
+    approved_proposals = set(
+        ProposedAction.objects.filter(session_id=row.pk, status=ProposedAction.APPROVED)
+        .values_list('pk', flat=True)
+    )
+    for reservation in _reservations(row).select_for_update():
+        drop = reservation.call_id == ''
+        if reservation.call_id.startswith(('decision:', 'proposal:')):
+            try:
+                drop = int(reservation.call_id.split(':', 1)[1]) not in approved_proposals
+            except (ValueError, IndexError):
+                drop = True
+        elif reservation.call_id.startswith('legacy:proposedaction:'):
+            try:
+                drop = int(reservation.call_id.split(':', 2)[2]) not in approved_proposals
+            except (ValueError, IndexError):
+                drop = True
+        if drop:
+            ledger.ordinary_reserved -= reservation.ordinary_bytes
+            ledger.recovery_reserved -= reservation.recovery_bytes
+            ledger.recovery_bytes -= RESERVATION_METADATA_BYTES
+            _receipt_delta(row.pk, -RESERVATION_METADATA_BYTES)
+            reservation.delete()
     ledger.save()
 
 
@@ -655,6 +680,21 @@ def install_receipt_hooks():
             dispatch_uid='chat-storage-delete-' + model._meta.model_name)
 
 
+def _projected_payload(instance):
+    from django.db import models as dj_models
+    payload = model_payload(instance)
+    if instance._state.adding:
+        for field in instance._meta.concrete_fields:
+            if payload.get(field.attname) is None and isinstance(field, (dj_models.AutoField, dj_models.BigAutoField, dj_models.SmallAutoField)):
+                payload[field.attname] = 9223372036854775807
+            elif getattr(field, 'auto_now_add', False) or getattr(field, 'auto_now', False):
+                if isinstance(field, dj_models.DateTimeField):
+                    payload[field.attname] = '2026-12-31 23:59:59.999999+00:00'
+                elif isinstance(field, dj_models.DateField):
+                    payload[field.attname] = '2026-12-31'
+    return payload
+
+
 @transaction.atomic
 def prepare_record(instance, session_id, *, recovery=0):
     """Admission before inserting a standalone durable record.
@@ -662,17 +702,19 @@ def prepare_record(instance, session_id, *, recovery=0):
     Effect adapters reserve their full acknowledgement separately, before their
     mutation. This also bounds direct job creation before a worker can see it.
     """
+    import uuid
     from .models import AssistantSession
     row = _lock(AssistantSession(pk=session_id))
     kind = instance._meta.model_name
     receipt_nodes = max(65536, FRAME_BYTES // 2) if kind == 'sourcequery' else 65536
-    needed = len(serialized(model_payload(instance), maximum=FRAME_BYTES, nodes=receipt_nodes)) + RECEIPT_METADATA_BYTES
+    needed = len(serialized(_projected_payload(instance), maximum=FRAME_BYTES, nodes=receipt_nodes)) + RECEIPT_METADATA_BYTES
     available = sum(_reservations(row).values_list('recovery_bytes', flat=True))
     if available >= needed:
         return
     amount = max(recovery, needed) - available
-    reserve(row, key='record:' + kind + ':' + str(instance.pk),
-        binding=[kind, str(instance.pk)], recovery=amount)
+    ident = str(instance.pk) if instance.pk is not None else uuid.uuid4().hex
+    reserve(row, key='record:' + kind + ':' + ident,
+        binding=[kind, ident], recovery=amount)
 
 
 @transaction.atomic
@@ -815,14 +857,18 @@ def _close_unadmitted_trailing_tools(row, state, *, submit_only=False):
     if not unanswered:
         state.pop('_continuation_error', None)
         return True
-    if submit_only:
-        from .tools import _MUTATING
-        protected = _PRIVATE_EFFECT_TOOLS | _SOURCE_EFFECT_TOOLS | _MUTATING
-        if any(b.get('name') in protected for b in unanswered):
-            return False
     resp_id = origin.get('_response_identity') or ''
+    gen = origin.get('_generation') or ''
     if resp_id and _reservations(row).filter(response_identity=resp_id).exists():
         return False
+    if submit_only:
+        from .models import PrivateInvocation
+        from .tools import _MUTATING
+        protected = _PRIVATE_EFFECT_TOOLS | _SOURCE_EFFECT_TOOLS | _MUTATING
+        has_provenance = bool(resp_id and gen) and not PrivateInvocation.objects.filter(
+            session_id=row.pk, response_identity=resp_id).exists()
+        if not has_provenance and any(b.get('name') in protected for b in unanswered):
+            return False
     for call in unanswered:
         transcript.append({
             'role': 'tool',

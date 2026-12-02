@@ -834,3 +834,121 @@ class TestAuditRegressions:
         ))
         assert events[-1]["code"] == "provider"
         assert events[-1]["detail"].startswith("quota:")
+
+    def test_unadmitted_protected_tool_before_admission_recovers_on_next_turn(
+        self, login, make_user, grant_studio, org, studio_tree, prefix, assistant_config, fake_llm
+    ):
+        import uuid
+        from apps.assistant.models import SourceReadGrant
+        from apps.core import roles
+        from apps.datasources.models import DataSource
+
+        dev = make_user("dev-metering@demo.example", org=org)
+        grant_studio(dev, studio_tree, roles.DEVELOPER)
+        source = DataSource.objects.create(
+            studio=studio_tree, name="wh", type="postgres",
+            config={"host": "synthetic.invalid"}, credentials={"user": "u", "password": "p"},
+        )
+        grant = SourceReadGrant.objects.create(
+            studio=studio_tree, datasource=source, enabled=True, relations=["analytics.sales"],
+        )
+        grant.users.add(dev)
+        ws_session = AssistantSession.objects.create(
+            user=dev, org=org, studio=studio_tree, purpose="workspace",
+            state={
+                "transcript": [
+                    {"role": "user", "content": "query it"},
+                    {
+                        "role": "assistant",
+                        "content": [{
+                            "type": "tool_use",
+                            "id": "tu_unadmitted",
+                            "name": "query_source",
+                            "input": {"grant_id": str(grant.pk), "sql": "SELECT 1"},
+                        }],
+                        "_response_identity": "resp_unadmitted",
+                        "_generation": str(uuid.uuid4()),
+                    },
+                ],
+                "_continuation_error": True,
+            },
+        )
+        fake_llm(FakeResponse([ToolUseBlock("finish", "submit_answer", {"mode": "limitation"})], "tool_use"))
+        c = login(dev)
+        resp = c.post(
+            f"{prefix}/sessions/{ws_session.pk}/message?purpose=workspace",
+            data=json.dumps({"message": "try again"}),
+            content_type="application/json",
+        )
+        assert resp.status_code == 200
+        events = frames(resp)
+        assert any(name == "done" for name, _ in events)
+        ws_session.refresh_from_db()
+        assert not ws_session.state.get("_continuation_error")
+
+    def test_failed_proposal_approve_after_claim_does_not_brick_chat(
+        self, login, make_user, grant_studio, org, studio_tree, prefix, report_row, make_assistant_config, fake_llm, monkeypatch
+    ):
+        from datetime import timedelta
+        from django.db import DatabaseError
+        from django.utils import timezone
+        from apps.assistant import actions
+        from apps.assistant.models import ProposedAction
+        from apps.core import roles
+
+        make_assistant_config(org, actions_enabled=True)
+        dev = make_user("dev-proposal@demo.example", org=org)
+        grant_studio(dev, studio_tree, roles.DEVELOPER)
+        dev_session = AssistantSession.objects.create(user=dev, org=org, studio=studio_tree, purpose="portal")
+        proposal = ProposedAction.objects.create(
+            session=dev_session,
+            org=org,
+            studio=studio_tree,
+            user=dev,
+            tool="run_report",
+            status=ProposedAction.PROPOSED,
+            required_role=roles.DEVELOPER,
+            arguments={"slug": report_row.slug},
+            expires_at=timezone.now() + timedelta(minutes=10),
+        )
+        monkeypatch.setattr(actions, "execute", lambda *a, **kw: (_ for _ in ()).throw(DatabaseError("boom")))
+        c = login(dev)
+        approve_resp = c.post(
+            f"{prefix}/proposals/{proposal.pk}/approve?purpose=portal",
+            data=json.dumps({}),
+            content_type="application/json",
+        )
+        assert approve_resp.status_code == 200
+        assert approve_resp.json()["status"] == ProposedAction.FAILED
+        proposal.refresh_from_db()
+        assert proposal.status == ProposedAction.FAILED
+
+        fake_llm(FakeResponse([ToolUseBlock("finish", "submit_answer", {"mode": "limitation"})], "tool_use"))
+        msg_resp = c.post(
+            f"{prefix}/sessions/{dev_session.pk}/message?purpose=portal",
+            data=json.dumps({"message": "continue after failure"}),
+            content_type="application/json",
+        )
+        assert msg_resp.status_code == 200
+        assert any(name == "done" for name, _ in frames(msg_resp))
+
+        # When a proposal legitimately remains APPROVED, session_message reports action_unconfirmed.
+        ProposedAction.objects.create(
+            session=dev_session,
+            org=org,
+            studio=studio_tree,
+            user=dev,
+            tool="run_report",
+            status=ProposedAction.APPROVED,
+            required_role=roles.DEVELOPER,
+            arguments={"slug": report_row.slug},
+            expires_at=timezone.now() + timedelta(minutes=10),
+        )
+        blocked_resp = c.post(
+            f"{prefix}/sessions/{dev_session.pk}/message?purpose=portal",
+            data=json.dumps({"message": "blocked by approved proposal"}),
+            content_type="application/json",
+        )
+        assert blocked_resp.status_code == 409
+        assert blocked_resp.json()["code"] == "action_unconfirmed"
+

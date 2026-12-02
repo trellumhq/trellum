@@ -30,7 +30,7 @@ from apps.studios.models import StudioRepo
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize('phone', [False, pytest.param(True, marks=pytest.mark.heavy)])
 def test_real_compact_save_activate_and_reload(native, live_server, login, monkeypatch, settings,
-                                               make_group, attach_group, member, make_user, phone):
+                                               make_group, attach_group, member, make_user, phone, tmp_path):
     ctx, source, revision, candidate, repo, preparation = native
     settings.TRELLUM_REPORT_SCOPED_ACCESS_READY = True
     monkeypatch.setenv('DJANGO_ALLOW_ASYNC_UNSAFE', 'true')
@@ -58,7 +58,7 @@ def test_real_compact_save_activate_and_reload(native, live_server, login, monke
     client = login(ctx['actor'])
     studio = ctx['studio']; chat = ctx['session']
     base = f'{live_server.url}/s/{studio.org.slug}/{studio.slug}'
-    artifacts = Path(os.environ['TRELLUM_UI_ARTIFACTS']); artifacts.mkdir(parents=True, exist_ok=True)
+    artifacts = Path(os.environ.get('TRELLUM_UI_ARTIFACTS', str(tmp_path))); artifacts.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
         context = browser.new_context(viewport={'width': 390 if phone else 1600, 'height': 844 if phone else 900})

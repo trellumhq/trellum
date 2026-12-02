@@ -4,7 +4,9 @@ import threading
 import uuid
 
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db import close_old_connections, connections, transaction
+from django.db import OperationalError, close_old_connections, connections, transaction
+from django.db.models import CharField, Exists, OuterRef, Q, Value
+from django.db.models.functions import Cast, Concat
 from django.utils import timezone
 
 from apps.core.audit import audit_system
@@ -207,7 +209,15 @@ def read(identifier, **kwargs):
         state = check['state']
     if state == 'done' and check['state'] != 'success':
         state = 'stale'
+    reasons = {
+        'collision': 'A report already exists at this repository path. Choose a different report slug before publishing.',
+        'unsupported': 'This repository configuration does not support the read-only check.',
+        'failure': 'The repository check failed or expired before completion.',
+        'stale': 'The report source, destination, or access changed; check the report again.',
+        'cancelled': 'Check cancelled. Your report and chat are kept.',
+    }
     return {'operation_id': str(row.pk), 'state': state, 'remote_state': check['state'],
+        'reason': reasons.get(state, ''),
         'fresh_until': check['fresh_until'], 'review_id': str(row.review_id) if row.review_id else None,
         'revision': str(row.revision_id), 'audience': row.request['audience']['audience'],
         'audience_grants': row.request['audience']['grants'], 'publishable': False}
@@ -302,7 +312,17 @@ def _complete(identifier, *, renderer, native_output, preview_state, document_ou
 def process_next(*, pools=None, shutdown=None):
     """Only explicitly admitted operations; no arbitrary internal verifier rows."""
     remote.recover()
-    rows = Preparation.objects.filter(state='pending').exclude(verification__state='running')
+    from apps.reports import quarantine
+    from .document_models import DocumentPreviewPreparation
+    from .preview_models import PreviewPreparation
+    active_key = Concat(Value('review:'), Cast(OuterRef('pk'), output_field=CharField()))
+    active_preview = PreviewPreparation.objects.filter(
+        candidate__revision_id=OuterRef('revision_id'), idempotency_key=active_key, state__in=('accepted', 'running'))
+    active_doc = DocumentPreviewPreparation.objects.filter(
+        revision_id=OuterRef('revision_id'), idempotency_key=active_key, state__in=('accepted', 'running'))
+    rows = (Preparation.objects.filter(state='pending')
+            .exclude(verification__state='running')
+            .exclude(Q(verification__state='success') & (Exists(active_preview) | Exists(active_doc))))
     if pools:
         rows = rows.filter(work__studio__pool__in=pools)
     ids = list(rows.order_by('created_at', 'pk').values_list('pk', flat=True)[:BATCH])
@@ -319,40 +339,44 @@ def process_next(*, pools=None, shutdown=None):
             attempted = remote.run_once(row.verification_id, shutdown=shutdown, **ctx)
             complete(identifier, **ctx)
             worked = worked or attempted is not None or not Preparation.objects.filter(pk=identifier, state='pending').exists()
-        except reviews.ReviewBusy:
+        except (reviews.ReviewBusy, quarantine.QuarantineBusy, OperationalError):
             continue  # Local contention never cancels another worker's operation.
         except Preparation.DoesNotExist:
             continue  # Private erasure is final.
         except (PermissionDenied, work.WorkError, remote.Refused):
-            with transaction.atomic():
-                reviews._lock_scope()
-                row = Preparation.objects.filter(pk=identifier, state='pending').first()
-                if row:
-                    remote.Verification.objects.filter(pk=row.verification_id).exclude(state='cancelled').update(state='stale', proof=None)
-                    _transition(row, 'stale')
-                    worked = True
+            try:
+                with transaction.atomic():
+                    reviews._lock_scope()
+                    row = Preparation.objects.filter(pk=identifier, state='pending').first()
+                    if row:
+                        remote.Verification.objects.filter(pk=row.verification_id).exclude(state='cancelled').update(state='stale', proof=None)
+                        _transition(row, 'stale')
+                        worked = True
+            except (reviews.ReviewBusy, OperationalError):
+                continue
     return worked
 
 
 class ReviewThread(threading.Thread):
-    def __init__(self, pools):
-        super().__init__(name='source-review-preparation', daemon=True)
+    def __init__(self, pools, *, name='source-review-preparation', tick=None, timeout=None):
+        super().__init__(name=name, daemon=True)
         self.pools, self.shutdown = pools, threading.Event()
+        self._tick, self._timeout = tick or process_next, timeout
 
     def stop(self):
         self.shutdown.set()
         # A stalled authority/database read must not block worker shutdown forever.
         # Only run_once after kill/reap, or bounded recovery, can release capacity.
-        self.join(timeout=SHUTDOWN_WAIT)
+        self.join(timeout=SHUTDOWN_WAIT if self._timeout is None else self._timeout)
         if self.is_alive():
-            logger.warning('Source review worker shutdown timed out; reservations retained')
+            logger.warning('%s worker shutdown timed out; reservations retained', self.name)
 
     def run(self):
         try:
             while not self.shutdown.is_set():
                 close_old_connections()
                 try:
-                    worked = process_next(pools=self.pools, shutdown=self.shutdown)
+                    worked = bool(self._tick(pools=self.pools, shutdown=self.shutdown))
                 except Exception:  # noqa: BLE001 - retain leases, sanitize private failures
                     worked = False  # Never log private exception bodies or replay claims.
                 finally:

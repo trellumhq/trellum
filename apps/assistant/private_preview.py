@@ -17,6 +17,7 @@ from django.utils import timezone
 from . import preview_process as process
 from . import work
 from .analysis_models import AnalysisCandidate
+from .payload_tombstones import GeneratedDataExpired
 from .preview_models import PreparedPreview as Output
 from .preview_models import PreviewPreparation as Job
 from .preview_models import PreviewReservation as Slot
@@ -46,7 +47,6 @@ def _candidate(identifier, *, studio, actor, session, content=False, allow_expir
         result = read_candidate(identifier, studio=studio, actor=actor, session=session,
                                 content=content, max_bytes=process.MAX_INPUT, kind='report')
         if result[0].data_expired_at is not None and not allow_expired:
-            from .payload_tombstones import GeneratedDataExpired
             raise GeneratedDataExpired()
         _check(result[1].source_kind != 'analysis')
         return result
@@ -55,20 +55,72 @@ def _candidate(identifier, *, studio, actor, session, content=False, allow_expir
 
 
 @transaction.atomic
-def recover():
+def recover_jobs(
+    model,
+    *,
+    pending_ttl,
+    audit_fn=None,
+    audit_event='preview_expired',
+    stale_message='Preview preparation expired. Start a new preparation.',
+    expired_message=None,
+):
     work.lock_scope()
     now = timezone.now()
-    rows = list(Job.objects.filter(Q(state='accepted', accepted_at__lte=now - PENDING_TTL)
-                | Q(state='running', lease_expires_at__lte=now)).order_by('accepted_at')[:100])
+    rows = list(model.objects.filter(
+        Q(state='accepted', accepted_at__lte=now - pending_ttl)
+        | Q(state='running', lease_expires_at__isnull=False, lease_expires_at__lte=now)
+    ).order_by('accepted_at')[:100])
     for job in rows:
-        job.state = 'failed' if job.state == 'accepted' else 'unconfirmed'
-        job.message = 'Preview preparation expired. Start a new preparation.'
+        expired_accepted = job.state == 'accepted'
+        job.state = 'failed' if expired_accepted else 'unconfirmed'
+        job.message = (expired_message or stale_message) if expired_accepted else stale_message
         job.finished_at = now
         job.save(update_fields=['state', 'message', 'finished_at'])
-        _audit_job(job, 'preview_expired')
-        Slot.objects.filter(pk=job.pk, started=False).delete()
+        if audit_fn is not None:
+            audit_fn(job, audit_event)
+        if expired_accepted:
+            Slot.objects.filter(pk=job.pk, started=False).delete()
         # A started slot is released only by the owner after process reaping.
     return len(rows)
+
+
+def check_slot_capacity(session_id, org_id):
+    for rows, ceiling in (
+        (Slot.objects.filter(conversation_id=session_id), 2),
+        (Slot.objects.filter(organization_id=org_id), 4),
+        (Slot.objects.all(), 16),
+    ):
+        if rows.count() >= ceiling:
+            raise work.WorkLimitReached('Private preview capacity is occupied.')
+
+
+@transaction.atomic
+def fail_job(model, identifier, message, *, lease_token=None, unconfirmed=False,
+             audit_fn=None, audit_event='preview_failed'):
+    work.lock_scope()
+    rows = model.objects.filter(pk=identifier, state__in=ACTIVE)
+    rows = rows.filter(lease_token=lease_token) if lease_token else rows.filter(state='accepted')
+    job = rows.first()
+    if job is not None:
+        rows.update(state='unconfirmed' if unconfirmed else 'failed', message=message[:200], finished_at=timezone.now())
+        if audit_fn is not None:
+            audit_fn(job, audit_event)
+    Slot.objects.filter(pk=identifier, started=False).delete()
+
+
+def cancel_job(job, *, audit_fn=None, audit_event='preview_cancelled'):
+    """Caller owns the private mutation lock and has resolved the exact job."""
+    if job.state in (*ACTIVE, 'ready'):
+        job.state, job.finished_at = 'cancelled', timezone.now()
+        job.save(update_fields=['state', 'finished_at'])
+        if audit_fn is not None:
+            audit_fn(job, audit_event)
+        Slot.objects.filter(pk=job.pk, started=False).delete()
+    return {'id': str(job.pk), 'state': job.state}
+
+
+def recover():
+    return recover_jobs(Job, pending_ttl=PENDING_TTL, audit_fn=_audit_job)
 
 
 def admit(candidate, *, idempotency_key, studio, actor, session):
@@ -92,10 +144,7 @@ def _admit(candidate, *, idempotency_key, renderer, studio, actor, session):
         return old
     if Job.objects.filter(candidate__run__org_id=studio.org_id).count() >= 8192:
         raise work.WorkLimitReached('Private preparation history is full; discard unneeded work.')
-    for rows, ceiling in ((Slot.objects.filter(conversation_id=session.pk), 2),
-                          (Slot.objects.filter(organization_id=studio.org_id), 4), (Slot.objects.all(), 16)):
-        if rows.count() >= ceiling:
-            raise work.WorkLimitReached('Private preview capacity is occupied.')
+    check_slot_capacity(session.pk, studio.org_id)
     # Reserve worst-case output space at admission, not just after rendering.
     work._quota(session, studio.org_id, process.MAX_OUTPUT)
     job = Job.objects.create(candidate=candidate, idempotency_key=idempotency_key, binding=binding, renderer=renderer)
@@ -161,16 +210,8 @@ def _finish_prepared(job, context, result, message, size, digest):
     return True
 
 
-@transaction.atomic
 def _failed(identifier, message, *, lease_token=None, unconfirmed=False):
-    work.lock_scope()
-    rows = Job.objects.filter(pk=identifier, state__in=ACTIVE)
-    rows = rows.filter(lease_token=lease_token) if lease_token else rows.filter(state='accepted')
-    job = rows.first()
-    if job is not None:
-        rows.update(state='unconfirmed' if unconfirmed else 'failed', message=message[:200], finished_at=timezone.now())
-        _audit_job(job, 'preview_failed')
-    Slot.objects.filter(pk=identifier, started=False).delete()
+    return fail_job(Job, identifier, message, lease_token=lease_token, unconfirmed=unconfirmed, audit_fn=_audit_job)
 
 
 def run_once():
@@ -227,12 +268,14 @@ def _job(identifier, context, *, allow_expired=False):
 def status(identifier, **context):
     recover()
     job = _job(identifier, context, allow_expired=True)
-    expired = job.candidate.data_expired_at is not None
+    output = Output.objects.defer('content').filter(preparation=job).first()
+    expired_at = job.candidate.data_expired_at or (output.data_expired_at if output is not None else None)
+    expired = expired_at is not None
     return {'id': str(job.pk), 'state': 'data_expired' if expired else job.state,
             'message': 'Generated data expired. Your source is saved.' if expired else job.message,
             'candidate': str(job.candidate_id),
             'generated_at': job.candidate.created_at.isoformat(),
-            'data_expired_at': job.candidate.data_expired_at.isoformat() if expired else None}
+            'data_expired_at': expired_at.isoformat() if expired else None}
 
 
 def deliver(identifier, **context):
@@ -242,11 +285,17 @@ def deliver(identifier, **context):
     if renderer != job.renderer:
         raise work.WorkError('The installed renderer changed. Prepare this report again.')
     row = Output.objects.defer('content').get(preparation=job)
+    if row.data_expired_at is not None:
+        raise GeneratedDataExpired()
     _check(row.binding == job.binding and row.renderer == renderer and row.candidate_id == job.candidate_id
-           and row.revision_id == job._source_revision.pk and row.byte_count <= process.MAX_OUTPUT)
+           and row.revision_id == job._source_revision.pk and 0 < row.byte_count <= process.MAX_OUTPUT)
     result = row.content
+    if result is None:
+        raise GeneratedDataExpired()
     if len(json.dumps(result, ensure_ascii=True).encode()) > process.MAX_OUTPUT:
         raise work.WorkError('The prepared report exceeds its output limit.')
+    if row.content_digest is not None and work.digest(result) != row.content_digest:
+        raise work.WorkError('Prepared report integrity check failed.')
     return {**result, 'id': str(row.pk), 'revision': str(row.revision_id),
             'revision_number': job._source_revision.number, 'candidate': str(row.candidate_id), 'preparation': str(job.pk)}
 
@@ -264,6 +313,8 @@ def _keep(identifier, renderer, context):
     job = _job(identifier, context)
     _check(job.state == 'ready' and job.renderer == renderer)
     row = Output.objects.defer('content').get(preparation=job)
+    if row.data_expired_at is not None:
+        raise GeneratedDataExpired()
     candidate, revision, source, binding, _ = _candidate(job.candidate_id, **context)
     _check(row.binding == binding and row.renderer == renderer and row.revision_id == revision.pk
            and row.candidate_id == candidate.pk)
@@ -276,17 +327,11 @@ def _keep(identifier, renderer, context):
 @transaction.atomic
 def cancel(identifier, **context):
     work.lock_scope()
-    return _cancel_job(_job(identifier, context))
+    return _cancel_job(_job(identifier, context, allow_expired=True))
 
 
 def _cancel_job(job):
-    """Caller owns the private mutation lock and has resolved the exact job."""
-    if job.state in (*ACTIVE, 'ready'):
-        job.state, job.finished_at = 'cancelled', timezone.now()
-        job.save(update_fields=['state', 'finished_at'])
-        _audit_job(job, 'preview_cancelled')
-        Slot.objects.filter(pk=job.pk, started=False).delete()
-    return {'id': str(job.pk), 'state': job.state}
+    return cancel_job(job, audit_fn=_audit_job)
 
 
 def overview(*, studio, actor, session, page=1):

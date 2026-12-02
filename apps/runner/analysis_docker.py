@@ -10,7 +10,7 @@ Each private run executes inside a throwaway sibling Docker container with:
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from datetime import timedelta
 import hashlib
 import logging
@@ -22,6 +22,7 @@ import socket
 import stat
 import threading
 import time
+from types import SimpleNamespace
 import uuid
 
 from django.conf import settings
@@ -30,7 +31,7 @@ from django.utils import timezone
 
 from apps.assistant import agent_runs as runs, work
 from apps.assistant.analysis_candidates import CandidateOutput, exact_termination
-from apps.assistant.analysis_controller import _mark_stop, _outside_transaction, _revision_request
+from apps.assistant.analysis_controller import AnalysisController, _mark_stop, _outside_transaction, _revision_request
 from apps.assistant.analysis_models import AnalysisExecutionReceipt as Record
 from apps.assistant.analysis_receipts import ReceiptWriter, decode
 from apps.assistant.run_models import AgentRun
@@ -47,11 +48,6 @@ PRIVATE_EXECUTION_LABEL = "trellum.execution"
 PRIVATE_ATTEMPT_LABEL = "trellum.attempt"
 PREVIEW_PYTHON = "/opt/trellum-preview/bin/python"
 STAGING_ROOT_NAME = "_private_runs"
-
-
-@dataclass(frozen=True)
-class _DockerConfig:
-    profile: Profile
 
 
 def _normalize_image_ref(configured: str, image_id: str) -> str:
@@ -71,7 +67,7 @@ def _normalize_image_ref(configured: str, image_id: str) -> str:
 
 def _read_regular_file(path: Path, max_bytes: int) -> bytes:
     """Open strictly without following symlinks and read bounded UTF-8 JSON bytes."""
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     fd = os.open(str(path), flags)
     try:
         st = os.fstat(fd)
@@ -311,16 +307,17 @@ class DockerAnalysisRuntime:
             return
         raise AnalysisError(Code.UNCONFIRMED)
 
-    def _guard(self, run, pins, writer, deadline, context):
-        require(timezone.now() < deadline, Code.STALE)
-        require(runs.renew_lease(run, lease_token=run.lease_token, **context), Code.STALE)
-        work.provenance_for((), inherited=pins, **context)
-        row = Record.objects.filter(pk=run.pk).first()
-        if writer.version:
-            require(row is not None and row.version == writer.version and row.owner == writer.owner, Code.STALE)
-        fresh, current, user, conversation = runs._authorized(run, **context)
-        revision = runs._input(fresh, current, user, conversation)
-        require(not work.WorkRevision.objects.filter(work_id=fresh.work_id, number__gt=revision.number).exists(), Code.STALE)
+    _guard = AnalysisController._guard
+
+    def _sweep_execution(self, exec_id) -> None:
+        target = str(exec_id)
+        for c in self._docker().containers.list(
+            all=True, filters={"label": f"{PRIVATE_EXECUTION_LABEL}={target}"}
+        ):
+            labels = getattr(c, "labels", None) or {}
+            if PRIVATE_EXECUTION_LABEL in labels and labels[PRIVATE_EXECUTION_LABEL] != target:
+                continue
+            self._destroy_and_confirm(c.id)
 
     def run_once(self, run, **context):
         _outside_transaction()
@@ -335,7 +332,7 @@ class DockerAnalysisRuntime:
         try:
             image_id, pinned_image = self._resolve_image()
             profile = self._build_profile(pinned_image)
-            config = _DockerConfig(profile=profile)
+            config = SimpleNamespace(profile=profile)
             identity = Identity(claimed.pk, lease_token, 1)
             fresh, current, user, conversation = runs._authorized(claimed, **context)
             revision = runs._input(fresh, current, user, conversation)
@@ -522,15 +519,14 @@ class DockerAnalysisRuntime:
         except Exception:
             logger.exception("Private Docker analysis attempt failed", extra={"execution_id": str(claimed.pk)})
             _mark_stop(claimed.pk, lease_token)
-            if container_id is not None:
-                try:
+            try:
+                if container_id is not None:
                     self._destroy_and_confirm(container_id)
-                    runs.reconcile_stopped(claimed.pk, verify_stopped=lambda execution: execution == claimed.pk)
-                except Exception:
-                    pass
-            else:
-                # No container was ever created; safe to reconcile stopped immediately.
+                else:
+                    self._sweep_execution(claimed.pk)
                 runs.reconcile_stopped(claimed.pk, verify_stopped=lambda execution: execution == claimed.pk)
+            except Exception:
+                pass
             return False
         finally:
             _remove_tree(staging_dir)
@@ -538,27 +534,59 @@ class DockerAnalysisRuntime:
     def recover(self):
         _outside_transaction()
         runs.recover_expired()
-        rows = runs.pending_stops()
-        confirmed = 0
-        for item in rows:
-            exec_id = item["id"]
-            try:
-                row = Record.objects.filter(pk=exec_id).first()
-                if row is not None:
-                    saved = decode(row.receipt)
-                    if saved.sandbox_id:
+        after = getattr(self, "_recovery_cursor", None)
+        scanned = confirmed = 0
+        for _ in range(4):
+            rows = runs.pending_stops(after=after)
+            if not rows and after is not None:
+                after = None
+                rows = runs.pending_stops()
+            if not rows:
+                after = None
+                break
+            scanned += len(rows)
+            for item in rows:
+                exec_id = item["id"]
+                try:
+                    row = Record.objects.filter(pk=exec_id).first()
+                    saved = decode(row.receipt) if row is not None else None
+                    if saved is not None and saved.sandbox_id:
                         self._destroy_and_confirm(saved.sandbox_id)
-                else:
-                    # Also sweep any labeled orphan container for this execution.
-                    for c in self._docker().containers.list(
-                        all=True, filters={"label": f"{PRIVATE_EXECUTION_LABEL}={exec_id}"}
-                    ):
-                        self._destroy_and_confirm(c.id)
-                if runs.reconcile_stopped(exec_id, verify_stopped=lambda eid, target=exec_id: str(eid) == str(target)):
-                    confirmed += 1
-            except Exception:
-                pass
-        return {"scanned": len(rows), "confirmed": confirmed}
+                    else:
+                        self._sweep_execution(exec_id)
+                    if runs.reconcile_stopped(exec_id, verify_stopped=lambda eid, target=exec_id: str(eid) == str(target)):
+                        confirmed += 1
+                except Exception:
+                    pass
+            after = rows[-1]["id"]
+        self._recovery_cursor = after
+        try:
+            labeled = self._docker().containers.list(all=True, filters={"label": f"{PRIVATE_SANDBOX_LABEL}=1"})
+            if labeled:
+                from apps.assistant.run_models import AgentExecutionReservation
+                by_exec = {}
+                for c in labeled:
+                    eid = (getattr(c, "labels", None) or {}).get(PRIVATE_EXECUTION_LABEL)
+                    if eid:
+                        by_exec.setdefault(str(eid), []).append(c)
+                if by_exec:
+                    valid_ids = []
+                    for key in by_exec:
+                        try:
+                            valid_ids.append(uuid.UUID(key))
+                        except ValueError:
+                            pass
+                    active = {
+                        str(pk)
+                        for pk in AgentExecutionReservation.objects.filter(pk__in=valid_ids).values_list("pk", flat=True)
+                    }
+                    for eid, orphans in by_exec.items():
+                        if eid not in active:
+                            for c in orphans:
+                                self._destroy_and_confirm(c.id)
+        except Exception:
+            pass
+        return {"scanned": scanned, "confirmed": confirmed}
 
 
 class PrivateAnalysisThread:

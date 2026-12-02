@@ -8,6 +8,7 @@ from time import monotonic, sleep
 from django.core import signing
 from django.core.exceptions import PermissionDenied
 from django.db import OperationalError
+from django.db.models import Case, IntegerField, When
 from django.http import JsonResponse
 from django.views.decorators.http import require_GET, require_POST
 
@@ -144,6 +145,8 @@ def create(request, org_slug, studio_slug, session_id, work_id):
             identity=body['operation_id'], **ctx)
     except StudioRepo.DoesNotExist:
         raise work.WorkError('Configure a studio repository before reviewing publication.') from None
+    except OperationalError:
+        raise work.WorkError('Review admission is unavailable. No request was repeated.') from None
     response = _response(_operation(request, operation.pk, ctx))
     response.status_code = 202
     return response
@@ -220,12 +223,13 @@ def work_status(request, org_slug, studio_slug, session_id, work_id):
         except (ValueError, TypeError):
             raise work.WorkError('Invalid review operation identity.') from None
         operations = operations.filter(pk=operation)
-    operation_ids = [str(value) for value in operations.order_by('-created_at', '-pk').values_list('pk', flat=True)[:32]]
+    pending_first = Case(When(state='pending', then=0), default=1, output_field=IntegerField())
+    operation_ids = [str(value) for value in operations.order_by(pending_first, '-created_at', '-pk').values_list('pk', flat=True)[:32]]
     from .regeneration_models import RegenerationPreparation
     replacement_preparations = RegenerationPreparation.objects.filter(source_import__work=source)
     if operation is not None:
         replacement_preparations = replacement_preparations.filter(pk=operation)
-    operation_ids += [str(value) for value in replacement_preparations.order_by('-created_at', '-pk').values_list('pk', flat=True)[:32]]
+    operation_ids += [str(value) for value in replacement_preparations.order_by(pending_first, '-created_at', '-pk').values_list('pk', flat=True)[:32]]
     from .publication_operation_models import PublicationOperation
     from .native_replacement_models import NativeSourceImport, NativeReplacementOperation
     native_import_id = NativeSourceImport.objects.filter(work=source).values_list('pk', flat=True).first()
@@ -243,11 +247,29 @@ def work_status(request, org_slug, studio_slug, session_id, work_id):
 @require_GET
 @_session_only
 def file_text(request, org_slug, studio_slug, session_id, review_id, index):
-    result = reviews.read_review(review_id, **_context(request, session_id))
-    files = result['snapshot']['files']
-    if not 0 <= index < len(files):
+    ctx = _context(request, session_id)
+    result = reviews.read_review(review_id, **ctx)
+    snap = result['snapshot']
+    files, manifest = snap['files'], snap['manifest']
+    if 0 <= index < len(files):
+        item = files[index]
+    elif 0 <= index < len(manifest) and manifest[index].get('capture_id') and not manifest[index].get('binary'):
+        entry = manifest[index]
+        from . import document_captures
+        rev = reviews._row(review_id, ctx).revision
+        ev_map = document_captures.materialize_for_revision(rev, **ctx, load_content=True)
+        matched = next(
+            (v for v in ev_map.values()
+             if str(v['capture'].pk) == entry['capture_id']
+             and f"reports/{snap['slug']}/evidence/{v['stem']}.json" == entry['path']
+             and v['sidecar_sha256'] == entry['sha256']),
+            None,
+        )
+        if matched is None:
+            raise work.WorkError('Selected file is unavailable.')
+        item = {'path': entry['path'], 'content': matched['sidecar_json']}
+    else:
         raise work.WorkError('Selected file is unavailable.')
-    item = files[index]
     diff = ''.join(difflib.unified_diff([], item['content'].splitlines(keepends=True),
                    fromfile='/dev/null', tofile=item['path']))
     if result['snapshot'].get('schema') == 4:

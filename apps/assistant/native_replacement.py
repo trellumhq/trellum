@@ -79,8 +79,11 @@ def admit(review, *, displayed_digest, operation_id, browser, **kwargs):
             if rows.count() >= cap:
                 raise work.WorkLimitReached('Native replacement capacity is occupied.')
         size = result['snapshot']['native_output']['byte_count']
+        Operation.objects.filter(studio_identity=ctx['studio'].pk, state='accepted',
+                                 expires_at__lte=timezone.now()).update(state='expired')
         total = Artifact.objects.filter(report__studio=ctx['studio']).aggregate(n=Sum('byte_count'))['n'] or 0
-        reserved = Operation.objects.filter(studio_identity=ctx['studio'].pk, state='accepted').aggregate(n=Sum('reserved_bytes'))['n'] or 0
+        reserved = Operation.objects.filter(studio_identity=ctx['studio'].pk, state='accepted',
+                                            expires_at__gt=timezone.now()).aggregate(n=Sum('reserved_bytes'))['n'] or 0
         if total + reserved + size > getattr(settings, 'TRELLUM_NATIVE_STUDIO_BYTES', 256 * 1024 * 1024):
             raise work.WorkLimitReached('Studio report storage is full.')
         row = Operation.objects.create(id=identifier, studio_identity=ctx['studio'].pk, reserved_bytes=size, review_id=result['id'], browser=browser,
@@ -143,11 +146,15 @@ def finalize(identifier, **kwargs):
         # Both old and new bytes exist at admission. No speculative release or
         # native-count increment; current prepared payload remains quota charged.
         total = Artifact.objects.filter(report__studio=ctx['studio']).aggregate(n=Sum('byte_count'))['n'] or 0
-        reserved = Operation.objects.filter(studio_identity=ctx['studio'].pk, state='accepted').aggregate(n=Sum('reserved_bytes'))['n'] or 0
+        reserved = Operation.objects.filter(studio_identity=ctx['studio'].pk, state='accepted',
+                                            expires_at__gt=timezone.now()).aggregate(n=Sum('reserved_bytes'))['n'] or 0
         if total + reserved > getattr(settings, 'TRELLUM_NATIVE_STUDIO_BYTES', 256 * 1024 * 1024):
             raise work.WorkLimitReached('Studio report storage is full.')
         from .analysis_models import AnalysisCandidate
-        candidate = AnalysisCandidate.objects.get(pk=bound['candidate'], data_expired_at__isnull=True)
+        try:
+            candidate = AnalysisCandidate.objects.get(pk=bound['candidate'], data_expired_at__isnull=True)
+        except AnalysisCandidate.DoesNotExist:
+            raise work.WorkError('Candidate output is unavailable.') from None
         generated_at = candidate.created_at
         if generated_at > timezone.now():
             raise work.WorkError('Native generation clock is invalid.')
@@ -224,3 +231,15 @@ def cancel(identifier, **kwargs):
         row.save(update_fields=['state'])
         _audit(row, ctx)
     return read(identifier, **kwargs)
+
+
+@transaction.atomic
+def purge_expired(*, limit=100):
+    native_source.lock_scope()
+    now = timezone.now()
+    ids = list(Operation.objects.filter(state='accepted', expires_at__lte=now)
+               .order_by('expires_at', 'created_at', 'pk')
+               .values_list('pk', flat=True)[:max(1, min(int(limit), 100))])
+    if not ids:
+        return 0
+    return Operation.objects.filter(pk__in=ids, state='accepted', expires_at__lte=now).update(state='expired')

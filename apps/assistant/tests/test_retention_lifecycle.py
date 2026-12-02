@@ -568,3 +568,40 @@ def test_independent_source_reservation_defers_after_terminal_job_and_expired_cl
     assert page.deferred_uncertain == 1 and page.deleted_chats == 0
     assert SourceExecutionReservation.objects.filter(pk=query.pk).exists()
     assert SourceQuery.objects.get(pk=query.pk).sql == 'SELECT 1'
+
+
+@pytest.mark.django_db
+def test_expired_inherited_query_recipe_does_not_block_new_work(source_context):
+    from apps.assistant import work
+    from apps.assistant.models import PrivateWork, SourceQuery, WorkQueryRecipe
+    from apps.assistant.source_access import policy_fingerprint
+    from apps.assistant.tests.test_private_work import expire_query_result
+
+    studio, actor, session, grant = source_context
+    session.purpose = 'workspace'
+    session.save(update_fields=['purpose'])
+    fp = policy_fingerprint(grant)
+    q1 = SourceQuery.objects.create(
+        studio=studio, user=actor, session=session, org=studio.org,
+        grant=grant, state='succeeded', kind='query', sql='SELECT 1 AS n',
+        policy_fingerprint=fp, finished_at=timezone.now(),
+        result={'columns': ['n'], 'rows': [[1]], 'truncated': False, 'elapsed_ms': 1, 'query': 'SELECT 1', 'executed_at': timezone.now().isoformat()},
+    )
+    w1, r1 = work.create_work(
+        studio=studio, actor=actor, session=session,
+        files=[{'path': 'reports/example/report.py', 'content': 'x = 1\n'}],
+        source_query_ids=[str(q1.pk)],
+    )
+    assert WorkQueryRecipe.objects.filter(work=w1, original_query_id=q1.pk).exists()
+
+    # Expire the source query after capture, then create a dependent work inheriting its provenance.
+    expire_query_result(q1)
+    w2, _ = work.create_work(
+        studio=studio, actor=actor, session=session,
+        files=[{'path': 'reports/example/report.py', 'content': 'x = 2\n'}],
+        source_query_ids=[],
+        dependencies=r1.provenance,
+    )
+    assert PrivateWork.objects.filter(pk=w2.pk).exists()
+    assert WorkQueryRecipe.objects.filter(work=w2, original_query_id=q1.pk).exists()
+

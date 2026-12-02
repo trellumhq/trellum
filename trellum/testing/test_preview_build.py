@@ -84,7 +84,7 @@ def test_existing_output_refused(tmp_path):
 
 @pytest.mark.heavy
 def test_export_resource_failure_has_no_artifact(tmp_path):
-    root = fixture(tmp_path, "        ctx.add_section('Too much', [DataTable(pd.DataFrame({'value': list(range(100001))}), 'Rows')])\n")
+    root = fixture(tmp_path, "        ctx.add_section('Too much', [DataTable(pd.DataFrame({'value': list(range(250001))}), 'Rows')])\n")
     out = tmp_path / 'result.json'
     with pytest.raises(PreviewError) as error:
         main([str(root), '--output', str(out)])

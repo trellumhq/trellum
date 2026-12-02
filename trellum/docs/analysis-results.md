@@ -64,20 +64,3 @@ instructions. They carry no authority, source identity, certification, metric
 units or validated business definitions. Computed observations do not establish
 that the calculation follows a canonical business definition. Consumers must
 render strings as text and keep trusted metadata separate.
-
-The portal integration hook is the internal
-`apps.assistant.analysis_results.read_result(candidate, *, studio, actor, session)`.
-It accepts only completed, stopped, quarantined analysis candidates, authorizes
-current owner/org/studio/originating chat and inherited source/report policies
-before decryption, validates immutable receipt/input/quarantine/result bindings,
-and freshly checks authority/binding after normalization. It returns `data` plus
-server-assembled `identity` (candidate/run/work/revision, revision number,
-org/studio/user/session, input/result hashes, binding and inherited provenance).
-It retains historical revision access and uses existing encrypted immutable
-candidate storage; it neither changes candidate state nor stores another copy.
-All unavailable/invalid cases raise a fixed PermissionDenied message.
-
-This hook adds no route, assistant tool, provider continuation or renderer.
-Runtime execution remains disabled pending qualification. Attaching these data
-to a Chat turn and rendering inline is subsequent integration work. Native
-report preparation and Keep retain their existing lifecycle.

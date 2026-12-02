@@ -1,85 +1,52 @@
 """Durable metadata-only pages; estimates never decrypt payload or execute cleanup."""
-from datetime import timedelta
 from time import monotonic
 
-from django.db import DatabaseError, transaction
-from django.db.models import Exists, OuterRef, Sum, Subquery
+from django.db.models import Exists, OuterRef, Subquery, Sum
 from django.db.models.functions import Coalesce
-from django.utils import timezone
 
-from apps.assistant.retention import _limits, _budget, MaintenanceDeadline
-from .models import GeneratedRetentionImpact
+from apps.assistant.retention_impact import run_impact_tick
 from .generated_retention import _binding
+from .models import GeneratedRetentionImpact
+
+
+def _process_generated_page(job, start):
+    rows = list(_rows(job)[:101])
+    summary = dict(job.summary)
+    for row in rows[:100]:
+        summary['identities'] = summary.get('identities', 0) + 1
+        category = ('report_generations', 'private_families', 'query_results')[job.phase]
+        summary[category] = summary.get(category, 0) + 1
+        # Availability/recipe/protection must be checked again by the expiry service.
+        summary['unknown_reconstruction'] = summary.get('unknown_reconstruction', 0) + 1
+        if row['clock'] is None:
+            summary['unknown_age'] = summary.get('unknown_age', 0) + 1
+        if row['bytes'] is None:
+            summary['unknown_bytes'] = summary.get('unknown_bytes', 0) + 1
+        else:
+            summary['known_logical_bytes'] = summary.get('known_logical_bytes', 0) + row['bytes']
+        if row['kept']:
+            summary['kept_previews'] = summary.get('kept_previews', 0) + 1
+        category = 'known_deferred' if row['busy'] else 'protection_not_evaluated'
+        summary[category] = summary.get(category, 0) + 1
+        job.after_id = str(row['pk'])
+    job.examined += min(len(rows), 100)
+    job.summary = summary
+    if len(rows) <= 100:
+        job.phase += 1
+        job.after_id = ''
+        if job.phase == 3:
+            job.state = 'ready'
+    job.elapsed_ms += max(1, int((monotonic() - start) * 1000))
+    if job.state != 'ready' and (job.examined >= 10000 or job.elapsed_ms >= 30000):
+        job.state, job.partial = 'ready', True
 
 
 def tick(identity):
-    start = monotonic()
-    with transaction.atomic():
-        _limits()
-        job = GeneratedRetentionImpact.objects.select_for_update(skip_locked=True).filter(pk=identity).first()
-        now = timezone.now()
-        if not job or job.state not in ('accepted', 'running') or job.lease_until and job.lease_until > now:
-            return
-        if job.expires_at <= now:
-            job.state = 'expired'
-            job.save(update_fields=['state'])
-            return
-        job.state, job.lease_until = 'running', now + timedelta(seconds=10)
-        job.save(update_fields=['state', 'lease_until'])
-    try:
-        with transaction.atomic(), _budget(start + 2):
-            _limits()
-            job = GeneratedRetentionImpact.objects.select_for_update().select_related('org').get(pk=identity)
-            if not _binding(job.org, job):
-                job.state = 'stale'
-            elif job.examined >= 10000 or job.elapsed_ms >= 30000:
-                job.state, job.partial = 'ready', True
-            else:
-                rows = list(_rows(job)[:101])
-                summary = dict(job.summary)
-                for row in rows[:100]:
-                    summary['identities'] = summary.get('identities', 0) + 1
-                    category = ('report_generations', 'private_families', 'query_results')[job.phase]
-                    summary[category] = summary.get(category, 0) + 1
-                    # Availability/recipe/protection must be checked again by the
-                    # expiry service. Metadata estimates intentionally do not
-                    # deserialize provenance or promise reconstruction.
-                    summary['unknown_reconstruction'] = summary.get('unknown_reconstruction', 0) + 1
-                    if row['clock'] is None:
-                        summary['unknown_age'] = summary.get('unknown_age', 0) + 1
-                    if row['bytes'] is None:
-                        summary['unknown_bytes'] = summary.get('unknown_bytes', 0) + 1
-                    else:
-                        summary['known_logical_bytes'] = summary.get('known_logical_bytes', 0) + row['bytes']
-                    if row['kept']:
-                        summary['kept_previews'] = summary.get('kept_previews', 0) + 1
-                    category = 'known_deferred' if row['busy'] else 'protection_not_evaluated'
-                    summary[category] = summary.get(category, 0) + 1
-                    job.after_id = str(row['pk'])
-                job.examined += min(len(rows), 100)
-                job.summary = summary
-                if len(rows) <= 100:
-                    job.phase += 1
-                    job.after_id = ''
-                    if job.phase == 3:
-                        job.state = 'ready'
-                job.elapsed_ms += max(1, int((monotonic() - start) * 1000))
-                if job.state != 'ready' and (job.examined >= 10000 or job.elapsed_ms >= 30000):
-                    job.state, job.partial = 'ready', True
-            job.lease_until = None
-            job.save()
-    except (DatabaseError, MaintenanceDeadline):
-        with transaction.atomic():
-            _limits()
-            job = GeneratedRetentionImpact.objects.select_for_update().get(pk=identity)
-            job.elapsed_ms += max(1, int((monotonic() - start) * 1000))
-            if job.elapsed_ms >= 30000:
-                job.state, job.partial = 'ready', True
-            job.save(update_fields=['elapsed_ms', 'state', 'partial'])
+    run_impact_tick(identity, model=GeneratedRetentionImpact, binding_fn=_binding, process_page=_process_generated_page)
 
 
 def _rows(job):
-    from django.db.models import F, Q, Value, BigIntegerField, BooleanField
+    from django.db.models import BigIntegerField, BooleanField, F, Q, Value
     from apps.reports.models import Report
     from apps.reports.native_models import NativeReportArtifact
     from apps.assistant.analysis_models import AnalysisCandidate

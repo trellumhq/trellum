@@ -206,7 +206,7 @@ class RenderContext:
         if self._counter == before:
             return rendered
         root_marker = f'id="fw_c{before + 1}"'
-        if root_marker not in rendered:
+        if root_marker not in rendered or f'{root_marker} data-fw-kind=' in rendered:
             return rendered
         import html as _html
 

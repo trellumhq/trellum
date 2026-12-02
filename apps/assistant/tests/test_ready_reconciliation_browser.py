@@ -59,7 +59,7 @@ def test_delayed_completion_reconciles_without_write_or_navigation(workspace_bro
 @pytest.mark.django_db(transaction=True)
 def test_synthetic_stream_admission_reconciles_at_normal_worker_boundary(workspace_browser, fast_renderer, monkeypatch):
     from apps.core.demo_chat import scenario
-    from apps.assistant import llm, analysis_receipts, analysis_candidates, analysis_controller, candidate_access, private_results
+    from apps.assistant import llm, analysis_receipts, analysis_candidates, analysis_controller, candidate_access
     page, base, old, turns, errors = workspace_browser
     # Only the disposable-profile guards and marked receipt decoder are test
     # adapters. Use the actual synthetic stream/candidate and normal worker.
@@ -71,7 +71,7 @@ def test_synthetic_stream_admission_reconciles_at_normal_worker_boundary(workspa
         value = dict(value)
         assert value.pop('_chat_review314') == scenario.MARKER
         return original(value)
-    for consumer in (analysis_receipts, analysis_candidates, analysis_controller, candidate_access, private_results):
+    for consumer in (analysis_receipts, analysis_candidates, analysis_controller, candidate_access):
         monkeypatch.setattr(consumer, 'decode', decode)
     monkeypatch.setattr(llm, 'stream_turn', scenario.stream)
     from apps.orgs.models import OrgMembership, OrgAssistantConfig

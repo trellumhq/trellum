@@ -292,7 +292,11 @@ def test_reply_to_message_attaches_composer_bar_and_renders_quote(workspace_brow
 @pytest.mark.django_db(transaction=True)
 def test_analysis_research_brief_toolbar_tables_and_status_badges(workspace_browser):
     import json
+    from apps.studios.models import StudioMembership
+
     page, base, old, turns, errors = workspace_browser
+    StudioMembership.objects.filter(user=old.user, studio=old.studio).update(role='developer')
+    page.goto(base + '/chat')
     work_id = '11111111-1111-1111-1111-111111111111'
     rev_id = '22222222-2222-2222-2222-222222222222'
     cand_id = '33333333-3333-3333-3333-333333333333'
@@ -450,6 +454,7 @@ def test_deeplink_poll_stop_context_reply_and_escape_lifecycle(workspace_browser
     )
 
     # 1. Deep-link with empty localStorage does not mark sibling chats unread.
+    expect(page.locator(f'#chatHistoryList a[data-conversation="{old.pk}"]')).to_be_visible()
     page.evaluate('localStorage.clear()')
     page.goto(base + f'/chat?conversation={old.pk}')
     expect(page.locator(f'#chatHistoryList li:has(a[data-conversation="{sibling.pk}"])')).to_have_attribute('data-chat-state', 'seen')
@@ -832,15 +837,9 @@ def test_analysis_formatting_toolbar_work_discard_popstate_and_compact_recovery(
 
 
 @pytest.mark.django_db(transaction=True)
-def test_layout_clarify_chips_mobile_targets_and_light_dark_contrast(workspace_browser, report_row):
-    from pathlib import Path as _Path
-
+def test_layout_clarify_chips_mobile_targets_and_light_dark_contrast(workspace_browser, report_row, tmp_path):
     page, base, chat, _, errors = workspace_browser
-    scratch = _Path(
-        '/home/haarbal/.t3/userdata/providers/antigravity/'
-        'ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/'
-        'antigravity-acp/brain/7b0e69f6-2c7a-446c-b5e8-16f89a433e40/scratch'
-    )
+    scratch = tmp_path / 'scratch'
     scratch.mkdir(parents=True, exist_ok=True)
     chat.state = {'transcript': [{'role': 'assistant', 'content': 'Synthetic response for UI checks.'}]}
     chat.save(update_fields=['state'])
@@ -1369,7 +1368,10 @@ def test_report_overlay_persistence_height_minimize_scroll_and_live_refresh(work
     from trellum.preview import export_preview
     from trellum.testing.test_native_preview import synthetic_context
 
+    from apps.studios.models import StudioMembership
+
     page, base, old, _, errors = workspace_browser
+    StudioMembership.objects.filter(user=old.user, studio=old.studio).update(role='developer')
     transcript = []
     for idx in range(1, 19):
         transcript.append({'role': 'user', 'content': f'Authoring prompt #{idx}: check regional margin and cohort detail.'})
@@ -1512,8 +1514,10 @@ def test_report_overlay_persistence_height_minimize_scroll_and_live_refresh(work
     page.locator('#assistantSend').click()
     expect(page.locator('#privateReportVersion')).to_contain_text('v2')
     page.wait_for_function(
-        "() => document.getElementById('privateReportFrame')?.dataset.nativeFit === 'true' && "
-        "document.querySelectorAll('#privateReportFrame iframe').length === 1"
+        "() => { const box = document.getElementById('privateReportFrame'); "
+        "const frames = box ? box.querySelectorAll('iframe') : []; "
+        "return box?.dataset.nativeFit === 'true' && frames.length === 1 && "
+        "frames[0].title.includes('v2'); }"
     )
     expect(native.locator('.fw-kpi-value')).to_have_text('1.0k')
     expect(page.locator('#assistantMessages')).to_contain_text('Updated your report to v2 cleanly.')
@@ -1548,4 +1552,37 @@ def test_report_overlay_persistence_height_minimize_scroll_and_live_refresh(work
     )
     expect(page.locator('#assistantSend')).to_have_text('Send')
     page.unroute(f'**/sessions/{old.pk}/message')
+    assert errors == []
+
+
+@pytest.mark.django_db(transaction=True)
+def test_clicking_active_chat_mid_stream_keeps_stream_alive(workspace_browser):
+    page, base, chat, turns, errors = workspace_browser
+    held = []
+
+    def hold_turn(route):
+        if route.request.method == 'POST' and not (route.request.post_data_json or {}).get('cancel_turn'):
+            held.append(route)
+        else:
+            route.fulfill(json={'ok': True})
+
+    page.route(f'**/sessions/{chat.pk}/message', hold_turn)
+    page.goto(base + f'/chat?conversation={chat.pk}')
+    page.locator('#assistantInput').fill('Stream in progress')
+    page.locator('#assistantSend').click()
+    expect(page.locator('#assistantSend')).to_have_text('Stop')
+    # Clicking the active conversation link mid-stream must not abort or reload it.
+    page.evaluate('() => { window._fwNoReloadSentinel = true; }')
+    page.locator(f'#chatHistoryList a[data-conversation="{chat.pk}"]').click()
+    assert page.evaluate('() => window._fwNoReloadSentinel === true')
+    expect(page.locator('#assistantSend')).to_have_text('Stop')
+    assert held
+    held.pop().fulfill(
+        status=200,
+        headers={'Content-Type': 'text/event-stream'},
+        body='data: {"type":"text_delta","text":"Still streaming cleanly."}\n\ndata: {"type":"done","stop_reason":"stop"}\n\ndata: {"type":"turn_end"}\n\n',
+    )
+    expect(page.locator('#assistantSend')).to_have_text('Send')
+    expect(page.locator('#assistantMessages')).to_contain_text('Still streaming cleanly.')
+    page.unroute(f'**/sessions/{chat.pk}/message')
     assert errors == []

@@ -240,7 +240,20 @@ def render(payload, installed, *, alive, supervision=None, max_input=MAX_INPUT, 
                         if len(target) + len(data) > limit:
                             raise PreviewUnavailable('Preview preparation exceeded its output limit.')
                         target.extend(data)
-            process.wait(timeout=max(.01, deadline - time.monotonic()))
+            try:
+                os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT)
+            except ChildProcessError:
+                pass
+            with termination_lock:
+                if process.returncode is None:
+                    try:
+                        process.wait(timeout=max(.01, deadline - time.monotonic()))
+                    except subprocess.TimeoutExpired:
+                        pass
+                if process.returncode is not None:
+                    supervision.may_be_running = False
+            if process.returncode is None:
+                raise PreviewUnavailable('Preview preparation exceeded its time limit.')
             if process.returncode != 0:
                 if err.startswith(b'bwrap: No permissions to create a new namespace,'):
                     raise NamespaceCreationDenied('The trusted preview renderer is unavailable.')

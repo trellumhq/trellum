@@ -1,6 +1,7 @@
 """Existing permission-group audiences for immutable publication reviews."""
 from contextlib import nullcontext
 
+from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied
 from django.db import OperationalError, connection, transaction
 
@@ -8,9 +9,9 @@ from apps.core import roles
 from apps.core.choice_requests import choice_id
 from apps.core.report_access import selected_report_access_ready
 from apps.core.request_access import actor_studio_access
-from apps.orgs.models import PermissionGroup, PermissionGroupGrant
+from apps.orgs.models import Organization, OrgAssistantConfig, OrgMembership, PermissionGroup, PermissionGroupGrant, PermissionGroupMembership
 from apps.reports.models import ReportPermissionGrant
-from apps.studios.models import Studio
+from apps.studios.models import Studio, StudioMembership
 
 from . import work
 
@@ -56,6 +57,10 @@ def bindings(audience, ctx, *, lock=False):
     """
     audience = normalize(audience)
     ids = audience['grants']
+    if audience['audience'] == 'private':
+        from apps.core import cdn
+        if cdn.access_model() == cdn.MODEL_EDGE_EXTERNAL:
+            raise work.WorkError('Selected report access is unavailable. Contact an administrator.')
     if not ids:
         return []
     if not administrator(ctx):
@@ -69,9 +74,32 @@ def bindings(audience, ctx, *, lock=False):
         # projects stale state or a caller handles ReviewBusy.
         with transaction.atomic() if lock else nullcontext():
             if lock:
-                group_ids = list(PermissionGroupGrant.objects.filter(pk__in=ids).values_list('group_id', flat=True))
-                list(PermissionGroup.objects.select_for_update(nowait=True).filter(pk__in=group_ids).order_by('pk').values_list('pk', flat=True))
-                Studio.objects.select_for_update(nowait=True).get(pk=ctx['studio'].pk)
+                for rows in (
+                    get_user_model().objects.filter(pk=ctx['actor'].pk),
+                    Organization.objects.filter(pk=ctx['studio'].org_id),
+                    Studio.objects.filter(pk=ctx['studio'].pk),
+                    OrgAssistantConfig.objects.filter(org_id=ctx['studio'].org_id),
+                    OrgMembership.objects.filter(user=ctx['actor'], org_id=ctx['studio'].org_id),
+                    StudioMembership.objects.filter(user=ctx['actor'], studio=ctx['studio']),
+                ):
+                    list(rows.order_by('pk').select_for_update(nowait=True, of=('self',)).values_list('pk', flat=True))
+                group_ids = list(
+                    PermissionGroupGrant.objects.filter(
+                        pk__in=ids, studio_id=ctx['studio'].pk, group__org_id=ctx['studio'].org_id
+                    ).values_list('group_id', flat=True)
+                )
+                actor_group_ids = list(
+                    PermissionGroupMembership.objects.filter(
+                        user=ctx['actor'], group__org_id=ctx['studio'].org_id
+                    ).values_list('group_id', flat=True)
+                )
+                all_group_ids = sorted(set(group_ids) | set(actor_group_ids))
+                list(PermissionGroup.objects.select_for_update(nowait=True).filter(pk__in=all_group_ids).order_by('pk').values_list('pk', flat=True))
+                list(PermissionGroupMembership.objects.select_for_update(nowait=True, of=('self',)).filter(
+                    user=ctx['actor'], group__org_id=ctx['studio'].org_id).order_by('pk').values_list('pk', flat=True))
+                if actor_group_ids:
+                    list(PermissionGroupGrant.objects.select_for_update(nowait=True, of=('self',)).filter(
+                        group_id__in=actor_group_ids, studio=ctx['studio']).order_by('pk').values_list('pk', flat=True))
             rows = eligible(ctx['studio']).filter(pk__in=ids)
             if lock:
                 rows = rows.select_for_update(nowait=True, of=('self',))

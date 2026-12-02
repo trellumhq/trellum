@@ -40,14 +40,7 @@ from apps.orgs.models import OrgAssistantConfig
 from apps.reports.models import Report
 from apps.studios.models import StudioRepo
 
-SCRATCH_ARTIFACTS = Path(
-    os.environ.get(
-        'TRELLUM_UI_ARTIFACTS',
-        '/home/haarbal/.t3/userdata/providers/antigravity/'
-        'ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/'
-        'antigravity-acp/brain/7b0e69f6-2c7a-446c-b5e8-16f89a433e40/scratch',
-    )
-)
+SCRATCH_ARTIFACTS = Path(os.environ.get('TRELLUM_UI_ARTIFACTS', '/tmp/trellum-analysis-ui'))
 
 
 def _png_bytes(color: str = 'navy') -> bytes:

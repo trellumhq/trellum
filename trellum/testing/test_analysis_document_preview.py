@@ -210,3 +210,49 @@ def test_size_limits_rejected():
         validate_document_payload(oversized)
     assert exc_info.value.code == 'resource-limit'
     assert MAX_DOCUMENT_OUTPUT_BYTES == 8 * 1024 * 1024
+
+
+@pytest.mark.parametrize('bad_case', [
+    'unhashable_yaml_key',
+    'non_string_manifest_key',
+    'surrogate_content',
+    'surrogate_sidecar',
+    'bad_expires_at',
+    'bad_expiry_timezone',
+    'pixel_bomb',
+])
+def test_malformed_yaml_surrogates_expiry_and_pixel_bomb_raise_preview_error(bad_case):
+    payload = _article_payload()
+    if bad_case == 'unhashable_yaml_key':
+        payload['files'][0]['content'] = 'kind: analysis\nslug: checkout-finding\n{[1, 2]: a}\n'
+    elif bad_case == 'non_string_manifest_key':
+        payload['files'][0]['content'] = 'kind: analysis\nslug: checkout-finding\n123: bad\n'
+    elif bad_case == 'surrogate_content':
+        payload['files'][1]['content'] = 'bad \ud800 text ![c](evidence/revenue.png)'
+    elif bad_case == 'surrogate_sidecar':
+        payload['evidence']['revenue']['sidecar_json'] = '{"x":"\ud800"}'
+    elif bad_case == 'bad_expires_at':
+        payload['files'][0]['content'] += 'expires_at: "not-a-timestamp"\n'
+    elif bad_case == 'bad_expiry_timezone':
+        payload['files'][0]['content'] += 'expiry_timezone: "Mars/Olympus"\n'
+    elif bad_case == 'pixel_bomb':
+        payload['evidence']['revenue']['png_base64'] = base64.b64encode(_png_bytes(5000, 10)).decode('ascii')
+    with pytest.raises(PreviewError) as exc_info:
+        validate_document_payload(payload)
+    if bad_case == 'pixel_bomb':
+        assert exc_info.value.code == 'resource-limit'
+
+
+def test_user_supplied_import_caption_and_oversized_worker_output(monkeypatch):
+    payload = _article_payload()
+    sidecar = json.loads(payload['evidence']['revenue']['sidecar_json'])
+    sidecar['user_supplied'] = True
+    payload['evidence']['revenue']['sidecar_json'] = json.dumps(sidecar)
+    _, html_doc = render_analysis_document(payload)
+    assert 'Imported · user supplied' in html_doc
+
+    from trellum.preview import worker
+    monkeypatch.setattr(worker, 'MAX_DOCUMENT_OUTPUT_BYTES', 64)
+    with pytest.raises(PreviewError) as exc_info:
+        prepare(payload)
+    assert exc_info.value.code == 'resource-limit'

@@ -37,16 +37,12 @@ def _doc_endpoint(view):
     return wrapped
 
 
-def _doc_context(request, session_id):
-    return _context(request, session_id)
-
-
 @_doc_endpoint
 @require_studio_role(roles.DEVELOPER)
 @require_http_methods(['GET', 'POST'])
 @_session_only
 def captures(request, org_slug, studio_slug, session_id):
-    ctx = _doc_context(request, session_id)
+    ctx = _context(request, session_id)
     if request.method == 'GET':
         return JsonResponse({'captures': document_captures.list_captures(**ctx)})
     if len(request.body) > 2_000_000:
@@ -72,12 +68,11 @@ def captures(request, org_slug, studio_slug, session_id):
 @require_http_methods(['GET', 'DELETE'])
 @_session_only
 def capture_detail(request, org_slug, studio_slug, session_id, capture_id):
+    ctx = _context(request, session_id)
     if request.method == 'DELETE':
         from .purposes import require_workspace
-        ctx = _context(request, session_id)
         require_workspace(ctx['session'])
         return JsonResponse(document_captures.delete_capture(capture_id, **ctx))
-    ctx = _doc_context(request, session_id)
     payload = document_captures.status(capture_id, **ctx)
     return JsonResponse(payload, status=202 if payload['state'] in document_captures.ACTIVE else 200)
 
@@ -112,7 +107,7 @@ def capture_image(request, org_slug, studio_slug, session_id, capture_id):
 @require_POST
 @_session_only
 def prepare(request, org_slug, studio_slug, session_id, work_id, revision_id):
-    ctx = _doc_context(request, session_id)
+    ctx = _context(request, session_id)
     if len(request.body) > 1024:
         return JsonResponse({'error': 'Preparation request exceeds its limit.'}, status=400)
     job = document_preview.admit(
@@ -136,7 +131,7 @@ def prepare(request, org_slug, studio_slug, session_id, work_id, revision_id):
 @require_GET
 @_session_only
 def preparation_status(request, org_slug, studio_slug, session_id, preparation_id):
-    ctx = _doc_context(request, session_id)
+    ctx = _context(request, session_id)
     payload = document_preview.status(preparation_id, **ctx)
     payload['status_url'] = request.path
     preview_id = payload.get('preview_id')
@@ -150,8 +145,7 @@ def preparation_status(request, org_slug, studio_slug, session_id, preparation_i
 @require_GET
 @_session_only
 def preview_content(request, org_slug, studio_slug, session_id, preview_id):
-    ctx = _doc_context(request, session_id)
-    return JsonResponse(document_preview.deliver(preview_id, **ctx))
+    return JsonResponse(document_preview.deliver(preview_id, **_context(request, session_id)))
 
 
 @_doc_endpoint
@@ -159,8 +153,7 @@ def preview_content(request, org_slug, studio_slug, session_id, preview_id):
 @require_POST
 @_session_only
 def keep(request, org_slug, studio_slug, session_id, preparation_id):
-    ctx = _doc_context(request, session_id)
-    return JsonResponse(document_preview.keep(preparation_id, **ctx))
+    return JsonResponse(document_preview.keep(preparation_id, **_context(request, session_id)))
 
 
 @_doc_endpoint
@@ -168,5 +161,4 @@ def keep(request, org_slug, studio_slug, session_id, preparation_id):
 @require_POST
 @_session_only
 def cancel(request, org_slug, studio_slug, session_id, preparation_id):
-    ctx = _doc_context(request, session_id)
-    return JsonResponse(document_preview.cancel(preparation_id, **ctx))
+    return JsonResponse(document_preview.cancel(preparation_id, **_context(request, session_id)))

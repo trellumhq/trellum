@@ -3,6 +3,25 @@
 from django.db import migrations, models
 
 
+def _disable_legacy_pg_grants(apps, schema_editor):
+    """Fail closed on upgrade for relation-scoped Postgres grants and policies.
+
+    Legacy rows with explicit table/relation entries (anything other than
+    empty/null or ``["*"]``) would otherwise widen into whole-source access.
+    """
+    for model_name in ("SourceReadGrant", "OrgSourcePolicy"):
+        model = apps.get_model("assistant", model_name)
+        legacy_ids = [
+            row.pk
+            for row in model.objects.filter(
+                datasource__type="postgres", enabled=True
+            ).only("pk", "relations")
+            if row.relations and list(row.relations) != ["*"]
+        ]
+        if legacy_ids:
+            model.objects.filter(pk__in=legacy_ids).update(enabled=False)
+
+
 class Migration(migrations.Migration):
 
     dependencies = [
@@ -20,4 +39,5 @@ class Migration(migrations.Migration):
             name='relations',
             field=models.JSONField(blank=True, default=list),
         ),
+        migrations.RunPython(_disable_legacy_pg_grants, migrations.RunPython.noop),
     ]

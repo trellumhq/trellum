@@ -29,7 +29,7 @@ NOTICE = ('Publishing saves the report files to the studio’s repository and ma
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize('mobile', [False, pytest.param(True, marks=pytest.mark.heavy)])
-def test_compact_publication_approval_access_and_lost_response(workspace_browser, mobile, make_group, settings, fast_renderer):
+def test_compact_publication_approval_access_and_lost_response(workspace_browser, mobile, make_group, settings, fast_renderer, tmp_path):
     page, base, chat, turns, errors = workspace_browser
     settings.TRELLUM_REPORT_SCOPED_ACCESS_READY = True
     StudioMembership.objects.filter(user=chat.user, studio=chat.studio).update(role='admin')
@@ -108,7 +108,7 @@ def test_compact_publication_approval_access_and_lost_response(workspace_browser
     page.route('**/api/assistant/sessions/' + str(chat.pk) + '/**', seam)
     page.goto(base + f'/chat?conversation={chat.pk}')
     page.locator('#assistantInput').fill('Keep this unsent chat draft')
-    artifacts = Path(os.environ['TRELLUM_UI_ARTIFACTS']); artifacts.mkdir(parents=True, exist_ok=True)
+    artifacts = Path(os.environ.get('TRELLUM_UI_ARTIFACTS', str(tmp_path))); artifacts.mkdir(parents=True, exist_ok=True)
     if mobile:
         page.set_viewport_size({'width': 390, 'height': 844})
     size = 'phone' if mobile else 'desktop'
@@ -379,7 +379,7 @@ def test_compact_status_timeout_ignores_late_body_without_replaying(workspace_br
 
 
 @pytest.mark.django_db(transaction=True)
-def test_missing_combined_handlers_never_start_legacy_publication(workspace_browser):
+def test_missing_combined_handlers_never_start_legacy_publication(workspace_browser, tmp_path):
     """Explicitly simulate absent adapters even though this checkout has handlers."""
     page, base, chat, turns, errors = workspace_browser
     StudioMembership.objects.filter(user=chat.user, studio=chat.studio).update(role='developer')
@@ -395,7 +395,8 @@ def test_missing_combined_handlers_never_start_legacy_publication(workspace_brow
     expect(page.locator('#compactPublish')).to_be_disabled()
     assert not any(url.endswith(('/review', '/publish', '/publish-report')) for url in posts)
     expect(page.locator('#compactFiles button')).to_have_count(0)
-    page.screenshot(path=str(Path(os.environ['TRELLUM_UI_ARTIFACTS']) / 'compact-missing-handlers.png'))
+    artifacts = Path(os.environ.get('TRELLUM_UI_ARTIFACTS', str(tmp_path))); artifacts.mkdir(parents=True, exist_ok=True)
+    page.screenshot(path=str(artifacts / 'compact-missing-handlers.png'))
     page.locator('#compactBack').click()
     expect(page.locator('#assistantInput')).to_have_value('Draft remains while publishing is unavailable')
     assert turns == [] and errors == []
@@ -432,4 +433,55 @@ def test_publication_back_restores_the_authorized_native_frame_and_filters(works
     expect(page.locator('#publicationReviewOpen')).to_be_focused()
     page.locator('#privateReportChat').click()
     expect(page.locator('#assistantInput')).to_have_value('Keep this report question')
+    assert turns == [] and errors == []
+
+
+@pytest.mark.django_db(transaction=True)
+def test_compact_rejected_409_post_preserves_chat_without_403_wipe(workspace_browser):
+    page, base, chat, turns, errors = workspace_browser
+    StudioMembership.objects.filter(user=chat.user, studio=chat.studio).update(role='developer')
+    chat.state = {'transcript': [{'role': 'assistant', 'content': 'Keep this answer visible.'}]}
+    chat.save(update_fields=['state'])
+    source, revision = work.create_work(files=FILES, studio=chat.studio, actor=chat.user, session=chat)
+    api = base + f'/api/assistant/sessions/{chat.pk}'
+    review_id = str(uuid4())
+    summary = {
+        'id': review_id, 'digest': 'synthetic-bound-digest', 'revision': str(revision.pk),
+        'latest_revision': str(revision.pk), 'audience': 'private', 'audience_grants': [],
+        'status': 'ready', 'files': [],
+    }
+
+    def seam(route):
+        path = route.request.url.split(api, 1)[-1].split('?', 1)[0]
+        if path.endswith('/publication-flow'):
+            route.fulfill(json={'operation': None})
+        elif path.endswith('/review-status'):
+            route.fulfill(json={'latest_revision': str(revision.pk), 'latest_review': review_id})
+        elif path == '/reviews/' + review_id:
+            route.fulfill(json=summary)
+        elif path.endswith('/disclosure'):
+            route.fulfill(json={
+                'review_id': review_id, 'digest': summary['digest'], 'policy': 'synthetic-save-and-activate',
+                'notice': NOTICE, 'destination': 'studio/reports', 'branch': 'main', 'path': 'reports/fresh',
+                'audience': {'audience': 'private', 'grants': []}, 'expires_at': '2099-01-01T00:00:00Z',
+                'approval_token': 'synthetic-token', 'dispatch_available': True,
+                'publish_url': api + '/reviews/' + review_id + '/publish-report',
+            })
+        elif path.endswith('/publish-report'):
+            route.fulfill(status=409, json={'error': 'Report changed on disk; check again.'})
+        else:
+            route.continue_()
+
+    page.route(f'**/api/assistant/sessions/{chat.pk}/**', seam)
+    page.goto(base + f'/chat?conversation={chat.pk}')
+    page.locator('#assistantInput').fill('Keep unsent draft on 409')
+    item = page.locator(f'#privateWorkList li[data-work="{source.pk}"]')
+    open_publication_review(page, item)
+    expect(page.locator('#compactStatus')).to_have_text('Ready for your approval.')
+    page.locator('#compactApproval').check()
+    page.locator('#compactPublish').click()
+    expect(page.locator('#compactStatus')).to_have_text('Report changed on disk; check again.')
+    expect(page.locator('#compactPublication')).to_be_visible()
+    expect(page.locator('#assistantMessages')).to_contain_text('Keep this answer visible.')
+    expect(page.locator('#assistantInput')).to_have_value('Keep unsent draft on 409')
     assert turns == [] and errors == []

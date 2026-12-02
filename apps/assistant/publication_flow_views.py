@@ -52,22 +52,20 @@ def payload(request, identity, ctx):
         if result['live']:
             result['state'] = 'succeeded'
     result['content_kind'] = content_kind
-    if content_kind == 'analysis':
-        messages = {'queued': 'Publication is queued.', 'checking': 'Checking the approved analysis.',
-            'publishing': 'Saving the approved analysis files.', 'activating': 'Making the analysis available.',
-            'succeeded': 'Analysis published.', 'saved': 'Analysis files saved. Portal availability is unfinished.',
-            'unconfirmed': 'The repository outcome is unconfirmed. The save will not be repeated.',
-            'refused': 'Publication could not proceed. Review the analysis and current setup.',
-            'expired': 'Publication approval expired. Review the analysis again.',
-            'cancelled': 'Publication stopped. Your private analysis work is retained.'}
-    else:
-        messages = {'queued': 'Publication is queued.', 'checking': 'Checking the approved report.',
-            'publishing': 'Saving the approved report files.', 'activating': 'Making the saved report available.',
-            'succeeded': 'Report published.', 'saved': 'Report files saved. Portal availability is unfinished.',
-            'unconfirmed': 'The repository outcome is unconfirmed. The save will not be repeated.',
-            'refused': 'Publication could not proceed. Review the report and current setup.',
-            'expired': 'Publication approval expired. Review the report again.',
-            'cancelled': 'Publication stopped. Your private report work is retained.'}
+    noun = 'analysis' if content_kind == 'analysis' else 'report'
+    Noun = noun.capitalize()
+    messages = {
+        'queued': 'Publication is queued.',
+        'checking': f'Checking the approved {noun}.',
+        'publishing': f'Saving the approved {noun} files.',
+        'activating': 'Making the analysis available.' if content_kind == 'analysis' else 'Making the saved report available.',
+        'succeeded': f'{Noun} published.',
+        'saved': f'{Noun} files saved. Portal availability is unfinished.',
+        'unconfirmed': 'The repository outcome is unconfirmed. The save will not be repeated.',
+        'refused': f'Publication could not proceed. Review the {noun} and current setup.',
+        'expired': f'Publication approval expired. Review the {noun} again.',
+        'cancelled': f'Publication stopped. Your private {noun} work is retained.',
+    }
     result['message'] = messages[result['state']]
     return result
 
@@ -82,17 +80,36 @@ def disclosure(request, org_slug, studio_slug, session_id, review_id):
     # Browser presentation only; preserve the immutable signed audience's types.
     result['audience'] = result['audience'] | {'grants': [str(pk) for pk in result['audience']['grants']]}
     from . import publication_admission as admission, output_evidence, publisher
+    from apps.core.report_access import selected_report_access_ready
     from apps.studios.models import StudioRepo
+    reason = ''
     try:
         publisher._credential(StudioRepo.objects.get(studio=ctx['studio']))
         # Full native validation, with legacy exact-file consent deliberately optional.
         admission._eligible(review_id, result['digest'], output_evidence.renderer_identity(),
             ctx, {}, validate=False)
         available = True
-    except (PermissionDenied, work.WorkError, publisher.Refused, StudioRepo.DoesNotExist):
+    except StudioRepo.DoesNotExist:
         available = False
+        reason = 'Publishing is not set up yet: a studio administrator must configure a repository with an HTTPS token. Your report and chat are kept.'
+    except publisher.Refused:
+        available = False
+        reason = 'Publishing is not set up yet: a studio administrator must configure a supported repository with an HTTPS token. Your report and chat are kept.'
+    except PermissionDenied:
+        available = False
+        reason = 'Publishing is unavailable: you do not have permission to publish this report. Your report and chat are kept.'
+    except work.WorkError as exc:
+        available = False
+        if result['audience']['audience'] == 'private' and not selected_report_access_ready():
+            reason = 'Publishing is not set up yet: a studio administrator must enable scoped report access. Your report and chat are kept.'
+        elif output_evidence.renderer_identity() is None:
+            reason = 'Publishing is not set up yet: a studio administrator must configure the preview renderer. Your report and chat are kept.'
+        elif 'HTTPS token' in str(exc):
+            reason = 'Publishing is not set up yet: a studio administrator must configure a supported repository with an HTTPS token. Your report and chat are kept.'
+        else:
+            reason = f'Publishing is not ready yet: {exc} Ask a studio administrator to check the report and repository setup. Your report and chat are kept.'
     result.update(dispatch_available=available,
-        reason='' if available else 'Publishing is not ready yet. A studio administrator can check the report and repository setup. Your report and chat are kept.',
+        reason=reason,
         publish_url=_url(request, ctx, 'assistant-publish-report', review_id=review_id) if available else None)
     return _response(result, limit=8192)
 

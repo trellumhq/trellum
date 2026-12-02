@@ -10,7 +10,7 @@ from django.http import JsonResponse
 
 from apps.core.limits import INLINE_LIMIT
 
-_KEYS = {"q", "page", "kind", "selected", "selected_people", "selected_groups"}
+_KEYS = {"q", "page", "kind", "source", "selected", "selected_people", "selected_groups"}
 
 
 class ChoiceParameters:

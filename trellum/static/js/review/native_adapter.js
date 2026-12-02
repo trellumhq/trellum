@@ -158,8 +158,6 @@
     function doSend() {
         if (!connected || !state.items.length) return;
         var items = serializeQueue();
-        state.items = [];
-        render();
         setSelecting(false);
         send('queue_send', items);
     }
@@ -195,11 +193,28 @@
             lasso.style.display = 'none';
             state.target = null;
             state.drag = null;
+            state.suppressClick = false;
             hidePop();
         }
         send('selecting', state.selecting);
         if (state.selecting && focusTargets.length) focusTargets[0].node.focus({ preventScroll: true });
     };
+
+    document.addEventListener('focusin', function (event) {
+        if (!state.selecting || pop.style.display === 'block') return;
+        if (!focusTargets.some(function (item) { return item.node === event.target; })) return;
+        var t = identify(event.target);
+        if (!t) return;
+        state.target = t;
+        var r = docRect(t.el);
+        hl.style.display = 'block';
+        hl.style.top = (r.top - 3) + 'px';
+        hl.style.left = (r.left - 3) + 'px';
+        hl.style.width = (r.w + 6) + 'px';
+        hl.style.height = (r.h + 6) + 'px';
+        hlLbl.textContent = '';
+        hlLbl.style.display = 'none';
+    });
 
     function restore(value) {
         if (!value || !Array.isArray(value.controls) || value.controls.length > 128) return;
@@ -243,6 +258,7 @@
         var canvas = findCapturableCanvas(t && t.el);
         captureBtn.style.display = (connected && canvas) ? '' : 'none';
         captureBtn._captureCanvas = canvas;
+        if (typeof pop._reposition === 'function') pop._reposition();
     };
 
     captureBtn.addEventListener('click', function () {
@@ -323,7 +339,7 @@
     });
 
     document.addEventListener('click', function (event) {
-        var ext = event.target && event.target.closest && event.target.closest('a[data-fw-external-link]');
+        var ext = event.target && event.target.closest && event.target.closest('a[href]:not([href^="#"])');
         if (ext) { event.preventDefault(); event.stopPropagation(); }
     }, true);
 

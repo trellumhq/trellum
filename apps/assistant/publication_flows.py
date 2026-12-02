@@ -83,12 +83,13 @@ def continue_activation(row, ctx):
         return  # Historical Git publication does not imply activation consent.
     if row.state == 'cancelled':
         return
+    from apps.studios.models import StudioRepo
     from . import native_activation
     try:
         native_activation.admit(row.pk, browser=row.browser, **ctx)
     except reviews.ReviewBusy:
         raise
-    except (PermissionDenied, work.WorkError, native_activation.Output.DoesNotExist):
+    except (PermissionDenied, work.WorkError, native_activation.Output.DoesNotExist, StudioRepo.DoesNotExist):
         # Retain exact saved evidence; no renewed deadline or promise of recovery.
         operations.Operation.objects.filter(pk=row.pk).exclude(state='cancelled').update(state='saved')
 
@@ -98,11 +99,15 @@ def read(identity, **kwargs):
     row = operations.owned(identity, ctx)
     if row.policy != disclosure.POLICY:
         raise PermissionDenied(work.DENIED)
-    result = operations.read(identity, **ctx)
     from .publisher_models import PublicationAttempt
     attempt = PublicationAttempt.objects.filter(pk=row.pk).first()
     saved = bool(attempt and attempt.state == 'succeeded' and attempt.permitted_at
         and attempt.observed_at and attempt.observed_commit and attempt.observed_head)
+    if saved and row.state not in ('continuing', 'succeeded', 'saved', 'cancelled'):
+        # Re-read row after confirmed attempt so a poll racing with register_saved
+        # cannot combine a pre-save row.state with a post-save attempt and op=None.
+        row = operations.owned(identity, ctx)
+    result = operations._read(row, attempt)
     op = NativeActivationOperation.objects.filter(output_id=row.pk).first()
     state = result['state']
     if saved:

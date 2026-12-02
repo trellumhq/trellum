@@ -24,6 +24,7 @@ class TestStudioScoped:
             "actor_id": str(viewer.pk),
             "configured": True,
             "can_configure": False,
+            "can_author_workspace": False,
             "settings_url": None,
             "suggestions": ["Which reports cover revenue?"],
             "deadline_s": 240,

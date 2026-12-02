@@ -8,89 +8,53 @@ and private, loopback, link-local, or cloud-metadata IP targets are refused.
 from __future__ import annotations
 
 import base64
-import csv
 import http.client
-import io
 import ipaddress
 import json
-import re
+import math
 import socket
 import ssl
 import threading
 import time
-from datetime import datetime, timezone
-from urllib.parse import quote, quote_plus, unquote, urlencode, urlsplit
+from urllib.parse import urlencode, urlsplit
 
-MAX_PREFIXES = 100
-MAX_QUERY_PARAMS = 32
-MAX_BODY_BYTES = 16384
-MAX_PATH_LEN = 512
-MAX_COLUMNS = 200
-AUTH_MODES = ("none", "bearer", "header", "query_param", "basic")
-_HEADER_OR_PARAM = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")
-_AMBIGUOUS_PCT = re.compile(r"%(?:2e|2f|5c|25|0[0-9a-f]|1[0-9a-f]|7f)", re.IGNORECASE)
-_FORBIDDEN_HEADERS = frozenset({
-    "host", "content-length", "transfer-encoding", "connection", "upgrade",
-    "cookie", "proxy-authorization", "x-forwarded-for", "x-forwarded-host",
-})
-
-
-class ApiRequestRejected(ValueError):
-    """Input, URL, path, or SSRF policy rejected before outbound execution."""
-
-
-class ApiExecutionError(RuntimeError):
-    """Confirmed or unconfirmed HTTP execution failure."""
-
-    def __init__(self, message: str, *, confirmed: bool = False, cancelled: bool = False):
-        super().__init__(message)
-        self.confirmed = confirmed
-        self.cancelled = cancelled
-
-
-def parse_bool(value: object, *, default: bool = False) -> bool:
-    """Strict boolean parser: never treats 'false' or '0' as True."""
-    if value is None:
-        return default
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, int) and value in (0, 1):
-        return bool(value)
-    if isinstance(value, str):
-        norm = value.strip().lower()
-        if norm in ("true", "1", "yes", "on"):
-            return True
-        if norm in ("false", "0", "no", "off", ""):
-            return False
-    raise ApiRequestRejected(f"Invalid boolean setting value: {value!r}.")
-
+from trellum.data._http_api_helpers import (  # noqa: F401 -- re-exported public/internal helpers
+    _AMBIGUOUS_PCT,
+    _FORBIDDEN_HEADERS,
+    _HEADER_OR_PARAM,
+    AUTH_MODES,
+    MAX_BODY_BYTES,
+    MAX_COLUMNS,
+    MAX_PATH_LEN,
+    MAX_PREFIXES,
+    MAX_QUERY_PARAMS,
+    ApiExecutionError,
+    ApiRequestRejected,
+    _dedupe_columns,
+    _extract_records,
+    _flatten_record,
+    _has_unsafe_path_segments,
+    _is_columnar_dict,
+    _is_keyed_record_map,
+    _normalize_tabular,
+    _path_matches_prefix,
+    _reject_json_constant,
+    _scalar,
+    _scrub_text,
+    _secrets_to_scrub,
+    _select_json_path,
+    _transpose_columnar,
+    expand_secret_variants,
+    parse_bool,
+    parse_post_paths,
+    scrub_with_variants,
+    validate_auth,
+    validate_endpoint_prefixes,
+    validate_post_paths,
+)
 
 _NAT64_WELL_KNOWN = ipaddress.IPv6Network("64:ff9b::/96")
 _NAT64_LOCAL = ipaddress.IPv6Network("64:ff9b:1::/48")
-
-
-def _has_unsafe_path_segments(path: str) -> bool:
-    if _AMBIGUOUS_PCT.search(path):
-        return True
-    if any(ord(c) < 33 or ord(c) > 126 for c in path):
-        return True
-    decoded = unquote(path)
-    if "\\" in decoded or any(ord(c) < 32 or ord(c) == 127 for c in decoded):
-        return True
-    for raw_variant in (path, decoded):
-        segments = raw_variant.split("/")
-        if any(seg in (".", "..") for seg in segments):
-            return True
-    return False
-
-
-def _path_matches_prefix(path: str, prefix: str) -> bool:
-    """Segment-aware endpoint prefix check (/v1/ios never matches /v1/ios_admin)."""
-    if prefix == "/":
-        return True
-    if prefix.endswith("/"):
-        return path.startswith(prefix)
-    return path == prefix or path.startswith(prefix + "/")
 
 
 def validate_base_url(url: str) -> str:
@@ -113,48 +77,9 @@ def validate_base_url(url: str) -> str:
         raise ApiRequestRejected("Base URL port is invalid.") from exc
     if port is not None and not 1 <= port <= 65535:
         raise ApiRequestRejected("Base URL port is invalid.")
-    path = parsed.path or ""
-    if _has_unsafe_path_segments(path):
+    if _has_unsafe_path_segments(parsed.path or ""):
         raise ApiRequestRejected("Base URL path must not contain relative or encoded traversal segments.")
     return cleaned.rstrip("/")
-
-
-def validate_endpoint_prefixes(prefixes) -> list[str]:
-    """Validate 1..100 distinct allowed URL path prefixes (e.g. '/v1/ios/' or '/')."""
-    if (not isinstance(prefixes, list) or not 1 <= len(prefixes) <= MAX_PREFIXES
-            or any(not isinstance(p, str) for p in prefixes)):
-        raise ApiRequestRejected("Provide 1-100 allowed endpoint path prefixes starting with '/'.")
-    cleaned = []
-    seen = set()
-    for raw in prefixes:
-        p = raw.strip()
-        if (not p or not p.startswith("/") or len(p) > 200
-                or "://" in p or "?" in p or "#" in p or "\\" in p or "//" in p
-                or any(ord(c) < 32 or c.isspace() for c in p)
-                or _has_unsafe_path_segments(p)):
-            raise ApiRequestRejected(f"Invalid API path prefix: {raw!r}. Each prefix must start with '/' without query strings or traversal segments.")
-        if p in seen:
-            raise ApiRequestRejected("Allowed API path prefixes must be distinct.")
-        seen.add(p)
-        cleaned.append(p)
-    return cleaned
-
-
-def validate_auth(info: dict) -> tuple[str, str]:
-    """Validate auth_mode and auth_param configuration."""
-    mode = str(info.get("auth_mode") or "none").strip().lower()
-    if mode not in AUTH_MODES:
-        raise ApiRequestRejected(f"Unsupported auth_mode {mode!r}.")
-    param = str(info.get("auth_param") or "").strip()
-    if mode in ("header", "query_param"):
-        if not param or not _HEADER_OR_PARAM.fullmatch(param):
-            raise ApiRequestRejected("header/query_param auth requires a valid auth_param name.")
-        if mode == "header" and param.lower() in _FORBIDDEN_HEADERS:
-            raise ApiRequestRejected("That header name cannot be used for auth_param.")
-    return mode, param
-
-
-_validate_auth = validate_auth  # backwards-compatible alias
 
 
 def validate_request_spec(
@@ -162,6 +87,7 @@ def validate_request_spec(
     allowed_prefixes: list[str],
     *,
     allow_post: bool = False,
+    allowed_post_paths=None,
     auth_mode: str = "none",
     auth_param: str = "",
 ) -> str:
@@ -171,7 +97,7 @@ def validate_request_spec(
         if len(spec_or_json.encode("utf-8")) > MAX_BODY_BYTES + 2048:
             raise ApiRequestRejected("API request specification is too large.")
         try:
-            spec = json.loads(spec_or_json)
+            spec = json.loads(spec_or_json, parse_constant=_reject_json_constant)
         except ValueError as exc:
             raise ApiRequestRejected("API request specification must be valid JSON.") from exc
     elif isinstance(spec_or_json, dict):
@@ -182,9 +108,10 @@ def validate_request_spec(
     if not isinstance(spec, dict) or not set(spec) <= {"method", "path", "query", "body", "json_path"}:
         raise ApiRequestRejected("API request accepts only method, path, query, body, and json_path.")
 
+    post_prefixes: list[str] = validate_post_paths(allowed_post_paths) if parse_bool(allow_post, default=False) else []
     method = str(spec.get("method") or "GET").strip().upper()
     if method == "POST":
-        if not parse_bool(allow_post, default=False):
+        if not post_prefixes:
             raise ApiRequestRejected("POST requests are not enabled for this HTTP API source.")
     elif method != "GET":
         raise ApiRequestRejected("Only read-only GET (or enabled POST) requests are supported.")
@@ -198,6 +125,8 @@ def validate_request_spec(
 
     if not any(_path_matches_prefix(path, p) for p in prefixes):
         raise ApiRequestRejected("Requested API path is outside the granted endpoint prefixes.")
+    if method == "POST" and not any(_path_matches_prefix(path, p) for p in post_prefixes):
+        raise ApiRequestRejected("Requested POST path is outside the configured allowed_post_paths allowlist.")
 
     raw_query = spec.get("query") or {}
     if not isinstance(raw_query, dict) or len(raw_query) > MAX_QUERY_PARAMS:
@@ -210,13 +139,15 @@ def validate_request_spec(
             raise ApiRequestRejected("Cannot override the source's configured auth query parameter.")
         if isinstance(v, bool):
             clean_query[k] = "true" if v else "false"
-        elif isinstance(v, (int, float)):
+        elif isinstance(v, int):
+            clean_query[k] = str(v)
+        elif isinstance(v, float):
+            if not math.isfinite(v):
+                raise ApiRequestRejected(f"Query parameter {k!r} must be a finite number.")
             clean_query[k] = str(v)
         elif isinstance(v, str) and len(v) <= 1024 and not any(ord(c) < 32 for c in v):
             clean_query[k] = v
-        elif v is None:
-            continue
-        else:
+        elif v is not None:
             raise ApiRequestRejected(f"Query parameter {k!r} must be a scalar value.")
 
     body = spec.get("body")
@@ -225,7 +156,11 @@ def validate_request_spec(
             raise ApiRequestRejected("Request body is only allowed for POST requests.")
         if not isinstance(body, dict):
             raise ApiRequestRejected("POST body must be a JSON object.")
-        if len(json.dumps(body, allow_nan=False).encode("utf-8")) > MAX_BODY_BYTES:
+        try:
+            body_bytes = json.dumps(body, allow_nan=False).encode("utf-8")
+        except ValueError as exc:
+            raise ApiRequestRejected("POST body must contain only finite JSON values.") from exc
+        if len(body_bytes) > MAX_BODY_BYTES:
             raise ApiRequestRejected("POST body exceeds the 16 KiB limit.")
 
     json_path = spec.get("json_path")
@@ -243,16 +178,13 @@ def validate_request_spec(
         canonical["body"] = body
     if json_path is not None:
         canonical["json_path"] = json_path
-    return json.dumps(canonical, sort_keys=True, ensure_ascii=True, separators=(",", ":"), allow_nan=False)
+    try:
+        return json.dumps(canonical, sort_keys=True, ensure_ascii=True, separators=(",", ":"), allow_nan=False)
+    except ValueError as exc:
+        raise ApiRequestRejected("API request specification must contain only finite JSON values.") from exc
 
 
-def _resolve_public_ips(
-    host: str,
-    port: int,
-    *,
-    allow_private: bool = False,
-    timeout_seconds: float = 5.0,
-) -> list[str]:
+def _resolve_public_ips(host: str, port: int, *, allow_private: bool = False, timeout_seconds: float = 5.0) -> list[str]:
     """Bounded DNS resolution returning verified global IPs (IPv4 preferred first)."""
     holder: dict = {}
 
@@ -287,270 +219,18 @@ def _resolve_public_ips(
             check_ip in _NAT64_WELL_KNOWN or check_ip in _NAT64_LOCAL
         )
         if not allow_private and (
-            not check_ip.is_global
-            or check_ip.is_multicast
-            or check_ip.is_reserved
-            or check_ip.is_private
-            or check_ip.is_loopback
-            or check_ip.is_link_local
-            or check_ip.is_unspecified
-            or is_nat64
+            not check_ip.is_global or check_ip.is_multicast or check_ip.is_reserved
+            or check_ip.is_private or check_ip.is_loopback or check_ip.is_link_local
+            or check_ip.is_unspecified or is_nat64
         ):
             raise ApiRequestRejected("API host resolved to a non-public IP address.")
         if addr not in seen:
             seen.add(addr)
-            if isinstance(check_ip, ipaddress.IPv4Address):
-                v4.append(addr)
-            else:
-                v6.append(addr)
+            (v4 if isinstance(check_ip, ipaddress.IPv4Address) else v6).append(addr)
     ips = v4 + v6
     if not ips:
         raise ApiRequestRejected("API host resolved to no permitted IP address.")
     return ips
-
-
-def _resolve_public_ip(host: str, port: int, *, allow_private: bool = False) -> str:
-    return _resolve_public_ips(host, port, allow_private=allow_private)[0]
-
-
-def _secrets_to_scrub(info: dict) -> list[str]:
-    vals: list[str] = []
-    seen: set[str] = set()
-
-    def _add(s: str):
-        if s and len(s) >= 4 and s not in seen:
-            seen.add(s)
-            vals.append(s)
-
-    for key in ("access_token", "password"):
-        v = str(info.get(key) or "")
-        if len(v) >= 4:
-            _add(v)
-            _add(quote(v, safe=""))
-            _add(quote_plus(v))
-    user = str(info.get("user") or "")
-    pwd = str(info.get("password") or "")
-    if user or pwd:
-        b64 = base64.b64encode(f"{user}:{pwd}".encode("utf-8")).decode("ascii")
-        _add(b64)
-    return vals
-
-
-def _scrub_text(text: str, secrets: list[str]) -> str:
-    out = text
-    for s in secrets:
-        if s and s in out:
-            out = out.replace(s, "[REDACTED]")
-    return out
-
-
-def _scalar(value, secrets: list[str]):
-    if value is None or isinstance(value, bool):
-        return value
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float):
-        return value if (value == value and abs(value) != float("inf")) else None
-    if isinstance(value, str):
-        return _scrub_text(value, secrets)
-    raw = json.dumps(value, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
-    return _scrub_text(raw[:4096], secrets)
-
-
-def _flatten_record(item: dict, secrets: list[str]) -> dict:
-    flat = {}
-    for k, v in item.items():
-        ks = _scrub_text(str(k), secrets)[:128]
-        if isinstance(v, dict) and len(v) <= 12:
-            for nk, nv in v.items():
-                nks = _scrub_text(str(nk), secrets)[:64]
-                flat[f"{ks}.{nks}"] = _scalar(nv, secrets)
-        else:
-            flat[ks] = _scalar(v, secrets)
-    return flat
-
-
-def _select_json_path(data, json_path: str | None):
-    if not json_path:
-        return data
-    cur = data
-    for part in json_path.split("."):
-        if isinstance(cur, dict) and part in cur:
-            cur = cur[part]
-        elif isinstance(cur, list) and part.isdigit() and int(part) < len(cur):
-            cur = cur[int(part)]
-        else:
-            raise ApiExecutionError(f"JSON path segment {part!r} was not found in the API response.", confirmed=True)
-    return cur
-
-
-def _is_columnar_dict(obj) -> bool:
-    if not isinstance(obj, dict) or len(obj) < 2:
-        return False
-    lengths = set()
-    for v in obj.values():
-        if not isinstance(v, list):
-            return False
-        lengths.add(len(v))
-    return len(lengths) == 1 and next(iter(lengths)) > 0
-
-
-def _transpose_columnar(obj: dict) -> list[dict]:
-    keys = list(obj.keys())
-    n = len(obj[keys[0]])
-    return [{k: obj[k][i] for k in keys} for i in range(n)]
-
-
-def _is_keyed_record_map(obj) -> bool:
-    if not isinstance(obj, dict) or len(obj) < 2:
-        return False
-    return all(isinstance(v, dict) and v for v in obj.values())
-
-
-def _extract_records(data) -> list[dict] | None:
-    if isinstance(data, list):
-        if not data:
-            return []
-        if all(isinstance(x, dict) for x in data):
-            return data
-        if (len(data) == 2 and isinstance(data[0], dict)
-                and isinstance(data[1], list)
-                and (not data[1] or all(isinstance(x, dict) for x in data[1]))):
-            return data[1]
-        return [{"value": x} for x in data]
-    if isinstance(data, dict):
-        if _is_columnar_dict(data):
-            return _transpose_columnar(data)
-        if _is_keyed_record_map(data):
-            return [{"key": k, **v} for k, v in data.items()]
-        for key in ("data", "items", "results", "records", "rows", "entities", "apps", "metrics", "series"):
-            val = data.get(key)
-            if isinstance(val, list) and (not val or any(isinstance(x, dict) for x in val)):
-                return [x if isinstance(x, dict) else {"value": x} for x in val]
-        list_keys = [k for k, v in data.items() if isinstance(v, list) and v and all(isinstance(x, dict) for x in v)]
-        if len(list_keys) == 1:
-            return data[list_keys[0]]
-        mixed_keys = [k for k, v in data.items() if isinstance(v, list) and v and any(isinstance(x, dict) for x in v)]
-        if len(mixed_keys) == 1:
-            return [x if isinstance(x, dict) else {"value": x} for x in data[mixed_keys[0]]]
-        col_keys = [k for k, v in data.items() if _is_columnar_dict(v)]
-        if len(col_keys) == 1:
-            return _transpose_columnar(data[col_keys[0]])
-        map_keys = [k for k, v in data.items() if _is_keyed_record_map(v)]
-        if len(map_keys) == 1:
-            return [{"key": k, **v} for k, v in data[map_keys[0]].items()]
-        return [data]
-    return [{"value": data}]
-
-
-def _dedupe_columns(raw_cols: list[str], secrets: list[str]) -> list[str]:
-    out: list[str] = []
-    used: set[str] = set()
-    for idx, raw in enumerate(raw_cols[:MAX_COLUMNS]):
-        base = _scrub_text(str(raw), secrets).strip()[:120] or f"col_{idx + 1}"
-        name = base
-        suffix = 2
-        while name in used:
-            name = f"{base[:112]}_{suffix}"
-            suffix += 1
-        used.add(name)
-        out.append(name)
-    return out
-
-
-def _normalize_tabular(
-    raw_bytes: bytes,
-    content_type: str,
-    *,
-    query_label: str,
-    max_rows: int,
-    max_bytes: int,
-    secrets: list[str],
-    elapsed_ms: int,
-    json_path: str | None = None,
-) -> dict:
-    ct = (content_type or "").lower()
-    safe_ct = _scrub_text(content_type[:120], secrets) or "text/plain"
-    safe_label = _scrub_text(query_label, secrets)
-    text = raw_bytes.decode("utf-8", errors="replace")
-    columns: list[str] = []
-    rows_out: list[list] = []
-    truncated = False
-
-    parsed_json = None
-    if "json" in ct or text.lstrip().startswith(("{", "[")):
-        try:
-            parsed_json = json.loads(text)
-        except ValueError:
-            parsed_json = None
-
-    if parsed_json is not None:
-        selected = _select_json_path(parsed_json, json_path)
-        records = _extract_records(selected) or []
-        flattened = [_flatten_record(r, secrets) for r in records[: max_rows + 1]]
-        if len(records) > max_rows:
-            truncated = True
-        col_order = []
-        seen_cols = set()
-        for rec in flattened[:max_rows]:
-            for k in rec:
-                if k not in seen_cols and len(col_order) < MAX_COLUMNS:
-                    seen_cols.add(k)
-                    col_order.append(k)
-        columns = col_order or ["value"]
-        result = {
-            "columns": columns, "rows": rows_out, "truncated": False,
-            "elapsed_ms": 999999, "query": safe_label,
-            "executed_at": datetime.now(timezone.utc).isoformat(),
-        }
-        used = len(json.dumps(result, allow_nan=False).encode("utf-8"))
-        for rec in flattened[:max_rows]:
-            row = [rec.get(c) for c in columns]
-            row_size = len(json.dumps(row, allow_nan=False).encode("utf-8")) + (2 if rows_out else 0)
-            if used + row_size > max_bytes:
-                truncated = True
-                break
-            used += row_size
-            rows_out.append(row)
-        result["truncated"] = truncated
-        result["elapsed_ms"] = elapsed_ms
-        return result
-
-    if "csv" in ct:
-        reader = csv.reader(io.StringIO(text))
-        header = next(reader, None)
-        if header:
-            columns = _dedupe_columns(header, secrets)
-            result = {
-                "columns": columns, "rows": rows_out, "truncated": False,
-                "elapsed_ms": 999999, "query": safe_label,
-                "executed_at": datetime.now(timezone.utc).isoformat(),
-            }
-            used = len(json.dumps(result, allow_nan=False).encode("utf-8"))
-            for idx, raw_row in enumerate(reader):
-                if idx >= max_rows:
-                    truncated = True
-                    break
-                row = [_scrub_text(raw_row[i], secrets) if i < len(raw_row) else None for i in range(len(columns))]
-                row_size = len(json.dumps(row, allow_nan=False).encode("utf-8")) + (2 if rows_out else 0)
-                if used + row_size > max_bytes:
-                    truncated = True
-                    break
-                used += row_size
-                rows_out.append(row)
-            result["truncated"] = truncated
-            result["elapsed_ms"] = elapsed_ms
-            return result
-
-    scrubbed = _scrub_text(text[: min(65536, max_bytes // 2)], secrets)
-    return {
-        "columns": ["content_type", "body"],
-        "rows": [[safe_ct, scrubbed]],
-        "truncated": len(text) > len(scrubbed),
-        "elapsed_ms": elapsed_ms,
-        "query": safe_label,
-        "executed_at": datetime.now(timezone.utc).isoformat(),
-    }
 
 
 def _connect_verified_socket(ips: list[str], port: int, *, deadline: float):
@@ -580,6 +260,8 @@ def _send_https(
     max_raw_bytes: int,
     cancelled=None,
     use_https: bool = True,
+    read_body: bool = True,
+    allow_redirects: bool = False,
 ) -> tuple[int, str, bytes]:
     """Connect directly to validated IPs with SNI/Host header, zero redirects, and end-to-end deadline."""
     sock = _connect_verified_socket(ip_addrs, port, deadline=deadline)
@@ -589,8 +271,7 @@ def _send_https(
             raise ApiExecutionError("API request timed out.", confirmed=True)
         sock.settimeout(remaining)
         if use_https:
-            ctx = ssl.create_default_context()
-            sock = ctx.wrap_socket(sock, server_hostname=host)
+            sock = ssl.create_default_context().wrap_socket(sock, server_hostname=host)
         remaining = deadline - time.monotonic()
         if remaining <= 0.05:
             raise ApiExecutionError("API request timed out.", confirmed=True)
@@ -611,11 +292,12 @@ def _send_https(
             sock.settimeout(remaining)
             resp = conn.getresponse()
             status = resp.status
-            if 300 <= status < 400:
+            if not allow_redirects and 300 <= status < 400:
                 raise ApiExecutionError("HTTP redirects are not allowed for API data sources.", confirmed=True)
             ctype = resp.getheader("Content-Type", "")
-            chunks = []
-            total = 0
+            if not read_body:
+                return status, ctype, b""
+            chunks, total = [], 0
             while True:
                 if cancelled and cancelled():
                     raise ApiExecutionError("API request cancelled.", confirmed=True, cancelled=True)
@@ -640,6 +322,13 @@ def _send_https(
             pass
 
 
+def _prepare_base_url(info: dict, allow_http: bool) -> tuple[str, bool]:
+    raw_base = str(info.get("base_url") or "").strip()
+    if allow_http and raw_base.startswith("http://"):
+        return raw_base.rstrip("/"), False
+    return validate_base_url(raw_base), True
+
+
 def _inject_credentials(info: dict, auth_mode: str, auth_param: str, headers: dict[str, str], query_dict: dict[str, str]) -> None:
     token = str(info.get("access_token") or "")
     if auth_mode == "bearer":
@@ -659,8 +348,7 @@ def _inject_credentials(info: dict, auth_mode: str, auth_param: str, headers: di
         pwd = str(info.get("password") or "")
         if not user and not pwd:
             raise ApiRequestRejected("Missing username/password for basic authentication.")
-        b64 = base64.b64encode(f"{user}:{pwd}".encode("utf-8")).decode("ascii")
-        headers["Authorization"] = f"Basic {b64}"
+        headers["Authorization"] = "Basic " + base64.b64encode(f"{user}:{pwd}".encode("utf-8")).decode("ascii")
 
 
 def execute_api_request(
@@ -678,40 +366,27 @@ def execute_api_request(
     """Execute one validated, credential-injected read-only HTTP API request."""
     started = time.monotonic()
     deadline = started + max(1.0, float(timeout_seconds))
-    raw_base = str(info.get("base_url") or "").strip()
-    if _allow_http and raw_base.startswith("http://"):
-        base_url = raw_base.rstrip("/")
-        use_https = False
-    else:
-        base_url = validate_base_url(raw_base)
-        use_https = True
+    base_url, use_https = _prepare_base_url(info, _allow_http)
     auth_mode, auth_param = validate_auth(info)
-    allow_post = parse_bool(info.get("allow_post"), default=False)
     canonical = validate_request_spec(
         spec_json, allowed_prefixes,
-        allow_post=allow_post, auth_mode=auth_mode, auth_param=auth_param,
+        allow_post=parse_bool(info.get("allow_post"), default=False),
+        allowed_post_paths=info.get("allowed_post_paths"),
+        auth_mode=auth_mode, auth_param=auth_param,
     )
     spec = json.loads(canonical)
     parsed = urlsplit(base_url)
     host = parsed.hostname
     port = parsed.port or (443 if use_https else 80)
-    ip_addrs = _resolve_public_ips(
-        host, port, allow_private=_allow_private,
-        timeout_seconds=min(5.0, max(0.5, deadline - time.monotonic())),
-    )
+    ip_addrs = _resolve_public_ips(host, port, allow_private=_allow_private, timeout_seconds=min(5.0, max(0.5, deadline - time.monotonic())))
 
-    base_path = (parsed.path or "").rstrip("/")
-    req_path = base_path + spec["path"]
+    req_path = (parsed.path or "").rstrip("/") + spec["path"]
     query_dict = dict(spec.get("query") or {})
     sanitized_qs = ("?" + urlencode(sorted(query_dict.items()))) if query_dict else ""
     query_label = f"{spec['method']} {spec['path']}{sanitized_qs}"
 
-    headers = {
-        "Accept": "application/json, text/csv;q=0.8, */*;q=0.1",
-        "User-Agent": "Trellum-Assistant-API/1.0",
-    }
+    headers = {"Accept": "application/json, text/csv;q=0.8, */*;q=0.1", "User-Agent": "Trellum-Assistant-API/1.0"}
     _inject_credentials(info, auth_mode, auth_param, headers, query_dict)
-
     body_bytes = None
     if spec.get("body") is not None:
         body_bytes = json.dumps(spec["body"], allow_nan=False).encode("utf-8")
@@ -719,8 +394,8 @@ def execute_api_request(
 
     outbound_qs = ("?" + urlencode(sorted(query_dict.items()))) if query_dict else ""
     target = f"{req_path}{outbound_qs}"
-    secrets = _secrets_to_scrub(info)
-
+    secrets = _secrets_to_scrub(info, min_len=4)
+    error_secrets = _secrets_to_scrub(info, min_len=1)
     try:
         status, ctype, raw_bytes = _send_https(
             host=host, port=port, ip_addrs=ip_addrs, method=spec["method"], target=target,
@@ -732,29 +407,22 @@ def execute_api_request(
     except (TimeoutError, socket.timeout) as exc:
         raise ApiExecutionError("API request timed out.", confirmed=True) from exc
     except OSError as exc:
-        raise ApiExecutionError(_scrub_text(f"API connection failed: {type(exc).__name__}", secrets), confirmed=True) from exc
+        raise ApiExecutionError(_scrub_text(f"API connection failed: {type(exc).__name__}", error_secrets), confirmed=True) from exc
 
     if status < 200 or status >= 300:
         raise ApiExecutionError(f"API returned HTTP {status}.", confirmed=True)
 
-    elapsed_ms = int((time.monotonic() - started) * 1000)
     return _normalize_tabular(
-        raw_bytes, ctype, query_label=query_label,
-        max_rows=max_rows, max_bytes=max_bytes, secrets=secrets, elapsed_ms=elapsed_ms,
-        json_path=spec.get("json_path"),
+        raw_bytes, ctype, query_label=_scrub_text(query_label, error_secrets),
+        max_rows=max_rows, max_bytes=max_bytes, secrets=secrets,
+        elapsed_ms=int((time.monotonic() - started) * 1000), json_path=spec.get("json_path"),
     )
 
 
 def probe_api_source(info: dict, *, timeout_seconds: float = 10.0, _allow_private: bool = False, _allow_http: bool = False) -> tuple[bool, str]:
     """Bounded connection check for Data Sources settings page."""
     deadline = time.monotonic() + max(1.0, float(timeout_seconds))
-    raw_base = str(info.get("base_url") or "").strip()
-    if _allow_http and raw_base.startswith("http://"):
-        base_url = raw_base.rstrip("/")
-        use_https = False
-    else:
-        base_url = validate_base_url(raw_base)
-        use_https = True
+    base_url, use_https = _prepare_base_url(info, _allow_http)
     auth_mode, auth_param = validate_auth(info)
 
     headers = {"Accept": "application/json, */*;q=0.1", "User-Agent": "Trellum-Probe/1.0"}
@@ -764,17 +432,13 @@ def probe_api_source(info: dict, *, timeout_seconds: float = 10.0, _allow_privat
     parsed = urlsplit(base_url)
     host = parsed.hostname
     port = parsed.port or (443 if use_https else 80)
-    ip_addrs = _resolve_public_ips(
-        host, port, allow_private=_allow_private,
-        timeout_seconds=min(5.0, max(0.5, deadline - time.monotonic())),
-    )
+    ip_addrs = _resolve_public_ips(host, port, allow_private=_allow_private, timeout_seconds=min(5.0, max(0.5, deadline - time.monotonic())))
 
-    req_path = parsed.path or "/"
-    target = req_path + (("?" + urlencode(sorted(query_dict.items()))) if query_dict else "")
+    target = (parsed.path or "/") + (("?" + urlencode(sorted(query_dict.items()))) if query_dict else "")
     status, _, _ = _send_https(
         host=host, port=port, ip_addrs=ip_addrs, method="GET", target=target,
-        headers=headers, body_bytes=None, deadline=deadline,
-        max_raw_bytes=65536, use_https=use_https,
+        headers=headers, body_bytes=None, deadline=deadline, max_raw_bytes=65536,
+        use_https=use_https, read_body=False,
     )
     if 200 <= status < 300:
         return True, f"Connected (HTTP {status})."

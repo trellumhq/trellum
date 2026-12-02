@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -18,11 +19,12 @@ from apps.datasources.models import DataSource
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-SCRATCH = Path(
-    "/home/haarbal/.t3/userdata/providers/antigravity/"
-    "ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/"
-    "antigravity-acp/brain/7b0e69f6-2c7a-446c-b5e8-16f89a433e40/scratch"
-)
+
+def _artifacts_dir(tmp_path: Path) -> Path:
+    env_dir = os.environ.get("TRELLUM_UI_ARTIFACTS")
+    out = Path(env_dir) if env_dir else tmp_path
+    out.mkdir(parents=True, exist_ok=True)
+    return out
 
 
 def _add_cookies(context, client, origin):
@@ -112,11 +114,11 @@ def _install_fake_discovery_turn(monkeypatch):
 
 
 def test_datasource_governance_e2e_desktop_and_group_views(
-    live_server, org, studio, org_admin, make_user, grant_studio, make_group, attach_group, assistant_config, login, monkeypatch,
+    tmp_path, live_server, org, studio, org_admin, make_user, grant_studio, make_group, attach_group, assistant_config, login, monkeypatch,
 ):
     monkeypatch.setenv("DJANGO_ALLOW_ASYNC_UNSAFE", "true")
     monkeypatch.setitem(connection.settings_dict, "CONN_MAX_AGE", 0)
-    SCRATCH.mkdir(parents=True, exist_ok=True)
+    artifacts = _artifacts_dir(tmp_path)
 
     finance_group, analyst, requester, payment_api, hidden_treasury = _seed_governance_scenario(
         org, studio, make_user, grant_studio, make_group, attach_group, assistant_config
@@ -142,7 +144,7 @@ def test_datasource_governance_e2e_desktop_and_group_views(
             ai_form.locator('button[type="submit"]').click()
         assert resp_info.value.status == 200
         expect(ai_form.locator("[data-settings-dirty-status]")).to_contain_text("Organization AI source access saved.")
-        admin_page.screenshot(path=str(SCRATCH / "governance-desktop-org-edit.png"), full_page=True)
+        admin_page.screenshot(path=str(artifacts / "governance-desktop-org-edit.png"), full_page=True)
 
         # 2. Unauthorized requester opens AI Workspace chat, triggers discovery + Request access card
         dev_ctx = browser.new_context(viewport={"width": 1440, "height": 900})
@@ -163,7 +165,7 @@ def test_datasource_governance_e2e_desktop_and_group_views(
         for secret in ("payments.internal.example", "tok_secret_browser_1", "secret_treasury", "treasury.internal.example"):
             assert secret not in page_text
 
-        dev_page.screenshot(path=str(SCRATCH / "governance-desktop-chat-card.png"), full_page=True)
+        dev_page.screenshot(path=str(artifacts / "governance-desktop-chat-card.png"), full_page=True)
 
         # Submit access request from card
         card.locator(".assistant-source-access-reason").fill("Need chargeback trend by month")
@@ -172,14 +174,14 @@ def test_datasource_governance_e2e_desktop_and_group_views(
         expect(card.locator(".assistant-source-access-status")).to_contain_text("Request pending")
         expect(card.locator("button.assistant-reject")).to_be_visible()
         assert SourceAccessRequest.objects.filter(datasource=payment_api, requester=requester, status="pending").count() == 1
-        dev_page.screenshot(path=str(SCRATCH / "governance-desktop-chat-pending.png"), full_page=True)
+        dev_page.screenshot(path=str(artifacts / "governance-desktop-chat-pending.png"), full_page=True)
 
         # 3. Org Admin sees pending request banner & AI access column on Org Data Sources -> approves!
         admin_page.goto(f"{live_server.url}/orgs/{org.slug}/settings/datasources")
         expect(admin_page.locator('[data-settings-refresh="source-pending-requests"]')).to_contain_text(requester.email)
         expect(admin_page.locator("#ds-row-secret_treasury")).to_contain_text("Hidden")
         expect(admin_page.locator("#ds-row-payment_api")).to_contain_text("1 pending")
-        admin_page.screenshot(path=str(SCRATCH / "governance-desktop-org-list.png"), full_page=True)
+        admin_page.screenshot(path=str(artifacts / "governance-desktop-org-list.png"), full_page=True)
         admin_page.locator('[data-settings-refresh="source-pending-requests"] button[type="submit"]:has-text("Approve")').click()
         expect(admin_page.locator("#ds-row-payment_api")).to_contain_text("1 person, 1 group")
 
@@ -208,7 +210,7 @@ def test_datasource_governance_e2e_desktop_and_group_views(
         admin_page.goto(f"{live_server.url}/orgs/{org.slug}/settings/groups/{finance_group.pk}?tab=effective&member={analyst.pk}")
         expect(admin_page.locator("main")).to_contain_text("AI data sources")
         expect(admin_page.locator("main")).to_contain_text("payment_api")
-        admin_page.screenshot(path=str(SCRATCH / "governance-desktop-group-effective.png"), full_page=True)
+        admin_page.screenshot(path=str(artifacts / "governance-desktop-group-effective.png"), full_page=True)
 
         assert admin_page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         dev_ctx.close()
@@ -218,11 +220,11 @@ def test_datasource_governance_e2e_desktop_and_group_views(
 
 @pytest.mark.heavy
 def test_datasource_governance_mobile_ergonomics(
-    live_server, org, studio, org_admin, make_user, grant_studio, make_group, attach_group, assistant_config, login, monkeypatch,
+    tmp_path, live_server, org, studio, org_admin, make_user, grant_studio, make_group, attach_group, assistant_config, login, monkeypatch,
 ):
     monkeypatch.setenv("DJANGO_ALLOW_ASYNC_UNSAFE", "true")
     monkeypatch.setitem(connection.settings_dict, "CONN_MAX_AGE", 0)
-    SCRATCH.mkdir(parents=True, exist_ok=True)
+    artifacts = _artifacts_dir(tmp_path)
 
     finance_group, analyst, requester, payment_api, _ = _seed_governance_scenario(
         org, studio, make_user, grant_studio, make_group, attach_group, assistant_config
@@ -250,7 +252,7 @@ def test_datasource_governance_mobile_ergonomics(
         font_px = card.locator(".assistant-source-access-reason").evaluate("el => parseFloat(getComputedStyle(el).fontSize)")
         assert font_px >= 16
         assert dev_page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-        dev_page.screenshot(path=str(SCRATCH / "governance-mobile-chat-card.png"), full_page=True)
+        dev_page.screenshot(path=str(artifacts / "governance-mobile-chat-card.png"), full_page=True)
         dev_ctx.close()
 
         # Mobile Org Data Sources & #ai-access editor ergonomics
@@ -260,10 +262,18 @@ def test_datasource_governance_mobile_ergonomics(
         admin_page = admin_ctx.new_page()
         admin_page.goto(f"{live_server.url}/orgs/{org.slug}/settings/datasources")
         assert admin_page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-        admin_page.screenshot(path=str(SCRATCH / "governance-mobile-org-datasources.png"), full_page=True)
+        admin_page.screenshot(path=str(artifacts / "governance-mobile-org-datasources.png"), full_page=True)
 
         admin_page.goto(f"{live_server.url}/orgs/{org.slug}/settings/datasources/payment_api/edit#ai-access")
         assert admin_page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-        admin_page.screenshot(path=str(SCRATCH / "governance-mobile-org-edit.png"), full_page=True)
+        admin_page.screenshot(path=str(artifacts / "governance-mobile-org-edit.png"), full_page=True)
+
+        admin_page.goto(f"{live_server.url}/s/{org.slug}/{studio.slug}/settings/assistant-sources?source={payment_api.pk}")
+        assert admin_page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        admin_page.screenshot(path=str(artifacts / "governance-mobile-source-grants.png"), full_page=True)
+
+        admin_page.goto(f"{live_server.url}/orgs/{org.slug}/settings/groups/{finance_group.pk}?tab=access")
+        assert admin_page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        admin_page.screenshot(path=str(artifacts / "governance-mobile-group-access.png"), full_page=True)
         admin_ctx.close()
         browser.close()

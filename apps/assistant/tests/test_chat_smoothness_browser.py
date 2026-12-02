@@ -118,6 +118,13 @@ def test_native_frame_preserve_previous_retains_frame_until_reveal(
     row_v1.click()
     native = page.frame_locator("#privateReportFrame iframe")
     expect(native.locator(".fw-kpi-value")).to_have_text("100")
+    page.wait_for_function(
+        """() => {
+            const box = document.getElementById('privateReportFrame');
+            const f = box && box.querySelector('iframe');
+            return !!(box && box.dataset.nativeFit === 'true' && f && getComputedStyle(f).opacity === '1' && getComputedStyle(f).visibility !== 'hidden');
+        }"""
+    )
 
     page.evaluate(
         """() => {

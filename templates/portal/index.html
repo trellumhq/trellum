@@ -80,28 +80,28 @@ Light/Dark/Auto preference. Named report themes apply inside reports only.{% end
   <iframe data-console-report-frame title="Report" allow="fullscreen" allowfullscreen hidden></iframe>
 </section>
 
-<div class="error-log-overlay" id="errorLogOverlay" onclick="toggleErrorLog()"></div>
+<div class="error-log-overlay" id="errorLogOverlay" data-drawer-close="errorLog"></div>
 <div class="error-log-drawer" id="errorLogDrawer" role="dialog" aria-modal="true" aria-label="Error log" aria-hidden="true" inert>
   <div class="error-log-header">
     <h2>Error Log <span class="error-log-count" id="errorLogCount"></span></h2>
     <div class="error-log-actions">
-      <button class="error-log-btn" type="button" onclick="clearErrorLog()">Clear all</button>
-      <button class="error-log-close" type="button" onclick="toggleErrorLog()" title="Close" aria-label="Close error log">&times;</button>
+      <button class="error-log-btn" type="button" data-error-clear>Clear all</button>
+      <button class="error-log-close" type="button" data-drawer-close="errorLog" title="Close" aria-label="Close error log">&times;</button>
     </div>
   </div>
   <div class="error-log-body" id="errorLogBody"></div>
 </div>
 
-<div class="validation-overlay" id="validationOverlay" onclick="toggleValidation()"></div>
+<div class="validation-overlay" id="validationOverlay" data-drawer-close="validation"></div>
 <div class="validation-drawer" id="validationDrawer" role="dialog" aria-modal="true" aria-label="Report details" aria-hidden="true" inert>
   <div class="validation-header">
     <h2 id="validationTitle">Report details</h2>
-    <button class="validation-close" type="button" onclick="toggleValidation()" title="Close" aria-label="Close report details">&times;</button>
+    <button class="validation-close" type="button" data-drawer-close="validation" title="Close" aria-label="Close report details">&times;</button>
   </div>
   <div class="validation-body" id="validationBody"></div>
 </div>
 
-<div class="server-log-overlay" id="serverLogOverlay" onclick="closeServerLog()"></div>
+<div class="server-log-overlay" id="serverLogOverlay" data-drawer-close="serverLog"></div>
 <div class="server-log-drawer" id="serverLogDrawer" role="dialog" aria-modal="true" aria-label="Build activity" aria-hidden="true" inert>
   <div class="server-log-header">
     <h2>Build activity</h2>

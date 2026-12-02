@@ -23,6 +23,7 @@ SOURCE_FIELDS = (
     "report_slug", "report_name", "url", "component_id", "component_title",
     "captured_at", "source_built_at", "filters",
 )
+OPTIONAL_SOURCE_FIELDS = ("user_supplied",)
 
 
 def read_bounded(path: Path, limit: int) -> bytes:
@@ -57,12 +58,41 @@ def safe_source_url(value: str) -> str:
     return value
 
 
+def _validate_clean_text(value: str, label: str) -> None:
+    if "\x00" in value:
+        raise ValueError(f"{label} cannot contain NUL bytes")
+    try:
+        value.encode("utf-8", errors="strict")
+    except UnicodeError as exc:
+        raise ValueError(f"{label} must be valid UTF-8 text") from exc
+
+
+def _validate_json_texts(value: object, label: str) -> None:
+    if isinstance(value, str):
+        _validate_clean_text(value, label)
+    elif isinstance(value, list):
+        for item in value:
+            _validate_json_texts(item, label)
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            if isinstance(k, str):
+                _validate_clean_text(k, label)
+            _validate_json_texts(v, label)
+
+
 def validate_source(source: object) -> dict:
-    if not isinstance(source, dict) or set(source) != set(SOURCE_FIELDS):
+    if (not isinstance(source, dict)
+            or not set(SOURCE_FIELDS) <= set(source)
+            or set(source) - set(SOURCE_FIELDS) - set(OPTIONAL_SOURCE_FIELDS)):
         raise ValueError("Capture source must contain the documented provenance fields only")
     for key in SOURCE_FIELDS[:-1]:
-        if source[key] is not None and not isinstance(source[key], str):
-            raise ValueError(f"Source {key} must be a string or null")
+        if source[key] is not None:
+            if not isinstance(source[key], str):
+                raise ValueError(f"Source {key} must be a string or null")
+            _validate_clean_text(source[key], f"Source {key}")
+    if "user_supplied" in source and source["user_supplied"] is not None:
+        if type(source["user_supplied"]) is not bool:
+            raise ValueError("Source user_supplied must be a boolean")
     captured_at = source["captured_at"]
     if not captured_at or "T" not in captured_at:
         raise ValueError("Source captured_at must be an ISO timestamp")
@@ -76,6 +106,7 @@ def validate_source(source: object) -> dict:
                 raise ValueError(f"Source {key} must include a timezone")
     if not isinstance(source["filters"], dict):
         raise ValueError("Source filters must be a JSON object")
+    _validate_json_texts(source["filters"], "Source filters")
     # Strict JSON also rejects NaN and Infinity accepted by json.loads.
     json.dumps(source, allow_nan=False)
     if source["url"]:
@@ -83,7 +114,12 @@ def validate_source(source: object) -> dict:
     return source
 
 
-def validate_png(raw: bytes) -> None:
+def validate_png(
+    raw: bytes,
+    *,
+    max_dimension: int | None = None,
+    max_pixels: int | None = None,
+) -> None:
     if len(raw) > MAX_IMAGE_BYTES or not raw.startswith(PNG_SIGNATURE):
         raise ValueError("Evidence must be a PNG no larger than 20 MiB")
     try:
@@ -92,9 +128,18 @@ def validate_png(raw: bytes) -> None:
             with Image.open(io.BytesIO(raw)) as image:
                 if image.format != "PNG":
                     raise ValueError("Evidence must be PNG")
+                width, height = image.size
+                if not isinstance(width, int) or not isinstance(height, int) or width <= 0 or height <= 0:
+                    raise ValueError("Evidence PNG has invalid dimensions")
+                if max_dimension is not None and (width > max_dimension or height > max_dimension):
+                    raise ValueError("Evidence PNG dimensions exceed allowed bounds")
+                if max_pixels is not None and width * height > max_pixels:
+                    raise ValueError("Evidence PNG exceeds pixel limit")
                 image.verify()
             with Image.open(io.BytesIO(raw)) as image:
                 image.load()
+    except ValueError:
+        raise
     except Exception as exc:
         raise ValueError("Evidence PNG cannot be decoded safely") from exc
 
@@ -114,7 +159,12 @@ def confined_file(root: Path, relative: str) -> Path:
     return resolved
 
 
-def validate_capture(capture: object) -> tuple[bytes, dict]:
+def validate_capture(
+    capture: object,
+    *,
+    max_dimension: int | None = None,
+    max_pixels: int | None = None,
+) -> tuple[bytes, dict]:
     """Validate the shared version-1 browser capture trust boundary."""
     if (not isinstance(capture, dict)
             or capture.get("format") != "trellum-analysis-capture"
@@ -129,7 +179,7 @@ def validate_capture(capture: object) -> tuple[bytes, dict]:
         raw = base64.b64decode(image["data_base64"], validate=True)
     except (ValueError, binascii.Error) as exc:
         raise ValueError("Capture image is not valid base64") from exc
-    validate_png(raw)
+    validate_png(raw, max_dimension=max_dimension, max_pixels=max_pixels)
     return raw, source
 
 

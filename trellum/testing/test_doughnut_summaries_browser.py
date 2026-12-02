@@ -79,6 +79,7 @@ def _values(page, ids):
 def _settle(page):
     page.evaluate("""async()=>{await document.fonts.ready;
         await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+        document.getAnimations().forEach(a=>{try{a.finish();}catch(_){}});
         Object.values(_chartInstances).forEach(c=>{c.stop();c.update('none')});
         await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));} """)
 

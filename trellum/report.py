@@ -186,8 +186,7 @@ class ReportContext:
         """
         import pandas as pd
 
-        from trellum.data.query import read_source as _read_source
-        from trellum.data.resolvers import resolve_credentials
+        from trellum.data._report_sources import read_declared_source
         from trellum.project import get_project_root
 
         source = self._resolve_source(name)
@@ -238,56 +237,7 @@ class ReportContext:
                     f"Unsupported file extension '{ext}' for data source '{name}'."
                 )
 
-        cred_info = resolve_credentials(source) or {}
-
-        if source_type == "http_api":
-            from trellum.data.assistant_http_api import execute_api_request
-
-            info = {k: v for k, v in source.items() if k in ("base_url", "auth_mode", "auth_param", "allow_post")}
-            info.update(cred_info)
-            req_path = kwargs.pop("path", "/")
-            spec = {
-                "method": kwargs.pop("method", "GET"),
-                "path": req_path,
-                "query": kwargs.pop("query", None) or kwargs.pop("params", None) or {},
-            }
-            if "body" in kwargs and kwargs["body"] is not None:
-                spec["body"] = kwargs.pop("body")
-            if "json_path" in kwargs and kwargs["json_path"] is not None:
-                spec["json_path"] = kwargs.pop("json_path")
-            timeout = float(kwargs.pop("timeout", 30.0))
-            max_rows = int(kwargs.pop("max_rows", 50_000))
-            max_bytes = int(kwargs.pop("max_bytes", 16 * 1024 * 1024))
-            allow_truncated = bool(kwargs.pop("allow_truncated", False))
-            result = execute_api_request(
-                info, spec, ["/"],
-                timeout_seconds=timeout, max_rows=max_rows, max_bytes=max_bytes,
-            )
-            if result.get("truncated") and not allow_truncated:
-                raise RuntimeError(
-                    f"HTTP API source '{name}' response was truncated at {len(result['rows'])} rows "
-                    f"(max_rows={max_rows}, max_bytes={max_bytes}). Narrow the request, raise max_rows/max_bytes, "
-                    "or pass allow_truncated=True explicitly."
-                )
-            return pd.DataFrame(result["rows"], columns=result["columns"])
-
-        if source.get("site_url"):
-            cred_info["site_url"] = source["site_url"]
-
-        path = cred_info.get("path") or source.get("path")
-        if not path:
-            raise ValueError(
-                f"Data source '{name}' has type '{source_type}' but no path was resolved.",
-            )
-
-        return _read_source(
-            source_type=source_type,
-            path=path,
-            credentials_path=cred_info.get("credentials_path"),
-            credentials_json=cred_info.get("credentials_json"),
-            credentials=cred_info,
-            **kwargs,
-        )
+        return read_declared_source(source, source_type, name, kwargs)
 
     def metrics(self, ids: list[str], by: list[str] | None = None, window=None):
         """Rows for metrics.yaml metrics, from the dataset they bind to.

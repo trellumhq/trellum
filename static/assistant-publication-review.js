@@ -1,6 +1,14 @@
 /* Trusted plain-text source review. No source bytes enter browser storage. */
 (function () {
     'use strict';
+    function sharedUuid() {
+        if (window.TrellumAssistantShared && window.TrellumAssistantShared.uuid) return window.TrellumAssistantShared.uuid();
+        if (crypto.randomUUID) return crypto.randomUUID();
+        var bytes = crypto.getRandomValues(new Uint8Array(16));
+        bytes[6] = (bytes[6] & 15) | 64; bytes[8] = (bytes[8] & 63) | 128;
+        var hex = Array.from(bytes, function (value) { return value.toString(16).padStart(2, '0'); }).join('');
+        return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
+    }
     window.TrellumLegacyPublicationReview = function (root, hooks) {
         function el(id) { return root.querySelector('#' + id); }
         var panel = el('publicationReview'), status = el('publicationStatus'), files = el('publicationFiles');
@@ -79,13 +87,6 @@
         function forget(id) { try { if (sessionStorage.getItem(storageKey()) === id) sessionStorage.removeItem(storageKey()); } catch (_) {} }
         function remembered() { try { return sessionStorage.getItem(storageKey()); } catch (_) { return null; } }
         function operationPath(id) { return hooks.prefix() + (row.native_import_id ? '/replacement-preparations/' : '/review-operations/') + encodeURIComponent(id); }
-        function operationIdentity() {
-            if (crypto.randomUUID) return crypto.randomUUID();
-            var bytes = crypto.getRandomValues(new Uint8Array(16));
-            bytes[6] = (bytes[6] & 15) | 64; bytes[8] = (bytes[8] & 63) | 128;
-            var hex = Array.from(bytes, function (value) { return value.toString(16).padStart(2, '0'); }).join('');
-            return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
-        }
         function checking() { return operation && operation.state === 'pending'; }
         function diffHeading() {
             el('publicationDiffHeading').textContent = row && row.native_import_id ? 'Exact existing repository source · no Git write' : review && review.remote_base_verified && !checking()
@@ -165,25 +166,30 @@
                 if (file) button.textContent = file.path + ' · ' + file.byte_count + ' bytes · SHA-256 ' + file.sha256 + (expired[i] ? ' · Review again' : '');
             });
             if (next !== null && !panel.hidden && !document.hidden) receiptTimer = setTimeout(controls, Math.max(1, next - now));
-            el('publicationSetup').hidden = !!publication && !review;
-            el('publicationSourceReview').hidden = !!publication && !review;
-            confirm.hidden = !!publication || !!review && review.confirmed;
-            publish.hidden = publication && publication.state === 'succeeded' && !!publication.availability || !publication && (!review || !review.confirmed);
-            publish.disabled = writing || !!publication || !!lookup || unavailable || !review || !(review.replacement ? review.replacement_eligible : review.publication_eligible);
+            var deadPub = !!(publication && ['cancelled', 'refused', 'expired', 'needs_input', 'revoked_access'].indexOf(publication.state) >= 0);
+            var activePub = !!(publication && !deadPub);
+            el('publicationSetup').hidden = activePub && !review;
+            el('publicationSourceReview').hidden = activePub && !review;
+            confirm.hidden = activePub || !!review && review.confirmed;
+            publish.hidden = activePub && publication.state === 'succeeded' && !!publication.availability || !activePub && (!review || !review.confirmed);
+            publish.disabled = writing || activePub || !!lookup || unavailable || !review || !(review.replacement ? review.replacement_eligible : review.publication_eligible);
             cancel.textContent = publication ? (row.native_import_id ? 'Cancel replacement' : 'Stop publication') : 'Cancel review';
             confirm.disabled = writing || !!lookup || !!operation && operation.state !== 'done' || unavailable || !review || review.status === 'stale' || review.confirmed || !ack.checked
                 || receipts.length !== review.files.length || receipts.some(function (v) { return !v; });
-            cancel.disabled = writing || !!lookup || (!publication && !review && !operation) || !!publication && (publication.cancel_requested || ['replaced', 'succeeded', 'cancelled', 'refused', 'expired'].indexOf(publication.state) >= 0) || !publication && !!operation && operation.state === 'cancelled';
+            cancel.disabled = writing || !!lookup || (!publication && !review && !operation) || !!publication && (publication.cancel_requested || ['replaced', 'succeeded', 'cancelled', 'refused', 'expired', 'needs_input', 'revoked_access'].indexOf(publication.state) >= 0) || !publication && !!operation && operation.state === 'cancelled';
             publish.textContent = row && row.native_import_id ? 'Use repository source for replacement' : 'Publish to repository';
             renew.textContent = row && row.native_import_id ? 'Prepare replacement review' : 'Review current source';
-            audience.disabled = !!(row && row.native_import_id) || !!publication || writing || !!lookup;
-            renew.disabled = !!publication || writing || !!lookup || !row || !row.latest_revision || !!row.native_import_id && !row.candidate;
+            audience.disabled = !!(row && row.native_import_id) || activePub || writing || !!lookup;
+            renew.disabled = activePub || writing || !!lookup || !row || !row.latest_revision || !!row.native_import_id && !row.candidate;
             if (confirmedFocus && confirm.hidden) (publish.disabled ? el('publicationClose') : publish).focus({preventScroll: true});
         }
         function clearText() { el('publicationSource').textContent = ''; el('publicationDiff').textContent = ''; }
+        var legacyOpener = null;
         function close() {
             ++serial; stopRead(); if (writeAbort) writeAbort.abort(); writeAbort = null;
-            panel.hidden = true; el('privateReportStatus').hidden = false; row = review = null; clearReceipts(); selected = null; writing = false;
+            panel.hidden = true; el('privateReportStatus').hidden = false;
+            var tb = root.querySelector('.assistant-report-toolbar'); if (tb) tb.hidden = false;
+            row = review = null; clearReceipts(); selected = null; writing = false;
             unavailable = false; lookup = null; operation = null; publication = null; publicationError = ''; ack.checked = false; files.replaceChildren(); clearText(); diffHeading();
             el('publicationFilePath').textContent = 'Selected source';
             el('publicationIdentity').textContent = el('publicationDestination').textContent = el('publicationEvidence').textContent = status.textContent = '';
@@ -208,7 +214,7 @@
             row.latest_revision = j.latest_revision;
             if (changed) { clearReceipts(); receipts = new Array(j.files.length).fill(null); selected = null; ack.checked = false; clearText(); el('publicationFilePath').textContent = 'Selected source'; }
             audience.value = j.audience;
-            if (j.replacement) row.native_import_id = row.native_import_id || true;
+            if (j.replacement && j.native_import_id) row.native_import_id = j.native_import_id;
             el('publicationIdentity').textContent = 'Review ' + j.id + ' · SHA-256 ' + j.digest + ' · Expires ' + j.expires_at;
             el('publicationDestination').textContent = j.destination + ' · branch ' + j.branch + ' · ' + j.path + ' · Portal audience: ' + j.audience;
             var buildLabel = {native_preview_source_only: 'Native preview with selected source only',
@@ -371,9 +377,10 @@
         }
         function create() {
             if (!row || writing) return;
-            publicationError = '';
+            publicationError = ''; publication = null;
+            try { sessionStorage.removeItem(publicationKey()); sessionStorage.removeItem(publicationKey() + ':rejected'); } catch (_) {}
             ++serial; stopRead();
-            var id = operationIdentity(), previous = remembered();
+            var id = sharedUuid(), previous = remembered();
             var pending = {kind: 'create', operation: id, revision: row.latest_revision, audience: audience.value, attempts: 0};
             operation = {operation_id: id, state: 'pending'}; remember(id);
             clearReceipts(); ack.checked = false; lookup = pending; diffHeading();
@@ -389,7 +396,11 @@
         }
 
         function open(r) {
-            close(); row = r; panel.hidden = false; el('privateReportStatus').hidden = true; status.textContent = 'Loading review…';
+            var openerEl = document.activeElement;
+            close(); legacyOpener = openerEl; row = r; panel.hidden = false; el('privateReportStatus').hidden = true;
+            var tb = root.querySelector('.assistant-report-toolbar'); if (tb) tb.hidden = true;
+            status.textContent = 'Loading review…';
+            var h = el('publicationHeading'); if (h) h.focus({ preventScroll: true });
             var saved = savedPublication();
             // Resolve the server-owned work mode before choosing a status
             // adapter. Reopening a schema-4 operation never uses Git status.
@@ -399,7 +410,7 @@
         }
         publish.addEventListener('click', function () {
             if (publish.disabled) return;
-            var id = operationIdentity(); publication = {operation_id: id, state: 'queued'}; publicationError = '';
+            var id = sharedUuid(); publication = {operation_id: id, state: 'queued'}; publicationError = '';
             try { sessionStorage.setItem(publicationKey(), id); sessionStorage.removeItem(publicationKey() + ':rejected'); } catch (_) {}
             write(path() + (review.replacement ? '/replace' : '/publish'), {action: review.replacement ? 'use_repository_source_for_replacement' : 'publish_to_repository', operation_id: id, digest: review.digest, view_token: review.replacement ? review.replacement_token : review.publication_token},
                 function (j) { paintPublication(j); readPublication(id); },
@@ -435,18 +446,25 @@
                 erased();
             }, function () { readWork({kind: 'cancel', review: id, attempts: 0}); });
         });
-        el('publicationClose').addEventListener('click', function () { close(); hooks.restore(); });
+        function closeAndRestore() {
+            var target = legacyOpener;
+            close(); hooks.restore();
+            var fallback = root.querySelector('#publicationReviewOpen');
+            var dest = target && target.isConnected && !target.closest('.assistant-work-actions') && target.getClientRects().length ? target : fallback;
+            if (dest) dest.focus({ preventScroll: true });
+        }
+        el('publicationClose').addEventListener('click', closeAndRestore);
+        panel.addEventListener('keydown', function (event) {
+            if (event.key === 'Escape' && !event.defaultPrevented && !panel.hidden) { event.preventDefault(); closeAndRestore(); }
+        });
         document.addEventListener('visibilitychange', function () {
             if (document.hidden) { stopRead(); clearTimeout(receiptTimer); }
             else if (!panel.hidden) { controls(); if (lookup) readWork(); else if (publication) readPublication(publication.operation_id); else if (operation) readOperation(operation.operation_id); else readStatus(); }
         });
         return { open: open, close: close, isOpen: function () { return !panel.hidden; } };
     };
-})();
 
-/* Combined publication uses disclosure approval, never legacy file-view receipts. */
-(function () {
-    'use strict';
+    /* Combined publication uses disclosure approval, never legacy file-view receipts. */
     window.TrellumPublicationReview = function (root, hooks) {
         var legacy = window.TrellumLegacyPublicationReview(root, hooks);
         function el(name) { return root.querySelector('#compact' + name); }
@@ -454,13 +472,6 @@
         var row, prefix, actor, generation = 0, controller, timer, busy = false, mode = 'compact', flowPoller;
         var metadata, selection, review, disclosure, preparation, flow, uncertain = false, failures = 0, resume, opener;
         var uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-        function uuid() {
-            if (crypto.randomUUID) return crypto.randomUUID();
-            var bytes = crypto.getRandomValues(new Uint8Array(16));
-            bytes[6] = (bytes[6] & 15) | 64; bytes[8] = (bytes[8] & 63) | 128;
-            var hex = Array.from(bytes, function (value) { return value.toString(16).padStart(2, '0'); }).join('');
-            return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
-        }
         function grantIds(values) { return (values || []).map(String).sort(); }
         function key(kind) { return 'trellum-' + kind + ':' + actor + ':' + prefix + ':' + row.id; }
         function stored(kind) { try { var id = sessionStorage.getItem(key(kind)); return uuidPattern.test(id || '') ? id : null; } catch (_) { return null; } }
@@ -485,7 +496,7 @@
             var isReady = !!(!flow && !isBusy && !uncertain && disclosure && disclosure.dispatch_available === true
                 && safeURL(disclosure.publish_url) && msg === 'Ready for your approval.');
             var isError = !!(!isSuccess && !isBusy && !isReady && (flow || uncertain
-                || /unavailable|cancelled|expired|changed|needs a fresh check|cannot keep|not set up/i.test(msg)));
+                || /unavailable|cancelled|expired|changed|needs a fresh check|cannot keep|not set up|not ready yet|could not|refused/i.test(msg)));
             status.dataset.busy = isBusy ? 'true' : 'false';
             status.dataset.state = isSuccess ? 'success' : isBusy ? 'busy' : isReady ? 'ready' : isError ? 'error' : 'idle';
             var states = ['pending', 'pending', 'pending'];
@@ -507,6 +518,26 @@
             }
         }
         function invalidate() { approval.checked = false; disclosure = null; el('Notice').textContent = 'Checking sharing information…'; controls(); }
+        var activateBtn = panel.querySelector('#compactActivate');
+        if (!activateBtn) {
+            activateBtn = document.createElement('button');
+            activateBtn.type = 'button'; activateBtn.id = 'compactActivate';
+            activateBtn.className = 'ui-btn primary'; activateBtn.hidden = true;
+            activateBtn.textContent = 'Make available in portal';
+            publish.before(activateBtn);
+        }
+        activateBtn.addEventListener('click', function () {
+            if (!flow || flow.state !== 'saved' || flow.repository_saved !== true || flow.live === true || busy) return;
+            var avail = flow.availability;
+            if (avail && avail.state === 'ready' && avail.eligible && avail.token) {
+                var opId = flow.operation_id;
+                write(prefix + '/publication-operations/' + encodeURIComponent(opId) + '/make-available',
+                    { action: 'make_available_in_portal', view_token: avail.token },
+                    function () { readFlow(opId); }, function () { readFlow(opId); }, function () { readFlow(opId); });
+            } else {
+                switchLegacy();
+            }
+        });
         function controls() {
             var published = flow && flow.state === 'succeeded' && flow.live === true;
             var ready = valid(generation) && !busy && !uncertain && !flow && disclosure && disclosure.dispatch_available === true && safeURL(disclosure.publish_url)
@@ -519,10 +550,14 @@
             el('Cancel').hidden = !!published || !flow && (!preparation || preparation.state !== 'pending');
             el('Cancel').disabled = busy || !!flow && (flow.cancel_requested || ['succeeded', 'saved', 'cancelled', 'refused', 'expired', 'unconfirmed'].indexOf(flow.state) >= 0);
             el('Cancel').textContent = flow ? 'Stop publishing' : 'Cancel check';
-            el('CancelHelp').hidden = !!published || !flow && !uncertain;
-            el('Form').hidden = !!flow || uncertain;
+            el('CancelHelp').hidden = !!published || (!flow && !uncertain) || !!(flow && ['refused', 'expired', 'cancelled'].indexOf(flow.state) >= 0);
+            var setupMissing = !flow && !uncertain && !review && !preparation && !disclosure && /not set up|unavailable|not ready yet/i.test(status.textContent || '');
+            el('Form').hidden = !!flow || uncertain || setupMissing;
             el('Progress').hidden = !flow;
             if (flow) el('Check').hidden = !(flow.repository_saved === false && flow.live === false && ['refused', 'expired', 'cancelled'].indexOf(flow.state) >= 0);
+            var canRetryActivate = !!(flow && flow.repository_saved === true && !flow.live && flow.state === 'saved' && !flow.cancel_requested && !busy && !uncertain);
+            activateBtn.hidden = !canRetryActivate;
+            activateBtn.disabled = busy;
             paintProgress();
         }
         function later(next, delay) { resume = next; clearTimeout(timer); if (!document.hidden) timer = setTimeout(next, delay || 1500); }
@@ -559,7 +594,7 @@
                 else { el('Check').hidden = !!flow || uncertain; controls(); }
             });
         }
-        function write(url, body, done, recover) {
+        function write(url, body, done, recover, rejected) {
             if (busy || !valid(generation)) return;
             stop(); busy = true; var g = generation, requestController = controller = new AbortController(); controls();
             hooks.request(url, requestController, body).then(function (j) {
@@ -567,6 +602,9 @@
             }).catch(function (e) {
                 if (!valid(g)) return; controller = null; busy = false;
                 if (e.status === 401 || e.status === 403) { accessDenied(); return; }
+                if (rejected && e.status && e.status >= 400 && e.status < 500 && e.status !== 429) {
+                    rejected(e); controls(); return;
+                }
                 status.textContent = 'Outcome unconfirmed. Checking saved status; no action is repeated.';
                 controls(); recover();
             });
@@ -652,7 +690,7 @@
             if (new TextEncoder().encode(initial).length > 3000) {
                 // This endpoint is explicitly a read-only choices query, not an access mutation.
                 stop(); var requestController = controller = new AbortController();
-                hooks.request(safeURL(metadata.groups_url), requestController, {selected: selection.grants}).then(function (j) {
+                hooks.request(safeURL(metadata.groups_url), requestController, {selected: selection.grants, page: 1}).then(function (j) {
                     if (!valid(g) || requestController.signal.aborted) return; controller = null; accept(j);
                 }).catch(function (e) {
                     if (!valid(g)) return;
@@ -680,8 +718,10 @@
                     button.addEventListener('click', function () {
                         read(prefix + '/reviews/' + encodeURIComponent(review.id) + '/files/' + index, function (j) {
                             el('Source').textContent = j.source;
-                            // Optional display only: no receipt is saved or sent as approval evidence.
-                            later(loadDisclosure, 5000);
+                        }, null, function () {
+                            el('Source').textContent = 'File preview is unavailable.';
+                        }, function () {
+                            el('Source').textContent = 'File preview is unavailable.';
                         });
                     });
                     li.appendChild(button);
@@ -740,13 +780,23 @@
                     selection = {audience: j.audience, grants: grantIds(j.audience_grants)}; accessSummary();
                 }
                 if (j.state === 'done' && j.review_id) { loadReview(j.review_id); return; }
-                status.textContent = j.state === 'pending' ? 'Checking the report and its destination…' : j.state === 'cancelled' ? 'Check cancelled. Your report and chat are kept.' : 'The report needs a fresh check before publishing. Your work is kept.';
+                status.textContent = j.state === 'pending' ? 'Checking the report and its destination…'
+                    : j.state === 'cancelled' ? 'Check cancelled. Your report and chat are kept.'
+                    : j.state === 'collision' ? 'The report path already exists in the repository. Publishing cannot continue.'
+                    : j.state === 'unsupported' ? 'This report configuration is not supported for automatic publishing.'
+                    : 'The report needs a fresh check before publishing. Your work is kept.';
                 controls();
                 if (j.state === 'pending') {
                     if (selection) readGroups(function () { later(function () { readPreparation(id); }); });
                     else later(function () { readPreparation(id); });
+                } else {
+                    if (selection) readGroups(function () {});
+                    el('Check').hidden = false;
                 }
-                else el('Check').hidden = false;
+            }, null, function () {
+                try { if (sessionStorage.getItem(key('compact-review')) === id) sessionStorage.removeItem(key('compact-review')); } catch (_) {}
+                preparation = null;
+                renewReview();
             });
         }
         function loadReview(id) {
@@ -765,19 +815,28 @@
             if (!metadata || !selection || busy || flow || uncertain) return;
             invalidate(); el('Check').hidden = true;
             if (!row.latest_revision) { status.textContent = 'Create a report before publishing.'; paintProgress(); return; }
-            var id = uuid(); remember('compact-review', id); preparation = {operation_id: id, state: 'pending'};
+            var id = sharedUuid(); remember('compact-review', id); preparation = {operation_id: id, state: 'pending'};
             status.textContent = 'Checking the report and its destination…';
             write(prefix + '/work/' + encodeURIComponent(row.id) + '/review', {revision: row.latest_revision, audience: {audience: selection.audience, grants: selection.audience === 'private' ? selection.grants : []}, operation_id: id}, function (j) {
                 preparation = j; readPreparation(id);
-            }, function () { readPreparation(id); });
+            }, function () { readPreparation(id); }, function (e) {
+                try { if (sessionStorage.getItem(key('compact-review')) === id) sessionStorage.removeItem(key('compact-review')); } catch (_) {}
+                preparation = null;
+                status.textContent = e.message || 'The report could not be checked.';
+                el('Check').hidden = false;
+            });
         }
         function paintFlow(j) {
             flow = j; uncertain = false; invalidate();
-            var labels = {queued: 'Waiting to publish…', checking: 'Checking the ' + noun() + ' and its destination…', publishing: 'Saving ' + noun() + ' files…', activating: 'Making the ' + noun() + ' available in the portal…', saved: 'Saved, but not available in the portal.', unconfirmed: 'Publication outcome unconfirmed. No save will be repeated.', refused: 'Publishing could not continue. Your ' + noun() + ' and chat are kept.', expired: 'The publication check expired. Your ' + noun() + ' and chat are kept.', cancelled: 'Publishing stopped. Already-saved files cannot be undone here.'};
-            status.textContent = j.live === true ? (Noun() + ' published') : j.repository_saved === true && ['queued', 'checking', 'publishing', 'activating'].indexOf(j.state) < 0 ? 'Saved, but not available in the portal.' : labels[j.state] || 'Publication outcome unconfirmed. No save will be repeated.';
+            var availMsg = (!j.cancel_requested && j.availability && j.availability.message && j.availability.message !== 'The saved report is not available in the portal.') ? (' ' + j.availability.message) : '';
+            var labels = {queued: 'Waiting to publish…', checking: 'Checking the ' + noun() + ' and its destination…', publishing: 'Saving ' + noun() + ' files…', activating: 'Making the ' + noun() + ' available in the portal…', saved: 'Saved, but not available in the portal.' + availMsg, unconfirmed: 'Publication outcome unconfirmed. No save will be repeated.', refused: 'Publishing could not continue. Your ' + noun() + ' and chat are kept.', expired: 'The publication check expired. Your ' + noun() + ' and chat are kept.', cancelled: 'Publishing stopped. Already-saved files cannot be undone here.'};
+            status.textContent = j.live === true ? (Noun() + ' published') : j.repository_saved === true && ['queued', 'checking', 'publishing', 'activating'].indexOf(j.state) < 0 ? ('Saved, but not available in the portal.' + availMsg) : labels[j.state] || 'Publication outcome unconfirmed. No save will be repeated.';
             if (j.cancel_requested && j.state !== 'cancelled') status.textContent += ' Stop requested; already-saved files cannot be undone.';
             var reportURL = j.live === true && j.availability && safeURL(j.availability.report_url);
-            el('Open').hidden = !reportURL; if (reportURL) el('Open').href = reportURL;
+            el('Open').hidden = !reportURL;
+            el('Open').className = 'ui-btn ' + (reportURL ? 'primary' : 'ghost');
+            publish.className = 'ui-btn ' + (reportURL ? 'ghost' : 'primary');
+            if (reportURL) el('Open').href = reportURL;
             controls();
             if (!flowPoller && (['queued', 'checking', 'publishing', 'activating'].indexOf(j.state) >= 0 || j.state === 'unconfirmed' && j.reconciling)) later(function () { readFlow(j.operation_id); });
         }
@@ -803,7 +862,17 @@
                     if (error.status === 401 || error.status === 403) { accessDenied(); return; }
                     invalidate(); status.textContent = 'Publication outcome unconfirmed. Checking the same operation; no save is repeated.';
                     if (++failedReads >= 5) {
-                        flowPoller.stop(); status.textContent = 'Publication outcome unconfirmed. Close and reopen to check; no save will be repeated.';
+                        flowPoller.stop();
+                        uncertain = false;
+                        if (error.status === 404) {
+                            try { if (sessionStorage.getItem(key('compact-publication')) === id) sessionStorage.removeItem(key('compact-publication')); } catch (_) {}
+                        }
+                        if (flow && ['queued', 'checking', 'publishing', 'activating', 'continuing'].indexOf(flow.state) >= 0) {
+                            flow = Object.assign({}, flow, { state: 'unconfirmed', reconciling: false });
+                        }
+                        status.textContent = 'Publication outcome unconfirmed. Close and reopen to check; no save will be repeated.';
+                        controls();
+                        return;
                     }
                     paintProgress();
                 }
@@ -848,6 +917,7 @@
         }
         function closeCompact() {
             ++generation; stop(); panel.hidden = true; busy = false; resume = null;
+            var rs = root.querySelector('#privateReportStatus'); if (rs) rs.hidden = false;
             closeGroups();
             metadata = selection = review = disclosure = preparation = flow = null; uncertain = false; failures = 0;
             approval.checked = false; el('Source').textContent = ''; el('Files').replaceChildren(); el('Groups').replaceChildren();
@@ -920,22 +990,27 @@
         });
         publish.addEventListener('click', function () {
             controls(); if (publish.disabled) return;
-            var approved = disclosure, id = uuid();
+            var approved = disclosure, id = sharedUuid();
             if (!remember('compact-publication', id)) { invalidate(); status.textContent = 'This browser cannot keep publication status. Allow site storage before publishing.'; paintProgress(); return; }
             flow = {operation_id: id, state: 'queued'}; uncertain = true; approval.checked = false;
             status.textContent = 'Starting publication…'; controls();
             write(safeURL(approved.publish_url), {operation_id: id, approval_token: approved.approval_token, acknowledged: true, policy: approved.policy}, function (j) {
                 if (j.operation_id !== id) { readFlow(id); return; } paintFlow(j); readFlow(id);
-            }, function () { readFlow(id); });
+            }, function () { readFlow(id); }, function (e) {
+                try { if (sessionStorage.getItem(key('compact-publication')) === id) sessionStorage.removeItem(key('compact-publication')); } catch (_) {}
+                flow = null; uncertain = false;
+                status.textContent = e.message || 'Publishing could not start.';
+                el('Check').hidden = false;
+            });
         });
         el('Cancel').addEventListener('click', function () {
             if (el('Cancel').disabled || !valid(generation)) return;
             if (flow) { var id = flow.operation_id; write(prefix + '/publication-flows/' + encodeURIComponent(id) + '/cancel', {}, paintFlow, function () { readFlow(id); }); }
-            else if (preparation) { var check = preparation.operation_id; write(prefix + '/review-operations/' + encodeURIComponent(check) + '/cancel', {}, function () { invalidate(); preparation = null; status.textContent = 'Check cancelled. Your report and chat are kept.'; el('Check').hidden = false; paintProgress(); }, function () { readPreparation(check); }); }
+            else if (preparation) { var check = preparation.operation_id; write(prefix + '/review-operations/' + encodeURIComponent(check) + '/cancel', {}, function () { try { if (sessionStorage.getItem(key('compact-review')) === check) sessionStorage.removeItem(key('compact-review')); } catch (_) {} invalidate(); preparation = null; status.textContent = 'Check cancelled. Your report and chat are kept.'; el('Check').hidden = false; paintProgress(); }, function () { readPreparation(check); }); }
         });
         el('Back').addEventListener('click', function () {
             closeCompact(); root.querySelector('#privateReportStatus').hidden = false; hooks.restore(true);
-            var target = opener && opener.isConnected && opener.getClientRects().length ? opener : root.querySelector('#publicationReviewOpen');
+            var target = opener && opener.isConnected && !opener.closest('.assistant-work-actions') && opener.getClientRects().length ? opener : root.querySelector('#publicationReviewOpen');
             if (target) target.focus({preventScroll: true});
         });
         panel.addEventListener('keydown', function (event) { if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); el('Back').click(); } });

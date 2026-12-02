@@ -227,6 +227,47 @@ def _quota(conversation, org_id, added_bytes, *, preview_reservation=None, added
             raise WorkLimitReached("Private source storage is full; discard unneeded work.")
 
 
+def _inherit_session_recipes(target, pins, source_query_ids, *, studio, actor, session):
+    """Carry over preserved recipes for expired inherited queries already captured in this session."""
+    from django.db.models import Q
+    from .query_recipes import query_ids
+    from .source_models import SourceQuery
+    from .work_models import WorkQueryRecipe
+    explicit = {str(q) for q in (source_query_ids or ())}
+    inherited_ids = [qid for qid in query_ids(pins) if qid not in explicit]
+    if not inherited_ids:
+        return
+    already = set(WorkQueryRecipe.objects.filter(
+        work=target, original_query_id__in=inherited_ids).values_list('original_query_id', flat=True))
+    missing = [qid for qid in inherited_ids if qid not in {str(pk) for pk in already}]
+    if not missing:
+        return
+    expired = set(SourceQuery.objects.filter(
+        pk__in=missing, session=session, user=actor, studio=studio, org_id=studio.org_id,
+        state=SourceQuery.SUCCEEDED,
+    ).filter(Q(result_expired_at__isnull=False) | Q(sql='')).values_list('pk', flat=True))
+    if not expired:
+        return
+    policies = {p['id']: p['policy'] for p in pins}
+    seen, pending, total = set(), [], 0
+    for row in WorkQueryRecipe.objects.filter(
+        work__session=session, work__studio=studio, work__user=actor, original_query_id__in=expired,
+    ).order_by('pk'):
+        qid = str(row.original_query_id)
+        if qid in seen or row.policy_fingerprint != policies.get(qid) or digest(row.recipe) != row.digest:
+            continue
+        seen.add(qid)
+        total += row.byte_count
+        pending.append(WorkQueryRecipe(
+            work=target, original_query_id=row.original_query_id,
+            policy_fingerprint=row.policy_fingerprint, recipe=row.recipe,
+            digest=row.digest, byte_count=row.byte_count,
+        ))
+    if pending:
+        _quota(session, studio.org_id, total, added_records=len(pending))
+        WorkQueryRecipe.objects.bulk_create(pending)
+
+
 @transaction.atomic
 def create_work(*, studio, actor, session, files, source_query_ids=None, dependencies=(), captures=()):
     lock_scope()
@@ -246,6 +287,7 @@ def create_work(*, studio, actor, session, files, source_query_ids=None, depende
             RevisionCapture(revision=revision, capture_id=capture_id, stem=stem)
             for capture_id, stem in captures
         ])
+    _inherit_session_recipes(work, pins, source_query_ids, studio=current, actor=user, session=conversation)
     from .query_recipes import capture
     capture(work, pins, studio=current, actor=user, session=conversation)
     _audit(work, "created", revision_id=str(revision.pk), byte_count=size, file_count=len(normalized))
@@ -275,6 +317,7 @@ def append_revision(work, *, parent_revision, files, source_query_ids=None, depe
             RevisionCapture(revision=revision, capture_id=capture_id, stem=stem)
             for capture_id, stem in captures
         ])
+    _inherit_session_recipes(fresh, pins, source_query_ids, studio=current, actor=user, session=conversation)
     from .query_recipes import capture
     capture(fresh, pins, studio=current, actor=user, session=conversation)
     _audit(fresh, "appended", revision_id=str(revision.pk), byte_count=size, file_count=len(normalized))

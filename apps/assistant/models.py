@@ -400,8 +400,8 @@ class ProposedAction(models.Model):
         super().save(*args, **kwargs)
         if decision is not None:
             import hashlib
-            decision.key = hashlib.sha256(('proposal:' + str(self.pk)).encode()).hexdigest()
-            decision.call_id = 'proposal:' + str(self.pk)
+            decision.key = hashlib.sha256(('decision:' + str(self.pk)).encode()).hexdigest()
+            decision.call_id = 'decision:' + str(self.pk)
             decision.save(update_fields=['key', 'call_id'])
         storage.record_receipt(self, self.session_id, storage.model_payload(self))
 

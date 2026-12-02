@@ -19,13 +19,14 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed
 
+- Harden portal security, CSP compliance, mobile touch targets, and console navigation flows: escape quotes in `static/metrics_overlay.js` `esc()`, close `#metModal` cleanly on `Escape` (including from inside chart iframes) with a Tab focus trap and background `inert`; replace inline `<script>` / `onsubmit` / `onclick` / `onchange` handlers in `templates/alerts/*`, `templates/portal/index.html`, and `static/portal.js` with CSP-safe external listeners and `data-confirm` confirmations; add a double-submit guard on `/alerts/new`, clear premature `"Draft changed"` banners, and sanitize non-JSON preview errors in `static/alert-editor.js`; keep URL, history, and sidebar state synchronized on failed or repeated in-place Metrics navigations and preserve the `Portal` area `active` / `aria-current="true"` state across Catalog and Metrics swaps; add `aria-current="page"` on `Manage my chats` in `templates/_org_nav.html`; fix Operations health-strip transitions, focus return from `View log` / `View run log`, live Diagnostics modal refresh after copy/button focus, `CSS.escape` on slug selectors, Escape precedence and drawer focus trapping in `static/portal.js`, `Ctrl+K` suppression and failed-jump-list state in `static/console-shell.js`, and popover focus, ranged-event keyboard `Enter`, and empty list state in `static/annotations_calendar.js`; improve mobile (`<=767px`) font sizes and `>=44px` tap targets on `#listSortSelect`, alert `.page-kicker` breadcrumbs, and `templates/reports/metrics.html`, and raise light-mode `--text3` contrast in `static/ui.css`; eliminate N+1 queries and honor `?lines=` in `api_system_log`, guard missing `reports/` in `import_project`, combine `AlertRule.clean` report checks into one query, and derive `is_native` from `native_bytes` in `apps/reports/registry_rows.py`; fix landing-page CLI commands (`trellum setup project` / `trellum review start`), `preload="none"` / `pendingSeek` chapter seek behavior, `Copy prompt` label restoration in `website/static/site.js`, `--down` argument detection in `scripts/demo/chat-{,live-}review.sh`, and standalone `trellum/docs/analysis-results.md` decoupling.
 - Wrap the inline chart review popover action buttons (`#fwrvPop .fwrv-row`) cleanly and place `Use as analysis evidence` (`#fwrvPopCapture`) on a full-width secondary row inside `trellum/static/css/review.css` so all four buttons stay contained inside the popover bounds.
 - Fix repeat **Capture for analysis** picker state, focus/scroll jump, and overlay positioning on live reports: move the pick prompt and confirmation toast to the bottom of the viewport so they do not cover sticky report filters, highlight the full chart card without focusing or scrolling to the first chart on open (appearing pre-selected), keep pick mode active if re-selected and exit cleanly on menu switches or `pagehide`, wait for recent chats to populate before enabling submit so a pre-selected last-used chat is not raced or overwritten, and guard `trellum/static/js/runtime/export.js` against re-entrant captures or removing an active delivery modal during picker cleanup.
 - Stop presentation slides (`presentation_view: slides`) inside auto-sizing native iframes from creeping wider and jittering between slides (`100svh` ↔ iframe height feedback loop) by passing the parent's true viewport height (`--fw-viewport-height` and `--fw-host-sticky-offset`) from `static/native-report-frame.js` into `static/native-report-layout.js`, scoping `trellum/static/css/components/presentation.css` viewport sizing to `--fw-viewport-height`, and bounding `image-text` evidence image height; also clarify **Destination chat** options (`Untitled analysis chat #<id> · HH:MM (last used)`), live destination hint, and confirmation toast destination labels in `static/report_menu.js`.
 - Render Alerts `"Test now"` and `"Test draft"` animated loading feedback (spinning button state and live Run log status card) via static `static/alert-detail.js` and `static/alert-editor.js` so `script-src 'self'` CSP never blocks feedback.
 - Hide technical hover metadata banners (`#fw_*` IDs, component kinds, and shortcut hints) and inline target-selector chips from the report Select overlay while keeping clean data-point pills and structured context metadata.
-- Remove legacy `%(filter)s` placeholder from `apps/runner/stats.py` `Percentile.template` for Django 5.2 compatibility so Operations run statistics and per-report run history APIs succeed.
-- Style the root document surface, `color-scheme`, and thin themed scrollbar in `trellum/static/css/base.css` so built reports match their active dark/light theme inside the console report host.
+- Keep `%(filter)s` in `apps/runner/stats.py` `Percentile.template` for Django 6.1.3 compatibility so Operations run statistics and per-report run history APIs succeed, guard `apps/assistant/publication_flows.py` `read()` against mid-poll torn reads during publication continuation, and mark `restored = true` in `static/assistant-private-reports.js` `reopen()` so initial `/work` refreshes do not reopen or dismiss explicit user selections.
+- Style the root document surface and `color-scheme` in `trellum/static/css/base.css` so built reports match their active dark/light theme inside the console report host.
 - Unify root scrollbar and theme surface (`overflow-y: auto` with dark/light `color-scheme` and subtle thin thumb, dropping forced `overflow-y: scroll` / `scrollbar-gutter: stable` and `#fff` host iframe flash), eliminate white flash when opening or refreshing native reports by holding previous frame height cleanly and revealing newly mounted frames after initial layout and paint (`opacity: 0` + dark root `srcdoc` surface), and upgrade compact publication progress into an animated multi-step stepper with per-step active/done/error states.
 - Fix preparing or generating a private report preview in the AI assistant workspace scrolling the page down to the bottom instead of starting at the top (clear stale `pageScroll`/`scroll` state on fresh preparation, reset window scroll to `0`, and disable browser scroll-anchoring on the expanding report container while preserving scroll restoration when returning to an already-prepared report from Chat).
 - Fix AI assistant workspace report authoring chat workflow, private preview filter theme, and collapsible sections: increase the overlay height (`460px` wide clearing the report toolbar on desktop and full height on mobile) and add a `Minimize` control (`#privateOverlayClose`), automatically reopen the overlay when returning to a report if it was open before switching or if the conversation is actively working, scroll `#assistantMessages` to the bottom on overlay open and report-to-chat return, refresh open live reports in place when a chat turn produces a newer preparation without closing the authoring chat, align `#chatSelectedTree` and unselected `#privateChatView` flush inside the active sidebar card without a two-stage expansion jump on chat switches, enlarge the sidebar conversation delete trash icon, load vendor `slimselect.css` before `filter_bar.css` in `trellum/preview/render.py` so private preview dropdowns keep the dark theme, and move the `.fw-collapsible-toggle` click handler from `trellum/static/js/data_loader.js` into `trellum/static/js/runtime/ui_handlers.js` with refreshed `trellum/preview/script-hashes.json` so collapsible sections unfold inside native private previews without double-toggling in standard reports.
@@ -35,7 +36,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Changed
 
-- Remove the `Beta` badge from AI Workspace in the portal sidebar ([templates/_console_nav.html](templates/_console_nav.html)) and website preview, and redesign the landing page around Trellum as an AI-native data studio powered by Git with a slimmer hero, a full-width HiDPI walkthrough video player with timestamped chapters, an interactive local/cloud/Portal Git flow switcher, operational portal suite cards, source-level governance, and a 30-second agent quickstart.
+- Redesign the landing page around Trellum as an AI-native data studio powered by Git with a slimmer hero, a full-width HiDPI walkthrough video player with timestamped chapters, an interactive local/cloud/Portal Git flow switcher, operational portal suite cards, source-level governance, and a 30-second agent quickstart (without a `Beta` badge in the portal sidebar or website preview).
 - Make the Operations report view more compact and eliminate layout shifts during live runs: expanding a report now updates in place without rebuilding the page, opens directly on the live or latest terminal inside a fixed-height tabbed panel with a one-line health summary, moves run history and validation checks into separate tabs with status badges and historical log selection, and opens per-run recovery and diagnostic evidence in a compact modal dialog instead of inline table rows.
 - Include run `id` in `/api/reports/<slug>/status` history entries so operators can open any historical run's log tail directly in the Operations terminal.
 
@@ -67,12 +68,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   errors and transport disconnects accurately instead of misreporting them as
   protocol failures.
 
-- Add a `Beta` badge to the top-left `AI workspace` navigation item in the
-  console shell.
-
 - Add read-only tabular file (`file`: CSV, Excel, Parquet), Google Sheets
   (`google_sheets`), and OneDrive/SharePoint (`onedrive`) support to Portal AI
-  Chat via `SourceReadGrant` sheet allowlists, `describe_source`, and the
+  Chat via source-level `SourceReadGrant` access, `describe_source`, and the
   `read_tabular_source` durable worker tool (5,000-row / 2 MiB snapshots,
   50-row previews, 50 MiB file/download bound, secret scrubbing, and zero
   credentials or network access in the sandbox).
@@ -82,8 +80,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   secret scrubbing, and automatic normalization of array, columnar, keyed-map,
   and envelope JSON/CSV responses with optional `json_path`) across both
   standalone framework reports (`ReportContext.read_source`) and Portal AI Chat
-  (`fetch_api_source` durable worker tool gated by `SourceReadGrant` path
-  prefixes, without exposing credentials or internet access to the sandbox).
+  (`fetch_api_source` durable worker tool gated by `SourceReadGrant`,
+  without exposing credentials or internet access to the sandbox).
 
 - Raise `submit_answer` per-check evidence reference limit from 8 to 32 (matching
   the evidence catalog ceiling) so multi-table investigations citing more than 8
@@ -183,7 +181,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 - Ship built-in `trellum-analyst` and `trellum-design` agent skills in the
   `trellum` package, installed into `.agents/skills/` and `.claude/skills/` by
-  `trellum init` / `trellum setup project` (and cleanly removable via
+  `python -m trellum.init` / `trellum setup project` (and cleanly removable via
   `trellum setup project --remove`), exposed via `trellum guide analyst design`,
   and bundled into Portal Chat's `report-starter` guidance.
 

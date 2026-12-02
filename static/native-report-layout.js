@@ -34,9 +34,12 @@
         applyViewport(event.data.viewportHeight, event.data.stickyOffset);
         port.onmessage = function (msg) {
             var d = msg && msg.data;
-            if (d && d.type === 'viewport') {
+            if (!d) return;
+            if (d.type === 'viewport') {
                 applyViewport(d.height, d.sticky);
                 schedule();
+            } else if (d.type === 'exit-presentation') {
+                document.dispatchEvent(new CustomEvent('trellum:exit-presentation'));
             }
         };
         port.start();
@@ -45,6 +48,16 @@
         document.body.style.minHeight = '0';
         document.body.style.display = 'flow-root';
         observer = new ResizeObserver(schedule); observer.observe(document.body);
+        var lastPresenting = !!(document.body && document.body.classList.contains('fw-presenting'));
+        var presObserver = new MutationObserver(function () {
+            var now = !!(document.body && document.body.classList.contains('fw-presenting'));
+            if (now === lastPresenting) return;
+            lastPresenting = now;
+            if (port) port.postMessage({ type: 'presenting', value: now });
+            if (!now) { lastHeight = 0; schedule(); }
+        });
+        if (document.body) presObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+        window.addEventListener('pagehide', function () { presObserver.disconnect(); }, { once: true });
         // Measure synchronously before scheduling rAF: hidden out-of-process
         // sandboxed iframes (Chrome IsolateSandboxedIframes) throttle rAF and
         // ResizeObserver until the parent reveals the frame.

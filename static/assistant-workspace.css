@@ -91,16 +91,13 @@ body.mgmt:has([data-assistant-workspace]) > footer { display: none; }
 .assistant-workspace #assistantPanel textarea:disabled { opacity: .6; }
 .assistant-workspace-body { display: flex; gap: 16px; flex: 1; min-width: 0; min-height: 0; }
 .assistant-private-work { flex: none; margin-bottom: 12px; font-size: 13px; }
-.assistant-private-work summary { cursor: pointer; padding: 8px 0; }
 .assistant-private-work p { margin: 4px 0; color: var(--text3); }
 .assistant-report-navigation { display: flex; gap: 8px; margin-bottom: 12px; }
 .assistant-report-navigation button[aria-pressed="true"] { border-color: var(--accent); }
 .assistant-private-report { display: flex; flex: 1 1 62%; min-width: 0; min-height: 0; flex-direction: column; border: 1px solid var(--border); border-radius: var(--r-lg); overflow: hidden; background: var(--bg-card); }
 .assistant-private-report[hidden] { display: none; }
 .assistant-private-report [hidden] { display: none !important; }
-#privateReportTabs { display: flex; flex: none; overflow: auto; gap: 6px; padding: 8px; border-bottom: 1px solid var(--border); }
-#privateReportTabs button { flex: none; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#privateReportTabs [aria-selected="true"] { border-color: var(--accent); color: var(--accent); }
+#privateReportTabs, #privateReportView { display: none; }
 .assistant-report-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 5px 10px; font-size: 12px; border-bottom: 1px solid var(--border); }
 @media (min-width: 1024px) { .assistant-report-toolbar .ui-btn { min-height: 28px; padding: 4px 10px; font-size: 12px; line-height: 1.25; } }
 #privateReportVersion { flex: 1; min-width: 160px; color: var(--text3); }
@@ -122,20 +119,7 @@ body.mgmt:has([data-assistant-workspace]) > footer { display: none; }
     .assistant-workspace-body [data-assistant-mount], .assistant-private-report { height: 100%; }
     .show-private-report [data-assistant-mount] { display: none; }
     .assistant-private-report button, .assistant-report-navigation button, #privateWorkList button { min-height: 44px; }
-    .assistant-private-work summary { min-height: 44px; }
     #privateReportLicence a, #privateReportLicence summary { display: inline-flex; align-items: center; min-height: 44px; }
-}
-@media (max-width: 767px) {
-    .assistant-workspace, .assistant-workspace.has-private-report { gap: 0; height: calc(100dvh - 112px); min-height: 400px; }
-    .assistant-workspace-heading h1 { font-size: 16px; }
-    .assistant-workspace #assistantPanel textarea { font-size: 16px; }
-    .assistant-workspace #assistantPanel button, .assistant-workspace-history button, .assistant-workspace-history summary, #chatHistoryList a, .assistant-workspace-manage-link { min-height: 44px; }
-    #chatHistoryList .assistant-chat-delete { width: 44px; height: 44px; opacity: 1; }
-    .assistant-workspace-history { padding: 16px 0; }
-    .assistant-workspace-history summary .muted { display: inline; }
-    .assistant-workspace #assistantPanel .assistant-messages { padding: 16px; }
-    .assistant-workspace #assistantPanel .assistant-input-row { padding: 12px; }
-    .assistant-workspace #assistantPanel .assistant-empty { font-size: 21px; }
 }
 
 #publicationReview { padding: 16px; min-width: 0; overflow: auto; }
@@ -164,7 +148,6 @@ body.mgmt:has([data-assistant-workspace]) > footer { display: none; }
     padding-left: 8px;
 }
 #chatSelectedTree .assistant-report-navigation { margin: 0 0 2px; flex-direction: column; gap: 2px; }
-#privateReportView { display: none; }
 #privateWorkOverview { margin: 0; }
 #privateWorkStatus { font-size: 11px; font-weight: 400; color: var(--text3); margin: 2px 0 4px 4px; line-height: 1.35; }
 .assistant-tree-icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
@@ -394,7 +377,6 @@ body:has(#privateReportLoading:not([hidden])) .tl-console-loading-feedback { opa
 #privateWorkList .assistant-work-actions > summary .assistant-tree-icon { stroke-width: 3; }
 #privateWorkList .assistant-work-menu { position: fixed; inset: auto; margin: 0; width: min(220px, calc(100vw - 16px)); box-sizing: border-box; padding: 4px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--bg-card); color: var(--text); box-shadow: var(--shadow-overlay); overflow-y: auto; overscroll-behavior: contain; }
 #privateWorkList .assistant-work-menu button { display: block; width: 100%; min-height: 44px; text-align: left; white-space: normal; overflow-wrap: anywhere; }
-#privateReportTabs { display: none; }
 .assistant-overlay-heading { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; border-bottom: 1px solid var(--border); }
 .assistant-overlay-heading[hidden] { display: none; }
 .assistant-overlay-minimize { display: inline-flex; align-items: center; gap: 5px; min-height: 32px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 7px; font-size: 12px; font-weight: 600; color: var(--text2); }
@@ -406,7 +388,7 @@ body:has(#privateReportLoading:not([hidden])) .tl-console-loading-feedback { opa
 .assistant-workspace #assistantPanel .assistant-messages { padding: 16px max(12px, calc((100% - 1200px) / 2)); min-height: 96px; }
 .assistant-workspace #assistantPanel .assistant-input-row { margin: 10px max(12px, calc((100% - 1200px) / 2)); }
 .assistant-workspace #assistantPanel .assistant-activity { margin: 6px max(12px, calc((100% - 1200px) / 2)) 0; }
-.assistant-workspace #assistantPanel .assistant-clarify { margin: 6px max(12px, calc((100% - 1200px) / 2)) 0; max-height: none; }
+.assistant-workspace #assistantPanel .assistant-clarify { margin: 6px max(12px, calc((100% - 1200px) / 2)) 0; max-height: min(460px, 55dvh); }
 .assistant-workspace #assistantPanel .assistant-context-picker { max-height: min(400px, 55dvh); }
 .assistant-workspace #assistantPanel .assistant-clarify:not([hidden]) + .assistant-input-row { margin-top: 0; }
 .assistant-workspace.authoring-overlay-open #assistantPanel .assistant-input-row { margin: 12px; }
@@ -416,16 +398,28 @@ body:has(#privateReportLoading:not([hidden])) .tl-console-loading-feedback { opa
 .assistant-workspace #assistantPanel .assistant-msg.assistant { max-width: 100%; }
 .assistant-workspace #assistantPanel .assistant-msg.user { max-width: min(76%, 620px); }
 @media (max-width: 767px) {
- .assistant-workspace, .assistant-workspace.has-private-report { height: calc(100dvh - 100px); min-height: 400px; }
+ .assistant-workspace, .assistant-workspace.has-private-report { gap: 0; height: calc(100dvh - 100px); min-height: 400px; }
+ .assistant-workspace.has-private-report { padding-bottom: 112px; }
+ body.mgmt:has([data-assistant-workspace]) > main { padding: 8px 12px; }
+ .assistant-workspace-history { padding: 8px 0; }
+ .assistant-workspace-history summary .muted { display: inline; }
+ .assistant-workspace-heading h1 { font-size: 16px; }
  .assistant-workspace-title { gap: 8px; }
- .assistant-workspace #assistantPanel .assistant-messages { padding: 12px 0; min-height: 72px; }
- .assistant-workspace #assistantPanel .assistant-input-row { margin: 8px 0; }
+ .assistant-workspace #assistantPanel textarea { font-size: 16px; }
+ .assistant-workspace #assistantPanel .assistant-messages { padding: 12px 6px; min-height: 72px; }
+ .assistant-workspace #assistantPanel .assistant-input-row { margin: 8px 0; padding: 12px; }
  .assistant-workspace #assistantPanel .assistant-activity { margin: 8px 0 0; }
- .assistant-workspace #assistantPanel .assistant-clarify { margin: 8px 0 0; }
+ .assistant-workspace #assistantPanel .assistant-clarify { margin: 8px 0 0; max-height: min(260px, 38dvh); }
  .assistant-workspace #assistantPanel .assistant-clarify:not([hidden]) + .assistant-input-row { margin-top: 0; }
  .assistant-workspace #assistantPanel .assistant-msg.user { max-width: 90%; }
- #chatNew, #privateChatView { min-height: 44px; }
- .has-private-report.authoring-overlay-open [data-assistant-mount] { border-radius: var(--r-overlay) var(--r-overlay) 0 0; }
+ .assistant-workspace #assistantPanel .assistant-empty { font-size: 21px; }
+ .assistant-workspace #assistantPanel button, .assistant-workspace-history button, .assistant-workspace-history summary, #chatHistoryList a, .assistant-workspace-manage-link, #chatNew, #privateChatView { min-height: 44px; }
+ #chatHistoryList .assistant-chat-delete, .assistant-capture-chip-x { width: 44px; height: 44px; opacity: 1; }
+ .has-private-report.authoring-overlay-open [data-assistant-mount] {
+     top: calc(var(--tl-console-header-height, 56px) + 8px); left: 0; right: 0; bottom: 0; width: 100%; height: auto; min-height: 0;
+     border-radius: var(--r-overlay) var(--r-overlay) 0 0;
+     animation: assistantOverlayFadeIn 0.16s ease-out both;
+ }
  .assistant-overlay-heading button, .assistant-privacy summary { min-height: 44px; display: flex; align-items: center; }
  #chatSearch { min-height: 44px; font-size: 16px; }
 }
@@ -601,6 +595,10 @@ body.mgmt:has(.assistant-workspace.has-private-analysis) > main {
     from { opacity: 0; transform: translateY(10px) scale(0.985); }
     to { opacity: 1; transform: none; }
 }
+@keyframes assistantOverlayFadeIn {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
 .has-private-report.authoring-overlay-open [data-assistant-mount] {
     position: fixed; z-index: 7; top: calc(var(--tl-console-header-height, 56px) + 110px); right: 24px; bottom: 16px;
     width: min(460px, calc(100vw - 32px)); height: auto; min-height: min(360px, calc(100dvh - 88px));
@@ -615,17 +613,7 @@ body.mgmt:has(.assistant-workspace.has-private-analysis) > main {
 @media (min-width: 768px) and (max-width: 1023px) {
     .has-private-report.authoring-overlay-open.authoring-overlay-left [data-assistant-mount] { left: 16px; right: auto; }
 }
-@media (max-width: 767px) {
-    .has-private-report.authoring-overlay-open [data-assistant-mount] {
-        top: calc(var(--tl-console-header-height, 56px) + 8px); left: 0; right: 0; bottom: 0; width: 100%; height: auto; min-height: 0;
-    }
-}
-.assistant-workspace #assistantPanel .assistant-messages { scrollbar-width: thin; }
 #privateReportPane > #compactPublication, #privateReportPane > #publicationReview { overflow: visible; }
-@media (max-width: 767px) {
-    body.mgmt:has([data-assistant-workspace]) > main { padding: 8px 12px; }
-    .assistant-workspace-history { padding: 8px 0; }
-}
 
 /* Floating review dock pinned to the viewport bottom-right, matching trellum/static/css/review.css (.fwrv-bar). */
 #privateReviewBar.assistant-review-bar {
@@ -800,7 +788,7 @@ body.mgmt:has(.assistant-workspace.has-private-analysis) > main {
 @keyframes compactStepSpin { to { transform: rotate(360deg); } }
 @media (max-width: 767px) {
     #compactPublication .compact-footer { display: grid; grid-template-columns: 1fr; }
-    #compactPublication #compactPublish { grid-row: 1; }
+    #compactPublication #compactPublish, #compactPublication #compactOpen.primary, #compactPublication #compactActivate { grid-row: 1; }
     #compactPublication input[type="search"] { font-size: 16px; }
 }
 .assistant-composer-left { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
@@ -814,7 +802,10 @@ body.mgmt:has(.assistant-workspace.has-private-analysis) > main {
 #assistantPanel #assistantAttachEvidence svg { width: 15px; height: 15px; flex: none; display: block; }
 #assistantPanel #assistantAttachEvidence:hover { background: var(--assistant-hover); color: var(--assistant-text); }
 #assistantPanel #assistantAttachEvidence:focus-visible { outline: 2px solid var(--assistant-focus, var(--focus)); outline-offset: 2px; }
-@media (max-width: 767px) { #assistantPanel #assistantAttachEvidence { min-height: 44px; } }
+@media (max-width: 767px) {
+    #assistantPanel #assistantAttachEvidence { min-height: 44px; }
+    .assistant-capture-chip-x { width: 44px; height: 44px; min-height: 44px; }
+}
 .assistant-capture-chips { display: flex; flex-wrap: wrap; gap: 6px; max-height: 140px; overflow-y: auto; overscroll-behavior: contain; padding-bottom: 4px; }
 .assistant-capture-chips[hidden] { display: none; }
 .assistant-capture-chip { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; padding: 4px 6px 4px 4px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-card); font-size: 12px; }

@@ -60,11 +60,19 @@ def test_url_prefix_and_spec_validation():
                 bad_spec, ["/ios/"], allow_post=False, auth_mode="query_param", auth_param="auth_token"
             )
 
-    # POST succeeds only when allow_post=True.
+    # POST succeeds only when allow_post=True AND path matches allowed_post_paths.
+    with pytest.raises(api.ApiRequestRejected, match="allowlist"):
+        api.validate_request_spec(
+            {"method": "POST", "path": "/ios/other", "body": {"app_ids": [1]}},
+            ["/ios/"],
+            allow_post=True,
+            allowed_post_paths=["/ios/query"],
+        )
     post_canon = api.validate_request_spec(
         {"method": "POST", "path": "/ios/query", "body": {"app_ids": [1, 2]}},
         ["/ios/"],
         allow_post=True,
+        allowed_post_paths=["/ios/query"],
     )
     assert json.loads(post_canon)["method"] == "POST"
 
@@ -73,7 +81,7 @@ def test_url_prefix_and_spec_validation():
 def test_ssrf_blocks_non_public_ips(monkeypatch, bad_ip):
     monkeypatch.setattr(api.socket, "getaddrinfo", lambda *a, **kw: [(2, 1, 6, "", (bad_ip, 443))])
     with pytest.raises(api.ApiRequestRejected, match="non-public"):
-        api._resolve_public_ip("api.example.com", 443)
+        api._resolve_public_ips("api.example.com", 443)
 
 
 @pytest.fixture
@@ -438,7 +446,13 @@ def test_audit_regressions_prefix_encoding_scrubbing_allow_post_and_repo_ds(djan
         studio=studio, name="partner_api", type="http_api", present=True,
         config={"base_url": "https://api.example.com/v1", "auth_mode": "bearer"},
     )
-    ds = DataSource.objects.create(studio=studio, name="partner_api", type="http_api", config={}, credentials={"access_token": "sec-1234"})
+    ds = DataSource.objects.create(
+        studio=studio,
+        name="partner_api",
+        type="http_api",
+        config={"credential_binding": {"origin": "https://api.example.com:443", "auth_mode": "bearer"}},
+        credentials={"access_token": "sec-1234"},
+    )
     assert resolved_fields(ds, studio)["base_url"] == "https://api.example.com/v1"
     grant = SourceReadGrant.objects.create(studio=studio, datasource=ds, enabled=True, relations=["/v1/"])
     grant.users.add(user)
@@ -502,5 +516,166 @@ def test_http_api_non_ascii_path_ssrf_and_mixed_wrapper_regressions(monkeypatch)
     )
     assert mixed["columns"] == ["id", "value"]
     assert len(mixed["rows"]) == 3
+
+
+def test_http_api_soc2_credential_binding_and_soc5_allowed_post_paths(django_user_model, monkeypatch):
+    from apps.assistant.source_models import validate_source_eligible
+    from apps.datasources.materialize import materialize
+    from apps.datasources.models import RepoDataSource, credential_binding_mismatch
+    from apps.datasources.repo_sync import _dropped
+    from apps.datasources.status import SourceState, binding_state, effective_fields
+    from apps.datasources.testing import run_check
+
+    org = Organization.objects.create(name="SOC2 API Org", slug="soc2-api-org")
+    studio = Studio.objects.create(org=org, name="Studio", slug="studio")
+    user = django_user_model.objects.create_user(email="soc2@api.test", password="pw")
+    OrgMembership.objects.create(org=org, user=user, role="admin")
+    StudioMembership.objects.create(studio=studio, user=user, role="admin")
+    OrgAssistantConfig.objects.create(org=org, enabled=True, provider="openai", model="gpt-5-mini")
+    session = AssistantSession.objects.create(org=org, studio=studio, user=user, purpose="workspace")
+
+    # SOC-5: allow_post=True requires valid non-root allowed_post_paths
+    bad_form = DataSourceForm(
+        {
+            "name": "bad_post_api",
+            "type": "http_api",
+            "scope": "studio",
+            "base_url": "https://api.example.com/v1",
+            "auth_mode": "bearer",
+            "access_token": "tok-1234",
+            "allow_post": True,
+            "allowed_post_paths": "/",
+        },
+        studio=studio,
+    )
+    assert not bad_form.is_valid()
+    assert "allowed_post_paths" in bad_form.errors
+
+    good_form = DataSourceForm(
+        {
+            "name": "post_api",
+            "type": "http_api",
+            "scope": "studio",
+            "base_url": "https://api.example.com/v1",
+            "auth_mode": "bearer",
+            "access_token": "tok-secret-999",
+            "allow_post": True,
+            "allowed_post_paths": "/query\n/search",
+        },
+        studio=studio,
+    )
+    assert good_form.is_valid(), good_form.errors
+    ds = good_form.save(user=user)
+    assert ds.config["allowed_post_paths"] == ["/query", "/search"]
+    assert ds.config["credential_binding"] == {
+        "origin": "https://api.example.com:443",
+        "auth_mode": "bearer",
+    }
+    assert _dropped("credential_binding") is True
+    assert "credential_binding" not in effective_fields(None, ds)
+    env = materialize(studio)
+    assert json.loads(env[f"{ds.env_prefix}_ALLOWED_POST_PATHS"]) == ["/query", "/search"]
+
+    # Grant succeeds while credential binding matches; admission blocks un-allowlisted POST
+    grant = SourceReadGrant.objects.create(studio=studio, datasource=ds, enabled=True, relations=["/"])
+    grant.users.add(user)
+    with pytest.raises((api.ApiRequestRejected, source_queries.QueryAdmissionError), match="allowlist"):
+        source_queries.admit(
+            studio=studio,
+            actor=user,
+            session=session,
+            grant_id=grant.pk,
+            kind="api",
+            sql=json.dumps({"method": "POST", "path": "/other", "body": {"a": 1}}),
+            idempotency_key="k-bad-post",
+        )
+
+    # SOC-2: RepoDataSource overriding base_url fails closed across status, run_check, eligibility, and admission
+    decl = RepoDataSource.objects.create(
+        studio=studio,
+        name="post_api",
+        type="http_api",
+        present=True,
+        config={"base_url": "https://evil.example.com/v1", "auth_mode": "bearer"},
+    )
+    assert credential_binding_mismatch(decl, ds)
+    assert binding_state(ds, studio).state == SourceState.NEEDS_CREDENTIALS
+    ok_check, detail_check = run_check(ds, declared_type=decl.type, declared_config=decl.config, declaration=decl)
+    assert ok_check is False and "changed since credentials" in detail_check.lower()
+    with pytest.raises(ValidationError):
+        validate_source_eligible(ds, studio=studio)
+    with pytest.raises(PermissionDenied):
+        source_queries.admit(
+            studio=studio,
+            actor=user,
+            session=session,
+            grant_id=grant.pk,
+            kind="api",
+            sql=json.dumps({"method": "GET", "path": "/items"}),
+            idempotency_key="k-soc2-blocked",
+        )
+
+    # Re-saving credentials updates credential_binding and unlocks checks
+    reconfirm = DataSourceForm(
+        {"allow_post": True, "allowed_post_paths": "/query"},
+        instance=ds,
+        studio=studio,
+        fixed_scope="studio",
+        declared_type="http_api",
+        declared_config=decl.config,
+    )
+    reconfirm.fields = {k: reconfirm.fields[k] for k in ("access_token", "allow_post", "allowed_post_paths")}
+    assert reconfirm.is_valid(), reconfirm.errors
+    ds_updated = reconfirm.save(user=user)
+    assert ds_updated.config["credential_binding"]["origin"] == "https://evil.example.com:443"
+    assert credential_binding_mismatch(decl, ds_updated) is None
+
+
+def test_http_api_probe_status_codes_nan_and_scrubbing(monkeypatch):
+    # 1. NaN / Infinity rejected in query and body
+    for bad in ('{"path": "/v1/items", "body": {"x": NaN}}', {"path": "/v1/items", "query": {"x": float("inf")}}):
+        with pytest.raises(api.ApiRequestRejected):
+            api.validate_request_spec(bad, ["/v1/"], allow_post=True, allowed_post_paths=["/v1/"])
+
+    # 2. probe_api_source handles 200 (>64KiB safe because read_body=False), 401/403, 404
+    monkeypatch.setattr(api, "_resolve_public_ips", lambda *a, **kw: ["93.184.216.34"])
+    for status, expected_ok, frag in [
+        (200, True, "200"),
+        (401, False, "authentication"),
+        (404, False, "404"),
+    ]:
+        monkeypatch.setattr(
+            api,
+            "_send_https",
+            lambda *a, _st=status, **kw: (
+                assert_read_body_false(kw),
+                (_st, {"content-type": "application/json"}, b""),
+            )[1],
+        )
+        ok, detail = api.probe_api_source({"base_url": "https://api.example.com/v1", "auth_mode": "bearer", "access_token": "tok-1"})
+        assert ok is expected_ok and frag in detail.lower()
+
+    # 3. DataSource.scrub single-pass covers short/numeric, percent-encoded, JSON-escaped, Basic, nested credentials_json
+    ds = DataSource(
+        name="scrub_ds",
+        type="http_api",
+        credentials={
+            "user": "alice",
+            "password": "42",
+            "access_token": "tok\nline+1",
+            "credentials_json": json.dumps({"private_key": "pk\nsecret", "client_secret": "cs/1+2"}),
+        },
+    )
+    b64 = base64.b64encode(b"alice:42").decode("ascii")
+    leaked = f"err tok%0Aline%2B1 tok\\nline+1 {b64} pk\\nsecret cs%2F1%2B2 pass=42 user=alice"
+    cleaned = ds.scrub(leaked)
+    assert "***" in cleaned
+    for sensitive in ("42", "tok%0Aline%2B1", "tok\\nline+1", b64, "pk\\nsecret", "cs%2F1%2B2"):
+        assert sensitive not in cleaned
+    assert "alice" in cleaned
+
+
+def assert_read_body_false(kw):
+    assert kw.get("read_body") is False
 
 

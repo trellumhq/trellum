@@ -296,3 +296,49 @@ def test_runner_dispatch_page_is_bounded_to_two_admitted_imports(existing):
         assert regeneration.process_next()
         assert dispatched.call_count == 2
     assert NativeSourceImport.objects.filter(state='pending').count() == 3
+
+
+def test_prepare_queue_skips_waiting_previews_and_quarantine_busy_does_not_abort(existing, backend, settings):
+    from apps.reports import quarantine
+    settings.TRELLUM_WORK_CHAT_BYTES = 256 * 1024 * 1024
+    settings.TRELLUM_WORK_ORG_BYTES = 512 * 1024 * 1024
+    context = existing[0]
+    imported_row = imported(existing)
+    revision = imported_row.work.revisions.get()
+    run1, _ = agent_runs.admit_run(imported_row.work_id, revision, kind='report', idempotency_key=str(uuid.uuid4()), **context)
+    assert backend[0].run_once(run1, **context).code == 'succeeded'
+    cand1 = AnalysisCandidate.objects.get(run=run1)
+    # 2 oldest preparations are waiting on an 'accepted' preview.
+    p1 = regeneration.prepare(imported_row.pk, candidate=cand1.pk, operation_id=uuid.uuid4(), **context)
+    p2 = regeneration.prepare(imported_row.pk, candidate=cand1.pk, operation_id=uuid.uuid4(), **context)
+    # 3rd preparation's preview is already 'ready' (on a separate session/candidate to avoid slot limit).
+    other_session = AssistantSession.objects.create(user=context['actor'], org=context['studio'].org, studio=context['studio'], purpose='workspace')
+    ctx2 = context | {'session': other_session}
+    imp2 = imported(existing, ctx2)
+    rev2 = imp2.work.revisions.get()
+    run2, _ = agent_runs.admit_run(imp2.work_id, rev2, kind='report', idempotency_key=str(uuid.uuid4()), **ctx2)
+    assert backend[0].run_once(run2, **ctx2).code == 'succeeded'
+    cand2 = AnalysisCandidate.objects.get(run=run2)
+    p3 = regeneration.prepare(imp2.pk, candidate=cand2.pk, operation_id=uuid.uuid4(), **ctx2)
+    # Complete only p3's preview so p1 and p2 remain waiting ('accepted').
+    from apps.assistant.preview_models import PreviewPreparation
+    PreviewPreparation.objects.filter(pk__in=[p1.preview_id, p2.preview_id]).update(state='running')
+    assert private_preview.run_once() is True
+    p3.preview.refresh_from_db()
+    assert p3.preview.state == 'ready'
+    PreviewPreparation.objects.filter(pk__in=[p1.preview_id, p2.preview_id]).update(state='accepted')
+
+    # Add a pending import whose run_once hits QuarantineBusy; must not abort prepare queue!
+    blocked_import = native_source.admit(existing[1].pk, expected_receipt=existing[2].receipt_identity, operation_id=uuid.uuid4(), **context)
+    with patch.object(native_source, 'run_once', side_effect=quarantine.QuarantineBusy('busy')):
+        assert regeneration.process_next() is True
+    p3.refresh_from_db()
+    assert p3.state == 'done'
+    assert NativeSourceImport.objects.get(pk=blocked_import.pk).state == 'pending'
+
+    # HTTP import_cancel on a 'success' import preserves 'success'.
+    resp = client_for(context).post(
+        url(context, 'assistant-regeneration-import-cancel', session_id=context['session'].pk, operation_id=imported_row.pk),
+        {}, content_type='application/json',
+    )
+    assert resp.status_code == 200 and resp.json()['state'] == 'success'

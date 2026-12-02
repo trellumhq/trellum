@@ -240,12 +240,13 @@
     });
 
     // ── Collapsible sections ──────────────────────────────
-    document.addEventListener('click', function(e) {
-        var toggle = e.target.closest('.fw-collapsible-toggle');
-        if (!toggle) return;
-        var section = toggle.closest('.fw-collapsible');
+    function toggleCollapsible(toggle) {
+        var section = toggle && toggle.closest('.fw-collapsible');
         if (!section) return;
         var collapsed = section.classList.toggle('fw-collapsed');
+        toggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+        var body = section.querySelector('.fw-collapsible-body');
+        if (body) body.inert = collapsed;
         if (!collapsed) {
             requestAnimationFrame(function() {
                 section.querySelectorAll('canvas').forEach(function(canvas) {
@@ -255,4 +256,15 @@
                 });
             });
         }
+    }
+    document.addEventListener('click', function(e) {
+        var toggle = e.target.closest('.fw-collapsible-toggle');
+        if (toggle) toggleCollapsible(toggle);
+    });
+    document.addEventListener('keydown', function(e) {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        var toggle = e.target.closest && e.target.closest('.fw-collapsible-toggle');
+        if (!toggle) return;
+        e.preventDefault();
+        toggleCollapsible(toggle);
     });

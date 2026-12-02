@@ -10,7 +10,7 @@ from apps.assistant.work import WorkError
 
 def project(config):
     for key, limit in (('name', 300), ('description', 8000), ('category', 200), ('slug', 200), ('author', 200)):
-        if key in config and config[key] is not None and (type(config[key]) is not str or len(config[key]) > limit):
+        if key in config and (type(config[key]) is not str or len(config[key]) > limit):
             raise WorkError('Report metadata is unsupported.')
     kind = config.get('kind', 'report')
     if kind not in ('report', 'analysis'):

@@ -2,8 +2,9 @@
 (function () {
     'use strict';
     window.TrellumPrivateReports = function (root, base, assistant) {
+        var S = window.TrellumAssistantShared;
         function byId(id) { return document.getElementById(id); }
-        function node(tag, text) { var n = document.createElement(tag); n.textContent = text; return n; }
+        function node(tag, text) { return S.el(tag, '', text); }
         var list = byId('privateWorkList'), listStatus = byId('privateWorkStatus'), selectedTree = byId('chatSelectedTree');
         var detail = byId('privateWorkDetail'), visibleWork = new Map();
         var pane = byId('privateReportPane'), tabs = byId('privateReportTabs');
@@ -15,8 +16,8 @@
         var chatView = byId('privateChatView'), reportView = byId('privateReportView');
         var licence = byId('privateReportLicence'), source = byId('privateReportSource');
         var conversation = null, generation = 0, reportGeneration = 0, workGeneration = 0, page = 1;
-        var workAbort = null, reportAbort = null, regenAbort = null, writeAbort = null, pollTimer = null, workTimer = null;
-        var open = new Map(), active = null, displayed = null, disposed = false, writing = false;
+        var workAbort = null, reportAbort = null, regenAbort = null, writeAbort = null, captureAbort = null, pollTimer = null, workTimer = null;
+        var open = new Map(), active = null, displayed = null, disposed = false, writing = false, flushingQueue = false;
         var mobile = window.matchMedia('(max-width: 1023px)');
         var workQueued = false, reconcileUntil = 0, failureUntil = 0, postDiscardCheck = false;
         var restored = false, selectionTarget = null, queue = [], overlayPreferredWork = null, overlayDismissedForTurn = false;
@@ -34,9 +35,10 @@
             if (!on) return;
             if (loadingLabel) loadingLabel.textContent = 'Opening ' + (label || 'report') + '…';
             if (workId) {
-                var row = list.querySelector('li[data-work="' + workId + '"]');
+                var escWork = S.escSel(workId);
+                var row = list.querySelector('li[data-work="' + escWork + '"]');
                 if (row) row.classList.add('is-loading');
-                root.querySelectorAll('.assistant-output-card[data-work="' + workId + '"] .assistant-output-btn').forEach(function (btn) {
+                root.querySelectorAll('.assistant-output-card[data-work="' + escWork + '"] .assistant-output-btn').forEach(function (btn) {
                     btn.classList.add('is-loading');
                 });
             }
@@ -114,15 +116,38 @@
                 text.setAttribute('aria-label', 'Request for ' + item.title);
                 text.addEventListener('input', function () { item.text = text.value; saveQueue(); syncFrameQueue(); });
                 var remove = node('button', 'Remove'); remove.type = 'button'; remove.className = 'ui-btn ghost';
-                remove.addEventListener('click', function () { queue.splice(index, 1); saveQueue(); paintQueue(); syncFrameQueue(); });
+                remove.addEventListener('click', function () {
+                    queue.splice(index, 1); saveQueue(); paintQueue(); syncFrameQueue();
+                    var remaining = byId('privateQueueList').querySelectorAll('button');
+                    var target = remaining[Math.min(index, remaining.length - 1)] || byId('privateQueueClose');
+                    if (target) target.focus({ preventScroll: true });
+                });
                 li.append(title, text, remove); byId('privateQueueList').appendChild(li);
             });
         }
-        function toggleQueue(on) { queuePane.hidden = !on; byId('privateReportQueue').setAttribute('aria-expanded', String(on)); }
+        function toggleQueue(on) {
+            queuePane.hidden = !on;
+            byId('privateReportQueue').setAttribute('aria-expanded', String(on));
+            if (on && !pane.hidden) {
+                if (queuePane.scrollIntoView) queuePane.scrollIntoView({ block: 'nearest' });
+                var firstInput = queuePane.querySelector('textarea') || byId('privateQueueClose');
+                if (firstInput) firstInput.focus({ preventScroll: true });
+            }
+        }
         byId('privateReportQueue').addEventListener('click', function () { paintQueue(); toggleQueue(queuePane.hidden); });
         byId('privateQueueClose').addEventListener('click', function () { toggleQueue(false); byId('privateReportQueue').focus(); });
         function flushQueueToComposer(sendNow) {
-            if (!queue.length) return;
+            if (!queue.length || flushingQueue) return;
+            var emptyItem = queue.find(function (item) { return !String(item.text || '').trim(); });
+            if (emptyItem) {
+                reportStatus.textContent = 'Enter a non-empty request for every queued item before sending.';
+                if (!queuePane.hidden) {
+                    var idx = queue.indexOf(emptyItem);
+                    var tas = queuePane.querySelectorAll('textarea');
+                    if (tas[idx]) tas[idx].focus({ preventScroll: true });
+                }
+                return;
+            }
             var refs = assistant.refs().slice(), combined = assistant.draft();
             var unresolved = [];
             queue.forEach(function (item) {
@@ -131,9 +156,13 @@
                 } else if (!item.ref && item.work && item.revision && !unresolved.some(function (u) { return u.work === item.work && u.revision === item.revision; })) {
                     unresolved.push({ work: item.work, revision: item.revision, title: item.title });
                 }
-                combined += '\n\n' + item.title + ' · ' + item.target.title + formatDataTag(item.target && item.target.data) + ': ' + item.text;
+                combined += '\n\n' + item.title + ' · ' + item.target.title + formatDataTag(item.target && item.target.data) + ': ' + String(item.text).trim();
             });
-            if (refs.length + unresolved.length > 8 || combined.length > 8000) { reportStatus.textContent = 'Reduce the queue to eight work references and 8,000 characters before moving it to the composer.'; return; }
+            if (refs.length + unresolved.length > 8 || combined.length > 8000) {
+                reportStatus.textContent = 'Reduce the queue to eight work references and 8,000 characters before moving it to the composer.';
+                syncFrameQueue();
+                return;
+            }
             var finish = function () {
                 refs.forEach(function (ref) { if (queue.some(function (item) { return item.ref && item.ref.id === ref.id; })) { ref.chart = null; ref.label = queue.find(function (item) { return item.ref && item.ref.id === ref.id; }).title; } });
                 assistant.refs(refs); assistant.draft(combined.trim()); byId('assistantInput').dispatchEvent(new Event('input'));
@@ -144,22 +173,48 @@
                 }
             };
             if (!unresolved.length) { finish(); return; }
+            flushingQueue = true;
+            var useBtn = byId('privateQueueUse');
+            if (useBtn) useBtn.disabled = true;
+            if (sendQueueButton) sendQueueButton.disabled = true;
+            var failedUnresolved = false;
             Promise.all(unresolved.map(function (u) {
                 return assistant.contextWork(u.work, u.revision, u.title, null, function () { return !disposed; }).then(function (ref) {
                     if (ref && !refs.some(function (r) { return r.kind === 'work' && r.id === ref.id && r.revision === ref.revision; })) {
                         refs.push(Object.assign({}, ref, { label: u.title, chart: null }));
                     }
-                }).catch(function () {});
-            })).then(finish);
+                }).catch(function (e) {
+                    failedUnresolved = (e && e.message) || 'Could not resolve work reference for queued item.';
+                });
+            })).then(function () {
+                if (failedUnresolved) {
+                    reportStatus.textContent = failedUnresolved;
+                    syncFrameQueue();
+                    return;
+                }
+                finish();
+            }).finally(function () {
+                flushingQueue = false;
+                if (useBtn && useBtn.isConnected) useBtn.disabled = !queue.length;
+                if (sendQueueButton && sendQueueButton.isConnected) sendQueueButton.disabled = false;
+            });
         }
         byId('privateQueueUse').addEventListener('click', function () { flushQueueToComposer(false); });
         if (sendQueueButton) sendQueueButton.addEventListener('click', function () { flushQueueToComposer(true); });
         var queueDraft = node('button', 'Queue request'); queueDraft.type = 'button'; queueDraft.className = 'ui-btn ghost'; queueDraft.id = 'privateQueueDraft'; queueDraft.hidden = true;
         byId('privateOverlayClose').before(queueDraft);
+        function showOverlayQueueError(msg) {
+            reportStatus.textContent = msg;
+            var sys = byId('assistantSystemStatus');
+            if (sys && root.classList.contains('authoring-overlay-open')) {
+                var b = S.el('div', 'assistant-error-banner', msg);
+                sys.hidden = false; sys.replaceChildren(b);
+            }
+        }
         queueDraft.addEventListener('click', function () {
             var entry = selection(), text = assistant.draft().trim();
-            if (!displayed || !entry || !selectionTarget || !text) { reportStatus.textContent = 'Select an element and write a request before queuing.'; return; }
-            if (queue.length >= 16 || text.length > 2000) { reportStatus.textContent = 'Queue up to 16 requests, each at most 2,000 characters.'; return; }
+            if (!displayed || !entry || !selectionTarget || !text) { showOverlayQueueError('Select an element and write a request before queuing.'); return; }
+            if (queue.length >= 16 || text.length > 2000) { showOverlayQueueError('Queue up to 16 requests, each at most 2,000 characters.'); return; }
             queue.push({ work: entry.row.id, revision: displayed.revision, title: entry.row.title, target: selectionTarget.target, ref: selectionTarget.ref, text: text });
             assistant.draft(''); byId('assistantInput').dispatchEvent(new Event('input')); saveQueue(); paintQueue(); reportStatus.textContent = 'Request queued · not sent.';
         });
@@ -209,10 +264,20 @@
         byId('privateReportChat').addEventListener('click', function () { overlay(!root.classList.contains('authoring-overlay-open')); });
         byId('privateOverlayClose').addEventListener('click', function () { overlay(false); byId('privateReportChat').focus({ preventScroll: true }); });
         root.addEventListener('keydown', function (e) {
-            if (e.key !== 'Escape' || !root.classList.contains('authoring-overlay-open')) return;
+            if (e.key !== 'Escape') return;
             var cp = byId('assistantContextPicker');
             if (cp && !cp.hidden) return;
-            overlay(false); byId('privateReportChat').focus({ preventScroll: true }); e.preventDefault();
+            if (root.classList.contains('authoring-overlay-open')) {
+                overlay(false); byId('privateReportChat').focus({ preventScroll: true }); e.preventDefault();
+                return;
+            }
+            if (!pane.hidden && selectButton && selectButton.getAttribute('aria-pressed') === 'true') {
+                var native = frame.querySelector('iframe');
+                if (native && native.trellumInteraction) native.trellumInteraction.select(false);
+                selectButton.setAttribute('aria-pressed', 'false');
+                selectButton.focus({ preventScroll: true });
+                e.preventDefault();
+            }
         });
         function prefix() { return base + '/sessions/' + conversation; }
         function resetFrameChrome() {
@@ -224,13 +289,21 @@
             resetFrameChrome();
             frame.querySelectorAll('iframe').forEach(function (n) { if (n.trellumInteraction) n.trellumInteraction.close(); n.removeAttribute('srcdoc'); n.remove(); });
         }
-        function stopReport() {
+        function stopReport(opts) {
+            var preserveFrame = !!(opts && opts.preserveFrame);
             if (!pane.hidden) assistant.cancelContext();
             ++reportGeneration; clearTimeout(pollTimer);
             if (reportAbort) reportAbort.abort(); reportAbort = null;
+            if (captureAbort) captureAbort.abort(); captureAbort = null;
             stopOpening();
-            frame.style.minHeight = '';
-            clearFrame(); generatedDate.hidden = true; regenerate.hidden = true; cancel.hidden = prepare.hidden = true;
+            if (!root.classList.contains('has-private-report') && !preserveFrame) pane.hidden = true;
+            if (preserveFrame) {
+                resetFrameChrome();
+            } else {
+                frame.style.minHeight = '';
+                clearFrame();
+            }
+            generatedDate.hidden = true; regenerate.hidden = true; cancel.hidden = prepare.hidden = true;
         }
         function pauseReport() {
             if (opening) { stopReport(); showReport(true); }
@@ -242,18 +315,21 @@
             select(null);
             root.dispatchEvent(new CustomEvent('trellum:private-work-denied'));
         }
+        function isVersionKept(r, disp) {
+            return !!(r && disp && keptPreviewId(r) === disp.id && (!r.kept_revision_id || !disp.revision || r.kept_revision_id === disp.revision));
+        }
         function request(path, controller, data) {
             var options = { credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: controller.signal,
                 headers: { 'X-Trellum-Chat-Actor': root.dataset.assistantUser, 'X-Trellum-Chat-Purpose': 'workspace', 'Accept': 'application/json' } };
             if (data !== undefined) {
                 options.method = 'POST'; options.body = JSON.stringify(data); options.headers['Content-Type'] = 'application/json';
-                var token = document.cookie.match(/(?:^|; )csrftoken=([^;]*)/);
-                if (token) options.headers['X-CSRFToken'] = decodeURIComponent(token[1]);
+                var token = S.csrf();
+                if (token) options.headers['X-CSRFToken'] = token;
             }
             var timer = setTimeout(function () { controller.abort(); }, 15000);
             return fetch(path, options).then(function (r) {
-                return r.json().then(function (j) {
-                    if (!r.ok) { var e = new Error(j.error || 'Private report unavailable.'); e.status = r.status; throw e; }
+                return r.json().catch(function () { return {}; }).then(function (j) {
+                    if (!r.ok) { var e = new Error((j && j.error) || 'Private report unavailable.'); e.status = r.status; e.code = j && j.code; throw e; }
                     return j;
                 });
             }).finally(function () { clearTimeout(timer); });
@@ -274,7 +350,7 @@
             }).finally(function () {
                 if (writeAbort === controller) {
                     writing = false; writeAbort = null; prepare.disabled = cancel.disabled = false;
-                    keep.disabled = !!(displayed && selection() && keptPreviewId(selection().row) === displayed.id);
+                    keep.disabled = isVersionKept(selection() && selection().row, displayed);
                 }
             });
         }
@@ -288,6 +364,7 @@
             }
         });
         byId('publicationReviewOpen').addEventListener('click', function () {
+            if (root.dataset.regenerationAuthor !== '1') return;
             var entry = selection(); if (entry) publication.open(entry.row);
         });
         function selection() { return active && open.get(active); }
@@ -402,7 +479,9 @@
             if (id !== overlayPreferredWork) overlayPreferredWork = null;
             assistant.cancelContext(); overlay(false, { preserve: true });
             publication.close();
-            stopReport(); active = id;
+            var nextEntry = open.get(id);
+            var keepOutgoing = !!(active && active !== id && !pane.hidden && nextEntry && isPreviewableWork(nextEntry.row) && nextEntry.preparation && frame.querySelector('iframe'));
+            stopReport({ preserveFrame: keepOutgoing }); active = id;
             var entry = selection(); if (!entry) return;
             restored = true; closeNavigation();
             if (!isPreviewableWork(entry.row)) {
@@ -414,7 +493,10 @@
             if (!restoring) viewURL(id, entry.kept);
             byId('privateReportVersion').textContent = revisionLabel(entry);
             var pubBtn = byId('publicationReviewOpen');
-            if (pubBtn) pubBtn.textContent = doc ? 'Publish analysis' : 'Review publication';
+            if (pubBtn) {
+                pubBtn.textContent = doc ? 'Publish analysis' : 'Review publication';
+                pubBtn.hidden = root.dataset.regenerationAuthor !== '1';
+            }
             var closeBtn = byId('privateReportClose');
             if (closeBtn) closeBtn.textContent = doc ? 'Close analysis' : 'Close report';
             if (entry.preparation) { beginOpening(previousHeight); loadStatus(entry.preparation); }
@@ -422,6 +504,7 @@
             else { showReport(true); paintTabs(); window.scrollTo(0, 0); reportStatus.textContent = entry.row.candidate_expired_at ? 'Generated data expired. Your source is saved.' : 'Prepare a validated native preview of this private report.'; prepare.hidden = !!entry.row.candidate_expired_at || !entry.row.candidate; regenerate.hidden = !entry.row.candidate_expired_at || root.dataset.regenerationAuthor !== '1'; }
         }
         function reopen(row, kept, fresh, exactPreparation, restoring) {
+            restored = true;
             if (!open.has(row.id) && open.size >= 25) open.delete(open.keys().next().value);
             open.set(row.id, { row: row, kept: kept, exact: !!exactPreparation, freshPrepare: !!fresh, number: kept ? row.kept_number : row.preview_number || row.latest_number,
                 preparation: fresh ? null : kept ? row.kept_preparation : exactPreparation || row.pending_preparation || row.preparation });
@@ -446,7 +529,7 @@
                     var contentUrl = (isDoc && j.content_url) ? j.content_url : (path + '/content');
                     return request(contentUrl, controller).then(function (payload) {
                         if (serial !== reportGeneration || chatSerial !== generation || controller.signal.aborted || document.hidden) return;
-                        var swapInPlace = !opening && !!frame.querySelector('iframe');
+                        var swapInPlace = !!frame.querySelector('iframe');
                         var holdHeight = swapInPlace ? Math.ceil(frame.getBoundingClientRect().height) : 0;
                         if (swapInPlace) resetFrameChrome();
                         else clearFrame();
@@ -463,6 +546,22 @@
                         var frameState = state && typeof state.pageScroll === 'number'
                             ? state
                             : Object.assign({}, state && typeof state === 'object' ? state : {}, { pageScroll: 0 });
+                        function applyFrameQueue(items, sendAfter) {
+                            if (serial !== reportGeneration || chatSerial !== generation || publication.isOpen() || !Array.isArray(items)) return;
+                            if (sendAfter && !items.length) return;
+                            var curEntry = selection();
+                            var other = queue.filter(function (q) { return !(q.work === workId && q.revision === revision); });
+                            var mapped = items.slice(0, 16).map(function (it) {
+                                return {
+                                    work: workId, revision: revision, title: (curEntry && curEntry.row.title) || payload.title,
+                                    target: { id: it.id || '', kind: it.kind || 'Section', title: it.title || it.kind || 'Section', selector: it.selector || '', section: it.section || '', data: it.data || null, filters: it.filters || {} },
+                                    ref: null, text: String(it.prompt || '').slice(0, 2000)
+                                };
+                            });
+                            queue = other.concat(mapped).slice(0, 16);
+                            saveQueue(); paintQueue();
+                            if (sendAfter) flushQueueToComposer(true);
+                        }
                         window.TrellumNativeFrame(frame, payload, true, {
                             preservePrevious: swapInPlace,
                             state: frameState,
@@ -474,35 +573,8 @@
                             onSelecting: function (on) { if (serial === reportGeneration) { selectButton.setAttribute('aria-pressed', String(on)); if (!on && !root.classList.contains('authoring-overlay-open')) selectButton.focus({ preventScroll: true }); } },
                             onState: function (value) { if (serial === reportGeneration && chatSerial === generation) { try { sessionStorage.setItem(stateKey, JSON.stringify(value)); } catch (e) {} } },
                             onOpenQueue: function (on) { if (serial === reportGeneration && chatSerial === generation && on) { paintQueue(); toggleQueue(true); } },
-                            onQueueSync: function (items) {
-                                if (serial !== reportGeneration || chatSerial !== generation || publication.isOpen() || !Array.isArray(items)) return;
-                                var entry = selection();
-                                var other = queue.filter(function (q) { return !(q.work === workId && q.revision === revision); });
-                                var mapped = items.slice(0, 16).map(function (it) {
-                                    return {
-                                        work: workId, revision: revision, title: (entry && entry.row.title) || payload.title,
-                                        target: { id: it.id || '', kind: it.kind || 'Section', title: it.title || it.kind || 'Section', selector: it.selector || '', section: it.section || '', data: it.data || null, filters: it.filters || {} },
-                                        ref: null, text: String(it.prompt || '').slice(0, 2000)
-                                    };
-                                });
-                                queue = other.concat(mapped).slice(0, 16);
-                                saveQueue(); paintQueue();
-                            },
-                            onQueueSend: function (items) {
-                                if (serial !== reportGeneration || chatSerial !== generation || publication.isOpen() || !Array.isArray(items) || !items.length) return;
-                                var entry = selection();
-                                var other = queue.filter(function (q) { return !(q.work === workId && q.revision === revision); });
-                                var mapped = items.slice(0, 16).map(function (it) {
-                                    return {
-                                        work: workId, revision: revision, title: (entry && entry.row.title) || payload.title,
-                                        target: { id: it.id || '', kind: it.kind || 'Section', title: it.title || it.kind || 'Section', selector: it.selector || '', section: it.section || '', data: it.data || null, filters: it.filters || {} },
-                                        ref: null, text: String(it.prompt || '').slice(0, 2000)
-                                    };
-                                });
-                                queue = other.concat(mapped).slice(0, 16);
-                                saveQueue(); paintQueue();
-                                flushQueueToComposer(true);
-                            },
+                            onQueueSync: function (items) { applyFrameQueue(items, false); },
+                            onQueueSend: function (items) { applyFrameQueue(items, true); },
                             onSelect: function (target) {
                                 if (serial !== reportGeneration || chatSerial !== generation || publication.isOpen() || !target || typeof target.title !== 'string' || typeof target.kind !== 'string' || target.title.length > 200) return;
                                 root.classList.toggle('authoring-overlay-left', !!(target.position && typeof target.position.x === 'number' && target.position.x > .5 && target.position.x <= 1));
@@ -516,14 +588,12 @@
                             onChartCaptured: function (cap) {
                                 if (serial !== reportGeneration || chatSerial !== generation || !cap) return;
                                 if (!cap.ok) { reportStatus.textContent = cap.error || 'Could not capture chart.'; return; }
-                                var capOp = (window.crypto && crypto.randomUUID) ? crypto.randomUUID()
-                                    : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
-                                        var b = (window.crypto && window.crypto.getRandomValues) ? (window.crypto.getRandomValues(new Uint8Array(1))[0] & 15) : (Math.random() * 16 | 0);
-                                        return (c === 'x' ? b : (b & 0x3 | 0x8)).toString(16);
-                                    });
+                                var capOp = S.uuid();
                                 var capNote = (typeof cap.note === 'string' ? cap.note.trim().slice(0, 1000) : '');
                                 reportStatus.textContent = 'Capturing chart as analysis evidence…';
-                                request(prefix() + '/captures', new AbortController(), {
+                                if (captureAbort) captureAbort.abort();
+                                var capController = captureAbort = new AbortController();
+                                request(prefix() + '/captures', capController, {
                                     operation_uuid: capOp,
                                     origin: 'private_chart',
                                     note: capNote,
@@ -542,8 +612,10 @@
                                     reportStatus.textContent = capNote ? 'Chart & context added to workspace evidence.' : 'Chart added to workspace evidence.';
                                     if (assistant.refreshCaptures) assistant.refreshCaptures();
                                 }).catch(function (err) {
-                                    if (serial !== reportGeneration || chatSerial !== generation) return;
+                                    if (serial !== reportGeneration || chatSerial !== generation || capController.signal.aborted) return;
                                     reportStatus.textContent = (err && err.message) || 'Could not capture chart.';
+                                }).finally(function () {
+                                    if (captureAbort === capController) captureAbort = null;
                                 });
                             }
                         });
@@ -558,7 +630,7 @@
                         entry.row.title = payload.title; entry.number = payload.revision_number;
                         if (!opening) byId('chatViewTitle').textContent = payload.title;
                         byId('privateReportVersion').textContent = revisionLabel(entry);
-                        var isKept = keptPreviewId(entry.row) === payload.id;
+                        var isKept = isVersionKept(entry.row, displayed);
                         keep.hidden = false; keep.textContent = isKept ? 'Kept this version' : 'Keep this version';
                         keep.disabled = isKept;
                         paintWorkSelection();
@@ -704,8 +776,9 @@
                         if (active === r.id) {
                             byId('privateReportVersion').textContent = revisionLabel(entry);
                             if (displayed && !writing) {
-                                keep.textContent = keptPreviewId(r) === displayed.id ? 'Kept this version' : 'Keep this version';
-                                keep.disabled = keptPreviewId(r) === displayed.id;
+                                var keptMatch = isVersionKept(r, displayed);
+                                keep.textContent = keptMatch ? 'Kept this version' : 'Keep this version';
+                                keep.disabled = keptMatch;
                             }
                         }
                     }
@@ -769,7 +842,7 @@
                         b.addEventListener('click', function () { closeWorkMenu(actions, true); fn(); }); menu.appendChild(b);
                     }
                     if (!isDoc && root.dataset.regenerationAuthor === '1' && (r.candidate_expired_at || r.preview_expired_at || r.kept_expired_at)) button('Regenerate / Open in Chat', function () { regenerateWork(r); });
-                    if (isPreviewableWork(r)) button(isDoc ? 'Publish analysis' : 'Review publication', function () { reopen(r, false); publication.open(r); });
+                    if (isPreviewableWork(r) && root.dataset.regenerationAuthor === '1') button(isDoc ? 'Publish analysis' : 'Review publication', function () { reopen(r, false); publication.open(r); });
                     if (r.preparation) button('Open preview v' + r.preview_number, function () { reopen(r, false, false, r.preparation); });
                     else if (isDoc && r.latest_revision) button('Open draft', function () { reopen(r, false); });
                     else if (r.candidate && !analysis) button('Open report', function () { reopen(r, false); });
@@ -802,6 +875,13 @@
                         restored = true; reopen(r, new URL(location.href).searchParams.get('kept') === '1');
                     }
                 });
+                if (!restored) {
+                    var wantedWork = new URL(location.href).searchParams.get('work');
+                    if (wantedWork && !visibleWork.has(wantedWork) && j.pagination && j.pagination.has_next && page < 10) {
+                        ++page; refresh(); return;
+                    }
+                    restored = true;
+                }
                 paintWorkSelection();
                 syncTreeVisibility();
                 if (focusWork && (!focused || !focused.isConnected)) {
@@ -853,7 +933,14 @@
             workAbort = null; regenAbort = null; workQueued = false; reconcileUntil = failureUntil = 0; postDiscardCheck = false;
             overlayPreferredWork = null; overlayDismissedForTurn = false;
             byId('privateReportChat').classList.remove('is-working');
-            conversation = id; queue = []; if (id) { try { queue = JSON.parse(sessionStorage.getItem(queueKey()) || '[]').filter(function (item) { return item && typeof item.text === 'string' && item.text.length <= 2000 && item.target && typeof item.target.title === 'string' && item.ref && item.ref.kind === 'work' && typeof item.ref.id === 'string' && typeof item.title === 'string'; }).slice(0, 16); } catch (e) {} } paintQueue(); restored = false; page = 1; open.clear(); active = null; visibleWork.clear(); list.replaceChildren(); tabs.replaceChildren();
+            conversation = id; queue = []; if (id) {
+                try {
+                    queue = JSON.parse(sessionStorage.getItem(queueKey()) || '[]').filter(function (item) {
+                        var validRef = item && (item.ref === null && typeof item.work === 'string' || (item.ref && item.ref.kind === 'work' && typeof item.ref.id === 'string'));
+                        return item && typeof item.text === 'string' && item.text.length <= 2000 && item.target && typeof item.target.title === 'string' && validRef && typeof item.title === 'string';
+                    }).slice(0, 16);
+                } catch (e) {}
+            } paintQueue(); restored = false; page = 1; open.clear(); active = null; visibleWork.clear(); list.replaceChildren(); tabs.replaceChildren();
             showReport(false); reportView.disabled = true;
             byId('workPrevious').disabled = byId('workNext').disabled = true;
             listStatus.textContent = '';
@@ -901,12 +988,14 @@
                 entry.row.kept_revision_id = j.kept_revision;
                 entry.row.kept_preparation = pin.preparation;
                 entry.row.kept_number = entry.number;
+                entry.row.kept_expired_at = null;
                 var listed = visibleWork.get(entry.row.id);
                 if (listed && listed !== entry.row) {
                     if (doc) listed.kept_document_preview_id = j.kept_document_preview;
                     else listed.kept_preview_id = j.kept_preview;
                     listed.kept_revision_id = j.kept_revision;
                     listed.kept_preparation = pin.preparation; listed.kept_number = entry.number;
+                    listed.kept_expired_at = null;
                 }
                 keep.textContent = 'Kept this version'; keep.disabled = true;
                 byId('privateReportVersion').textContent = revisionLabel(entry);
@@ -917,8 +1006,7 @@
             var entry = selection(); if (!entry || writing) return;
             stopReport();
             var doc = isDocWork(entry.row);
-            var key = window.crypto && crypto.randomUUID ? crypto.randomUUID()
-                : 'preview-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
+            var key = S.uuid();
             var prepPath = doc
                 ? (prefix() + '/work/' + entry.row.id + '/revisions/' + entry.row.latest_revision + '/prepare')
                 : (prefix() + '/candidates/' + entry.row.candidate + '/prepare');
@@ -982,7 +1070,7 @@
                 attachActiveAnalysis('Build an interactive visual report from this analysis with executive KPIs, key trend charts, and clear commentary.');
             });
         }
-        reportView.addEventListener('click', function () { activate(active || open.keys().next().value); });
+        reportView.addEventListener('click', function () { activate(active || open.keys().next().value); closeNavigation(); });
         byId('workPrevious').addEventListener('click', function () { --page; visibleWork.clear(); paintWorkSelection(); refresh(); });
         byId('workNext').addEventListener('click', function () { ++page; visibleWork.clear(); paintWorkSelection(); refresh(); });
         document.addEventListener('visibilitychange', function () {
@@ -998,7 +1086,7 @@
             if (!work) showReport(false);
             else if (open.has(work)) {
                 var entry = open.get(work);
-                if (entry.kept !== wantKept && (entry.row.output_kind || entry.row.kind || 'report') === 'report') {
+                if (entry.kept !== wantKept && isPreviewableWork(entry.row)) {
                     reopen(visibleWork.get(work) || entry.row, wantKept, false, null, true);
                 } else {
                     activate(work, true);
@@ -1008,7 +1096,11 @@
         window.addEventListener('pagehide', function () { disposed = true; if (regenAbort) regenAbort.abort(); regenAbort = null; select(null); });
         window.addEventListener('pageshow', function () { disposed = false; });
         mobile.addEventListener('change', function () { root.classList.toggle('show-private-report', !pane.hidden && mobile.matches); });
-        return { select: select, refresh: refresh, restore: restoreView,
+        return { select: select, refresh: refresh, restore: restoreView, syncTreeVisibility: syncTreeVisibility,
+            showConversation: function () {
+                publication.close(); assistant.closeAnalysis();
+                if (!pane.hidden) { showReport(false); viewURL(null); }
+            },
             setWorking: function (on) {
                 var chatBtn = byId('privateReportChat');
                 if (chatBtn) chatBtn.classList.toggle('is-working', !!on);

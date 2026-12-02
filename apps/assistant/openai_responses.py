@@ -8,7 +8,10 @@ from __future__ import annotations
 
 import json
 
-from .transport import TransportError, _value, _tool_input, closing_client, event_size
+from .transport import (
+    TransportError, _QUOTA_CODES, _STREAM_RATE_LIMIT_CODES, _STREAM_SERVER_CODES,
+    _tool_input, _value, closing_client, event_size,
+)
 
 MAX_BYTES = 262144
 MAX_ITEMS = 128
@@ -156,6 +159,15 @@ def stream_responses(config, messages, system_blocks, schemas, *, max_tokens,
                 elif kind in {"response.completed", "response.incomplete", "response.failed"}:
                     final, terminal = _value(event, "response"), kind
                 elif kind == "error":
+                    err = _value(event, "error")
+                    code = str(_value(err, "code", "") or "").lower()
+                    etype = str(_value(err, "type", "") or "").lower()
+                    if code in _QUOTA_CODES or (not code and etype == "insufficient_quota"):
+                        raise TransportError("quota", "The provider account has reached a credit, spend, or usage limit.")
+                    if code in _STREAM_RATE_LIMIT_CODES or etype in _STREAM_RATE_LIMIT_CODES:
+                        raise TransportError("rate_limit", "The provider is rate limiting requests.")
+                    if code in _STREAM_SERVER_CODES or etype in _STREAM_SERVER_CODES:
+                        raise TransportError("server", "The provider is temporarily unavailable.")
                     raise TransportError("protocol", "The provider could not complete this response.")
             if final is None:
                 raise TransportError("protocol", "The stream ended before a final response.")

@@ -509,3 +509,61 @@ def test_receipt_survives_private_erasure_and_operation_uuid_cannot_be_reused(ex
         replacement.read(op.pk, **context)
     with patch('apps.assistant.publication_operations.browser_current'), pytest.raises(PermissionDenied):
         replacement.admit(uuid.uuid4(), displayed_digest='0' * 64, operation_id=op.pk, browser={}, **context)
+
+
+def test_expired_and_refused_replacements_release_quota_and_unblock_queue(existing, backend, settings):
+    from apps.assistant import regeneration
+    from apps.orgs.generated_retention_guard import expire_report
+    from apps.orgs.models import Organization
+    context, report, artifact, *_ = existing
+    _, candidate, review, stale_op = approved(existing, backend)
+    # Tight studio cap allows only artifact + 1 replacement reservation.
+    settings.TRELLUM_NATIVE_STUDIO_BYTES = artifact.byte_count + stale_op.reserved_bytes
+    with patch('apps.assistant.publication_operations.browser_current'):
+        with pytest.raises(work.WorkLimitReached):
+            replacement.admit(review, displayed_digest=review.digest, operation_id=uuid.uuid4(),
+                              browser={'session': 'synthetic'}, **context)
+        # Once expired, studio byte quota is released on next admit & process_next transitions to 'expired'.
+        past = timezone.now() - timedelta(minutes=1)
+        from django.db import models
+        models.QuerySet.update(NativeReplacementOperation.objects.filter(pk=stale_op.pk), expires_at=past)
+        fresh_op = replacement.admit(review, displayed_digest=review.digest, operation_id=uuid.uuid4(),
+                                     browser={'session': 'synthetic'}, **context)
+        stale_op.refresh_from_db()
+        assert stale_op.state == 'expired'
+        # Make fresh_op hit 'needs_input' (policy drift) and verify process_next transitions it out of 'accepted',
+        # unblocking a subsequent valid replacement and retention/expiry.
+        from apps.orgs.models import PermissionGroup
+        PermissionGroup.objects.create(org=context['studio'].org, name='Drift group')
+        assert replacement.read(fresh_op.pk, **context)['state'] == 'needs_input'
+        regeneration.process_next()
+        fresh_op.refresh_from_db()
+        assert fresh_op.state == 'needs_input'
+        # Retention/expiry is no longer blocked by stale 'accepted' replacement rows.
+        settings.CLEANUP_ENABLED = True
+        settings.RETENTION = {**settings.RETENTION, 'built_data_days': 0}
+        Organization.objects.filter(pk=context['studio'].org_id).update(retention_built_days=7)
+        # Clear unexpired review so only replacement rows are tested against expire_report.
+        reviews.cancel_review(review, **context)
+        with patch('apps.reports.native_delivery_retention.expire_native', return_value=123) as expire:
+            assert expire_report(report, timezone.now()) == 123
+            expire.assert_called_once()
+
+
+def test_native_source_cancel_preserves_success_and_stores_sanitized_reasons(existing, settings):
+    context, report, artifact, *_ = existing
+    row = imported(existing)
+    native_source.cancel(row.pk, **context)
+    row.refresh_from_db()
+    assert row.state == 'success'
+    assert native_source.read(row.pk, **context)['state'] == 'success'
+
+    settings.TRELLUM_WORK_CHAT_BYTES = 1
+    failing = native_source.admit(report.pk, expected_receipt=artifact.receipt_identity,
+                                  operation_id=uuid.uuid4(), **context)
+    with patch.object(remote_verify_process, 'run', return_value={'state': 'success', 'proof': proof(FILES)}):
+        native_source.run_once(failing.pk, **context)
+    failing.refresh_from_db()
+    assert failing.state == 'needs_input'
+    status = native_source.read(failing.pk, **context)
+    assert status['state'] == 'needs_input' and status['error_code'] == 'storage_quota' and status['reason']

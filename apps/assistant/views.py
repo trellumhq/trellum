@@ -699,6 +699,12 @@ def session_message(request, org_slug, studio_slug, session_id):  # noqa: ARG001
     except storage.StorageError as exc:
         return JsonResponse({'code': exc.code, 'error': str(exc)}, status=409)
     if not claimed:
+        if session.proposals.filter(status=ProposedAction.APPROVED).exists():
+            return JsonResponse(
+                {"error": "An approved action on this conversation has an unconfirmed outcome. Start a new conversation.",
+                 "code": "action_unconfirmed"},
+                status=409,
+            )
         return JsonResponse(
             {"error": "A reply is still streaming in another tab.", "code": "busy"}, status=409
         )
@@ -1020,11 +1026,24 @@ def proposal_approve(request, org_slug, studio_slug, proposal_id):  # noqa: ARG0
         except actions.ActionFailed as exc:
             result, status = str(exc), ProposedAction.FAILED
         except Exception:
-            return JsonResponse({'code': 'action_unconfirmed', 'error':
+            logger.exception('assistant: proposal %s failed', proposal.pk)
+            status = ProposedAction.FAILED
+            if proposal.tool == 'test_data_source':
+                result = 'Connection test failed unexpectedly. See the data source management page.'
+            else:
+                proposal.refresh_from_db(fields=['result'])
+                result = (
+                    'Credentials saved; connection test could not be confirmed. See the data source management page.'
+                    if proposal.result else
+                    'The credentials could not be saved; no data source change was committed.'
+                )
+        try:
+            audit(request, 'assistant.proposal.approve', target=proposal,
+                tool=proposal.tool, proposal_id=proposal.pk, status=status)
+            return _close_proposal(proposal, status, result)
+        except DatabaseError:
+            return JsonResponse({'code': 'action_unconfirmed', 'status': ProposedAction.APPROVED, 'error':
                 'The action outcome is unconfirmed. Saved operation facts are retained; it will not be replayed.'}, status=409)
-        audit(request, 'assistant.proposal.approve', target=proposal,
-            tool=proposal.tool, proposal_id=proposal.pk, status=status)
-        return _close_proposal(proposal, status, result)
     # These adapters only enqueue database intent or mutate database rows. Their
     # effect and full acknowledgement share this transaction; no provider/network
     # call occurs under the locks. Unexpected outcomes roll the mutation back.
@@ -1041,8 +1060,13 @@ def proposal_approve(request, org_slug, studio_slug, proposal_id):  # noqa: ARG0
                 tool=proposal.tool, proposal_id=proposal.pk, status=ProposedAction.EXECUTED)
             return response
     except DatabaseError:
-        return JsonResponse({'code': 'action_unconfirmed',
-            'error': 'The action outcome is unconfirmed. It will not be replayed.'}, status=409)
+        logger.exception('assistant: proposal %s database error rolled back', proposal.pk)
+        try:
+            return _close_proposal(proposal, ProposedAction.FAILED,
+                'The action transaction could not be completed; no management change was committed.')
+        except DatabaseError:
+            return JsonResponse({'code': 'action_unconfirmed', 'status': ProposedAction.APPROVED,
+                'error': 'The action outcome is unconfirmed. It will not be replayed.'}, status=409)
     except actions.ActionFailed as exc:
         result = str(exc)
         try:

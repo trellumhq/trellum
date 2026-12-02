@@ -155,13 +155,25 @@ def admit(*, studio, actor, session, grant_id, sql="", kind="query", idempotency
         if grant.datasource.type == "http_api":
             if kind != Job.API:
                 raise QueryAdmissionError("HTTP API sources require fetch_api_source requests.")
+            from apps.datasources.models import credential_binding_mismatch
+            from apps.datasources.status import declaration_for
+
+            mismatch = credential_binding_mismatch(declaration_for(grant.datasource, studio=current), grant.datasource)
+            if mismatch:
+                raise QueryAdmissionError(mismatch)
             fields = resolved_fields(grant.datasource, current)
             http_exec = _http_executor()
+            auth_mode, auth_param = (
+                http_exec.validate_auth(fields)
+                if hasattr(http_exec, "validate_auth")
+                else (str(fields.get("auth_mode") or "none").strip().lower(), str(fields.get("auth_param") or "").strip())
+            )
             normalized = http_exec.validate_request_spec(
                 sql, allowed_targets,
                 allow_post=http_exec.parse_bool(fields.get("allow_post"), default=False),
-                auth_mode=str(fields.get("auth_mode") or "none"),
-                auth_param=str(fields.get("auth_param") or ""),
+                allowed_post_paths=fields.get("allowed_post_paths"),
+                auth_mode=auth_mode,
+                auth_param=auth_param,
             )
         elif grant.datasource.type in TABULAR_TYPES:
             if kind == Job.DESCRIBE:
@@ -460,20 +472,33 @@ def process_next(*, worker_id, pools=None):
         if job.kind == Job.API:
             if grant.datasource.type != "http_api":
                 raise PermissionDenied(DENIED)
+            from apps.datasources.models import credential_binding_mismatch
+            from apps.datasources.status import declaration_for
+
+            if credential_binding_mismatch(declaration_for(grant.datasource, studio=grant.studio), grant.datasource):
+                raise PermissionDenied(MSG_REVOKED)
             http_exec = _http_executor()
             allow_post = http_exec.parse_bool(fields.get("allow_post"), default=False)
+            auth_mode, auth_param = (
+                http_exec.validate_auth(fields)
+                if hasattr(http_exec, "validate_auth")
+                else (str(fields.get("auth_mode") or "none").strip().lower(), str(fields.get("auth_param") or "").strip())
+            )
             normalized = http_exec.validate_request_spec(
                 job.sql, allowed_targets,
                 allow_post=allow_post,
-                auth_mode=str(fields.get("auth_mode") or "none"),
-                auth_param=str(fields.get("auth_param") or ""),
+                allowed_post_paths=fields.get("allowed_post_paths"),
+                auth_mode=auth_mode,
+                auth_param=auth_param,
             )
             if normalized != job.sql:
                 raise PermissionDenied(MSG_REVOKED)
             info = {k: v for k, v in fields.items() if k in {
-                "base_url", "auth_mode", "auth_param", "allow_post", "access_token", "user", "password",
+                "base_url", "auth_mode", "auth_param", "allow_post", "allowed_post_paths", "access_token", "user", "password",
             }}
             info["allow_post"] = allow_post
+            info["auth_mode"] = auth_mode
+            info["auth_param"] = auth_param
             attempted = True
             result = http_exec.execute_api_request(
                 info, job.sql, allowed_targets,

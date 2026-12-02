@@ -12,7 +12,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from . import authoring_access, document_captures, document_source
+from . import authoring_access, document_captures, document_source, private_preview
 from . import preview_process as process
 from . import work
 from .document_models import DocumentPreviewPreparation, PreparedDocumentPreview, RevisionCapture
@@ -105,6 +105,7 @@ def _doc_revision(
 
 def admit(work_id, revision_id, *, idempotency_key, studio, actor, session):
     """Admit one exact analysis_document revision for isolated bwrap rendering."""
+    recover()
     if not idempotency_key or type(idempotency_key) is not str or not re.fullmatch(r'[A-Za-z0-9._:-]{1,80}', idempotency_key):
         raise work.WorkError('A valid preparation key is required.')
     from .purposes import require_workspace
@@ -138,13 +139,7 @@ def _admit(work_id, revision_id, *, idempotency_key, renderer, studio, actor, se
         return existing
     if DocumentPreviewPreparation.objects.filter(revision__work__studio=studio).count() >= 8192:
         raise work.WorkLimitReached('Private preparation history is full; discard unneeded work.')
-    for rows, ceiling in (
-        (Slot.objects.filter(conversation_id=session.pk), 2),
-        (Slot.objects.filter(organization_id=studio.org_id), 4),
-        (Slot.objects.all(), 16),
-    ):
-        if rows.count() >= ceiling:
-            raise work.WorkLimitReached('Private preview capacity is occupied.')
+    private_preview.check_slot_capacity(session.pk, studio.org_id)
     work._quota(session, studio.org_id, MAX_OUTPUT)
     job = DocumentPreviewPreparation.objects.create(
         revision=revision,
@@ -257,50 +252,26 @@ def _audit_job(job, event):
         work._audit(fresh.revision.work, event, preparation_id=str(fresh.pk))
 
 
-@transaction.atomic
 def _failed(identifier, message, *, lease_token=None, unconfirmed=False):
-    work.lock_scope()
-    rows = DocumentPreviewPreparation.objects.filter(pk=identifier, state__in=ACTIVE)
-    rows = rows.filter(lease_token=lease_token) if lease_token else rows.filter(state='accepted')
-    job = rows.first()
-    if job is not None:
-        rows.update(state='unconfirmed' if unconfirmed else 'failed', message=message[:200], finished_at=timezone.now())
-        _audit_job(job, 'document_preview_failed')
-    Slot.objects.filter(pk=identifier, started=False).delete()
+    return private_preview.fail_job(
+        DocumentPreviewPreparation,
+        identifier,
+        message,
+        lease_token=lease_token,
+        unconfirmed=unconfirmed,
+        audit_fn=_audit_job,
+        audit_event='document_preview_failed',
+    )
 
 
 def recover() -> int:
-    """Transition expired leased document preview jobs to unconfirmed."""
-    now = timezone.now()
-    with transaction.atomic():
-        work.lock_scope()
-        stale = list(
-            DocumentPreviewPreparation.objects.filter(
-                state='running',
-                lease_expires_at__isnull=False,
-                lease_expires_at__lte=now,
-            ).values_list('pk', flat=True)[:100]
-        )
-        if stale:
-            DocumentPreviewPreparation.objects.filter(pk__in=stale, state='running').update(
-                state='unconfirmed',
-                message='Preview preparation timed out before confirmation.',
-                finished_at=now,
-            )
-        expired = list(
-            DocumentPreviewPreparation.objects.filter(
-                state='accepted',
-                accepted_at__lte=now - PENDING_TTL,
-            ).values_list('pk', flat=True)[:100]
-        )
-        if expired:
-            DocumentPreviewPreparation.objects.filter(pk__in=expired, state='accepted').update(
-                state='failed',
-                message='Preview preparation expired before starting.',
-                finished_at=now,
-            )
-            Slot.objects.filter(pk__in=expired, started=False).delete()
-    return len(stale) + len(expired)
+    """Transition expired leased document preview jobs to unconfirmed/failed."""
+    return private_preview.recover_jobs(
+        DocumentPreviewPreparation,
+        pending_ttl=PENDING_TTL,
+        stale_message='Preview preparation timed out before confirmation.',
+        expired_message='Preview preparation expired before starting.',
+    )
 
 
 def run_once() -> bool:
@@ -481,10 +452,4 @@ def cancel(identifier, **context):
 
 def _cancel_job(job):
     """Caller owns the private mutation lock and has resolved the exact job."""
-    if job.state in (*ACTIVE, 'ready'):
-        job.state = 'cancelled'
-        job.finished_at = timezone.now()
-        job.save(update_fields=['state', 'finished_at'])
-        _audit_job(job, 'document_preview_cancelled')
-        Slot.objects.filter(pk=job.pk, started=False).delete()
-    return {'id': str(job.pk), 'state': job.state}
+    return private_preview.cancel_job(job, audit_fn=_audit_job, audit_event='document_preview_cancelled')

@@ -8142,7 +8142,7 @@
       "request_conditions": [
         "public entry; invalid input/token scenarios apply separately"
       ],
-      "adapter_sha256": "3407f3f425210391685b2f07415ec9568ef6c4098ace01372048672f59e8d739"
+      "adapter_sha256": "f88e42bc3d28d959563c9c767f1d8699360c69c383e3cbf7955b8c5411247a7c"
     },
     {
       "id": "route-138",
@@ -8195,7 +8195,7 @@
       "request_conditions": [
         "public entry; invalid input/token scenarios apply separately"
       ],
-      "adapter_sha256": "5d213324d6399784615d0b6099cd1234577f597b999be441221e6bd17c83159d"
+      "adapter_sha256": "b9b1039ecffc1eaabd20430f70f8b82aba874b7230a1ac6c248ef86c7ce7d45d"
     },
     {
       "id": "route-139",
@@ -8247,7 +8247,7 @@
       "request_conditions": [
         "Include current studio-file health in the rendered page without changing the existing viewer/developer/admin route gate or adding a mutation action."
       ],
-      "adapter_sha256": "130eeb0ed373d5a2ebcc1fe558b64e1151917ce26a36f05cc2d8950c97584241",
+      "adapter_sha256": "b17693cf3e190d3b44038932e2b60b916549048b3e8d4333e16d51d4fbd50287",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -8311,7 +8311,7 @@
       "request_conditions": [
         "Include current studio-file health in the rendered page without changing the existing viewer/developer/admin route gate or adding a mutation action."
       ],
-      "adapter_sha256": "65fb3b2aea250de35d91b82f14e969dc2be760c184812ffd30b059678f2629f0",
+      "adapter_sha256": "3779fcb4c261ccd95075751948cc803f4cec44efb1d88ba7f695b849d76b4b85",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -8577,7 +8577,7 @@
       "request_conditions": [
         "Include current studio-file health in the rendered page without changing the existing viewer/developer/admin route gate or adding a mutation action."
       ],
-      "adapter_sha256": "5414ab8765aa81aaffd90d6ae71c75339c06d60b15a6fb4ee423d90a711aaa20",
+      "adapter_sha256": "7edb7794ccd9f55847c39dd58266c2df1e02e47a1057193b75a9560ad8b90940",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -9177,9 +9177,9 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "17eac398688eebbefb971e954d98c2cd1937f3b41349f116ab6d20f6a45e6d12",
+      "source_sha256": "3381d0f8e06e038d946f673ae9c7ed3c658dc647860249c83d4f183986d9e6a1",
       "request_conditions": [],
-      "adapter_sha256": "17eac398688eebbefb971e954d98c2cd1937f3b41349f116ab6d20f6a45e6d12",
+      "adapter_sha256": "3381d0f8e06e038d946f673ae9c7ed3c658dc647860249c83d4f183986d9e6a1",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -12018,9 +12018,9 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "018c8620b7060fbadf69425996e1525503763ca02ee651d15da4606fdb5584bd",
+      "source_sha256": "578f20c2426de08b743ae34602866d12f13e24c481d6f2360cc74db112602205",
       "request_conditions": [],
-      "adapter_sha256": "cccf4aabb130735bca60676d4b0538a605e43ac72b2135d3fa553e889fa0148e",
+      "adapter_sha256": "a04b52ece3e8994801e3558fedb43c3ec225733945c07d5c797e90abbf888ff1",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -12084,9 +12084,9 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "7f64371f89253c6e1692d824b58f8801d91590749b630f2371567fec4302cc9e",
+      "source_sha256": "065be90dd2ef410f1f4abc286e76b72302776e255ea0e65f1b2176dda8f3ff31",
       "request_conditions": [],
-      "adapter_sha256": "ce8ebec9403c5fb9fc09883a9f4a4317f6e17cc70b1ec461ce07e678ebefb754",
+      "adapter_sha256": "9ffe2e964a08f5487a177bc64e74bb8219a0dd86ee6a1c49650acfa89e3d0027",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -13331,9 +13331,9 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "cc9c700487f074325bc11ac39a600bbed8ad5752e0ba57a192556914db767ebe",
+      "source_sha256": "c0410326391c253a4620a2d8a6e62c04ae7f624275ca7b5871bc7a9bd38c62e9",
       "request_conditions": [],
-      "adapter_sha256": "776b721b2a60e4a5368e0c761f41df9b2f95d5df7048315820b2effbb66b1dc7",
+      "adapter_sha256": "a24b229dab9f6e5e908f429c035118d644216324ef5350b3f9a69f4bf0013ff5",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -16720,7 +16720,7 @@
         "A repository-declared scalar keeps its declared name/type and cannot lose saved secret classification through an ordinary editor save. Scalars have no separate connection credentials to configure or remove.",
         "POST file changes share the upload/repository scope lock. Busy enhanced saves return 409 without persisting; source edits/deletion preserve files still referenced by another source."
       ],
-      "adapter_sha256": "678eb247405c356cf19e0818fa862baf027a37ff7bd597f6f56c0acd343f5e76",
+      "adapter_sha256": "6cb9d78d4b0a99a6ddb04a6530cfe5479eee67eb289f38cdda2a5423999a9b03",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -16903,7 +16903,7 @@
         "A repository-declared scalar keeps its declared name/type and cannot lose saved secret classification through an ordinary editor save. Scalars have no separate connection credentials to configure or remove.",
         "POST file changes share the upload/repository scope lock. Busy enhanced saves return 409 without persisting; source edits/deletion preserve files still referenced by another source."
       ],
-      "adapter_sha256": "c2154eb8ef03757908443fcdd13125f46fd4d461575d8c445460541991b61cdb",
+      "adapter_sha256": "ef5e5edfd1d85d3c5076bbad9389366a32b8bb41ca3dec30b4c51a94e28c33dc",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -19974,7 +19974,7 @@
       "verified_node_ids": [],
       "source_sha256": "a28101f909053ebf300ab189d6bbc1375b62b39808fd6826f4af6465a447dc92",
       "request_conditions": [],
-      "adapter_sha256": "533caf237d4fd6b6e38e6a149f9ec40e18c293f8a5fe20886abe7f63554b32aa",
+      "adapter_sha256": "5a5d8cf2714c68c33c9887734adfbbe1ad312a3ed5ccf464195117a16da8df87",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -21484,7 +21484,7 @@
         "A repository-declared scalar keeps its declared name/type and cannot lose saved secret classification through an ordinary editor save. Scalars have no separate connection credentials to configure or remove.",
         "POST file changes share the upload/repository scope lock. Busy enhanced saves return 409 without persisting; source edits/deletion preserve files still referenced by another source."
       ],
-      "adapter_sha256": "4b452fb989ed43b21984840e0d33281901404d5d1650afca05299790d86b3b03",
+      "adapter_sha256": "fc984427857539469461225acd69859c6c0a4766b214cdfa5dd3e4d423fc7dd6",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -21586,7 +21586,7 @@
         "A repository-declared scalar keeps its declared name/type and cannot lose saved secret classification through an ordinary editor save. Scalars have no separate connection credentials to configure or remove.",
         "POST file changes share the upload/repository scope lock. Busy enhanced saves return 409 without persisting; source edits/deletion preserve files still referenced by another source."
       ],
-      "adapter_sha256": "42f4704a428ec5bf1fa89c734167f67a72e140ebc013b717450e3d4e93f55e14",
+      "adapter_sha256": "7b63bd640bc5000a552d738269d93302cd3b468a7b637fe9b050b937b0555d0d",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -23287,9 +23287,9 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "889aa13e6c2c57faeae683cdd0ecfbb5bc237cfc74b7a008ece5ff89ac6c863d",
+      "source_sha256": "a38a2ef11fbe2dc6bc3315766e758c7e4ff143c73a7d732e769cf09806e07328",
       "request_conditions": [],
-      "adapter_sha256": "60d72955807085c80a77d810be3fbcdb16c8d64a1129c2568a46a898c7900b6f",
+      "adapter_sha256": "1330912a915d8f94feac08ea02387e7fe92422acce9f5a18a7fbad3de8c03c55",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -24390,14 +24390,14 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "eeb6cc8d682c7ab01fbec1e92edd99a45e04083d4bffdc0631100610504695c4",
+      "source_sha256": "704aa6ea1476295e2310ffb967727c585feed3761dbf1f860e839765eeeaa460",
       "request_conditions": [
         "Cookie-session author, current MFA, full-studio developer/action/source authority, no impersonation, API keys or MCP.",
         "Revision, audience and bounded immutable operation UUID only. Server resolves full selection and candidate; atomically persists verification and review intent, returning 202 and root-relative authorized status URL.",
         "No external IO, Git writes, activation or publication. No automatic admission replay.",
         "Nonempty permission-group audiences require current administrator authority and eligible bound grants; legacy empty audiences retain their meaning."
       ],
-      "adapter_sha256": "1286ae296e2fad7d2978c81367ddd6624daa490cf8b59d4be2c1a32518ffd1af",
+      "adapter_sha256": "2337b13b3c70958f66beeda63b1c619642ec6e0b2865adeadf4a3ed38175ea6c",
       "principal_parameter_overrides": {},
       "conditional_roles": {}
     },
@@ -24526,13 +24526,13 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "2afc8e85f8420fb8ec2af279a5aa092dff3741356dfd0ca5399a63b76a8ac384",
+      "source_sha256": "e31ab4b8cfe2678dcc828f22fc578872b7f1b137d8166c0ea23e49fb319ca984",
       "request_conditions": [
         "Cookie session, current MFA, full studio developer access, actions enabled, own originating chat and current inherited source authority.",
         "Confirmation requires exact summary and every file-view binding, explicit author action, and no operator impersonation. No API-key, MCP, agent or provider approval tool.",
         "No publication, quarantine installation, Git IO, process execution or report activation. Responses private/no-store/nosniff and bounded."
       ],
-      "adapter_sha256": "4607779788075f1dbb6ee8b3f2592d5d0004dd1d89b5b597126a8c6cfa3b51e7",
+      "adapter_sha256": "4c274c4ac6e794fea551dc4ba091ddddf7d54906feb95cf805c3bb024f10ef3d",
       "principal_parameter_overrides": {},
       "conditional_roles": {}
     },
@@ -24721,13 +24721,13 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "36dc5a8eeec37ca2725c5b1d2f7dc55d462ab2c293b0f6f232060029dc976178",
+      "source_sha256": "4ae0f10645a494cfd75bd639652c24454cdc265c1e801255eb4421f0dfdce0fd",
       "request_conditions": [
         "Cookie session, current MFA, full studio developer access, own originating chat and current inherited source authority; impersonation is denied.",
         "Metadata for one authorized report work item, optional exact operation/review lookup and at most 32 operation UUIDs. No encrypted request, snapshot, source or transcript loads.",
         "No mutation or external IO. Private/no-store/nosniff; response bounded to 4096 bytes."
       ],
-      "adapter_sha256": "90371f383d8f2a82ea909fb053d0e4e01d5b55d6a6f04c7eb737fb27d3e92b11",
+      "adapter_sha256": "a1f565f9cb697d665a0ebe5614c7b8dba4725510819eb9bd4afe39377c902e6c",
       "principal_parameter_overrides": {},
       "conditional_roles": {}
     },
@@ -25581,11 +25581,11 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "1d502c9cdf338dfe803ee4c2c6a4902c6d7ea6ea457c9f57c87d1e33483e97e6",
+      "source_sha256": "ae3a2eb8cab236211aa117a23476751279ac11bbc818d13abd9729f44088a23f",
       "request_conditions": [
         "Current active organization admin only. Mutations require session CSRF. Impact identity is actor/org bound; status contains aggregate metadata only."
       ],
-      "adapter_sha256": "b1a20a314133dea896973c75c1228970e20accaa2385834b584dd3bde219c87f",
+      "adapter_sha256": "7fe150c8170907bdb236db68aa242ef089b7837a6526d5d0ba02d263d9a2532f",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -25654,11 +25654,11 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "55c731dd7fcde509ca2613e1095742764f887f753cec3fbe2e445691909ba886",
+      "source_sha256": "70443324fddce2f6576f18730ec8770f7907324d409f3ba1af536613e0c8b3cc",
       "request_conditions": [
         "Current active organization admin only. Mutations require session CSRF. Impact identity is actor/org bound; status contains aggregate metadata only."
       ],
-      "adapter_sha256": "ac11cfaba38151b1a728511538c4066a8bc7eeb3551a9610812ca328fc20b990",
+      "adapter_sha256": "e0a842cb02d96b1a18c47ea06f72f3e8a1582608b4f3cb57d7cecb2369061202",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -25727,11 +25727,11 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "37d06840d7c173e33fe700406c619374dfe50f047f5ac4e14df7d3331679c8b3",
+      "source_sha256": "03e8f022d4315bf41298f654fcf42445a2955ea3916a75b0422daa30a522f903",
       "request_conditions": [
         "Current active organization admin only. Mutations require session CSRF. Impact identity is actor/org bound; status contains aggregate metadata only."
       ],
-      "adapter_sha256": "6daa87852fec1edbd869cc53b49d81d4fd9ad93928f81ba817e175750434c109",
+      "adapter_sha256": "b96cf254175079b15028083570e115a346e82fdc75d32eea7cfa1b6e3fdbd582",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -25803,11 +25803,11 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "c5c39b8c009efa05671ec776a1e9fa4173c9e855b0d5a433eae7c9187dcb7a97",
+      "source_sha256": "64229b657ac4e9ad6c04be0c2ec0078a13b1187d989f0690ac0462b7695c1039",
       "request_conditions": [
         "Current active organization admin only. Mutations require session CSRF. Impact identity is actor/org bound; status contains aggregate metadata only."
       ],
-      "adapter_sha256": "c5c39b8c009efa05671ec776a1e9fa4173c9e855b0d5a433eae7c9187dcb7a97",
+      "adapter_sha256": "820aeff898385b926dc4de559776ecb8182d3b52df42efde3d6091b7cc87c3bd",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -25876,11 +25876,11 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "aac06499533b9f6c56601cce3cefca58f578ee86ae79deb8eb58de31896ff027",
+      "source_sha256": "53938d47335be6b658293d0c6e0649edce63046b021086e90dae67970a3a6492",
       "request_conditions": [
         "Current active organization admin only. Mutations require session CSRF. Impact identity is actor/org bound; status contains aggregate metadata only."
       ],
-      "adapter_sha256": "7d5653debd1c3ae2d3f0eac0b3337a90f2480dccad618f0e160bffd48a1877d7",
+      "adapter_sha256": "53938d47335be6b658293d0c6e0649edce63046b021086e90dae67970a3a6492",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -25949,11 +25949,11 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "e6e84db0342b8c45f8243c0c05697ac397fbe261812fd2ebafb77d5e20ae6fb8",
+      "source_sha256": "1baeec5b742034edd9482e364bc92bbda4407b3907bce380ccd5f6fe55737eb1",
       "request_conditions": [
         "Current active organization admin only. Mutations require session CSRF. Impact identity is actor/org bound; status contains aggregate metadata only."
       ],
-      "adapter_sha256": "d7dbcbf0f3e4d80679da503b145dbbd214b7900c2e3d035b6309e47f70ff28f7",
+      "adapter_sha256": "1baeec5b742034edd9482e364bc92bbda4407b3907bce380ccd5f6fe55737eb1",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -26022,11 +26022,11 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "69d70b3cfe4494e425c18920e2fcd8e6c5aed990cdd8ecb80bfcaf55048bf246",
+      "source_sha256": "4bec077f90ce41a8fdb8055f5e95d70448999ecf55074b38bc95595a8b057d09",
       "request_conditions": [
         "Current active organization admin only. Mutations require session CSRF. Impact identity is actor/org bound; status contains aggregate metadata only."
       ],
-      "adapter_sha256": "ba2c8954bf2be25b0b0af0c424c52e636436ff679fa4c4da2f4de1e061e97fde",
+      "adapter_sha256": "4bec077f90ce41a8fdb8055f5e95d70448999ecf55074b38bc95595a8b057d09",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -26098,11 +26098,11 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "e247e031464363f850a06b26a04a6b208dbc91358fce029d135d951fb96a314d",
+      "source_sha256": "1318086fff429a0b0b8ee7e89f615d5fb1af7debc2678d57aa73891ec192056c",
       "request_conditions": [
         "Current active organization admin only. Mutations require session CSRF. Impact identity is actor/org bound; status contains aggregate metadata only."
       ],
-      "adapter_sha256": "e247e031464363f850a06b26a04a6b208dbc91358fce029d135d951fb96a314d",
+      "adapter_sha256": "1318086fff429a0b0b8ee7e89f615d5fb1af7debc2678d57aa73891ec192056c",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -26438,12 +26438,12 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "82047eb848411e2e1777eb0186ac46b4dc9aacaa7f34a92b55fdeb5c3be90805",
+      "source_sha256": "45ce0be12475a9e8c82358d1600329d474ccb13307420274391b6a660ca70a24",
       "request_conditions": [
         "Cookie session, CSRF for POST, current full-studio role, owned conversation and no impersonation. Current source/action/access and expected receipt evidence are rechecked by native services.",
         "Read handlers never dispatch, recover or retry mutations. Import admits only bounded read-only repository source; no execution, model, query or Git write. Replacement requires fresh schema-4 exact-file consent and separate browser approval."
       ],
-      "adapter_sha256": "82047eb848411e2e1777eb0186ac46b4dc9aacaa7f34a92b55fdeb5c3be90805",
+      "adapter_sha256": "45ce0be12475a9e8c82358d1600329d474ccb13307420274391b6a660ca70a24",
       "principal_parameter_overrides": {},
       "conditional_roles": {}
     },
@@ -27013,14 +27013,14 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "597902971f86f9c8b55ce46d1fef7495eff90d386a2d30a06a5d4c093eb2f20d",
+      "source_sha256": "199abfb15a3248d1298f275a8f319858dd77d863e28291e005f3577c5702827a",
       "request_conditions": [
         "Cookie session, current full-studio access and owned private workspace; no API key or impersonation. CSRF on writes.",
         "Developer role for disclosure and publication admission; full-access owners may read or cancel their existing operation.",
         "Explicit report and repository disclosure approves exact source, native output, audience, destination, original browser and deadline. Legacy file-inspection consent is separate.",
         "HTTP adapters perform no external Git IO. Unknown outcomes recover by read only. Published requires an accessible activated artifact; saved alone is not published."
       ],
-      "adapter_sha256": "bbe787e4f1f777ae153e7c5f688694cf6326fc894cedc1beee1a22cbce497367",
+      "adapter_sha256": "2d5430e120dc0e3773f6f52bac9bc96cab19f78b8a84eda94086f367ffa45bf7",
       "principal_parameter_overrides": {},
       "conditional_roles": {}
     },
@@ -27345,12 +27345,12 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "6a7ea4d035eb4e66c2dc8aa18bf92c36246fefb608e32e62fc8ecce380c2ea25",
+      "source_sha256": "81e6d7065bca979a8c9e8f7392a1a109e89aca38e86354e4df903af2043bbafc",
       "request_conditions": [
         "Cookie session, current full-studio developer access and owned workspace session; no API keys or impersonation. CSRF on writes.",
         "Captures are session-isolated, size-bounded, Pillow-canonicalized, and re-authorized against source/report provenance."
       ],
-      "adapter_sha256": "8bb67d3d36cd2e51bc7d7809cc69b16b02d92276230ce72b4e023636d740c31f",
+      "adapter_sha256": "81e6d7065bca979a8c9e8f7392a1a109e89aca38e86354e4df903af2043bbafc",
       "principal_parameter_overrides": {},
       "conditional_roles": {}
     },
@@ -27415,12 +27415,12 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "ed0f555b08348ac87647d7f1e91ba6a5b24330de8e7d1bef50e514813c90147e",
+      "source_sha256": "b570f991e56a0e03aae8b62d198c03fab464db5c021c42c3a71d3c81d6078740",
       "request_conditions": [
         "Cookie session, current full-studio developer access and owned workspace session; no API keys or impersonation.",
         "Captures bound to saved analysis revisions cannot be deleted directly."
       ],
-      "adapter_sha256": "ed000389259c2004dc7b41b257cbbea015906a297bea68ec4937dbfae3a60979",
+      "adapter_sha256": "b570f991e56a0e03aae8b62d198c03fab464db5c021c42c3a71d3c81d6078740",
       "principal_parameter_overrides": {},
       "conditional_roles": {}
     },
@@ -27555,11 +27555,11 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "ede989d1bd9ba2f5f0976ee1dc409ed7d6d166241b3351959573918fe2eb7aec",
+      "source_sha256": "843d7c9492b7c9164bbee7f02d5473f8dd8446c9278b13b85037c3fdf8e91b78",
       "request_conditions": [
         "Cookie session developer owner of workspace session; queues isolated bwrap Analysis preview preparation (202)."
       ],
-      "adapter_sha256": "6f30eb994c3f506e88740edc4f8da6218432801db51b6148af4c3ebf9ae6c622",
+      "adapter_sha256": "843d7c9492b7c9164bbee7f02d5473f8dd8446c9278b13b85037c3fdf8e91b78",
       "principal_parameter_overrides": {},
       "conditional_roles": {}
     },
@@ -27617,11 +27617,11 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "6ecdec0dde62f6d79722f2b134fd451d75c7068e3367fd4d796115a036cfe83b",
+      "source_sha256": "892e6de3c3448d48d463372602a1710f87fa9f93f64e84baca552812ef40d2a7",
       "request_conditions": [
         "Cookie session owner with current full-studio visibility and current revision/capture authority."
       ],
-      "adapter_sha256": "fdb68f74accf465feae3fe490052e32cc97d0b279c10827312920a322b6b9e83",
+      "adapter_sha256": "892e6de3c3448d48d463372602a1710f87fa9f93f64e84baca552812ef40d2a7",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -27689,11 +27689,11 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "3585440bdd726f38010f0c8e6d4805c4fc138be5828f7b53a68bdbe3a25a7d85",
+      "source_sha256": "bdbb19224d183e6707bcc2009a07b78e6d1a3c808f9a6648a84ae7038e00d8c3",
       "request_conditions": [
         "Session-only JSON delivery of validated HTML envelope after fresh renderer and provenance verification."
       ],
-      "adapter_sha256": "523e2e74c9b22c87e365ac36b9f2374aed1fc532eee65d815b2e50d107ddcad8",
+      "adapter_sha256": "bdbb19224d183e6707bcc2009a07b78e6d1a3c808f9a6648a84ae7038e00d8c3",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -27762,11 +27762,11 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "153953c0cb576b3e867802ccf2e21be7de1a5938835c77c74a9abe364cef907b",
+      "source_sha256": "048b32f327ad7ed6174f5489648689d31a743c358b227b7247ee5571ddac149c",
       "request_conditions": [
         "Cookie session developer owner; binds kept_document_preview and kept_revision under scope lock."
       ],
-      "adapter_sha256": "9388604d5ed6e211845430c4e7133383903693cd6a495640f192a3d61b8de426",
+      "adapter_sha256": "048b32f327ad7ed6174f5489648689d31a743c358b227b7247ee5571ddac149c",
       "principal_parameter_overrides": {},
       "conditional_roles": {}
     },
@@ -27825,11 +27825,11 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "48bfca4139b86710c53ff985e509d303b5159e70d43e6a94330ce6096bb9c155",
+      "source_sha256": "8c8cd7e99860203b6af32af910504d4395f2ec84d3960efaf1d3ffb169573d52",
       "request_conditions": [
         "Cookie session developer owner; cancels pending document preview preparation."
       ],
-      "adapter_sha256": "2a9033594651b8f94f23b5aaaa76d4ed5237636c742023b8597c49c1923792ee",
+      "adapter_sha256": "8c8cd7e99860203b6af32af910504d4395f2ec84d3960efaf1d3ffb169573d52",
       "principal_parameter_overrides": {},
       "conditional_roles": {}
     },
@@ -27886,9 +27886,9 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "6b1f256d8b62042c6455615791b533a938d58511c3efd8e8890359d68df7b62e",
+      "source_sha256": "ed6b9ce957b89045d6d45dfa52bd951ca81d40a18f4204c133d5591774087029",
       "request_conditions": [],
-      "adapter_sha256": "4c5012f475346af3a2d423b8b6f0dff500e70459eae00080aacf299d155b8955",
+      "adapter_sha256": "907263e1fa94703514e7d48a919cbab2b4e4130b58e45011232f34780cc40024",
       "principal_parameter_overrides": {},
       "conditional_roles": {}
     },
@@ -28010,9 +28010,9 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "a7aa4ea76e2a3129d159b86ea2cdc561bca26c16ed5d068278dd27297d47f3c0",
+      "source_sha256": "8dca794139bbf483aacda3b3ac74dffa46a0e97979ac3785aadcbbbffec04551",
       "request_conditions": [],
-      "adapter_sha256": "6e8cc3dd047a73eff7d2210f4d61d6fcd34591fe576da5268a90cbed39369152",
+      "adapter_sha256": "670f636b47600df0f1c6efa3d0cec3ab935ad87b23dac420e7d9fe71bdd6cfe3",
       "principal_parameter_overrides": {},
       "conditional_roles": {}
     },
@@ -28119,9 +28119,9 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "eae3ac855fd3e91db73ea7ac6ad3e64561030f157374a9429d111008832e5f80",
+      "source_sha256": "84ec78d33d3321a0e7fdd0d7f1001b5411a4d6246051fcf9f649c6e8d39763cb",
       "request_conditions": [],
-      "adapter_sha256": "c2b5c123345d585a3c5a829ed9526ee561e3ccf527ecfa93f13777830664a829",
+      "adapter_sha256": "b99fb7d28dbfa8cbbd314dcfcb02f90bbf86361953daa8886284094cb535d592",
       "principal_parameter_overrides": {},
       "conditional_roles": {}
     },
@@ -28184,9 +28184,9 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "7ad23685b4c39c995934177bc2379c657ad41c3411162cac5ce6b06060c09abc",
+      "source_sha256": "4a8f7df9c3742bafedb3d90da17e4188ab11188b55ae5b1a88aa5d91aa28c07e",
       "request_conditions": [],
-      "adapter_sha256": "4b720d521f3a479ddc8087f482d4d33a46e9dd370f34f921ec052915df6cdb58",
+      "adapter_sha256": "690d6ce81c29beb2ab9886df6b8389e3fc4d68a206a8a318e901aa11121af8da",
       "principal_parameter_overrides": {},
       "conditional_roles": {}
     }

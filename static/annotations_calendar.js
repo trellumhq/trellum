@@ -209,8 +209,10 @@
 
     var head = document.createElement('div');
     head.className = 'cal-head';
+    head.setAttribute('role', 'row');
     WEEKDAY_HEADERS.forEach(function (label) {
       var d = document.createElement('div');
+      d.setAttribute('role', 'columnheader');
       d.textContent = label;
       head.appendChild(d);
     });
@@ -221,6 +223,7 @@
       var weekIsoList = week.map(iso);
       var weekEl = document.createElement('div');
       weekEl.className = 'cal-week';
+      weekEl.setAttribute('role', 'row');
 
       // Single-day events, bucketed per day within this week.
       week.forEach(function (dateObj) {
@@ -252,20 +255,27 @@
       // filteredIndex.ranged is already filter-matched and typically much
       // smaller than allEvents, so this is a cheap per-week scan rather than
       // a full pass over every event in the studio.
+      function rangedBounds(ev) {
+        if (!ev.end_date || ev.date <= ev.end_date) return [ev.date, ev.end_date || ev.date];
+        return [ev.end_date, ev.date];
+      }
       var rangedThisWeek = filteredIndex.ranged.filter(function (ev) {
-        return ev.end_date >= weekIsoList[0] && ev.date <= weekIsoList[6];
-      }).sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+        var bounds = rangedBounds(ev);
+        return bounds[1] >= weekIsoList[0] && bounds[0] <= weekIsoList[6];
+      }).sort(function (a, b) { return rangedBounds(a)[0] < rangedBounds(b)[0] ? -1 : 1; });
 
       rangedThisWeek.forEach(function (ev, i) {
-        var clampedStart = ev.date < weekIsoList[0] ? weekIsoList[0] : ev.date;
-        var clampedEnd = ev.end_date > weekIsoList[6] ? weekIsoList[6] : ev.end_date;
+        var bounds = rangedBounds(ev);
+        var evStart = bounds[0], evEnd = bounds[1];
+        var clampedStart = evStart < weekIsoList[0] ? weekIsoList[0] : evStart;
+        var clampedEnd = evEnd > weekIsoList[6] ? weekIsoList[6] : evEnd;
         var startIdx = weekIsoList.indexOf(clampedStart);
         var endIdx = weekIsoList.indexOf(clampedEnd);
-        if (startIdx < 0 || endIdx < 0) return;
+        if (startIdx < 0 || endIdx < 0 || endIdx < startIdx) return;
 
         var bar = document.createElement('div');
-        var contL = ev.date < weekIsoList[0];
-        var contR = ev.end_date > weekIsoList[6];
+        var contL = evStart < weekIsoList[0];
+        var contR = evEnd > weekIsoList[6];
         bar.className = 'span-bar t-' + ev.type_css + (contL ? ' cont-l' : '') + (contR ? ' cont-r' : '');
         bar.style.left = 'calc(' + (startIdx * 100 / 7) + '% + 3px)';
         bar.style.width = 'calc(' + ((endIdx - startIdx + 1) * 100 / 7) + '% - 6px)';
@@ -316,13 +326,21 @@
 
   // ── detail popover ───────────────────────────────────────────────────
   var openPopover = null;
+  var popoverReturnFocus = null;
 
-  function closePopover() {
+  function closePopover(restoreFocus) {
     if (openPopover) { openPopover.remove(); openPopover = null; }
+    var target = popoverReturnFocus;
+    popoverReturnFocus = null;
+    if (restoreFocus !== false && target && target.isConnected) {
+      target.focus({ preventScroll: true });
+    }
   }
 
   function showPopover(anchorEl, ev) {
-    closePopover();
+    closePopover(false);
+    popoverReturnFocus = (document.activeElement && document.activeElement !== document.body && document.activeElement.isConnected)
+      ? document.activeElement : anchorEl;
     var pop = document.createElement('div');
     pop.className = 'pop';
     pop.setAttribute('role', 'dialog');
@@ -333,7 +351,7 @@
     closeBtn.className = 'pop-close';
     closeBtn.setAttribute('aria-label', 'Close');
     closeBtn.textContent = '×';
-    closeBtn.addEventListener('click', closePopover);
+    closeBtn.addEventListener('click', function () { closePopover(true); });
     pop.appendChild(closeBtn);
 
     var h4 = document.createElement('h4');
@@ -379,16 +397,22 @@
     if (top + popRect.height > window.innerHeight - 8) top = rect.top - popRect.height - 6;
     if (top < 8) top = 8;
     pop.style.position = 'fixed';
+    pop.style.zIndex = 'var(--z-overlay, 200)';
     pop.style.top = top + 'px';
     pop.style.left = left + 'px';
     openPopover = pop;
+    closeBtn.focus({ preventScroll: true });
   }
 
   document.addEventListener('keydown', function (e) {
-    if (e.key === 'Escape' && openPopover) { closePopover(); }
+    if (e.key === 'Escape' && openPopover) {
+      e.preventDefault();
+      e.stopPropagation();
+      closePopover(true);
+    }
   });
   document.addEventListener('click', function (e) {
-    if (openPopover && !openPopover.contains(e.target)) closePopover();
+    if (openPopover && !openPopover.contains(e.target)) closePopover(false);
   });
 
   // ── view toggle ───────────────────────────────────────────────────────
@@ -396,6 +420,9 @@
     var isMonth = state.view === 'month';
     calGrid.hidden = !isMonth;
     calList.hidden = isMonth;
+    var navEl = btnPrev && btnPrev.closest('.cal-nav');
+    if (calTitle) calTitle.hidden = !isMonth;
+    if (navEl) navEl.hidden = !isMonth;
     if (btnViewMonth) { btnViewMonth.classList.toggle('active', isMonth); btnViewMonth.setAttribute('aria-selected', isMonth ? 'true' : 'false'); }
     if (btnViewList) { btnViewList.classList.toggle('active', !isMonth); btnViewList.setAttribute('aria-selected', !isMonth ? 'true' : 'false'); }
   }
@@ -412,6 +439,13 @@
   function showDayInList(dayIso) {
     switchView('list');
     var target = calList.querySelector('.evrow[data-date="' + dayIso + '"]:not([hidden])');
+    if (!target) {
+      target = Array.prototype.find.call(calList.querySelectorAll('.evrow:not([hidden])'), function (row) {
+        var d1 = row.dataset.date || '', d2 = row.dataset.endDate || d1;
+        var s = d1 <= d2 ? d1 : d2, e = d1 <= d2 ? d2 : d1;
+        return s <= dayIso && dayIso <= e;
+      });
+    }
     if (target) {
       target.scrollIntoView({ block: 'center' });
       target.classList.add('evrow-anchor');
@@ -422,17 +456,27 @@
   // ── list filtering (re-filters the server-rendered rows) ──────────────
   function applyListFilters() {
     var groups = calList.querySelectorAll('.month-h');
+    var totalVisible = 0;
     groups.forEach(function (h) {
       var anyVisible = false;
       var el = h.nextElementSibling;
       while (el && el.classList && el.classList.contains('evrow')) {
         var visible = matchesFilters(el.dataset.type, el.dataset.scope);
         el.hidden = !visible;
-        if (visible) anyVisible = true;
+        if (visible) { anyVisible = true; totalVisible++; }
         el = el.nextElementSibling;
       }
       h.hidden = !anyVisible;
     });
+    var empty = calList.querySelector('#calListEmpty');
+    if (!empty) {
+      empty = document.createElement('div');
+      empty.id = 'calListEmpty';
+      empty.className = 'ui-empty';
+      empty.textContent = 'No events match the selected filters.';
+      calList.appendChild(empty);
+    }
+    empty.hidden = totalVisible > 0;
   }
 
   // ── filter pills ─────────────────────────────────────────────────────
@@ -517,9 +561,15 @@
       case 'Enter': {
         e.preventDefault();
         var dayEvents = filteredIndex.byDate.get(current) || [];
-        if (dayEvents.length === 1) {
-          showPopover(cell, dayEvents[0]);
-        } else if (dayEvents.length > 1) {
+        var rangedEvents = filteredIndex.ranged.filter(function (ev) {
+          var s = (!ev.end_date || ev.date <= ev.end_date) ? ev.date : ev.end_date;
+          var en = (!ev.end_date || ev.date <= ev.end_date) ? (ev.end_date || ev.date) : ev.date;
+          return s <= current && current <= en;
+        });
+        var allDayEvents = dayEvents.concat(rangedEvents);
+        if (allDayEvents.length === 1) {
+          showPopover(cell, allDayEvents[0]);
+        } else if (allDayEvents.length > 1) {
           showDayInList(current);
         }
         return;

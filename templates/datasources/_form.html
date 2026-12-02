@@ -63,6 +63,7 @@
         <div class="ui-field" data-f="auth_mode"><label for="{{ form.auth_mode.id_for_label }}">{{ form.auth_mode.label }}</label>{{ form.auth_mode }}{% if form.auth_mode.errors %}<div class="ui-field-error" id="id_auth_mode_errors" role="alert">{{ form.auth_mode.errors }}</div>{% endif %}</div>
         <div class="ui-field" data-f="auth_param"><label for="{{ form.auth_param.id_for_label }}">{{ form.auth_param.label }}</label>{{ form.auth_param }}{% if form.auth_param.errors %}<div class="ui-field-error" id="id_auth_param_errors" role="alert">{{ form.auth_param.errors }}</div>{% endif %}<span class="ui-help">{{ form.auth_param.help_text }}</span></div>
         <div class="ui-field ui-field-wide" data-f="allow_post"><label class="ui-check-row" for="{{ form.allow_post.id_for_label }}">{{ form.allow_post }} {{ form.allow_post.label }}</label><span class="ui-help">{{ form.allow_post.help_text }}</span></div>
+        <div class="ui-field ui-field-wide" data-f="allowed_post_paths"><label for="{{ form.allowed_post_paths.id_for_label }}">{{ form.allowed_post_paths.label }}</label>{{ form.allowed_post_paths }}{% if form.allowed_post_paths.errors %}<div class="ui-field-error" id="id_allowed_post_paths_errors" role="alert">{{ form.allowed_post_paths.errors }}</div>{% endif %}<span class="ui-help">{{ form.allowed_post_paths.help_text }}</span></div>
       </div>
     </section>
 

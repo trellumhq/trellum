@@ -387,3 +387,138 @@ def test_validation_rbac_bound_delete_protection_and_expiry(ctx, viewer, member,
         f"/s/{ctx['studio'].org.slug}/{ctx['studio'].slug}/api/assistant/sessions/{other_sess.pk}/captures"
     ).status_code == 404
     w.delete()
+
+
+def test_recover_stem_sanitization_exif_rotation_and_revoked_list_isolation(ctx, monkeypatch):
+    r1 = Report.objects.create(studio=ctx['studio'], slug='r-one', name='Report One')
+    r2 = Report.objects.create(studio=ctx['studio'], slug='r-two', name='Report Two')
+    url = f"/s/{ctx['studio'].org.slug}/{ctx['studio'].slug}/api/assistant/sessions/{ctx['session'].pk}/captures"
+    client = _client_for(ctx['actor'])
+
+    # 1. Lease recovery on running capture and TTL expiry on accepted capture (immutable CaptureQuerySet)
+    c_run, _ = document_captures.admit(
+        **ctx,
+        operation_uuid=str(uuid.uuid4()),
+        origin='live_report',
+        raw_payload={
+            'report_slug': r1.slug, 'component_id': 'c_run', 'component_title': 'Run',
+            'png_base64': _b64(_png_with_metadata()), 'filters': {}, 'captured_at': '2026-10-07T10:00:00Z',
+        },
+    )
+    c_acc, _ = document_captures.admit(
+        **ctx,
+        operation_uuid=str(uuid.uuid4()),
+        origin='live_report',
+        raw_payload={
+            'report_slug': r1.slug, 'component_id': 'c_acc', 'component_title': 'Acc',
+            'png_base64': _b64(_png_with_metadata()), 'filters': {}, 'captured_at': '2026-10-07T10:00:00Z',
+        },
+    )
+    now = timezone.now()
+    WorkspaceCapture.objects.filter(pk=c_run.pk)._erase_generated_payload  # ensure custom queryset present
+    c_run.state = 'running'
+    c_run.lease_token = uuid.uuid4()
+    c_run.lease_expires_at = now - timedelta(seconds=1)
+    c_run.save(update_fields=['state', 'lease_token', 'lease_expires_at'])
+    c_acc.accepted_at = now - document_captures.PENDING_TTL - timedelta(seconds=1)
+    c_acc.save(update_fields=['accepted_at'])
+    assert document_captures.recover() == 2
+    c_run.refresh_from_db(); c_acc.refresh_from_db()
+    assert c_run.state == 'unconfirmed' and c_run.byte_count > 0
+    assert c_acc.state == 'failed' and c_acc.byte_count == 0
+
+    # 2. Stem fallback sanitization for uppercase, dots, reserved names, and >80 chars
+    for bad_comp in ('CON', 'Chart.1.Summary', 'Upper_' + ('X' * 110)):
+        c_stem, _ = document_captures.admit(
+            **ctx,
+            operation_uuid=str(uuid.uuid4()),
+            origin='live_report',
+            raw_payload={
+                'report_slug': r1.slug, 'component_id': bad_comp, 'component_title': 'Chart',
+                'png_base64': _b64(_png_with_metadata()), 'filters': {}, 'captured_at': '2026-10-07T10:00:00Z',
+            },
+        )
+        assert len(c_stem.stem_hint) <= 64
+        assert document_captures.run_once() is True
+        bindings, _, _ = document_captures.resolve_for_save([c_stem.pk], **ctx)
+        assert len(bindings) == 1
+
+    # 3. EXIF-rotated PNG records post-rotation dimensions
+    buf = io.BytesIO()
+    img = Image.new('RGB', (20, 10), 'navy')
+    exif = Image.Exif()
+    exif[274] = 6  # Orientation 6: 90 deg CW -> post-rotation size (10, 20)
+    img.save(buf, format='PNG', exif=exif.tobytes())
+    c_exif, _ = document_captures.admit(
+        **ctx,
+        operation_uuid=str(uuid.uuid4()),
+        origin='live_report',
+        raw_payload={
+            'report_slug': r1.slug, 'component_id': 'exif_chart', 'component_title': 'EXIF',
+            'png_base64': _b64(buf.getvalue()), 'filters': {}, 'captured_at': '2026-10-07T10:00:00Z',
+        },
+    )
+    assert document_captures.run_once() is True
+    c_exif.refresh_from_db()
+    assert c_exif.origin_facts['width'] == 10 and c_exif.origin_facts['height'] == 20
+
+    # 4. NUL bytes in label/component_title, NaN in JSON, and off-report source_url rejected cleanly (409)
+    bad_nan = client.post(
+        url,
+        data='{"operation_uuid":"' + str(uuid.uuid4()) + '","origin":"live_report","payload":{"report_slug":"r-one","component_id":"c1","filters":{"v":NaN},"png_base64":"' + _b64(_png_with_metadata()) + '"}}',
+        content_type='application/json',
+    )
+    assert bad_nan.status_code == 409
+    bad_nul = client.post(
+        url,
+        data=json.dumps({
+            'operation_uuid': str(uuid.uuid4()), 'origin': 'live_report', 'label': 'Bad\x00Label',
+            'payload': {
+                'report_slug': r1.slug, 'component_id': 'c1', 'component_title': 'Title',
+                'png_base64': _b64(_png_with_metadata()), 'filters': {}, 'captured_at': '2026-10-07T10:00:00Z',
+            },
+        }),
+        content_type='application/json',
+    )
+    assert bad_nul.status_code == 409
+    bad_url = client.post(
+        url,
+        data=json.dumps({
+            'operation_uuid': str(uuid.uuid4()), 'origin': 'live_report',
+            'payload': {
+                'report_slug': r1.slug, 'component_id': 'c1', 'component_title': 'Title',
+                'source_url': 'https://evil.example/other',
+                'png_base64': _b64(_png_with_metadata()), 'filters': {}, 'captured_at': '2026-10-07T10:00:00Z',
+            },
+        }),
+        content_type='application/json',
+    )
+    assert bad_url.status_code == 409
+
+    # 5. Revoking one capture marks only that capture unavailable and list_captures never decrypts payload
+    c_r2, _ = document_captures.admit(
+        **ctx,
+        operation_uuid=str(uuid.uuid4()),
+        origin='live_report',
+        raw_payload={
+            'report_slug': r2.slug, 'component_id': 'r2_c', 'component_title': 'R2',
+            'png_base64': _b64(_png_with_metadata()), 'filters': {}, 'captured_at': '2026-10-07T10:00:00Z',
+        },
+    )
+    assert document_captures.run_once() is True
+    Report.objects.filter(pk=r2.pk).update(present_in_scan=False)
+
+    from apps.core.crypto import EncryptedJSONField
+    orig_from_db = EncryptedJSONField.from_db_value
+    def guard_payload_decrypt(field, *args):
+        assert not (field.model is WorkspaceCapture and field.name == 'payload'), 'list_captures decrypted payload!'
+        return orig_from_db(field, *args)
+    monkeypatch.setattr(EncryptedJSONField, 'from_db_value', guard_payload_decrypt)
+
+    listed = client.get(url)
+    assert listed.status_code == 200
+    by_id = {item['id']: item for item in listed.json()['captures']}
+    assert by_id[str(c_r2.pk)]['state'] == 'unavailable'
+    assert by_id[str(c_r2.pk)]['image_url'] is None
+    assert by_id[str(c_exif.pk)]['state'] == 'ready'
+    assert client.delete(f'{url}/{c_r2.pk}').status_code == 200

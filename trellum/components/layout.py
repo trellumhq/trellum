@@ -47,12 +47,20 @@ class Section(Component):
         id_attr = f' id="{self.anchor}"' if self.anchor else ""
         if self.collapsible and self.title:
             collapsed_cls = " fw-collapsed" if self.default_collapsed else ""
+            if self.anchor:
+                body_id = f"{self.anchor}_body"
+            else:
+                n = getattr(ctx, "_section_counter", 0) + 1
+                ctx._section_counter = n
+                body_id = f"fw_sec_{n}_body"
+            expanded = "false" if self.default_collapsed else "true"
+            inert_attr = " inert" if self.default_collapsed else ""
             return (
                 f'<div class="fw-section fw-collapsible{collapsed_cls}"{id_attr}>'
-                f'<h2 class="fw-collapsible-toggle">'
+                f'<h2 class="fw-collapsible-toggle" role="button" tabindex="0" aria-expanded="{expanded}" aria-controls="{body_id}">'
                 f'{ctx.text(self.title)}'
-                f'<span class="fw-chevron"></span></h2>'
-                f'<div class="fw-collapsible-body">{inner}</div></div>'
+                f'<span class="fw-chevron" aria-hidden="true"></span></h2>'
+                f'<div class="fw-collapsible-body" id="{body_id}"{inert_attr}>{inner}</div></div>'
             )
         title_html = f"<h2>{ctx.text(self.title)}</h2>" if self.title else ""
         return f'<div class="fw-section"{id_attr}>{title_html}{inner}</div>'

@@ -197,14 +197,36 @@ def run_once(identifier, *, shutdown=None, **kwargs):
                 if row.state == 'running' and row.attempt == attempt:
                     try:
                         _, bound = _current(row, ctx, locked=True)
-                        if row.lease_until <= timezone.now() or result.get('state') != 'success':
-                            raise remote.Refused()
+                        if row.lease_until <= timezone.now():
+                            raise work.WorkError('Source import timed out before completion.')
+                        if result.get('state') != 'success':
+                            raise remote.Refused(result.get('state') or 'failure')
                         files, proof = _proof(result.get('proof'), bound)
                         source, revision = work.create_work(files=files, source_query_ids=[], dependencies=bound['pins'], **ctx)
                         row.work, row.proof = source, proof
                         row.fresh_until, row.state = timezone.now() + remote.FRESHNESS, 'success'
-                    except (PermissionDenied, work.WorkError, remote.Refused, KeyError, TypeError):
-                        row.state, row.proof = 'needs_input', None
+                    except work.WorkLimitReached:
+                        row.state = 'needs_input'
+                        row.proof = {'error_code': 'storage_quota', 'reason': 'Private chat storage quota is full. Discard unused drafts or start a new chat.'}
+                    except PermissionDenied:
+                        row.state = 'needs_input'
+                        row.proof = {'error_code': 'access_denied', 'reason': 'Your repository or source access changed.'}
+                    except work.WorkError as exc:
+                        row.state = 'needs_input'
+                        if row.lease_until is not None and row.lease_until <= timezone.now():
+                            row.proof = {'error_code': 'expired', 'reason': 'Source import timed out before completion.'}
+                        elif any(k in str(exc) for k in ('configuration changed', 'stale', 'needs input')):
+                            row.proof = {'error_code': 'target_changed', 'reason': 'Report or repository configuration changed during import.'}
+                        else:
+                            row.proof = {'error_code': 'unsupported_layout', 'reason': str(exc)}
+                    except (remote.Refused, KeyError, TypeError) as exc:
+                        row.state = 'needs_input'
+                        code = 'unsupported_layout' if str(exc) in ('unsupported', '') else 'import_failed'
+                        row.proof = {
+                            'error_code': code,
+                            'reason': ('The repository report layout or configuration is unsupported for replacement.'
+                                       if code == 'unsupported_layout' else 'Repository source verification failed.'),
+                        }
                     row.save(update_fields=['work', 'proof', 'fresh_until', 'state'])
                     _audit(row, ctx, 'native_source_import_finished')
                 remote.Slot.objects.filter(pk=slot, verification=identifier, attempt=attempt).delete()
@@ -233,18 +255,30 @@ def read(identifier, **kwargs):
         resolve(identifier, **kwargs)
     if state in ('pending', 'running') and (row.lease_until or row.accepted_until) <= timezone.now():
         state = 'needs_input'
-    return {'id': str(row.pk), 'state': state, 'work': str(row.work_id) if row.work_id else None}
+    payload = {'id': str(row.pk), 'state': state, 'work': str(row.work_id) if row.work_id else None}
+    if state == 'needs_input':
+        if isinstance(row.proof, dict) and 'error_code' in row.proof:
+            payload['error_code'] = row.proof['error_code']
+            payload['reason'] = row.proof['reason']
+        elif row.accepted_until <= timezone.now() or (row.lease_until and row.lease_until <= timezone.now()):
+            payload['error_code'] = 'expired'
+            payload['reason'] = 'Source import expired before completion.'
+        else:
+            payload['error_code'] = 'needs_input'
+            payload['reason'] = 'Repository source verification could not complete; source needs input or repair.'
+    return payload
 
 
 @transaction.atomic
 def cancel(identifier, **kwargs):
     lock_scope()
     studio, actor, session = work.context(**kwargs)
-    row = _owned(identifier, dict(studio=studio, actor=actor, session=session))
-    if row.state == 'cancelled':
+    ctx = dict(studio=studio, actor=actor, session=session)
+    row = _owned(identifier, ctx)
+    if row.state not in ('pending', 'running'):
         return
-    Import.objects.filter(pk=row.pk).update(state='cancelled')
-    _audit(row, dict(studio=studio, actor=actor, session=session), 'native_source_import_cancelled')
+    if Import.objects.filter(pk=row.pk, state__in=('pending', 'running')).update(state='cancelled'):
+        _audit(row, ctx, 'native_source_import_cancelled')
     # No capacity release: the controller must reap, or existing slot recovery
     # must acquire its session lock after the independent hard deadline.
 

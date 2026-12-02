@@ -294,3 +294,31 @@ def test_current_work_discovery_is_bounded_at_chat_capacity(ready):
         and 'ORDER BY' in q['sql']]
     assert len(discovery_queries) == 1 and 'LIMIT 1' in discovery_queries[0]
     assert not calls
+
+
+def test_read_rereads_row_when_attempt_commits_mid_poll(ready, monkeypatch):
+    ctx, _, _, _, body, _, _ = ready
+    op_id = body['operation_id']
+    assert post(ready).status_code == 202
+    monkeypatch.setattr(combined, 'continue_activation', lambda row, c: None)
+    assert worker.process_next()
+    assert not NativeActivationOperation.objects.exists()
+    PublicationOperation.objects.filter(pk=op_id).update(state='continuing')
+
+    real_owned = worker.owned
+    owned_calls = []
+
+    def fake_owned(identifier, owned_ctx):
+        owned_calls.append(str(identifier))
+        row = real_owned(identifier, owned_ctx)
+        if len(owned_calls) == 1:
+            stale = copy.copy(row)
+            stale.state = 'publishing'
+            return stale
+        return row
+
+    monkeypatch.setattr(worker, 'owned', fake_owned)
+    result = combined.read(op_id, **ctx)
+    assert result['state'] == 'activating'
+    assert result['repository_saved'] is True
+    assert owned_calls == [op_id, op_id]

@@ -88,6 +88,8 @@ def test_two_native_reports_keep_reopen_inline_and_opaque_frame(workspace_browse
     expect(page.locator('#privateReportTabs')).to_contain_text('Synthetic revenue preview')
     expect(page.locator('#privateReportTabs')).to_contain_text('Synthetic audience preview')
     row(page,one).locator('.assistant-work-open').click()
+    expect(page.locator('#privateReportFrame iframe[title*="Synthetic revenue preview"]')).to_be_visible(timeout=15000)
+    expect(page.locator('#privateReportFrame iframe')).to_have_count(1, timeout=15000)
     expect(native.locator('.fw-kpi-value')).to_have_text('40')
     expect(page.locator('#assistantInput')).to_have_value('Draft stays beside the report')
     iframe=page.locator('#privateReportFrame iframe')
@@ -120,6 +122,8 @@ def test_two_native_reports_keep_reopen_inline_and_opaque_frame(workspace_browse
     expect(row(page,one).locator('.assistant-work-badge')).to_have_text('Changed')
     with page.expect_request(lambda r:r.url.endswith('/content')):
         row(page,one).locator('.assistant-work-open').click()
+    expect(page.locator('#privateReportFrame iframe[title*="Synthetic revenue preview"]')).to_be_visible(timeout=15000)
+    expect(page.locator('#privateReportFrame iframe')).to_have_count(1, timeout=15000)
     expect(native.locator('.fw-kpi-value')).to_have_text('40')
     expect(page.locator('#privateReportKeep')).to_have_text('Kept this version')
     one[0].refresh_from_db();assert one[0].kept_revision_id != later.pk

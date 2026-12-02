@@ -211,19 +211,45 @@ def mutate(toolbox, name, args):
             captures=[(stem, row) for (_, stem), row in zip(capture_bindings, cap_rows)],
         )
 
-    from .query_recipes import selection
-    selected = selection(selected if 'source_query_ids' in args else None, pins)
+    from .query_recipes import query_ids, selection
+    if kind == "analysis_document":
+        if selected:
+            raise work.WorkError("source_query_ids is not used for Analysis documents (kind: analysis).")
+        selected = []
+    elif 'source_query_ids' in args:
+        selected = selection(selected, pins)
+    elif parent is not None:
+        selected = selection(parent.snapshot_query_ids, pins)
+    else:
+        selected = []
     _snapshot_bounds(selected, context)
+
+    work_pins = pins
+    parent_ids = {p['id'] for p in (parent.provenance or [])} if parent is not None else set()
+    extra_query_ids = [qid for qid in query_ids(pins) if qid not in selected and qid not in parent_ids]
+    if extra_query_ids:
+        from .source_models import SourceQuery
+        expired_grants = {
+            str(row['pk']): {"id": f"grant:{row['grant_id']}", "policy": row['policy_fingerprint']}
+            for row in SourceQuery.objects.filter(
+                pk__in=extra_query_ids, result_expired_at__isnull=False
+            ).values('pk', 'grant_id', 'policy_fingerprint')
+        }
+        if expired_grants:
+            work_pins = access.merge(
+                [expired_grants.get(p['id'], p) for p in pins]
+            )
+
     from .storage import tool_admission
     tool_admission(toolbox, name, args)
     if name == "create_private_source":
         source, revision = work.create_work(
-            **context, files=files, dependencies=pins, source_query_ids=selected, captures=capture_bindings
+            **context, files=files, dependencies=work_pins, source_query_ids=selected, captures=capture_bindings
         )
     else:
         source = work._work(normalized["work_id"], context["studio"], context["actor"], context["session"])
         revision = work.append_revision(
-            source, parent_revision=expected, files=files, dependencies=pins,
+            source, parent_revision=expected, files=files, dependencies=work_pins,
             source_query_ids=selected, captures=capture_bindings, **context,
         )
     result = dict(
@@ -282,10 +308,7 @@ def execute(toolbox, name, args):
         elif name == "list_workspace_captures":
             access.inherited(toolbox)
             from . import document_captures
-            from .document_models import WorkspaceCapture
-            captures = document_captures.list_captures(**context)
-            rows = list(WorkspaceCapture.objects.filter(session=toolbox.session).values_list("provenance", flat=True)[:25])
-            all_pins = access.merge(*(r or [] for r in rows))
+            captures, all_pins = document_captures.list_captures(**context, include_pins=True)
             if all_pins:
                 access.remember(toolbox, all_pins)
             payload = {"captures": captures, "count": len(captures)}

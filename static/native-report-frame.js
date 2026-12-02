@@ -25,12 +25,24 @@
         var frame = document.createElement('iframe');
         frame.title = payload.title + (privateReport ? ' · private native report' : ' · report');
         frame.setAttribute('sandbox', 'allow-scripts');
+        frame.allow = 'fullscreen';
+        frame.setAttribute('allowfullscreen', '');
         frame.referrerPolicy = 'no-referrer';
+        if (!document.getElementById('tlNativePresentationStyle')) {
+            var ps = document.createElement('style');
+            ps.id = 'tlNativePresentationStyle';
+            ps.textContent = 'body.tl-native-presenting [data-console-shell],body.tl-native-presenting #privateReviewBar,'
+                + 'body.tl-native-presenting [data-assistant-mount],body.tl-native-presenting .assistant-report-toolbar,'
+                + 'body.tl-native-presenting #privateReportLicence{display:none!important}'
+                + '[data-native-report].is-native-presenting iframe,body.tl-native-presenting #privateReportFrame iframe{'
+                + 'position:fixed!important;inset:0!important;width:100vw!important;height:100dvh!important;max-height:100dvh!important;z-index:10002!important}';
+            document.head.appendChild(ps);
+        }
         var previousFrames = (interaction && interaction.preservePrevious) ? Array.from(container.querySelectorAll('iframe')) : [];
         var port = null, layoutPort = null, pending = 0, resizePending = 0, scrollTimer = null, closed = false;
         var state = interaction && interaction.state || {}, lastState = state;
-        var restored = !(typeof state.pageScroll === 'number' && Number.isFinite(state.pageScroll) && state.pageScroll >= 0 && state.pageScroll <= 1000000);
-        var presented = false, presenting = false, lastViewportHeight = 0;
+        var restored = !(typeof state.pageScroll === 'number' && Number.isFinite(state.pageScroll) && state.pageScroll > 0 && state.pageScroll <= 1000000);
+        var presented = false, presenting = false, lastViewportHeight = 0, restoreDeadline = 0;
         function commitSwap() {
             if (previousFrames.length) {
                 previousFrames.forEach(function (oldFrame) {
@@ -68,7 +80,12 @@
         if (interaction && interaction.onLayoutReady) frame.style.visibility = 'hidden';
         function restoreScroll() {
             if (!closed && presented && !restored && frame.getClientRects().length) {
-                restored = true; window.scrollTo(0, state.pageScroll);
+                if (!restoreDeadline) restoreDeadline = Date.now() + 1500;
+                window.scrollTo(0, state.pageScroll);
+                var maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+                if (maxScroll >= state.pageScroll - 2 || Date.now() >= restoreDeadline) {
+                    restored = true;
+                }
             }
         }
         function reveal() {
@@ -86,18 +103,18 @@
                         }
                         return;
                     }
-                    commitSwap();
                     presented = true;
                     frame.style.visibility = '';
                     frame.style.opacity = '';
+                    commitSwap();
                     restoreScroll();
                 });
                 return;
             }
-            commitSwap();
             presented = true;
             frame.style.visibility = '';
             frame.style.opacity = '';
+            commitSwap();
             restoreScroll();
         }
         function present() {
@@ -123,7 +140,15 @@
             var sizing = new MessageChannel(); layoutPort = sizing.port1;
             layoutPort.onmessage = function (event) {
                 var message = event.data;
-                if (closed || !frame.isConnected || !message || message.type !== 'height' ||
+                if (closed || !frame.isConnected || !message) return;
+                if (message.type === 'presenting') {
+                    var on = !!message.value;
+                    document.body.classList.toggle('tl-native-presenting', on);
+                    container.classList.toggle('is-native-presenting', on);
+                    if (!on && layoutPort) onParentResize();
+                    return;
+                }
+                if (message.type !== 'height' ||
                     !Number.isInteger(message.value) || message.value < 1 || message.value > 1000000) return;
                 cancelAnimationFrame(pending);
                 pending = requestAnimationFrame(function () {
@@ -174,13 +199,24 @@
             },
             syncQueue: function (items) { if (port) port.postMessage({ type: 'queue_sync', value: Array.isArray(items) ? items : [] }); },
             close: function () {
+                if (presented && restored && !document.hidden) remember(lastState);
                 closed = true; cancelAnimationFrame(pending); cancelAnimationFrame(resizePending); clearTimeout(scrollTimer);
+                document.body.classList.remove('tl-native-presenting');
+                container.classList.remove('is-native-presenting');
+                document.removeEventListener('keydown', onNativeEsc);
                 if (port) port.close(); if (layoutPort) layoutPort.close(); port = layoutPort = null;
                 window.removeEventListener('resize', onParentResize);
                 window.removeEventListener('scroll', scrolled);
                 if (container.firstElementChild === frame) delete container.dataset.nativeFit;
             }
         };
+        function onNativeEsc(ev) {
+            if (ev.key === 'Escape' && !closed && layoutPort && document.body.classList.contains('tl-native-presenting')) {
+                ev.preventDefault();
+                layoutPort.postMessage({ type: 'exit-presentation' });
+            }
+        }
+        document.addEventListener('keydown', onNativeEsc);
         window.addEventListener('resize', onParentResize, { passive: true });
         if (interaction) window.addEventListener('scroll', scrolled, { passive: true });
         frame.srcdoc = presentation(payload.html);

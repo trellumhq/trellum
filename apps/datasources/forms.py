@@ -17,6 +17,8 @@ from apps.datasources.models import (
     ORG_ALLOWED_TYPES,
     TYPE_FIELDS,
     DataSource,
+    credential_binding_for,
+    has_http_api_credentials,
     name_validator,
 )
 
@@ -83,6 +85,12 @@ _CONFIG_FIELDS = [
         required=False, label="Allow read-only JSON POST queries",
         help_text="Leave unticked for GET-only APIs. Enable only for query endpoints that take a JSON request body.",
     )),
+    ("allowed_post_paths", forms.CharField(
+        required=False,
+        label="Allowed POST endpoint paths",
+        widget=forms.Textarea(attrs={"rows": 2, "placeholder": "/v1/query"}),
+        help_text="Required when POST queries are enabled. One path prefix per line (comma or newline separated); '/' is not allowed.",
+    )),
     ("ssh_host", forms.CharField(required=False, label="SSH host")),
     ("ssh_port", forms.IntegerField(required=False, label="SSH port")),
     ("ssh_user", forms.CharField(required=False, label="SSH user")),
@@ -146,10 +154,14 @@ class DataSourceForm(forms.Form):
 
     def __init__(
         self, *args, instance: DataSource | None = None, studio=None, org=None,
-        allow_secret_reference: bool = False, allow_org_scope: bool = False, fixed_scope: str | None = None, **kwargs,
+        allow_secret_reference: bool = False, allow_org_scope: bool = False, fixed_scope: str | None = None,
+        declared_type: str | None = None, declared_config: dict | None = None, **kwargs,
     ):
         initial = dict(kwargs.pop("initial", {}) or {})
         if instance is not None:
+            cfg_initial = {k: v for k, v in (instance.config or {}).items() if k != "credential_binding"}
+            if isinstance(cfg_initial.get("allowed_post_paths"), (list, tuple)):
+                cfg_initial["allowed_post_paths"] = "\n".join(str(p) for p in cfg_initial["allowed_post_paths"])
             initial.update(
                 {
                     "name": instance.name,
@@ -157,7 +169,7 @@ class DataSourceForm(forms.Form):
                     "description": instance.description,
                     "scope": instance.scope,
                     "ai_discoverable": "false" if instance.ai_discoverable is False else "true",
-                    **{k: v for k, v in (instance.config or {}).items()},
+                    **cfg_initial,
                     "user": (instance.credentials or {}).get("user", ""),
                     # password/client_secret/credentials_json stay blank (write-only)
                 }
@@ -169,6 +181,8 @@ class DataSourceForm(forms.Form):
         self.org = org or (studio.org if studio else None)
         self.fixed_scope = fixed_scope
         self.allow_org_scope = allow_org_scope or fixed_scope == "org"
+        self.declared_type = declared_type
+        self.declared_config = dict(declared_config or {})
         if fixed_scope:
             self.fields["scope"].initial = fixed_scope
         if not self.allow_org_scope or fixed_scope:
@@ -203,7 +217,7 @@ class DataSourceForm(forms.Form):
         if scope == "org" and not self.allow_org_scope:
             scope = "studio"
         cleaned["scope"] = scope
-        ds_type = cleaned.get("type")
+        ds_type = cleaned.get("type") or self.declared_type or (self.instance.type if self.instance else None)
         if scope == "org" and ds_type and ds_type not in ORG_ALLOWED_TYPES:
             raise forms.ValidationError(
                 f"“{ds_type}” sources cannot be shared across an organization."
@@ -260,24 +274,39 @@ class DataSourceForm(forms.Form):
                     "portal so an upload can create it.",
                 )
         if ds_type == "http_api":
-            from trellum.data.assistant_http_api import ApiRequestRejected, validate_auth, validate_base_url
-            base = (cleaned.get("base_url") or "").strip()
-            if base:
+            from trellum.data.assistant_http_api import (
+                ApiRequestRejected,
+                parse_post_paths,
+                validate_auth,
+                validate_base_url,
+                validate_post_paths,
+            )
+            if "base_url" in self.fields:
+                base = (cleaned.get("base_url") or "").strip()
+                if base:
+                    try:
+                        cleaned["base_url"] = validate_base_url(base)
+                    except ApiRequestRejected as exc:
+                        self.add_error("base_url", str(exc))
+            if "auth_mode" in self.fields or "auth_param" in self.fields:
+                auth_mode = (cleaned.get("auth_mode") or "none").strip().lower()
                 try:
-                    cleaned["base_url"] = validate_base_url(base)
+                    validate_auth({"auth_mode": auth_mode, "auth_param": cleaned.get("auth_param") or ""})
                 except ApiRequestRejected as exc:
-                    self.add_error("base_url", str(exc))
-            auth_mode = (cleaned.get("auth_mode") or "none").strip().lower()
-            try:
-                validate_auth({"auth_mode": auth_mode, "auth_param": cleaned.get("auth_param") or ""})
-            except ApiRequestRejected as exc:
-                self.add_error("auth_param", str(exc))
+                    self.add_error("auth_param", str(exc))
+            else:
+                inst_cfg = (self.instance.config or {}) if self.instance else {}
+                auth_mode = (
+                    str(self.declared_config.get("auth_mode") or inst_cfg.get("auth_mode") or "none")
+                    .strip()
+                    .lower()
+                )
             existing_creds = (self.instance.credentials or {}) if self.instance else {}
-            if auth_mode in ("bearer", "header", "query_param"):
+            if auth_mode in ("bearer", "header", "query_param") and "access_token" in self.fields:
                 has_tok = bool((cleaned.get("access_token") or "").strip() or existing_creds.get("access_token"))
                 if not has_tok:
                     self.add_error("access_token", "Enter an access token / API key for this authentication mode.")
-            elif auth_mode == "basic":
+            elif auth_mode == "basic" and ("user" in self.fields or "password" in self.fields):
                 has_basic = bool(
                     (cleaned.get("user") or "").strip()
                     or (cleaned.get("password") or "").strip()
@@ -286,6 +315,22 @@ class DataSourceForm(forms.Form):
                 )
                 if not has_basic:
                     self.add_error("user", "Enter a username or password for HTTP Basic authentication.")
+            if "allowed_post_paths" in self.fields:
+                raw_paths = cleaned.get("allowed_post_paths")
+                if cleaned.get("allow_post"):
+                    try:
+                        cleaned["allowed_post_paths"] = validate_post_paths(raw_paths or "")
+                    except ApiRequestRejected as exc:
+                        self.add_error("allowed_post_paths", str(exc))
+                else:
+                    parsed_paths = parse_post_paths(raw_paths)
+                    if parsed_paths:
+                        try:
+                            cleaned["allowed_post_paths"] = validate_post_paths(parsed_paths)
+                        except ApiRequestRejected as exc:
+                            self.add_error("allowed_post_paths", str(exc))
+                    else:
+                        cleaned["allowed_post_paths"] = []
         if ds_type == "onedrive":
             site = (cleaned.get("site_url") or "").strip()
             if site:
@@ -312,24 +357,25 @@ class DataSourceForm(forms.Form):
     def candidate(self) -> DataSource:
         """Build the submitted configuration without changing the saved row."""
         data = self.cleaned_data
+        ds_type = data.get("type") or self.declared_type or (self.instance.type if self.instance else "")
         # Only the selected type's fields are kept — switching type drops
         # stale values (incl. old credentials) instead of carrying them.
-        relevant = set(TYPE_FIELDS.get(data["type"], []))
+        relevant = set(TYPE_FIELDS.get(ds_type, []))
         config = {
             k: data[k]
             for k, _ in _CONFIG_FIELDS
-            if k in CONFIG_KEYS and k in relevant and data.get(k) not in (None, "", False)
+            if k in CONFIG_KEYS and k in relevant and data.get(k) not in (None, "", False, [])
         }
         # New/default-off forms omit False, while an existing explicit false
         # must keep overriding a repository declaration during an edit.
-        for opt in ("new_connection_per_query", "allow_post"):
+        for opt in ("new_connection_per_query", "allow_post", "allowed_post_paths"):
             if (
                 self.instance is not None
                 and opt in relevant
-                and (opt in (self.instance.config or {}) or opt == "allow_post")
+                and (opt in (self.instance.config or {}) or opt in ("allow_post", "allowed_post_paths"))
                 and not data.get(opt)
             ):
-                config[opt] = False
+                config[opt] = [] if opt == "allowed_post_paths" else False
         if data.get("upload") and "upload" in relevant:
             config["upload"] = True
 
@@ -341,8 +387,19 @@ class DataSourceForm(forms.Form):
         if data.get("user"):
             stored["user"] = data["user"]
         stored = {k: v for k, v in stored.items() if k in relevant}
-        if data["type"] in SCALAR_TYPES:
-            is_secret = data["type"] == "secret" or data.get("secret", False)
+        if ds_type == "http_api":
+            if has_http_api_credentials(stored):
+                eff_cfg = {
+                    **config,
+                    **{k: v for k, v in self.declared_config.items() if k in ("base_url", "auth_mode") and v},
+                }
+                binding_snap = credential_binding_for({**eff_cfg, **stored})
+                if binding_snap is not None:
+                    config["credential_binding"] = binding_snap
+            else:
+                config.pop("credential_binding", None)
+        if ds_type in SCALAR_TYPES:
+            is_secret = ds_type == "secret" or data.get("secret", False)
             if is_secret:
                 config["secret"] = True
             reference = data.get("secret_reference", "")
@@ -364,8 +421,8 @@ class DataSourceForm(forms.Form):
         else:
             ds.studio = self.studio
             ds.org = None
-        ds.name = data["name"]
-        ds.type = data["type"]
+        ds.name = data.get("name") or (self.instance.name if self.instance else "")
+        ds.type = ds_type
         ds.description = data.get("description", "")
         if self.is_bound and self.data.get("ai_discoverable") in ("true", "false"):
             ds.ai_discoverable = self.data["ai_discoverable"] == "true"

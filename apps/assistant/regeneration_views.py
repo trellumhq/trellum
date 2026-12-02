@@ -6,6 +6,7 @@ from django.core import signing
 from django.core.exceptions import PermissionDenied
 from django.http import Http404, JsonResponse
 from django.urls import reverse
+from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 from apps.core import roles
 from apps.core.permissions import require_studio_role
@@ -53,14 +54,21 @@ def import_payload(request, operation_id, ctx):
         if row.state in ('pending', 'running', 'success'):
             native_source._current(row, ctx)
         result = native_source.read(operation_id, **ctx)
-    except work.WorkError:
+    except work.WorkError as exc:
         row = native_source._owned(operation_id, ctx)
         retained = None
         if row.work_id:
             revision = work.WorkRevision.objects.filter(work_id=row.work_id).latest('number')
             work.read_revision(row.work_id, revision, **ctx)
             retained = str(row.work_id)
-        result = {'id': str(operation_id), 'state': 'needs_input', 'work': retained}
+        expired = row.fresh_until is not None and row.fresh_until <= timezone.now()
+        result = {
+            'id': str(operation_id),
+            'state': 'needs_input',
+            'work': retained,
+            'error_code': 'expired' if expired else 'target_changed',
+            'reason': 'The imported repository snapshot expired. Start a fresh import.' if expired else str(exc),
+        }
     result['operation_id'] = str(operation_id)
     result['status_url'] = reverse('assistant-regeneration-import-status', kwargs=prefix(request, ctx['session']) | {'operation_id': operation_id})
     result['conversation'] = ctx['session'].pk
@@ -125,8 +133,9 @@ def import_status(request, org_slug, studio_slug, session_id, operation_id):
 @_session_only
 def import_cancel(request, org_slug, studio_slug, session_id, operation_id):
     _body(request, ())
-    native_source.cancel(operation_id, **_context(request, session_id))
-    return JsonResponse({'state': 'cancelled', 'operation_id': str(operation_id)})
+    ctx = _context(request, session_id)
+    native_source.cancel(operation_id, **ctx)
+    return JsonResponse(import_payload(request, operation_id, ctx))
 
 
 @_safe

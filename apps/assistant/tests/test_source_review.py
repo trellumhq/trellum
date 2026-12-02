@@ -220,3 +220,21 @@ def test_diff_count_bounds_and_untrusted_candidate_selector(setup_review):
         with pytest.raises(work.WorkError, match='diff exceeds'):
             reviews.create_review(w, r2, selected_paths=[f['path'] for f in files], slug='fresh',
                 audience={'audience': 'private', 'grants': []}, **ctx)
+
+
+def test_expired_review_can_be_recreated_and_git_incompatible_paths_rejected(setup_review):
+    ctx, _, w, r = setup_review
+    row = create(setup_review)
+    with patch('apps.assistant.source_review.timezone.now', return_value=timezone.now() + timedelta(days=8)):
+        recreated = create(setup_review)
+    assert recreated.pk != row.pk and not SourceReview.objects.filter(pk=row.pk).exists()
+    bad_files = [
+        [FILES[0], FILES[1] | {'path': 'reports/fresh/bad name.py'}],
+        [FILES[0], FILES[1] | {'path': 'reports/fresh/.hidden.py'}],
+        [FILES[0], FILES[1] | {'path': 'reports/fresh/a/b/c/d/e/f/g/h/deep.py'}],
+    ]
+    for files in bad_files:
+        w2, r2 = work.create_work(files=files, **ctx)
+        with pytest.raises(work.WorkError):
+            reviews.create_review(w2, r2, selected_paths=[f['path'] for f in files], slug='fresh',
+                audience={'audience': 'private', 'grants': []}, **ctx)

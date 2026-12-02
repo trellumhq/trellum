@@ -99,7 +99,7 @@
         + '.rmw-cap-field textarea::placeholder{opacity:.6}'
         + '.rmw-cap-field textarea:focus-visible{outline:2px solid #0f766e;outline-offset:1px}'
         + '.rmw-cap-hint{font-size:12px;opacity:.75;line-height:1.35;margin-top:2px}'
-        + '.rmw-cap-status{margin:0;font-size:12.5px;color:#f87171}'
+        + '.rmw-cap-status{margin:0;font-size:12.5px;color:var(--red,var(--accent-red,#dc2626))}'
         + '.rmw-cap-status[hidden]{display:none}'
         + '.rmw-cap-foot{display:flex;align-items:center;gap:8px;padding:12px 16px;border-top:1px solid var(--border,var(--border-color,#30363d));background:var(--bg-main,rgba(127,127,127,0.04))}'
         + '.rmw-cap-btn{display:inline-flex;align-items:center;justify-content:center;gap:5px;height:32px;padding:0 12px;border-radius:7px;font:500 12.5px/1 inherit;cursor:pointer;white-space:nowrap;border:1px solid transparent;transition:background .12s,border-color .12s,color .12s}'
@@ -123,7 +123,7 @@
         + '.rmw-pick-cancel:hover{background:var(--bg-hover,rgba(127,127,127,0.14))}'
         + '.rmw-pick-target{outline:2.5px solid #0f766e !important;outline-offset:3px;border-radius:8px;cursor:pointer !important;transition:outline-color .12s ease}'
         + '.rmw-pick-target:hover,.rmw-pick-target:focus-visible{outline-color:#2dd4bf !important}'
-        + '@media(max-width:767px){.rmw-cap-foot{flex-wrap:wrap;justify-content:flex-end}.rmw-cap-btn{height:40px}.rmw-cap-btn-ghost{margin-right:0;flex:1 1 100%;justify-content:flex-start}.rmw-cap-field select{height:42px;font-size:16px}.rmw-cap-field textarea{font-size:16px}.rmw-cap-toast-btn,.rmw-cap-toast-link{height:36px}}';
+        + '@media(max-width:767px){.rmw-cap-foot{flex-wrap:wrap;justify-content:flex-end}.rmw-cap-btn{height:auto;min-height:44px}.rmw-cap-btn-ghost{margin-right:0;flex:1 1 100%;justify-content:flex-start}.rmw-cap-field select{height:auto;min-height:44px;font-size:16px}.rmw-cap-field textarea{font-size:16px}.rmw-cap-toast-btn,.rmw-cap-toast-link{height:auto;min-height:44px}.rmw-cap-close,.rmw-cap-toast-close{width:44px;height:44px}.rmw-pick-cancel{height:auto;min-height:44px}}';
 
     // Belt-and-suspenders against the button ever painting as a bare native
     // <button> -- see static/report_delivery.js's identical constant for
@@ -359,22 +359,43 @@
         if (!match) return;
         var orgSlug = match[1], studioSlug = match[2], reportSlug = match[3];
         var accessUrl = '/s/' + orgSlug + '/' + studioSlug + '/r/' + reportSlug + '/access';
-        fetch(accessUrl, {credentials: 'same-origin', headers: {Accept: 'application/json'}})
-            .then(function (response) { return response.ok && !response.redirected ? response.json() : null; })
-            .then(function (data) {
-                if (!data || !data.can_manage) return;
-                window.__reportMenu.register({
-                    id: 'access', order: 45, label: 'Access',
-                    icon: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2.5l6 2.5v4.5c0 3.5-2.5 6.5-6 8-3.5-1.5-6-4.5-6-8V5z"/><path d="M7 10l2 2 4-4"/></svg>',
-                    onSelect: function () {
-                        var destination = window;
-                        try {
-                            if (window.parent !== window && window.parent.TrellumConsoleReportHost) destination = window.parent;
-                        } catch (error) {}
-                        destination.location.assign(accessUrl);
-                    }
-                });
-            }).catch(function () {});
+        function checkAccessMenu() {
+            fetch(accessUrl, {credentials: 'same-origin', headers: {Accept: 'application/json'}})
+                .then(function (response) { return response.ok && !response.redirected ? response.json() : null; })
+                .then(function (data) {
+                    if (!data || !data.can_manage) return;
+                    window.__reportMenu.register({
+                        id: 'access', order: 45, label: 'Access',
+                        icon: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2.5l6 2.5v4.5c0 3.5-2.5 6.5-6 8-3.5-1.5-6-4.5-6-8V5z"/><path d="M7 10l2 2 4-4"/></svg>',
+                        onSelect: function () {
+                            var destination = window;
+                            try {
+                                if (window.parent !== window && window.parent.TrellumConsoleReportHost) destination = window.parent;
+                            } catch (error) {}
+                            destination.location.assign(accessUrl);
+                        }
+                    });
+                }).catch(function () {});
+        }
+        var access = window.__trellumReportAccess;
+        if (access && typeof access === 'object' && 'admin' in access) {
+            if (access.admin === true) checkAccessMenu();
+        } else {
+            var hostedParentShell = null;
+            try {
+                if (window.parent !== window && window.parent.TrellumConsoleReportHost) {
+                    hostedParentShell = window.parent.document.querySelector('[data-console-shell]');
+                }
+            } catch (error) {}
+            if (hostedParentShell) {
+                if (hostedParentShell.querySelector('[data-console-nav-group="studio-settings"]')) checkAccessMenu();
+            } else if (!/[?&]display=console(?:&|$)/.test(window.location.search)) {
+                var localShell = document.querySelector('[data-console-shell]');
+                if (!localShell || localShell.querySelector('[data-console-nav-group="studio-settings"]')) checkAccessMenu();
+            } else {
+                window._tlCheckAccessMenu = checkAccessMenu;
+            }
+        }
 
         function readCsrf() {
             var m = ('; ' + document.cookie).split('; csrftoken=');
@@ -583,10 +604,12 @@
                     sendBtn.textContent = 'Add & open chat';
                     foot.append(dlBtn, cancelBtn, addBtn, sendBtn);
 
-                    var settled = false;
+                    var settled = false, sessAbort = new AbortController(), submitAbort = null;
                     function cleanup(result) {
                         if (settled) return;
                         settled = true;
+                        sessAbort.abort();
+                        if (submitAbort) { submitAbort.abort(); submitAbort = null; }
                         if (activeCaptureCleanup === cleanup) activeCaptureCleanup = null;
                         try { if (dialog.open) dialog.close(); } catch (e) {}
                         dialog.remove();
@@ -652,16 +675,19 @@
                         updateDestHint();
                     });
 
+                    var sessTimer = setTimeout(function () { sessAbort.abort(); }, 15000);
                     fetch(apiPrefix + '/sessions?purpose=workspace', {
                         credentials: 'same-origin',
                         cache: 'no-store',
+                        signal: sessAbort.signal,
                         headers: workspaceHeaders(false)
                     }).then(function (r) {
-                        return r.ok && !r.redirected ? r.json() : null;
+                        return r.ok && !r.redirected ? r.json().catch(function () { return null; }) : null;
                     }).then(function (data) {
+                        clearTimeout(sessTimer);
                         loadingSaved = false;
+                        if (settled || !dialog.isConnected) return;
                         var list = data && Array.isArray(data.sessions) ? data.sessions : [];
-                        if (!dialog.isConnected) return;
                         if (list.length) {
                             var group = document.createElement('optgroup');
                             group.label = 'Existing chats';
@@ -689,8 +715,9 @@
                         syncActionButtons();
                         updateDestHint();
                     }).catch(function () {
+                        clearTimeout(sessTimer);
                         loadingSaved = false;
-                        if (!dialog.isConnected) return;
+                        if (settled || !dialog.isConnected) return;
                         syncActionButtons();
                         updateDestHint();
                     });
@@ -702,9 +729,18 @@
                         sendBtn.textContent = (busy && activeMode === 'open') ? 'Opening…' : 'Add & open chat';
                     }
                     function submitCapture(openAfter) {
+                        if (settled || submitting) return;
+                        if (!b64 || b64.length > 1400000 || Math.ceil(b64.length * 3 / 4) > 1048576) {
+                            statusEl.textContent = 'Chart image exceeds the 1 MiB capture upload limit.';
+                            statusEl.hidden = false;
+                            return;
+                        }
                         setBusy(true, openAfter ? 'open' : 'stay');
                         statusEl.hidden = true;
                         statusEl.textContent = '';
+                        if (submitAbort) submitAbort.abort();
+                        var ctrl = submitAbort = new AbortController();
+                        var submitTimer = setTimeout(function () { ctrl.abort(); }, 20000);
                         var chosen = destSelect.value || '__new__';
                         var selOpt = destSelect.options[destSelect.selectedIndex];
                         var destName = chosen === '__new__'
@@ -716,21 +752,24 @@
                             : fetch(apiPrefix + '/sessions', {
                                 method: 'POST',
                                 credentials: 'same-origin',
+                                signal: ctrl.signal,
                                 headers: workspaceHeaders(true),
                                 body: JSON.stringify({purpose: 'workspace', scope: 'full'})
                             }).then(function (r) {
-                                return r.json().then(function (j) {
+                                return r.json().catch(function () { return {}; }).then(function (j) {
                                     if (!r.ok) throw new Error((j && j.error) || 'Could not start AI workspace session.');
                                     return j;
                                 });
                             });
                         sessPromise.then(function (sess) {
+                            if (settled || ctrl.signal.aborted || !dialog.isConnected) return null;
                             var capBody = {
                                 operation_uuid: makeUuid(),
                                 origin: 'live_report',
                                 note: cleanNote,
                                 payload: {
                                     report_slug: reportSlug,
+                                    source_url: src.url || '',
                                     component_id: src.component_id || '',
                                     component_title: src.component_title || '',
                                     png_base64: b64 || '',
@@ -741,15 +780,19 @@
                             return fetch(apiPrefix + '/sessions/' + encodeURIComponent(sess.id) + '/captures', {
                                 method: 'POST',
                                 credentials: 'same-origin',
+                                signal: ctrl.signal,
                                 headers: workspaceHeaders(true),
                                 body: JSON.stringify(capBody)
                             }).then(function (cr) {
-                                return cr.json().then(function (cj) {
+                                return cr.json().catch(function () { return {}; }).then(function (cj) {
                                     if (!cr.ok) throw new Error((cj && cj.error) || 'Capture upload failed.');
                                     return {sess: sess, capture: cj};
                                 });
                             });
                         }).then(function (res) {
+                            clearTimeout(submitTimer);
+                            if (submitAbort === ctrl) submitAbort = null;
+                            if (!res || settled || ctrl.signal.aborted || !dialog.isConnected) return;
                             try { sessionStorage.setItem(storageKey, String(res.sess.id)); } catch (e) {}
                             cleanup(true);
                             if (openAfter) {
@@ -758,8 +801,13 @@
                                 showCaptureToast(res.sess.id, src.component_title || src.component_id || 'Chart', destName);
                             }
                         }).catch(function (err) {
+                            clearTimeout(submitTimer);
+                            if (submitAbort === ctrl) submitAbort = null;
+                            if (settled || !dialog.isConnected) return;
                             setBusy(false, '');
-                            statusEl.textContent = (err && err.message) || 'Could not send capture to AI workspace.';
+                            statusEl.textContent = (err && err.name === 'AbortError')
+                                ? 'Request timed out. Your workspace was not changed.'
+                                : (err && err.message) || 'Could not send capture to AI workspace.';
                             statusEl.hidden = false;
                         });
                     }
@@ -805,6 +853,7 @@
                             return pc.width > 0 && pc.height > 0 && pc.getClientRects().length > 0;
                         })[0] || el.querySelector('canvas'));
                     if (!canvas || !canvas.width || !canvas.height) return null;
+                    if (canvas.width > 4096 || canvas.height > 4096 || (canvas.width * canvas.height) > 8000000) return null;
                     var panel = canvas.closest('.fw-panel');
                     var titleEl = (panel && panel.querySelector('.fw-chart-title, .fw-panel-title, h3, h2'))
                         || (canvas.closest('.fw-section') && canvas.closest('.fw-section').querySelector('h2'));
@@ -825,9 +874,15 @@
                     ctx.fillRect(0, 0, out.width, out.height);
                     ctx.drawImage(canvas, 0, 0);
                     var b64 = (out.toDataURL('image/png').split(',')[1]) || '';
+                    if (!b64 || b64.length > 1400000 || Math.ceil(b64.length * 3 / 4) > 1048576) return null;
                     var filters = {};
-                    if (window._fwFilterState && typeof window._fwFilterState === 'object' && !Array.isArray(window._fwFilterState)) {
-                        filters = window._fwFilterState;
+                    if (window.fw && window.fw.filterEngine && typeof window.fw.filterEngine.getDatasetIds === 'function') {
+                        window.fw.filterEngine.getDatasetIds().forEach(function (dsId) {
+                            var st = window.fw.filterEngine.getFilterState(dsId);
+                            if (st && typeof st === 'object' && Object.keys(st).length) filters[dsId] = st;
+                        });
+                    } else if (window._fwFilterEngine && window._fwFilterEngine._state && typeof window._fwFilterEngine._state === 'object') {
+                        filters = window._fwFilterEngine._state;
                     }
                     var payload = {
                         format: 'trellum-analysis-capture',
@@ -1055,12 +1110,12 @@
         window.parent.postMessage(message, window.location.origin);
     }
 
-    function postHostState() {
+    function postHostState(push) {
         var current = new URL(window.location.href);
         current.searchParams.delete('_console_host');
         current.searchParams.delete('_console_host_token');
         current.searchParams.set('display', 'console');
-        postHost('trellum:report-state', { search: current.search, hash: current.hash });
+        postHost('trellum:report-state', { search: current.search, hash: current.hash, push: !!push });
     }
 
     var CSS = ''
@@ -1315,6 +1370,10 @@
                             window.TrellumConsoleShell.prepare(shell);
                         }
                         document.body.appendChild(shell);
+                        if (typeof window._tlCheckAccessMenu === 'function'
+                                && shell.querySelector('[data-console-nav-group="studio-settings"]')) {
+                            window._tlCheckAccessMenu();
+                        }
                         var pageTitle = shell.querySelector('[data-console-page-title]');
                         if (pageTitle && pageTitle.textContent.trim()) {
                             document.body.classList.add('tl-console-title-known');
@@ -1408,12 +1467,29 @@
         window.history.replaceState = function () {
             replaceState.apply(window.history, arguments);
             if (updateMonitorHref) updateMonitorHref();
-            postHostState();
+            postHostState(false);
+        };
+        window.history.pushState = function (stateObj, title, nextUrl) {
+            replaceState.call(window.history, stateObj, title, nextUrl);
+            if (updateMonitorHref) updateMonitorHref();
+            postHostState(true);
         };
         function syncHostedLocation() {
             if (updateMonitorHref) updateMonitorHref();
-            postHostState();
+            postHostState(false);
         }
+        window.addEventListener('message', function (event) {
+            if (event.source !== window.parent || event.origin !== window.location.origin || !event.data) return;
+            if (event.data.type === 'trellum:exit-presentation') {
+                document.dispatchEvent(new CustomEvent('trellum:exit-presentation'));
+            } else if (event.data.type === 'trellum:sync-hash') {
+                var h = typeof event.data.hash === 'string' ? event.data.hash : '';
+                if (window.location.hash !== h) {
+                    replaceState.call(window.history, window.history.state, '', window.location.pathname + window.location.search + h);
+                    window.dispatchEvent(new HashChangeEvent('hashchange'));
+                }
+            }
+        });
         window.addEventListener('popstate', syncHostedLocation);
         window.addEventListener('hashchange', syncHostedLocation);
         window.addEventListener('pageshow', function () {
@@ -1454,11 +1530,12 @@
                 postHost('trellum:report-close');
                 return;
             }
-            if (target.pathname.indexOf(studioRoot + 'r/') === 0 && /\.html?$/i.test(target.pathname)) {
+            if (target.pathname.indexOf(studioRoot + 'r/') === 0 && (/\.html?$/i.test(target.pathname) || /\/r\/[^/]+\/$/.test(target.pathname))) {
                 event.preventDefault();
                 event.stopImmediatePropagation();
+                var openPath = /\.html?$/i.test(target.pathname) ? target.pathname : (target.pathname + 'index.html');
                 postHost('trellum:report-open', {
-                    url: target.pathname + target.search + target.hash,
+                    url: openPath + target.search + target.hash,
                     title: link.textContent.trim()
                 });
                 return;

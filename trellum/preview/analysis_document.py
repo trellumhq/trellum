@@ -7,12 +7,14 @@ from __future__ import annotations
 
 import base64
 import binascii
+from datetime import datetime
 import html
 import json
 import re
 from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import unquote, urlsplit
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
 
@@ -35,6 +37,8 @@ DOCUMENT_KIND = 'analysis_document'
 DOCUMENT_VERSION = 1
 MAX_CAPTURES = 8
 MAX_PNG_BYTES = 1024 * 1024
+MAX_IMAGE_DIMENSION = 4096
+MAX_IMAGE_PIXELS = 8_000_000
 MAX_SIDECAR_BYTES = 16 * 1024
 MAX_MATERIALIZED_SOURCE_BYTES = 2 * 1024 * 1024
 MAX_DOCUMENT_INPUT_BYTES = 4 * 1024 * 1024
@@ -64,7 +68,11 @@ def _construct_mapping_unique(loader: yaml.SafeLoader, node: yaml.MappingNode, d
     mapping = {}
     for key_node, value_node in node.value:
         key = loader.construct_object(key_node, deep=deep)
-        if key in mapping:
+        try:
+            exists = key in mapping
+        except TypeError:
+            raise ValueError('YAML mapping keys must be scalar hashable values.') from None
+        if exists:
             raise ValueError(f'Duplicate YAML key: {key!r}')
         mapping[key] = loader.construct_object(value_node, deep=deep)
     return mapping
@@ -86,7 +94,10 @@ def parse_bounded_yaml(
     """Safely parse bounded YAML with strict event/depth/anchor/duplicate-key limits."""
     if not isinstance(content, str):
         raise ValueError('YAML source must be UTF-8 text.')
-    encoded = content.encode('utf-8', errors='strict')
+    try:
+        encoded = content.encode('utf-8', errors='strict')
+    except UnicodeError:
+        raise ValueError('YAML source must be valid UTF-8 text.') from None
     if len(encoded) > max_bytes:
         raise ValueError(f'YAML source exceeds {max_bytes} bytes.')
     if '\x00' in content:
@@ -105,7 +116,7 @@ def parse_bounded_yaml(
             elif isinstance(event, (yaml.MappingEndEvent, yaml.SequenceEndEvent)):
                 depth -= 1
         return yaml.load(content, Loader=_UniqueKeyLoader)
-    except (yaml.YAMLError, ValueError, RecursionError) as exc:
+    except (yaml.YAMLError, ValueError, TypeError, RecursionError) as exc:
         raise ValueError(f'Invalid YAML document: {exc}') from None
 
 
@@ -114,16 +125,18 @@ def validate_analysis_manifest(content: str, *, expected_slug: str | None = None
     config = parse_bounded_yaml(content, max_bytes=MAX_MANIFEST_BYTES)
     if not isinstance(config, dict):
         raise ValueError('report.yaml must be a YAML mapping.')
+    if any(type(k) is not str for k in config):
+        raise ValueError('Analysis report.yaml keys must be strings.')
     if config.get('kind') != 'analysis':
         raise ValueError("Analysis report.yaml must set kind: analysis.")
     if config.get('disabled'):
         raise ValueError('Analysis cannot declare disabled: true.')
     bad_forbidden = FORBIDDEN_MANIFEST_KEYS & set(config)
     if bad_forbidden:
-        raise ValueError(f'Analysis report.yaml cannot declare: {", ".join(sorted(bad_forbidden))}.')
+        raise ValueError(f'Analysis report.yaml cannot declare: {", ".join(sorted(str(k) for k in bad_forbidden))}.')
     unknown = set(config) - ALLOWED_MANIFEST_KEYS
     if unknown:
-        raise ValueError(f'Unsupported analysis report.yaml keys: {", ".join(sorted(unknown))}.')
+        raise ValueError(f'Unsupported analysis report.yaml keys: {", ".join(sorted(str(k) for k in unknown))}.')
     slug = config.get('slug')
     if not isinstance(slug, str) or not SLUG_RE.fullmatch(slug):
         raise ValueError('Analysis report.yaml requires a valid lowercase slug.')
@@ -145,6 +158,25 @@ def validate_analysis_manifest(content: str, *, expected_slug: str | None = None
         if key in config and config[key] is not None:
             if type(config[key]) is not str or len(config[key]) > limit:
                 raise ValueError(f'Analysis {key} must be a bounded string.')
+    if 'expires_at' in config and config['expires_at'] is not None:
+        expires = config['expires_at']
+        if isinstance(expires, datetime):
+            if expires.tzinfo is None:
+                raise ValueError('Analysis expires_at must include a timezone.')
+        elif type(expires) is str:
+            try:
+                parsed_exp = datetime.fromisoformat(expires.replace('Z', '+00:00'))
+            except ValueError:
+                raise ValueError('Analysis expires_at must be an ISO timestamp with timezone.') from None
+            if parsed_exp.tzinfo is None:
+                raise ValueError('Analysis expires_at must include a timezone.')
+        else:
+            raise ValueError('Analysis expires_at must be an ISO timestamp with timezone.')
+    if 'expiry_timezone' in config and config['expiry_timezone'] is not None:
+        try:
+            ZoneInfo(config['expiry_timezone'])
+        except (ValueError, ZoneInfoNotFoundError):
+            raise ValueError('Analysis expiry_timezone must be a valid IANA timezone.') from None
     if 'tags' in config and config['tags'] is not None:
         tags = config['tags']
         if type(tags) is not list or len(tags) > 64 or any(type(t) is not str or len(t) > 200 for t in tags):
@@ -188,11 +220,15 @@ def validate_document_payload(raw: bytes | str | dict) -> dict:
         if type(entry) is not dict or set(entry) != {'path', 'content'}:
             fail(f'$.files[{idx}]', 'expected path and content')
         path, text_body = entry['path'], entry['content']
-        if type(path) is not str or type(text_body) is not str or not path.startswith(root):
+        if type(path) is not str or type(text_body) is not str or '\x00' in path or not path.startswith(root):
             fail(f'$.files[{idx}]', 'invalid file entry')
         if path in by_path or PurePosixPath(path).as_posix() != path:
             fail(f'$.files[{idx}].path', 'duplicate or unnormalized path')
-        encoded = text_body.encode('utf-8', errors='strict')
+        try:
+            path.encode('utf-8', errors='strict')
+            encoded = text_body.encode('utf-8', errors='strict')
+        except UnicodeError:
+            fail(f'$.files[{idx}].content', 'source text must be valid UTF-8')
         if '\x00' in text_body or len(encoded) > MAX_MARKDOWN_BYTES:
             fail(f'$.files[{idx}].content', 'source text invalid or exceeds byte limit', 'resource-limit')
         total_materialized += len(encoded)
@@ -236,7 +272,11 @@ def validate_document_payload(raw: bytes | str | dict) -> dict:
         png_b64, sidecar_json = item['png_base64'], item['sidecar_json']
         if type(png_b64) is not str or type(sidecar_json) is not str:
             fail(f'$.evidence[{stem!r}]', 'expected string image and sidecar payloads')
-        if len(sidecar_json.encode('utf-8', errors='strict')) > MAX_SIDECAR_BYTES:
+        try:
+            sidecar_encoded = sidecar_json.encode('utf-8', errors='strict')
+        except UnicodeError:
+            fail(f'$.evidence[{stem!r}].sidecar_json', 'sidecar must be valid UTF-8')
+        if len(sidecar_encoded) > MAX_SIDECAR_BYTES:
             fail(f'$.evidence[{stem!r}].sidecar_json', 'sidecar exceeds 16 KiB', 'resource-limit')
         try:
             png_bytes = base64.b64decode(png_b64, validate=True)
@@ -245,11 +285,12 @@ def validate_document_payload(raw: bytes | str | dict) -> dict:
         if len(png_bytes) > MAX_PNG_BYTES or not png_bytes.startswith(PNG_SIGNATURE):
             fail(f'$.evidence[{stem!r}]', 'PNG must be at most 1 MiB with valid PNG signature', 'resource-limit')
         try:
-            validate_png(png_bytes)
+            validate_png(png_bytes, max_dimension=MAX_IMAGE_DIMENSION, max_pixels=MAX_IMAGE_PIXELS)
             source = validate_source(json.loads(sidecar_json))
         except (ValueError, TypeError) as exc:
-            fail(f'$.evidence[{stem!r}]', str(exc))
-        sidecar_bytes = len(sidecar_json.encode('utf-8'))
+            code = 'resource-limit' if 'exceed' in str(exc) or 'limit' in str(exc) else 'invalid-preview'
+            fail(f'$.evidence[{stem!r}]', str(exc), code)
+        sidecar_bytes = len(sidecar_encoded)
         total_materialized += len(png_bytes) + sidecar_bytes
         normalized_evidence[stem] = {
             'png_base64': base64.b64encode(png_bytes).decode('ascii'),
@@ -327,11 +368,7 @@ def render_analysis_document(document: bytes | str | dict) -> tuple[str, str]:
     config = doc['config']
     title = config.get('name') or 'Analysis'
     author = config.get('author')
-    full_markup = ''
-    if author:
-        full_markup = f'<p class="fw-article-author">By {html.escape(author)}</p>' + markup
-    else:
-        full_markup = markup
+    full_markup = f'<p class="fw-article-author">By {html.escape(author)}</p>' + markup if author else markup
     full_markup = f'<h1 class="fw-article-title">{html.escape(title)}</h1>' + full_markup
 
     ctx = RenderContext(DarkTheme, plain_text=True)

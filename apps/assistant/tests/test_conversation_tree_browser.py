@@ -323,8 +323,10 @@ def test_report_questions_real_handoff_is_empty_and_reissues_context(
 def test_compact_tree_icons_actions_focus_and_refresh(workspace_browser, fast_renderer, viewport):
     from apps.assistant import work
     from apps.assistant.tests.private_preview_fixtures import synthetic_candidate
+    from apps.studios.models import StudioMembership
 
     page, base, old, turns, errors = workspace_browser
+    StudioMembership.objects.filter(user=old.user, studio=old.studio).update(role='developer')
     page.set_viewport_size(viewport)
     old.title = 'Revenue trends and customer retention across regions'
     old.save(update_fields=['title'])

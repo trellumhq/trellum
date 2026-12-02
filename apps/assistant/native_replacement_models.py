@@ -16,6 +16,13 @@ class PrivateIdentityQuerySet(models.QuerySet):
         raise ValidationError('Native operation evidence is immutable.')
 
 
+class ReplacementQuerySet(PrivateIdentityQuerySet):
+    def update(self, **kwargs):
+        if set(kwargs) != {'state'} or kwargs['state'] not in ('cancelled', 'refused', 'expired', 'needs_input', 'revoked_access'):
+            raise ValidationError('Native operation evidence is immutable.')
+        return models.QuerySet.update(self.filter(state='accepted'), **kwargs)
+
+
 class NativeSourceImport(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     session = models.ForeignKey('assistant.AssistantSession', on_delete=models.CASCADE, related_name='+')
@@ -58,7 +65,7 @@ class NativeReplacementOperation(models.Model):
     expires_at = models.DateTimeField()
     created_at = models.DateTimeField(auto_now_add=True)
 
-    objects = PrivateIdentityQuerySet.as_manager()
+    objects = ReplacementQuerySet.as_manager()
 
     class Meta:
         indexes = [models.Index(fields=['studio_identity', 'state'], name='assistant_native_replace_hold'),

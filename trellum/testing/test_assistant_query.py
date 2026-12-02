@@ -146,12 +146,12 @@ def test_connection_policy(monkeypatch):
         _connection_options(info, 2)
 
 
-@pytest.mark.parametrize('bounds', [{'max_rows': 0}, {'max_rows': True}, {'max_rows': 1001},
-    {'max_bytes': 1}, {'max_bytes': 1048577}, {'timeout_seconds': float('nan')},
+@pytest.mark.parametrize('bounds', [{'max_rows': 0}, {'max_rows': True}, {'max_rows': 10001},
+    {'max_bytes': 1}, {'max_bytes': 4 * 1024 * 1024 + 1}, {'timeout_seconds': float('nan')},
     {'timeout_seconds': 0}, {'timeout_seconds': 61}])
 def test_invalid_bounds_fail_before_connect(bounds):
-    with pytest.raises(QueryRejected):
-        execute_query({}, 'SELECT 1', GRANTS, **bounds)
+    with pytest.raises(QueryRejected, match='Execution bounds'):
+        execute_query(dict(host='localhost', database='synthetic', user='reader', password='mock'), 'SELECT 1', GRANTS, **bounds)
 
 
 def test_driver_errors_are_safe(monkeypatch):

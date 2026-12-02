@@ -22,7 +22,7 @@
     -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; text-rendering: optimizeLegibility;
     --body-weight: 400;
     --bg: #F6F7F8; --bg-card: #ffffff; --bg-hover: #EEF1F3;
-    --text: #172126; --text2: #475569; --text3: #64748b;
+    --text: #172126; --text2: #475569; --text3: #5b6778;
     --accent: #0F766E; --accent-soft: rgba(15,118,110,0.10); --accent-ink: #0F766E; --on-accent: #ffffff;
     --primary: #0F766E; --primary-hover: #115E59;
     --green: #15803d; --red: #b91c1c; --blue: #1d4ed8; --warn: #92400e;
@@ -528,6 +528,8 @@ body.mgmt main th,
     .page-head, .page-head-row { margin-bottom: 12px; }
     .page-head-row { align-items: flex-start; gap: 8px; }
     .page-head-row > .spacer { display: none; }
+    .page-kicker { display: flex; flex-wrap: wrap; align-items: center; column-gap: 6px; }
+    .page-kicker a { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; }
     .page-sub { margin-bottom: 10px; }
     .scope-banner { padding: 6px 10px; font-size: var(--fs-sm); }
     .scope-banner-text { overflow-wrap: anywhere; }

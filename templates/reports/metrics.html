@@ -156,6 +156,13 @@ body.mgmt main .met-modal.met-compact .met-modal-head h2 { font-size:13px; }
 .met-tabs a { padding:8px 12px; color:var(--text2); text-decoration:none; border-bottom:2px solid transparent; }
 .met-tabs a[aria-current="page"] { color:var(--text); border-color:var(--accent); font-weight:600; }
 .met-definitions h2 { margin:18px 0 14px; font-size:var(--fs-lg); }
+@media (max-width:767px) {
+  body.mgmt main .met-card .met-open { display:inline-flex; align-items:center; min-height:44px; min-width:44px; }
+  .met-expand summary { min-height:44px; padding:12px 0; box-sizing:border-box; }
+  .met-expand-more a, .met-tabs a { display:inline-flex; align-items:center; min-height:44px; }
+  .met-modal-close { display:inline-flex; align-items:center; justify-content:center; min-width:44px; min-height:44px; }
+  #metSearch { max-width:none; font-size:16px; min-height:44px; }
+}
 </style>
 
 <header class="page-head-row">

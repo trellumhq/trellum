@@ -55,8 +55,10 @@
         if (generic) parameters.selected = url.searchParams.getAll('selected');
         var owner = field.closest('form'), csrf = owner && owner.querySelector('input[name="csrfmiddlewaretoken"]');
         if (!csrf) csrf = document.querySelector('input[name="csrfmiddlewaretoken"]');
+        var cookieMatch = !csrf ? document.cookie.match(/(?:^|; )csrftoken=([^;]*)/) : null;
+        var csrfValue = csrf ? csrf.value : (cookieMatch ? decodeURIComponent(cookieMatch[1]) : '');
         options.method = 'POST'; options.headers['Content-Type'] = 'application/json';
-        if (csrf) options.headers['X-CSRFToken'] = csrf.value;
+        if (csrfValue) options.headers['X-CSRFToken'] = csrfValue;
         options.body = JSON.stringify(parameters); url.search = '';
       }
       fetch(url, options).then(function (response) {

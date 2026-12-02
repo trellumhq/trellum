@@ -8,7 +8,7 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.core.exceptions import PermissionDenied
-from django.db import IntegrityError, connection, transaction
+from django.db import IntegrityError, OperationalError, connection, transaction
 from django.db.models import Q, Sum, TextField, Value
 from django.utils import timezone
 
@@ -192,22 +192,9 @@ def validate(row, ctx, renderer, *, prepared=None):
         raise work.WorkError('Report repository configuration changed.')
     bound = snap['native_output']
     if snap.get('schema') == 5:
-        from . import document_captures, document_source
-        ev_map = document_captures.materialize_for_revision(row.review.revision, **ctx, load_content=False)
-        cap_pairs = [(stem, item['capture']) for stem, item in sorted(ev_map.items())]
-        expected_caps = [
-            (str(item['capture'].pk), stem, item['png_sha256'], item['sidecar_sha256'])
-            for stem, item in sorted(ev_map.items())
-        ]
-        saved_caps = [
-            (c['capture_id'], c['stem'], c['png_sha256'], c['sidecar_sha256'])
-            for c in snap.get('evidence_captures', [])
-        ]
-        doc_binding = document_source.document_binding(payload['files'], captures=cap_pairs)
         if (snap['evidence'].get('build') != 'analysis_document_v1'
                 or snap['evidence'].get('layout') != 'analysis_document_directory_v1'
-                or expected_caps != saved_caps
-                or doc_binding != snap['evidence'].get('binding')
+                or not reviews.captures_match(row.review.revision, payload['files'], snap, ctx)
                 or content['native_output'] != bound
                 or output_evidence.resolve_document(row.review.revision, bound['binding'], renderer, ctx,
                     identifier=bound['output'], check_content=prepared is None) != bound
@@ -320,6 +307,13 @@ def finalize(identifier):
     with quarantine.safety_lock(item.studio_id), transaction.atomic():
         reviews._lock_scope()
         content, snap, attempt = validate(owned(op.output_id, ctx), ctx, renderer, prepared=prepared)
+        from . import native_source
+        try:
+            native_source.lock_authority(ctx)
+        except OperationalError:
+            raise reviews.ReviewBusy('Authority is busy; no report was activated.') from None
+        if reviews.author_authority(ctx) != snap['author_authority']:
+            raise work.WorkError('Report source or author authority changed.')
         op = Operation.objects.select_for_update().get(pk=identifier)
         if op.state != 'accepted':
             return
@@ -334,7 +328,9 @@ def finalize(identifier):
         artifacts = NativeReportArtifact.objects.filter(report__studio=item.studio)
         total = artifacts.aggregate(n=Sum('byte_count'))['n'] or 0
         from .native_replacement_models import NativeReplacementOperation
-        reserved = NativeReplacementOperation.objects.filter(studio_identity=item.studio_id, state='accepted').aggregate(n=Sum('reserved_bytes'))['n'] or 0
+        reserved = NativeReplacementOperation.objects.filter(
+            studio_identity=item.studio_id, state='accepted', expires_at__gt=timezone.now()
+        ).aggregate(n=Sum('reserved_bytes'))['n'] or 0
         if (artifacts.count() >= getattr(settings, 'TRELLUM_NATIVE_STUDIO_COUNT', 1024)
                 or total + reserved + content['native_output']['byte_count'] > getattr(settings, 'TRELLUM_NATIVE_STUDIO_BYTES', 256 * 1024 * 1024)):
             raise work.WorkLimitReached('Studio report storage is full.')
@@ -358,8 +354,9 @@ def finalize(identifier):
         from . import publication_access
         selected = publication_access.validate(snap['audience'], snap.get('audience_grant_bindings', []), ctx, lock=True)
         report = Report.objects.create(studio=item.studio, kind=report_kind, slug=snap['slug'], audience=snap['audience']['audience'],
-            name=config.get('name', snap['slug']), description=config.get('description', ''),
-            category=config.get('category', 'Uncategorized'), tags=config.get('tags') or [], priority=_priority(config),
+            name=config.get('name') or snap['slug'],
+            description='' if config.get('description') is None else config['description'],
+            category=config.get('category') or 'Uncategorized', tags=config.get('tags') or [], priority=_priority(config),
             config=config, schedule_cron='', present_in_scan=not bool(config.get('hidden')),
             archived_in_scan=bool(config.get('hidden')), last_built_at=generated_at, **availability)
         publication_access.assign(report, selected)
@@ -382,7 +379,7 @@ def read(identity, **kwargs):
 
 @transaction.atomic
 def cancel(identity, **kwargs):
-    reviews._lock_scope()
+    work.lock_scope()
     studio, actor, session = work.context(**kwargs)
     row, op = read(identity, studio=studio, actor=actor, session=session)
     if op and op.state == 'activated':

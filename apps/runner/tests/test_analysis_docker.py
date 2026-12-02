@@ -267,3 +267,135 @@ def test_safe_diagnostic_extracts_known_exceptions_and_drops_raw_stdout():
         "TypeError: KpiRow.__init__() got unexpected 'metrics' in <path>"
     )
     assert _safe_diagnostic("SECRET_CUSTOMER_ROW=alice@example.com\njust raw stdout") == ""
+
+
+def test_read_regular_file_rejects_fifo_without_blocking(tmp_path):
+    import os
+    fifo = tmp_path / "result.json"
+    os.mkfifo(fifo)
+    with pytest.raises(AnalysisError) as exc:
+        _read_regular_file(fifo, 1024)
+    assert exc.value.code is Code.INVALID
+
+
+@pytest.mark.django_db(transaction=True)
+def test_docker_runtime_handles_large_2_to_8_mib_report_end_to_end(studio, dev_user, settings, tmp_path):
+    from unittest.mock import patch
+    from apps.assistant import preview_process
+    from apps.assistant.tests.private_preview_fixtures import installed_package  # noqa: F401
+    settings.DATA_DIR = tmp_path
+    settings.TRELLUM_DATA_VOLUME = ""
+    session = _setup_workspace_session(studio, dev_user)
+    ctx = dict(studio=studio, actor=dev_user, session=session)
+
+    files = [
+        {"path": "reports/large-demo/report.yaml", "content": "slug: large-demo\nname: Large Demo\n"},
+        {"path": "reports/large-demo/generator.py", "content": "from trellum.report import BaseReport\nclass Report(BaseReport):\n    def generate(self, ctx):\n        pass\n"},
+    ]
+    source, revision = work.create_work(**ctx, files=files, dependencies=[], source_query_ids=[])
+    assert turns.claim(session, 60) is True
+    gen = str(session._turn_token)
+    run_args = {"work_id": str(source.pk), "revision_id": str(revision.pk), "kind": "report"}
+    session.state["transcript"] = [
+        {
+            "role": "assistant",
+            "_response_identity": "3" * 64,
+            "_generation": gen,
+            "content": [{"type": "tool_use", "id": "call-3", "name": "run_private_source", "input": run_args}],
+        }
+    ]
+    session.save(update_fields=["state"])
+
+    box = AssistantToolbox(studio, actor=dev_user, role="developer", may_write=True, session=session)
+    box.response_identity = "3" * 64
+    box.call_identity = "call-3"
+
+    payload_bytes = json.dumps({"version": 1, "blob": "x" * (2_600_000)}).encode("utf-8")
+    assert 2 * 1024 * 1024 < len(payload_bytes) < 8 * 1024 * 1024
+    fake_docker = _FakeDockerClient(exit_code=0, output_bytes=payload_bytes)
+    runtime = DockerAnalysisRuntime(image="trellum-chat315-live-review:dev", client=fake_docker)
+
+    ack = private_runs.admit(box, run_args, runtime=runtime)
+    assert private_runs.process_next(runtime=runtime) is True
+    run = AgentRun.objects.get(pk=ack["run_id"])
+    assert run.state == AgentRun.SUCCEEDED
+
+    with patch.object(preview_process, "installation", return_value=SimpleNamespace(fingerprint="f" * 64)):
+        resumed = private_runs.resume(session, actor=dev_user, studio=studio, run_uuid=run.pk, provider_identity="a" * 64)
+    assert resumed is True
+    entry = next(e for e in session.transcript if e.get("role") == "tool")
+    assert json.loads(entry["result"].removeprefix('<data source="private-run">').removesuffix("</data>"))["status"] == "preview_preparing"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_docker_recovery_sweeps_prepared_receipt_and_orphan_containers(studio, dev_user, settings, tmp_path):
+    from datetime import timedelta
+    import uuid
+    from django.utils import timezone
+    from apps.assistant.analysis_receipts import encode
+    from apps.runner.analysis_backend import Identity, Phase, Receipt
+    from apps.runner.analysis_docker import PRIVATE_EXECUTION_LABEL, PRIVATE_SANDBOX_LABEL
+
+    settings.DATA_DIR = tmp_path
+    settings.TRELLUM_DATA_VOLUME = ""
+    session = _setup_workspace_session(studio, dev_user)
+    ctx = dict(studio=studio, actor=dev_user, session=session)
+    files = [
+        {"path": "reports/recover-demo/report.yaml", "content": "slug: recover-demo\nname: Recover Demo\n"},
+        {"path": "reports/recover-demo/generator.py", "content": "pass\n"},
+    ]
+    source, revision = work.create_work(**ctx, files=files, dependencies=[], source_query_ids=[])
+    assert turns.claim(session, 60) is True
+    gen = str(session._turn_token)
+    run_args = {"work_id": str(source.pk), "revision_id": str(revision.pk), "kind": "report"}
+    session.state["transcript"] = [
+        {
+            "role": "assistant",
+            "_response_identity": "4" * 64,
+            "_generation": gen,
+            "content": [{"type": "tool_use", "id": "call-4", "name": "run_private_source", "input": run_args}],
+        }
+    ]
+    session.save(update_fields=["state"])
+    box = AssistantToolbox(studio, actor=dev_user, role="developer", may_write=True, session=session)
+    box.response_identity = "4" * 64
+    box.call_identity = "call-4"
+
+    fake_docker = _FakeDockerClient()
+    runtime = DockerAnalysisRuntime(image="trellum-chat315-live-review:dev", client=fake_docker)
+    ack = private_runs.admit(box, run_args, runtime=runtime)
+    run = AgentRun.objects.get(pk=ack["run_id"])
+    lease = uuid.uuid4()
+    AgentRun.objects.filter(pk=run.pk).update(state=AgentRun.RUNNING, lease_token=lease, cancel_requested=True)
+    AgentExecutionReservation.objects.filter(pk=run.pk).update(started=True, stop_requested=True, lease_token=lease)
+
+    now = timezone.now()
+    rec = Receipt(
+        identity=Identity(run.pk, lease, 1),
+        request_sha256="a" * 64,
+        input_revision=revision.pk,
+        content_hash="b" * 64,
+        backend="docker",
+        deployment_id="local-docker-sandbox",
+        profile_sha256="c" * 64,
+        conformance_sha256="d" * 64,
+        deadline=now + timedelta(seconds=60),
+        issued_at=now,
+        phase=Phase.PREPARED,
+        sandbox_id=None,
+    )
+    AnalysisExecutionReceipt.objects.create(
+        id=run.pk, lease_token=lease, owner=uuid.uuid4(), input_hash=revision.source_hash, receipt=encode(rec)
+    )
+    leaked = _FakeContainer("l" * 64, lambda: None)
+    leaked.labels = {PRIVATE_SANDBOX_LABEL: "1", PRIVATE_EXECUTION_LABEL: str(run.pk)}
+    orphan = _FakeContainer("o" * 64, lambda: None)
+    orphan.labels = {PRIVATE_SANDBOX_LABEL: "1", PRIVATE_EXECUTION_LABEL: str(uuid.uuid4())}
+    fake_docker.containers_by_id[leaked.id] = leaked
+    fake_docker.containers_by_id[orphan.id] = orphan
+
+    result = runtime.recover()
+    assert result["confirmed"] == 1
+    assert leaked.removed is True
+    assert orphan.removed is True
+    assert not AgentExecutionReservation.objects.filter(pk=run.pk).exists()

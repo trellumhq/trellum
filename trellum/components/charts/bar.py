@@ -417,8 +417,8 @@ class StackedBar(_ChartBase):
             "yTickFormat": self.value_format,
         })
 
-        return _chart_container_html(cid, ctx.text(self.title) if self.title else "",
-                                     summary=self.header_summary is not None, preview=ctx.plain_text,
+        return _chart_container_html(cid, summary=self.header_summary is not None,
+                                     preview=ctx.plain_text,
                                      header_context=self.header_context, **self._plot_container())
 
 

@@ -136,7 +136,7 @@ def materialize(studio, *, report=None) -> dict[str, str]:
                     {
                         k: v
                         for k, v in (declaration.config or {}).items()
-                        if k != "description" and k not in CREDENTIAL_KEYS
+                        if k not in ("description", "credential_binding") and k not in CREDENTIAL_KEYS
                     }
                 )
             # A declaration that needs no binding (its fields are all inline
@@ -145,9 +145,15 @@ def materialize(studio, *, report=None) -> dict[str, str]:
                 entry["credentials"] = {"local": ds.env_prefix}
                 for key, value in fields.items():
                     suffix = ENV_SUFFIXES.get(str(key).lower())
-                    if suffix is not None and (
-                        key == "new_connection_per_query" or str(value or "").strip() != ""
-                    ) and key != "upload":
+                    if suffix is None or key == "upload":
+                        continue
+                    if key == "allowed_post_paths":
+                        if isinstance(value, (list, tuple)) and value:
+                            env[f"{ds.env_prefix}_{suffix}"] = json.dumps(list(value))
+                        elif isinstance(value, str) and value.strip():
+                            env[f"{ds.env_prefix}_{suffix}"] = value.strip()
+                        continue
+                    if key == "new_connection_per_query" or str(value or "").strip() != "":
                         env[f"{ds.env_prefix}_{suffix}"] = str(value)
 
         sources[state.name] = entry

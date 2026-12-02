@@ -373,3 +373,37 @@ def test_choices_exclude_inherited_managers_and_nonviewer_grants(selection, make
             access.bindings(audience(rejected), context)
     client.force_login(context['actor'])
     assert client.get(url(context) + '/groups').json()['results'] == [{'value': str(grant.pk), 'label': group.name}]
+
+
+@pytest.mark.heavy
+def test_bindings_and_finalize_lock_actor_membership_and_org_config(grouped, other_studio, make_group):
+    import psycopg
+    from apps.orgs.models import OrgAssistantConfig
+    ready, _, grant = grouped
+    ctx = ready[0]
+    foreign_group = make_group('Foreign locked', org_=other_studio.org)
+    foreign_grant = PermissionGroupGrant.objects.create(group=foreign_group, studio=other_studio, role='viewer', viewer_scope='selected')
+    with psycopg.connect(**connection.get_connection_params()) as blocker:
+        blocker.execute('SELECT id FROM orgs_permissiongroup WHERE id=%s FOR UPDATE', [foreign_group.pk])
+        # Foreign-studio group lock must not block or be acquired by bindings().
+        with transaction.atomic(), pytest.raises(work.WorkError):
+            access.bindings({'audience': 'private', 'grants': [foreign_grant.pk]}, ctx, lock=True)
+
+    # OrgAssistantConfig lock contends with bindings(..., lock=True) and activation.finalize().
+    cfg = OrgAssistantConfig.objects.get(org=ctx['studio'].org)
+    with psycopg.connect(**connection.get_connection_params()) as blocker:
+        blocker.execute('SELECT id FROM orgs_orgassistantconfig WHERE id=%s FOR UPDATE', [cfg.pk])
+        with transaction.atomic(), pytest.raises(reviews.ReviewBusy):
+            access.bindings(audience(grant), ctx, lock=True)
+
+    attempt = prepare(ready)
+    publisher.run_once(attempt.pk, **ctx)
+    with patch('apps.assistant.publication_operations.browser_current'):
+        op = activation.admit(attempt.pk, browser={'session': 'synthetic'}, **ctx)
+        with psycopg.connect(**connection.get_connection_params()) as blocker:
+            blocker.execute('SELECT id FROM orgs_orgassistantconfig WHERE id=%s FOR UPDATE', [cfg.pk])
+            with pytest.raises(reviews.ReviewBusy):
+                activation.finalize(op.pk)
+            assert not NativeReportArtifact.objects.exists()
+        activation.finalize(op.pk)
+    assert NativeReportArtifact.objects.count() == 1

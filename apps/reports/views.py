@@ -179,7 +179,6 @@ def _dashboard_page(request, *, initial_view: str, extra: dict | None = None):
             "org": request.org,
             "studio": request.studio,
             "portal_ctx": ctx_blob,
-            "portal_ctx_json": json.dumps(ctx_blob),
             "studio_role": request.studio_role,
             "console_page_title": page_title,
             "studio_files": check_studio_files(getattr(request.studio, "repo", None)),
@@ -474,9 +473,13 @@ def api_system_log(request, org_slug, studio_slug):  # noqa: ARG001
     (The legacy endpoint tailed the single process's stdout ring buffer;
     in the split web/worker world the durable Run history is the log.)
     """
-    n = int_param(request.GET.get("lines"), 500)
+    n = min(int_param(request.GET.get("lines"), 500), 500)
     lines = []
-    for run in Run.objects.filter(studio=request.studio).order_by("-created_at")[:200]:
+    for run in (
+        Run.objects.filter(studio=request.studio)
+        .select_related("requested_by")
+        .order_by("-created_at")[:n]
+    ):
         stamp = (run.finished_at or run.started_at or run.created_at).strftime(
             "%Y-%m-%d %H:%M:%S"
         )
@@ -2236,7 +2239,7 @@ _REPORT_SESSION_TAG = re.compile(
 )
 
 
-def _report_session_script(*, developer: bool) -> bytes:
+def _report_session_script(*, developer: bool, admin: bool = False) -> bytes:
     """Early inline runtime for one signed-in report response.
 
     The capability object is resolved for this request's viewer and lives only
@@ -2245,14 +2248,16 @@ def _report_session_script(*, developer: bool) -> bytes:
     ``<script src>`` so it runs before the report's scripts without a blocking
     request (report pages are exempt from the management CSP).
     """
-    access = json.dumps({"developer": developer, "login": settings.LOGIN_URL}).replace("<", "\\u003c")
+    access = json.dumps({"developer": developer, "admin": admin, "login": settings.LOGIN_URL}).replace("<", "\\u003c")
     return (
         f"<script data-trellum-report-session>window.__trellumReportAccess=Object.freeze({access});\n"
         f"{_report_session_source()}</script>"
     ).encode("utf-8")
 
 
-def _inject_report_chrome(raw: bytes, org, studio, user=None, *, developer: bool = False) -> bytes:
+def _inject_report_chrome(
+    raw: bytes, org, studio, user=None, *, developer: bool = False, admin: bool = False
+) -> bytes:
     """Serve-time upgrades applied to every report HTML response, so a report
     built before one of these landed doesn't need a rebuild to carry it.
     Shared by every route that serves a report's HTML (``report_asset`` and
@@ -2344,7 +2349,7 @@ def _inject_report_chrome(raw: bytes, org, studio, user=None, *, developer: bool
     # (user=None) receive none of it.
     raw = _REPORT_SESSION_TAG.sub(b"", raw)
     if user is not None:
-        session_tag = _report_session_script(developer=developer)
+        session_tag = _report_session_script(developer=developer, admin=admin)
         head_start = raw.find(b"<head")
         head_open_end = raw.find(b">", head_start) if head_start >= 0 else -1
         if head_open_end >= 0:
@@ -2405,7 +2410,7 @@ def _inject_report_chrome(raw: bytes, org, studio, user=None, *, developer: bool
 
 def _serve_report_file(
     target: Path, *, org, studio, user=None, extra_head: bytes = b"", kind="report",
-    developer: bool = False,
+    developer: bool = False, admin: bool = False,
 ) -> HttpResponse:
     """Content-type + HTML chrome injection for one already-guarded report
     output file. ``extra_head`` (used by the public share routes) is spliced
@@ -2424,7 +2429,7 @@ def _serve_report_file(
         if b"data-content-kind=" not in raw:
             marker = b"analysis" if kind == Report.KIND_ANALYSIS else b"report"
             raw = re.sub(rb"<html\b", b'<html data-content-kind="' + marker + b'"', raw, count=1)
-        raw = _inject_report_chrome(raw, org, studio, user=user, developer=developer)
+        raw = _inject_report_chrome(raw, org, studio, user=user, developer=developer, admin=admin)
         if extra_head:
             if b"</head>" in raw:
                 raw = raw.replace(b"</head>", extra_head + b"</head>", 1)
@@ -2472,6 +2477,7 @@ def report_asset(request, org_slug, studio_slug, slug, asset):  # noqa: ARG001
     response = _serve_report_file(
         target, org=request.org, studio=request.studio, user=request.user, kind=report.kind,
         developer=roles.at_least(request.studio_role, roles.DEVELOPER),
+        admin=roles.at_least(request.studio_role, roles.ADMIN),
     )
     if report.expires_at is not None:
         response["Cache-Control"] = "private, no-store"

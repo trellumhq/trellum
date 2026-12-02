@@ -60,6 +60,8 @@
     }
 
     var workspace = document.querySelector('[data-assistant-workspace]');
+    var canAuthorWorkspace = !!(workspace && workspace.dataset.regenerationAuthor === '1');
+    var S = window.TrellumAssistantShared;
     function purpose() { return workspace ? 'workspace' : _contextReport ? 'report_qa' : 'portal'; }
     var workspaceUI = null, sessionLoading = false, decisionPending = false;
     var _sessionAbort = null, _decisionAbort = null;
@@ -193,7 +195,7 @@
         '<div class="assistant-input-row">' +
         '  <div class="assistant-reply-bar" id="assistantReplyBar" hidden>' +
         '    <span class="assistant-reply-bar-icon" aria-hidden="true"><svg class="assistant-act-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 4 2.5 8l4 4"/><path d="M3 8h6.5a4 4 0 0 1 4 4v.5"/></svg></span>' +
-        '    <div class="assistant-reply-bar-body" id="assistantReplyJump" title="Scroll to original response"><div class="assistant-reply-bar-title">Replying to assistant</div><div class="assistant-reply-bar-excerpt" id="assistantReplyExcerpt"></div></div>' +
+        '    <button type="button" class="assistant-reply-bar-body" id="assistantReplyJump" title="Scroll to original response"><div class="assistant-reply-bar-title">Replying to assistant</div><div class="assistant-reply-bar-excerpt" id="assistantReplyExcerpt"></div></button>' +
         '    <button type="button" class="assistant-reply-close" id="assistantReplyClear" aria-label="Remove reply reference" title="Remove reply reference">×</button>' +
         '  </div>' +
         '  <div class="assistant-capture-chips" id="assistantCaptureChips" aria-label="Attached analysis evidence" hidden></div>' +
@@ -286,6 +288,7 @@
         picker.append(head, tabs, kinds, field, status, choices); panel.querySelector('.assistant-input-row').appendChild(picker);
         syncContextKinds();
         function load() {
+            clearTimeout(contextTimer);
             ++contextSerial; if (contextAbort) contextAbort.abort();
             if (picker.hidden || document.hidden) return;
             if (kinds.value === 'work' && !sessionId) { choices.replaceChildren(); status.textContent = 'Start a conversation to select its work.'; return; }
@@ -296,7 +299,8 @@
             ensureSession(controller.signal).then(function (sid) { params.set('conversation', sid); return _fetch(API_BASE + '/context?' + params, { signal: controller.signal, cache: 'no-store' }); }).then(function (r) { if (!r.ok) throw new Error('unavailable'); return r.json(); }).then(function (j) {
                 if (serial !== contextSerial || controller.signal.aborted || picker.hidden) return;
                 var rows = Array.isArray(j.results) ? j.results.slice(0, 500) : [];
-                status.textContent = rows.length ? j.pagination && (j.pagination.more || j.pagination.has_next) ? 'Keep typing to narrow the choices.' : '' : 'No matching context.';
+                var emptyLabel = search.value.trim() ? 'No matching context.' : ('No ' + (kinds.value === 'report' ? 'reports' : kinds.value === 'source' ? 'data sources' : 'work') + ' available.');
+                status.textContent = rows.length ? j.pagination && (j.pagination.more || j.pagination.has_next) ? 'Keep typing to narrow the choices.' : '' : emptyLabel;
                 rows.forEach(function (r) {
                     var ref = { kind: r.kind || kinds.value, id: String(r.id || ''), revision: r.revision };
                     if (r.work_id) ref.work_id = r.work_id;
@@ -529,6 +533,7 @@
     }
     var _captures = [], _captureAbort = null, _capturePoll = null, _capturePollSerial = 0;
     function makeCaptureUuid() {
+        if (S && S.uuid) return S.uuid();
         if (window.crypto && typeof window.crypto.randomUUID === 'function') return window.crypto.randomUUID();
         return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
             var r = Math.random() * 16 | 0;
@@ -608,7 +613,7 @@
         });
     }
     function loadCaptures(sid) {
-        if (!workspace || !sid) return;
+        if (!canAuthorWorkspace || !sid) return;
         if (_capturePoll) { clearTimeout(_capturePoll); _capturePoll = null; }
         if (_captureAbort) _captureAbort.abort();
         var controller = _captureAbort = new AbortController();
@@ -708,6 +713,11 @@
             input().addEventListener('keydown', function (ev) {
                 if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); send(); }
                 else if (ev.key === 'Escape' && !input().value && _replyTo) { ev.preventDefault(); ev.stopPropagation(); clearReplyTo(); }
+            });
+            document.addEventListener('keydown', function (ev) {
+                if (ev.key !== 'Escape') return;
+                var picker = byId('assistantContextPicker');
+                if (picker && !picker.hidden) { ev.preventDefault(); ev.stopPropagation(); invalidateContext(); byId('assistantAddContext').focus(); }
             });
             input().addEventListener('input', autosize);
             return;
@@ -1303,7 +1313,7 @@
         var live = !!(opts && opts.live);
         var scrollOpts = live ? { smooth: true } : undefined;
         window.TrellumAssistantCharts.mount(msgEl, charts, {
-            canBuildReport: !!workspace,
+            canBuildReport: canAuthorWorkspace,
             onReply: function (detail) {
                 var idx = turnIndex(msgEl);
                 setReplyTo(idx, msgEl.dataset.md || '', detail || {});
@@ -1532,8 +1542,9 @@
     // across turns and the result always belongs to the turn in progress.
     function toolChip(ev) {
         var m = messages();
-        var all = ev.id ? m.querySelectorAll('.assistant-tool[data-id="' + String(ev.id).replace(/"/g, '') + '"]') : [];
-        if (!all.length) all = m.querySelectorAll('.assistant-tool[data-tool="' + ev.name + '"]');
+        var esc = (S && S.escSel) || function (v) { return window.CSS && CSS.escape ? CSS.escape(String(v)) : String(v).replace(/["\\]/g, '\\$&'); };
+        var all = ev.id ? m.querySelectorAll('.assistant-tool[data-id="' + esc(ev.id) + '"]') : [];
+        if (!all.length && ev.name) all = m.querySelectorAll('.assistant-tool[data-tool="' + esc(ev.name) + '"]');
         return all[all.length - 1] || null;
     }
 
@@ -1557,6 +1568,11 @@
 
     // A failed turn hands the question back: composer refilled, a banner
     // with Retry, and the orphaned bubble removed if nothing was answered.
+    var NO_RETRY_CODES = [
+        'new_conversation', 'report_context_changed', 'access_changed',
+        'identity_changed', 'continuation_unconfirmed', 'chat_action_receipt_unavailable',
+        'turn_cancelled', 'turn_limit', 'budget', 'metering', 'unavailable'
+    ];
     function failTurn(text, userEl, message, detail, code) {
         if (!_gotText && userEl) userEl.remove();
         input().value = text;
@@ -1574,14 +1590,16 @@
             dt.appendChild(fix);
             d.appendChild(dt);
         }
-        var retry = el('button', 'assistant-retry', 'Retry');
-        retry.type = 'button';
-        retry.addEventListener('click', function () {
-            d.remove();
-            input().value = text;
-            send();
-        });
-        d.appendChild(retry);
+        if (!code || NO_RETRY_CODES.indexOf(code) < 0) {
+            var retry = el('button', 'assistant-retry', 'Retry');
+            retry.type = 'button';
+            retry.addEventListener('click', function () {
+                d.remove();
+                input().value = text;
+                send();
+            });
+            d.appendChild(retry);
+        }
         var stick = isNearBottom();
         var status = byId('assistantSystemStatus'); status.hidden = false; status.replaceChildren(d);
         if (stick) scrollDown(true);
@@ -1765,7 +1783,7 @@
         function renderState(state, note) {
             d.dataset.status = state;
             d.classList.remove('settled');
-            if (state === 'approved' || card.already_authorized) {
+            if (state === 'approved') {
                 d.classList.add('settled');
                 reasonLabel.hidden = true;
                 requestBtn.hidden = true;
@@ -1781,14 +1799,16 @@
                 status.textContent = 'Request pending administrator review.';
                 return;
             }
-            if (state === 'denied') {
+            if (state === 'denied' || state === 'revoked') {
                 reasonLabel.hidden = false;
                 reasonInput.disabled = false;
                 requestBtn.hidden = false;
                 requestBtn.disabled = false;
                 requestBtn.textContent = 'Request access again';
                 cancelBtn.hidden = true;
-                status.textContent = 'Previous request denied' + (note ? ' — ' + note : '.');
+                status.textContent = state === 'revoked'
+                    ? 'Previous access grant was revoked — request access again if still needed.'
+                    : 'Previous request denied' + (note ? ' — ' + note : '.');
                 return;
             }
             reasonLabel.hidden = false;
@@ -1802,7 +1822,7 @@
                 : 'No data is exposed until an administrator approves access.';
         }
 
-        renderState(card.already_authorized ? 'approved' : (card.request_status || 'none'), card.decision_note || '');
+        renderState(card.already_authorized ? 'approved' : (card.request_status === 'approved' ? 'revoked' : (card.request_status || 'none')), card.decision_note || '');
 
         requestBtn.addEventListener('click', function () {
             if (pending || !card.request_url) return;
@@ -2057,7 +2077,10 @@
                     return r.json();
                 })
                 .then(function (s) {
-                    if (sessionSerial !== _sessionSerial) throw new DOMException('Conversation changed', 'AbortError');
+                    if (sessionSerial !== _sessionSerial) {
+                        if (entry.detachedTurn) { forgetCreation(); return s.id; }
+                        throw new DOMException('Conversation changed', 'AbortError');
+                    }
                     sessionId = s.id;
                     sessionScope = s.scope;
                     sessionReport = s.report;
@@ -2217,10 +2240,13 @@
             .then(function (r) {
                 if (r.status === 401) throw AuthError();
                 if (!r.ok) return r.json().catch(function () {
-                    return { error: 'This conversation is unavailable with your current permissions.' };
+                    return {};
                 }).then(function (j) {
-                    throw httpError(r.status, j.code === 'identity_changed' ? j : {
-                        error: 'This conversation is unavailable with your current permissions.'
+                    var fallbackMsg = r.status === 404
+                        ? 'This conversation is unavailable or no longer exists.'
+                        : 'This conversation is unavailable with your current permissions.';
+                    throw httpError(r.status, j && j.code === 'identity_changed' ? j : {
+                        error: (j && j.error) || fallbackMsg
                     });
                 });
                 return r.json();
@@ -2311,6 +2337,7 @@
             }).catch(function (e) {
                 if (serial !== _sessionSerial) return;
                 if (silent && !(e.isAuth || e.status === 401 || e.status === 403 || e.status === 404 || e.code === 'identity_changed')) {
+                    setSessionLoading(false);
                     if (busy && !_abort && !_source && String(sessionId) === String(id)) {
                         _inFlightDelay = Math.min(10000, Math.round(_inFlightDelay * 1.5));
                         pollInFlight(id, _inFlightDelay);
@@ -2354,7 +2381,9 @@
         byId('assistantSystemStatus').replaceChildren(); byId('assistantSystemStatus').hidden = true;
         closeAnalysis(); invalidateContext();
         ++_sessionSerial;
-        if (creationPending && creationPending.controller) { creationPending.controller.abort(); creationPending = null; }
+        var detachCreation = keepRunning && _abort && creationPending && !creationPending.settled;
+        if (detachCreation) creationPending.detachedTurn = _abort;
+        else if (creationPending && creationPending.controller) { creationPending.controller.abort(); creationPending = null; }
         if (_decisionAbort) _decisionAbort.abort();
         _decisionAbort = null; decisionPending = false;
         if (_sessionAbort) _sessionAbort.abort();
@@ -2585,6 +2614,7 @@
                 var filled = !!(a.choice !== null && a.choice !== undefined || (a.custom && a.custom.trim()));
                 var tab = el('button', 'assistant-clarify-step' + (idx === st.step ? ' is-current' : '') + (filled ? ' is-done' : ''), (idx + 1) + '. ' + (item.header || 'Question ' + (idx + 1)));
                 tab.type = 'button';
+                if (idx === st.step) tab.setAttribute('aria-current', 'step');
                 tab.addEventListener('click', function () { st.step = idx; renderClarify(); });
                 tabs.appendChild(tab);
             });
@@ -2596,6 +2626,10 @@
         var optsWrap = el('div', 'assistant-clarify-options');
         var letters = ['A', 'B', 'C', 'D'];
         var opts = Array.isArray(q.options) ? q.options.slice(0, 4) : [];
+        if (opts.length) {
+            optsWrap.setAttribute('role', 'radiogroup');
+            optsWrap.setAttribute('aria-label', q.question || 'Clarification options');
+        }
         var customInput = document.createElement('input');
         customInput.type = 'text';
         customInput.className = 'assistant-clarify-input';
@@ -2648,7 +2682,27 @@
                     }
                     renderClarify();
                 });
+                row.addEventListener('keydown', function (e) {
+                    if (e.key !== 'ArrowDown' && e.key !== 'ArrowRight' && e.key !== 'ArrowUp' && e.key !== 'ArrowLeft') return;
+                    var buttons = Array.from(optsWrap.querySelectorAll('.assistant-clarify-opt'));
+                    if (!buttons.length) return;
+                    e.preventDefault();
+                    var at = buttons.indexOf(row);
+                    var step = (e.key === 'ArrowDown' || e.key === 'ArrowRight') ? 1 : -1;
+                    buttons[(at + step + buttons.length) % buttons.length].focus();
+                });
                 optsWrap.appendChild(row);
+            });
+        }
+        if (!dock.dataset.clarifyKeyBound) {
+            dock.dataset.clarifyKeyBound = '1';
+            dock.addEventListener('keydown', function (e) {
+                if (e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    clearClarify();
+                    input().focus({ preventScroll: true });
+                }
             });
         }
 
@@ -3043,13 +3097,19 @@
     function stop(notifyServer, detach) {
         var activeSid = sessionId ? String(sessionId) : null;
         var bg = activeSid ? _bgStreams.get(activeSid) : null;
-        var wasStreaming = (busy && !_source) || !!bg;
+        var wasStreaming = (busy && (!_source || _sourceResuming)) || !!bg;
         ++_turnSerial;
         stopInFlightPoll();
         if (notifyServer) {
             ++_sessionSerial;
             if (_sessionAbort) { _sessionAbort.abort(); _sessionAbort = null; }
             clearBgPending(activeSid);
+        }
+        if (detach && !notifyServer && !activeSid && _abort && creationPending && creationPending.detachedTurn === _abort) {
+            _abort._detachedFromCreation = true;
+            _abort = null; _reader = null;
+            finishTurnWork(); hideThinking(); closeAssistant(); setBusy(false);
+            return;
         }
         if (detach && !notifyServer && activeSid) {
             if (_abort) {
@@ -3159,6 +3219,31 @@
         });
     }
 
+    function pumpSseResponse(resp, hooks) {
+        var reader = resp.body.getReader(), decoder = new TextDecoder(), buffer = '';
+        if (hooks.onReader) hooks.onReader(reader);
+        function pump() {
+            return reader.read().then(function (chunk) {
+                if (hooks.isCancelled && hooks.isCancelled()) return;
+                if (chunk.done) {
+                    if (hooks.onEof) hooks.onEof();
+                    return;
+                }
+                buffer += decoder.decode(chunk.value, { stream: true });
+                buffer = parseFrames(buffer, function (ev) {
+                    if (hooks.onEvent) hooks.onEvent(ev);
+                });
+                return pump();
+            });
+        }
+        return pump();
+    }
+    function sseErrorRecord(ev) {
+        return {
+            message: errorText(ev.code, ev.message), detail: ev.detail, code: ev.code,
+            status: ev.code === 'access_changed' ? 403 : undefined, fromServer: true
+        };
+    }
     function runTurn(body, failed) {
         body.purpose = purpose();
         setBusy(true);
@@ -3200,54 +3285,56 @@
             if (serial !== _turnSerial) return;
             return ensureSession(signal);
         }).then(function (sid) {
-            if (serial !== _turnSerial || !sid) return;
+            if (!sid) return;
+            if (serial !== _turnSerial) {
+                if (controller._detachedFromCreation) {
+                    turnSid = String(sid);
+                    _bgStreams.set(turnSid, { sid: turnSid, abort: controller, reader: null });
+                    if (workspaceUI && workspaceUI.onTurnStart) workspaceUI.onTurnStart(turnSid);
+                    return postTurn(sid, false);
+                }
+                return;
+            }
             turnSid = String(sid);
             if (workspaceUI && workspaceUI.onTurnStart) workspaceUI.onTurnStart(turnSid);
             return postTurn(sid, false);
         }).then(function (resp) {
             if ((serial !== _turnSerial && !isDetached()) || !resp) return;
-            var reader = resp.body.getReader(), decoder = new TextDecoder(), buffer = '';
-            if (serial === _turnSerial) _reader = reader;
-            else if (isDetached()) _bgStreams.get(turnSid).reader = reader;
-            function pump() {
-                return reader.read().then(function (chunk) {
-                    if (chunk.done) {
-                        if (serial === _turnSerial && !complete && !_source && !receivedTerminal) {
-                            throw new Error('Stream ended unexpectedly');
-                        }
-                        if (isDetached() && !complete && !receivedTerminal && !detachedError) {
-                            detachedError = { message: 'Reply outcome unconfirmed. Check conversation history before trying again.' };
-                        }
+            return pumpSseResponse(resp, {
+                onReader: function (r) {
+                    if (serial === _turnSerial) _reader = r;
+                    else if (isDetached()) _bgStreams.get(turnSid).reader = r;
+                },
+                isCancelled: function () { return serial !== _turnSerial && !isDetached(); },
+                onEof: function () {
+                    if (serial === _turnSerial && !complete && !_source && !receivedTerminal) {
+                        throw new Error('Stream ended unexpectedly');
+                    }
+                    if (isDetached() && !complete && !receivedTerminal && !detachedError) {
+                        detachedError = { message: 'Reply outcome unconfirmed. Check conversation history before trying again.' };
+                    }
+                },
+                onEvent: function (ev) {
+                    if (ev.type === 'done' || ev.type === 'source_wait' || ev.type === 'private_run_wait' || ev.type === 'error') {
+                        receivedTerminal = true;
+                    }
+                    if (serial === _turnSerial) {
+                        if (ev.type === 'source_wait' || ev.type === 'private_run_wait') receivedWait = true;
+                        handleEvent(ev);
+                        if (ev.type === 'done') complete = true;
                         return;
                     }
-                    if (serial !== _turnSerial && !isDetached()) return;
-                    buffer += decoder.decode(chunk.value, { stream: true });
-                    buffer = parseFrames(buffer, function (ev) {
-                        if (ev.type === 'done' || ev.type === 'source_wait' || ev.type === 'private_run_wait' || ev.type === 'error') {
-                            receivedTerminal = true;
-                        }
-                        if (serial === _turnSerial) {
-                            if (ev.type === 'source_wait' || ev.type === 'private_run_wait') receivedWait = true;
-                            handleEvent(ev);
-                            if (ev.type === 'done') complete = true;
-                            return;
-                        }
-                        if (ev.type === 'done') complete = true;
-                        else if (ev.type === 'source_wait') { detachedWaiting = true; detachedPending = ev; }
-                        else if (ev.type === 'private_run_wait') { detachedWaiting = true; detachedPending = Object.assign({}, ev, { kind: 'private' }); }
-                        else if (ev.type === 'error') {
-                            detachedError = {
-                                message: errorText(ev.code, ev.message), detail: ev.detail, code: ev.code,
-                                status: ev.code === 'access_changed' ? 403 : undefined, fromServer: true
-                            };
-                        }
-                    });
-                    return pump();
-                });
-            }
-            return pump();
+                    if (ev.type === 'done') complete = true;
+                    else if (ev.type === 'source_wait') { detachedWaiting = true; detachedPending = ev; }
+                    else if (ev.type === 'private_run_wait') { detachedWaiting = true; detachedPending = Object.assign({}, ev, { kind: 'private' }); }
+                    else if (ev.type === 'error') detachedError = sseErrorRecord(ev);
+                }
+            });
         }).catch(function (e) {
             if (serial !== _turnSerial) {
+                if (controller._detachedFromCreation && !turnSid && workspaceUI && workspaceUI.restoreNewDraft) {
+                    workspaceUI.restoreNewDraft(body.message);
+                }
                 if (isDetached() && !detachedError) {
                     detachedError = {
                         message: (e && e.message) || 'Reply outcome unconfirmed. Check conversation history before trying again.',
@@ -3354,36 +3441,24 @@
             if (_bgStreams.get(sid) !== bgEntry || !resp) return;
             if (resp.status === 401) throw AuthError();
             if (!resp.ok) return resp.json().catch(function () { return {}; }).then(function (j) { throw httpError(resp.status, j); });
-            var reader = resp.body.getReader(), decoder = new TextDecoder(), buffer = '';
-            bgEntry.reader = reader;
-            function pump() {
-                return reader.read().then(function (chunk) {
-                    if (_bgStreams.get(sid) !== bgEntry) return;
-                    if (chunk.done) {
-                        if (!complete && !receivedTerminal && !detachedError) {
-                            detachedError = { message: 'Reply outcome unconfirmed. Check conversation history before trying again.' };
-                        }
-                        return;
+            return pumpSseResponse(resp, {
+                onReader: function (r) { bgEntry.reader = r; },
+                isCancelled: function () { return _bgStreams.get(sid) !== bgEntry; },
+                onEof: function () {
+                    if (!complete && !receivedTerminal && !detachedError) {
+                        detachedError = { message: 'Reply outcome unconfirmed. Check conversation history before trying again.' };
                     }
-                    buffer += decoder.decode(chunk.value, { stream: true });
-                    buffer = parseFrames(buffer, function (ev) {
-                        if (ev.type === 'done' || ev.type === 'source_wait' || ev.type === 'private_run_wait' || ev.type === 'error') {
-                            receivedTerminal = true;
-                        }
-                        if (ev.type === 'done') complete = true;
-                        else if (ev.type === 'source_wait') nextPending = ev;
-                        else if (ev.type === 'private_run_wait') nextPending = Object.assign({}, ev, { kind: 'private' });
-                        else if (ev.type === 'error') {
-                            detachedError = {
-                                message: errorText(ev.code, ev.message), detail: ev.detail, code: ev.code,
-                                status: ev.code === 'access_changed' ? 403 : undefined, fromServer: true
-                            };
-                        }
-                    });
-                    return pump();
-                });
-            }
-            return pump();
+                },
+                onEvent: function (ev) {
+                    if (ev.type === 'done' || ev.type === 'source_wait' || ev.type === 'private_run_wait' || ev.type === 'error') {
+                        receivedTerminal = true;
+                    }
+                    if (ev.type === 'done') complete = true;
+                    else if (ev.type === 'source_wait') nextPending = ev;
+                    else if (ev.type === 'private_run_wait') nextPending = Object.assign({}, ev, { kind: 'private' });
+                    else if (ev.type === 'error') detachedError = sseErrorRecord(ev);
+                }
+            });
         }).catch(function (e) {
             if (_bgStreams.get(sid) !== bgEntry) return;
             if (!detachedError) {
@@ -3612,6 +3687,12 @@
                     if (pending.error) { var error = pending.error; clearSource(); sourceStatus(error); return; }
                     pending.reconcile = false; _sourceDelay = Math.min(10000, _sourceDelay * 1.5); return;
                 }
+                if (s.in_flight) {
+                    pending.continuing = true;
+                    pending.reconcile = true;
+                    sourceStatus('The explanation is finishing on the server. Checking its saved state…');
+                    return;
+                }
                 clearSource();
                 // A complete stream already rendered this continuation. Keep
                 // its live tables, keyboard focus and inner scroll positions.
@@ -3637,16 +3718,25 @@
                 if (serial !== _sourceSerial || _source !== pending) return;
                 _sourceAbort = null;
                 if (pending.reconcile) {
-                    _sourceTimer = setTimeout(function () { _sourceTimer = null; reconcileSource(pending); }, 5000);
+                    var reconcileDelay = pending.continuing && !pending.error ? _sourceDelay : 5000;
+                    if (pending.continuing && !pending.error) _sourceDelay = Math.min(5000, Math.round(_sourceDelay * 1.25));
+                    _sourceTimer = setTimeout(function () { _sourceTimer = null; reconcileSource(pending); }, reconcileDelay);
                 } else pollSourceSoon();
             });
     }
     function cancelSource() {
         if (!_source || _source.cancelSent) return;
         var pending = _source;
-        if (pending.continuing || (pending.kind === 'private' && _sourceResuming)) {
-            pauseSource(); pending.reconcile = true;
-            sourceStatus('The explanation may still finish. Checking its saved state…'); pollSourceSoon(); return;
+        if (pending.continuing || _sourceResuming) {
+            if (_sourceResuming && _abort) {
+                stop(true);
+                _sourceResuming = false;
+            } else {
+                pauseSource();
+            }
+            pending.reconcile = true;
+            pending.cancelSent = true;
+            sourceStatus('Cancellation requested. Checking its saved state…'); pollSourceSoon(); return;
         }
         pauseSource(); pending.cancelSent = true;
         sourceStatus('Cancellation requested. Waiting for the source to confirm…');
@@ -3799,10 +3889,11 @@
         readPrivateNext();
     }
     function buildOutputCard(card, opts) {
+        var isAnalysis = opts.kind === 'analysis' || opts.kind === 'analysis_document';
         card.classList.add('assistant-output-card');
-        if (opts.kind === 'analysis') card.classList.add('is-analysis');
+        if (isAnalysis) card.classList.add('is-analysis');
         var icon = el('span', 'assistant-output-icon');
-        icon.innerHTML = opts.kind === 'analysis' ? ICON_ANALYSIS : ICON_REPORT;
+        icon.innerHTML = isAnalysis ? ICON_ANALYSIS : ICON_REPORT;
         var info = el('div', 'assistant-output-info');
         info.appendChild(el('strong', 'assistant-output-title', opts.title));
         info.appendChild(el('p', 'assistant-output-sub', opts.subtitle));
@@ -3876,11 +3967,15 @@
                 return;
             }
             var card = el('section', 'assistant-source-evidence'); card.dataset.work = row.id;
+            var isDoc = kind === 'analysis_document';
+            var isAnalysis = kind === 'analysis' || isDoc;
+            var kindWord = isDoc ? 'Analysis document' : isAnalysis ? 'Analysis' : kind === 'report' ? 'Report' : 'Source work';
+            var actionWord = isDoc ? 'Open analysis' : kind === 'analysis' ? (row.result_url === null ? 'Inspect analysis source' : 'Open analysis') : kind === 'report' ? 'Open report' : 'Inspect work';
             buildOutputCard(card, {
                 kind: kind,
-                title: row.title || row.label || (kind === 'analysis' ? 'Analysis' : kind === 'report' ? 'Report' : 'Source work') + ' · ' + String(row.id).slice(0, 8),
-                subtitle: (kind === 'analysis' ? 'Analysis' : kind === 'report' ? 'Report' : 'Source work') + ' · v' + row.latest_number + (row.kept_number ? ' · Kept v' + row.kept_number : ' · Draft'),
-                buttonLabel: kind === 'analysis' ? (row.result_url === null ? 'Inspect analysis source' : 'Open analysis') : kind === 'report' ? 'Open report' : 'Inspect work',
+                title: row.title || row.label || kindWord + ' · ' + String(row.id).slice(0, 8),
+                subtitle: kindWord + ' · v' + row.latest_number + (row.kept_number ? ' · Kept v' + row.kept_number : ' · Draft'),
+                buttonLabel: actionWord,
                 onOpen: function () { if (workspaceUI) workspaceUI.openWork(row); },
             });
             container.appendChild(card);
@@ -4028,10 +4123,10 @@
             }
     }
     var analysisAbort = null, analysisSerial = 0;
-    function setAnalysisActions(visible) {
+    function setAnalysisActions(visible, canBuild) {
         var askBtn = byId('privateAnalysisAsk'), buildBtn = byId('privateAnalysisBuildReport');
         if (askBtn) askBtn.hidden = !visible;
-        if (buildBtn) buildBtn.hidden = !visible;
+        if (buildBtn) buildBtn.hidden = !(visible && (canBuild === undefined ? canAuthorWorkspace : (canBuild && canAuthorWorkspace)));
     }
     function closeAnalysis() {
         ++analysisSerial; if (analysisAbort) analysisAbort.abort(); analysisAbort = null;
@@ -4061,7 +4156,7 @@
                 title: row.title || row.label || data.title || 'Exploratory observations',
                 findingsMd: findAnalysisFindings(row, candidate),
             });
-            setAnalysisActions(!!row.latest_revision && (row.output_kind || row.kind || 'analysis') === 'analysis');
+            setAnalysisActions(!!row.latest_revision && (row.output_kind || row.kind || 'analysis') === 'analysis', canAuthorWorkspace);
         }).catch(function (e) {
             if (serial !== analysisSerial || sessionId !== expectedSession) return;
             content.textContent = 'Analysis unavailable. Your conversation and draft are preserved.';
@@ -4231,7 +4326,7 @@
                 refs: function (value) { if (value !== undefined) { contextRefs = (Array.isArray(value) ? value : []).filter(validRef).slice(0, 8); _chart = (contextRefs.find(function (ref) { return ref.chart; }) || {}).chart || null; paintContext(); } return contextRefs; },
                 contextWork: workReference, cancelContext: invalidateContext,
                 context: function (ref, chart) { addContext(ref); if (chart) _chart = chart; },
-                refreshCaptures: function () { if (workspace && sessionId) loadCaptures(sessionId); },
+                refreshCaptures: function () { if (canAuthorWorkspace && sessionId) loadCaptures(sessionId); },
                 focus: function () { input().focus(); },
                 scrollToBottom: function () { scrollDown(true); }
             });

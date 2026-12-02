@@ -390,3 +390,16 @@ def test_overview_does_not_poll_abandoned_preparation(candidate, ctx, fast_rende
     job = preview.admit(candidate[2], idempotency_key='abandoned-overview', **ctx)
     Job.objects.filter(pk=job.pk).update(accepted_at=timezone.now() - preview.PENDING_TTL)
     assert list(preview.overview(**ctx).object_list)[0]['pending_preparation'] is None
+
+
+def test_expired_prepared_preview_raises_tombstone_not_typeerror(candidate, ctx, fast_renderer):
+    from apps.assistant.payload_tombstones import GeneratedDataExpired
+    job = prepared(candidate, ctx)
+    output = Output.objects.get(preparation=job)
+    with transaction.atomic():
+        assert Output.objects.all()._erase_generated_payload(identity=output.pk, expired_at=timezone.now()) == 1
+    assert preview.status(job.pk, **ctx)['state'] == 'data_expired'
+    with pytest.raises(GeneratedDataExpired):
+        preview.deliver(job.pk, **ctx)
+    with pytest.raises(GeneratedDataExpired):
+        preview.keep(job.pk, **ctx)

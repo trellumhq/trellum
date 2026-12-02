@@ -426,3 +426,106 @@ def test_legacy_receipt_capacity_releases_only_after_factual_close(chat):
     proposal.save(update_fields=['status', 'result'])
     storage.release(chat)
     assert not ChatStorageReservation.objects.filter(session_id=chat.pk).exists()
+
+
+def test_unadmitted_protected_tool_recovers_on_next_turn(chat):
+    import uuid
+
+    for tool_name in ('query_source', 'create_private_source', 'run_report'):
+        gen = uuid.uuid4()
+        chat.state = {
+            'transcript': [
+                {'role': 'user', 'content': 'go'},
+                {
+                    'role': 'assistant',
+                    'content': [{'type': 'tool_use', 'id': 'call_unadmitted', 'name': tool_name, 'input': {}}],
+                    '_response_identity': 'resp_unadmitted',
+                    '_generation': str(gen),
+                },
+            ],
+            '_continuation_error': True,
+        }
+        chat.save(update_fields=['state'])
+        assert turns.claim(chat, 60) is True
+        chat.refresh_from_db()
+        last_tool_result = chat.state['transcript'][-1]
+        assert last_tool_result['role'] == 'tool'
+        assert last_tool_result['tool_use_id'] == 'call_unadmitted'
+        assert last_tool_result['is_error'] is True
+        turns.release(chat)
+
+        # With an active response-identity reservation, protected tools remain blocked.
+        gen2 = uuid.uuid4()
+        storage.reserve(
+            chat, key=f'resp-held-{tool_name}', binding=['r'],
+            recovery=storage.FRAME_BYTES, response_identity='resp_unadmitted',
+            call_id='call_admitted', generation=gen2,
+        )
+        chat.state = {
+            'transcript': [
+                {'role': 'user', 'content': 'go'},
+                {
+                    'role': 'assistant',
+                    'content': [{'type': 'tool_use', 'id': 'call_admitted', 'name': tool_name, 'input': {}}],
+                    '_response_identity': 'resp_unadmitted',
+                    '_generation': str(gen2),
+                },
+            ],
+        }
+        chat.save(update_fields=['state'])
+        with pytest.raises(storage.StorageError) as blocked:
+            turns.claim(chat, 60)
+        assert blocked.value.code == 'chat_recovery_pending'
+        ChatStorageReservation.objects.filter(session_id=chat.pk).delete()
+        ChatStorageLedger.objects.filter(pk=chat.org_id).update(ordinary_reserved=0, recovery_reserved=0)
+        AssistantSession.objects.filter(pk=chat.pk).update(turn_token=None, in_flight_until=None)
+
+
+def test_proposal_approve_reserves_headroom_and_frees_on_close(chat):
+    from django.utils import timezone
+    from apps.assistant.models import ProposedAction
+
+    proposal = ProposedAction.objects.create(
+        session=chat, org=chat.org, studio=chat.studio, user=chat.user,
+        tool='run_report', status=ProposedAction.PROPOSED, arguments={}, expires_at=timezone.now(),
+    )
+    assert ChatStorageReservation.objects.filter(session_id=chat.pk, call_id=f'decision:{proposal.pk}').exists()
+    assert not ChatStorageReservation.objects.filter(session_id=chat.pk, call_id=f'proposal:{proposal.pk}').exists()
+
+    # Claiming approval adds the execution reservation without colliding with decision:<pk>.
+    storage.reserve(
+        chat, key=f'proposal:{proposal.pk}', binding=['run_report', {}],
+        recovery=storage.FRAME_BYTES + 524288, call_id=f'proposal:{proposal.pk}',
+    )
+    assert ChatStorageReservation.objects.filter(session_id=chat.pk, call_id=f'decision:{proposal.pk}').exists()
+    assert ChatStorageReservation.objects.filter(session_id=chat.pk, call_id=f'proposal:{proposal.pk}').exists()
+
+    proposal.status = ProposedAction.FAILED
+    proposal.result = 'Execution failed cleanly.'
+    proposal.save(update_fields=['status', 'result'])
+    storage.release(chat)
+    assert not ChatStorageReservation.objects.filter(session_id=chat.pk).exists()
+    ledger = ChatStorageLedger.objects.get(pk=chat.org_id)
+    assert ledger.recovery_reserved == 0
+
+
+def test_deleting_session_with_open_proposal_frees_ledger_reservations(chat):
+    from django.utils import timezone
+    from apps.assistant.models import ProposedAction
+
+    ProposedAction.objects.create(
+        session=chat, org=chat.org, studio=chat.studio, user=chat.user,
+        tool='run_report', status=ProposedAction.PROPOSED, arguments={}, expires_at=timezone.now(),
+    )
+    ledger_before = ChatStorageLedger.objects.get(pk=chat.org_id)
+    assert ledger_before.recovery_reserved > 0
+    session_pk = chat.pk
+    org_id = chat.org_id
+    chat.delete()
+    assert not ChatStorageReservation.objects.filter(session_id=session_pk).exists()
+    ledger_after = ChatStorageLedger.objects.get(pk=org_id)
+    assert ledger_after.recovery_reserved == 0
+    assert ledger_after.ordinary_reserved == 0
+    assert ledger_after.recovery_bytes == 0
+    assert ledger_after.ordinary_bytes == 0
+

@@ -1,0 +1,29 @@
+/* Assistant source grant selector navigation without inline script blocks. */
+(function () {
+  function navigateToSource(source) {
+    var form = document.getElementById('source-grant-form');
+    if (!form || !source) return;
+    var savedSource = form.dataset.savedSource !== undefined ? form.dataset.savedSource : source.dataset.savedSource;
+    if (savedSource === undefined) {
+      var defOpt = Array.from(source.options || []).find(function (o) { return o.defaultSelected; });
+      savedSource = defOpt ? defOpt.value : '';
+    }
+    if (source.value === savedSource) return;
+    var destination = new URL(location.href);
+    destination.searchParams.set('source', source.value);
+    var link = document.createElement('a');
+    link.href = destination.href;
+    link.dataset.settingsLeave = form.id;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    source.value = savedSource;
+    source.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  document.addEventListener('change', function (event) {
+    var source = event.target;
+    if (!source || source.id !== 'id_datasource') return;
+    navigateToSource(source);
+  });
+})();

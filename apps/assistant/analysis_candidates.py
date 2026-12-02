@@ -50,7 +50,7 @@ def admit(run, output, *, studio, actor, session):
     q = output.quarantine
     require(type(q) is Quarantine and q.request_sha256 == receipt.request_sha256
             and q.sandbox_id == receipt.sandbox_id, Code.STALE)
-    limits = Limits()
+    limits = Limits(file_bytes=8 * 1024 * 1024, total_bytes=16 * 1024 * 1024) if run.kind == 'report' else Limits()
     require(type(q.artifacts) is tuple and len(q.artifacts) == 1, Code.LIMIT)
     require(q.artifacts[0].path == 'result.json'
             and q.artifacts[0].media_type == 'application/json', Code.INVALID)

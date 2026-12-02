@@ -479,4 +479,68 @@ def test_audit_regressions_tabular_security_and_bounds(tmp_path, monkeypatch):
     assert requested_ranges == ["A1:GR1", "A102:GR112"]
     assert res["rows"] == [[101, "x"], [102, "y"]]
 
+    # 7. NaN/Infinity rejected, inner credentials_json scrubbed, OneDrive 302 uses SSRF-pinned IP fetch
+    with pytest.raises(tab.TabularRequestRejected):
+        tab.validate_tabular_request('{"sheet": "S", "offset": NaN}', ["*"])
+    secrets = tab._secrets_to_scrub({
+        "client_secret": "cs+1/2",
+        "credentials_json": json.dumps({"private_key": "pk\nline", "private_key_id": "pkid-9"}),
+    })
+    scrubbed = tab._scrub("cs%2B1%2F2 pk\\nline pkid-9", secrets)
+    assert "cs%2B1%2F2" not in scrubbed and "pk\\nline" not in scrubbed and "pkid-9" not in scrubbed
+
+    import msal
+    import requests
+    from trellum.data import assistant_http_api as http_api
+
+    class FakeResp:
+        def __init__(self, status_code, headers=None, json_data=None):
+            self.status_code = status_code
+            self.headers = headers or {}
+            self._json = json_data or {}
+
+        def json(self):
+            return self._json
+
+        def close(self):
+            pass
+
+    class FakeSession:
+        def __init__(self):
+            self.trust_env = True
+
+        def get(self, url, **kwargs):
+            if "/sites/" in url and "/content" not in url:
+                return FakeResp(200, json_data={"id": "site-123"})
+            return FakeResp(302, headers={"Location": "https://evil-private.example/secret.csv"})
+
+        def close(self):
+            pass
+
+    class FakeApp:
+        def __init__(self, *a, **kw):
+            pass
+
+        def acquire_token_for_client(self, scopes):
+            return {"access_token": "graph-tok-1"}
+
+    monkeypatch.setattr(msal, "ConfidentialClientApplication", FakeApp)
+    monkeypatch.setattr(requests, "Session", FakeSession)
+    monkeypatch.setattr(
+        http_api.socket,
+        "getaddrinfo",
+        lambda host, port, *a, **kw: [(http_api.socket.AF_INET, http_api.socket.SOCK_STREAM, 6, "", ("10.0.0.5", port))],
+    )
+    with pytest.raises(tab.TabularExecutionError, match="rejected"):
+        tab._download_onedrive_bytes(
+            {
+                "tenant_id": "11111111-1111-1111-1111-111111111111",
+                "client_id": "client-1",
+                "client_secret": "sec-1",
+                "site_url": "contoso.sharepoint.com:/sites/eng",
+                "path": "/a.csv",
+            },
+            deadline=tab.time.monotonic() + 10.0,
+        )
+
 

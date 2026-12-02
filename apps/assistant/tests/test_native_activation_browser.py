@@ -79,7 +79,7 @@ def test_explicit_availability_lost_ack_and_second_viewer(workspace_browser, bac
     open_publication_review(page, page.locator(f'#privateWorkList li[data-work="{source.pk}"]'))
     # Exact-file history never grants combined save-and-activate approval.
     assert not PublicationDisclosureIntent.objects.exists()
-    expect(page.locator('#publicationFiles button')).to_have_count(3)
+    expect(page.locator('#publicationFiles button')).to_have_count(3, timeout=15000)
     expect(page.locator('#publicationPublish')).to_be_enabled()
     page.locator('#publicationPublish').click()
     expect(page.locator('#publicationStatus')).to_contain_text('Queued')

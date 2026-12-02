@@ -6,8 +6,7 @@ from django.urls import reverse
 
 from . import analysis_results, authoring_access, work
 from .analysis_models import AnalysisCandidate, AnalysisExecutionReceipt
-from .analysis_receipts import decode
-from .build_evidence import stored_size_matches
+from .candidate_access import verify_candidate_receipt
 from apps.runner.analysis_backend import AnalysisError
 
 MAX_RESULTS = 32
@@ -69,26 +68,26 @@ def check_history(session, *, studio, actor):
                     or row['input_hash'] != row['run__input_hash']):
                 raise PermissionDenied(ERROR)
             record = receipts[str(row['run_id'])]
-            receipt = decode(record['receipt'])
-            if not (receipt.phase.value == 'terminated' and type(receipt.exit_code) is int and receipt.exit_code == 0
-                    and receipt.identity.execution_id == row['run_id']
-                    and receipt.identity.attempt_id == record['lease_token']
-                    and type(receipt.identity.fence) is int and receipt.identity.fence == 1
-                    and record['input_hash'] == row['input_hash'] and receipt.input_revision == row['revision_id']
-                    and receipt.sandbox_id is not None and receipt.request_sha256 == row['request_sha256']
-                    and receipt.content_hash == row['input_manifest_sha256']
-                    and 'destroy' in receipt.mutations and receipt.stop_requested_at is not None):
-                raise PermissionDenied(ERROR)
-            binding = work.digest({'candidate': str(row['pk']), 'run': str(row['run_id']),
-                'revision': str(row['revision_id']), 'source': row['revision__source_hash'],
-                'provenance': row['provenance'], 'manifest': row['manifest'],
-                'request': row['request_sha256'], 'input_manifest': row['input_manifest_sha256'],
-                'termination': row['termination_report_sha256'], 'quarantine': row['quarantine_sha256'],
-                'receipt': record['receipt']})
-            if (binding != ref['binding'] or row['file_count'] != 1
-                    or not stored_size_matches(row['byte_count'], row['manifest'][0]['byte_count'],
-                                               contract=receipt.execution_contract, kind=row['run__kind'])
-                    or row['run__input_revision_id'] != row['revision_id']):
+            receipt, binding = verify_candidate_receipt(
+                candidate_id=row['pk'],
+                run_id=row['run_id'],
+                revision_id=row['revision_id'],
+                kind=row['run__kind'],
+                source_hash=row['revision__source_hash'],
+                provenance=row['provenance'],
+                input_hash=row['input_hash'],
+                request_sha256=row['request_sha256'],
+                input_manifest_sha256=row['input_manifest_sha256'],
+                termination_report_sha256=row['termination_report_sha256'],
+                quarantine_sha256=row['quarantine_sha256'],
+                manifest=row['manifest'],
+                byte_count=row['byte_count'],
+                file_count=row['file_count'],
+                record_receipt=record['receipt'],
+                record_lease_token=record['lease_token'],
+                record_input_hash=record['input_hash'],
+            )
+            if receipt is None or binding != ref['binding'] or row['run__input_revision_id'] != row['revision_id']:
                 raise PermissionDenied(ERROR)
             pins.extend(row['provenance'])
         authoring_access.authorize(authoring_access.merge(pins, limit=MAX_RESULTS * authoring_access.MAX_PINS),

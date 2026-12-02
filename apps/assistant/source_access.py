@@ -15,6 +15,7 @@ from apps.assistant.source_models import (
     MAX_PRINCIPALS,
     SUPPORTED_ASSISTANT_TYPES,
     TABULAR_TYPES,
+    is_source_eligible,
     source_wildcard_targets,
     validate_source_eligible,
 )
@@ -77,7 +78,17 @@ def effective_relations(grant: SourceReadGrant) -> list[str]:
 
 def grants_for(studio, actor, *, session=None):
     """Eligible grants, SQL filtered and ordered; callers must slice their list."""
-    studio, actor, _ = eligible_context(studio, actor, session=session)
+def no_ssh_q(prefix: str = "config__") -> Q:
+    """SQL predicate matching sources without configured SSH tunnel host fields."""
+    cond = Q()
+    for field in SSH_FIELDS:
+        if field not in {"ssh_password", "ssh_private_key"}:
+            cond &= Q(**{f"{prefix}{field}__isnull": True}) | Q(**{f"{prefix}{field}": ""})
+    return cond
+
+
+def _grants_base_qs(studio, actor):
+    """Unprefetched QuerySet of active SourceReadGrants matching *actor* in *studio*."""
     group_member = PermissionGroupMembership.objects.filter(
         user=actor, group__org_id=studio.org_id, group__source_read_grants=OuterRef("pk")
     )
@@ -97,33 +108,49 @@ def grants_for(studio, actor, *, session=None):
         group__org_source_policies__org_id=studio.org_id,
         group__org_source_policies__enabled=True,
     )
+    return (
+        SourceReadGrant.objects.filter(
+            studio=studio,
+            enabled=True,
+            datasource__type__in=SUPPORTED_ASSISTANT_TYPES,
+        )
+        .alias(
+            _direct=Exists(direct),
+            _group=Exists(group_member),
+            _org_direct=Exists(org_direct),
+            _org_group=Exists(org_group),
+        )
+        .filter(
+            Q(datasource__studio=studio)
+            | (
+                Q(datasource__studio__isnull=True, datasource__org_id=studio.org_id)
+                & (Q(_org_direct=True) | Q(_org_group=True))
+            )
+        )
+        .filter(Q(_direct=True) | Q(_group=True))
+    )
+
+
+def grants_for(studio, actor, *, session=None):
+    studio, actor, _ = eligible_context(studio, actor, session=session)
     from apps.datasources.models import RepoDataSource
-    return (SourceReadGrant.objects.filter(studio=studio, enabled=True, datasource__type__in=SUPPORTED_ASSISTANT_TYPES)
-            .alias(
-                _direct=Exists(direct),
-                _group=Exists(group_member),
-                _org_direct=Exists(org_direct),
-                _org_group=Exists(org_group),
-            )
-            .filter(
-                Q(datasource__studio=studio)
-                | (
-                    Q(datasource__studio__isnull=True, datasource__org_id=studio.org_id)
-                    & (Q(_org_direct=True) | Q(_org_group=True))
-                )
-            )
-            .filter(Q(_direct=True) | Q(_group=True))
-            .select_related("studio__org__assistant_config", "datasource", "datasource__org_assistant_policy")
-            .prefetch_related(
-                "users", "groups",
-                "datasource__org_assistant_policy__users",
-                "datasource__org_assistant_policy__groups",
-                Prefetch(
-                    "studio__repo_sources",
-                    queryset=RepoDataSource.objects.filter(present=True),
-                    to_attr="_prefetched_repo_sources",
-                ),
-            ).order_by("datasource__name", "pk"))
+
+    return (
+        _grants_base_qs(studio, actor)
+        .select_related("studio__org__assistant_config", "datasource", "datasource__org_assistant_policy")
+        .prefetch_related(
+            "users",
+            "groups",
+            "datasource__org_assistant_policy__users",
+            "datasource__org_assistant_policy__groups",
+            Prefetch(
+                "studio__repo_sources",
+                queryset=RepoDataSource.objects.filter(present=True),
+                to_attr="_prefetched_repo_sources",
+            ),
+        )
+        .order_by("datasource__name", "pk")
+    )
 
 
 def resolve_grant(studio, actor, grant_id, *, session=None):
@@ -231,11 +258,7 @@ def policy_fingerprint(grant):
 
 def supported_sources_queryset(studio):
     """Effective studio/org DataSources of assistant-supported types without SSH tunnels."""
-    pg = Q(type="postgres")
-    for field in SSH_FIELDS:
-        if field not in {"ssh_password", "ssh_private_key"}:
-            pg &= Q(**{f"config__{field}__isnull": True}) | Q(**{f"config__{field}": ""})
-    return effective_bindings(studio).filter(pg | Q(type__in=("http_api", *TABULAR_TYPES)))
+    return effective_bindings(studio).filter((Q(type="postgres") & no_ssh_q()) | Q(type__in=("http_api", *TABULAR_TYPES)))
 
 
 def actor_has_source_grant(studio, actor, datasource) -> bool:
@@ -251,36 +274,12 @@ def actor_has_source_grant(studio, actor, datasource) -> bool:
     access = actor_studio_access(actor, studio, org=studio.org)
     if not access.role or not access.full:
         return False
-    group_member = PermissionGroupMembership.objects.filter(
-        user=actor, group__org_id=studio.org_id, group__source_read_grants=OuterRef("pk")
-    )
-    direct = SourceReadGrant.users.through.objects.filter(
-        sourcereadgrant_id=OuterRef("pk"), user_id=actor.pk
-    )
-    qs = (
-        SourceReadGrant.objects.filter(studio=studio, datasource=datasource, enabled=True, datasource__type__in=SUPPORTED_ASSISTANT_TYPES)
-        .alias(_direct=Exists(direct), _group=Exists(group_member))
-        .filter(Q(_direct=True) | Q(_group=True))
+    grant = (
+        _grants_base_qs(studio, actor)
+        .filter(datasource=datasource)
         .select_related("studio__org__assistant_config", "datasource", "datasource__org_assistant_policy")
+        .first()
     )
-    if datasource.studio_id is None:
-        org_direct = OrgSourcePolicy.users.through.objects.filter(
-            orgsourcepolicy__datasource_id=OuterRef("datasource_id"),
-            orgsourcepolicy__org_id=studio.org_id,
-            orgsourcepolicy__enabled=True,
-            user_id=actor.pk,
-        )
-        org_group = PermissionGroupMembership.objects.filter(
-            user=actor,
-            group__org_id=studio.org_id,
-            group__org_source_policies__datasource_id=OuterRef("datasource_id"),
-            group__org_source_policies__org_id=studio.org_id,
-            group__org_source_policies__enabled=True,
-        )
-        qs = qs.alias(_org_direct=Exists(org_direct), _org_group=Exists(org_group)).filter(
-            Q(_org_direct=True) | Q(_org_group=True)
-        )
-    grant = qs.first()
     if grant is None:
         return False
     try:
@@ -292,44 +291,44 @@ def actor_has_source_grant(studio, actor, datasource) -> bool:
 
 def discoverable_restricted_sources(studio, actor, *, session=None, search="", authorized_ds_ids=None, exact_name=None, limit=25):
     """Return strict safe metadata for AI-discoverable sources the actor cannot currently read."""
+    from apps.datasources.models import RepoDataSource
+
     studio, actor, _ = eligible_context(studio, actor, session=session)
-    if authorized_ds_ids is None:
-        valid_ids = set()
-        for g in grants_for(studio, actor, session=session)[:50]:
-            try:
-                validate_grant(g)
-            except (PermissionDenied, ValidationError):
-                continue
-            valid_ids.add(g.datasource_id)
-        authorized_ds_ids = valid_ids
     qs = supported_sources_queryset(studio).exclude(ai_discoverable=False)
-    if authorized_ds_ids:
+    if authorized_ds_ids is None:
+        qs = qs.filter(~Exists(_grants_base_qs(studio, actor).filter(datasource_id=OuterRef("pk"))))
+    elif authorized_ds_ids:
         qs = qs.exclude(pk__in=list(authorized_ds_ids))
     if exact_name is not None:
         qs = qs.filter(name=exact_name)
     elif search:
         qs = qs.filter(Q(name__icontains=search) | Q(description__icontains=search))
-    rows = list(qs.order_by("name", "pk")[:limit + 1])
-    truncated = len(rows) > limit
-    rows = rows[:limit]
-    if not rows:
-        return [], False
 
-    # Filter out any postgres source whose RepoDataSource declaration adds an SSH tunnel.
-    pg_names = [ds.name for ds in rows if ds.type == "postgres"]
-    if pg_names:
-        from apps.datasources.models import RepoDataSource
-        pg_no_ssh = Q()
-        for field in SSH_FIELDS:
-            if field not in {"ssh_password", "ssh_private_key"}:
-                pg_no_ssh &= Q(**{f"config__{field}__isnull": True}) | Q(**{f"config__{field}": ""})
-        ssh_repo_names = set(
-            RepoDataSource.objects.filter(studio=studio, present=True, name__in=pg_names)
-            .exclude(pg_no_ssh)
-            .values_list("name", flat=True)
-        )
-        if ssh_repo_names:
-            rows = [ds for ds in rows if not (ds.type == "postgres" and ds.name in ssh_repo_names)]
+    rows = []
+    truncated = False
+    offset = 0
+    batch_size = max(limit + 1, 25)
+    while len(rows) <= limit:
+        batch = list(qs.order_by("name", "pk")[offset : offset + batch_size])
+        if not batch:
+            break
+        offset += len(batch)
+        decls = {
+            r.name: r
+            for r in RepoDataSource.objects.filter(
+                studio=studio, present=True, name__in=[ds.name for ds in batch]
+            )
+        }
+        for ds in batch:
+            if not is_source_eligible(ds, studio=studio, declaration=decls.get(ds.name)):
+                continue
+            rows.append(ds)
+            if len(rows) > limit:
+                truncated = True
+                break
+        if len(batch) < batch_size:
+            break
+    rows = rows[:limit]
     if not rows:
         return [], False
 

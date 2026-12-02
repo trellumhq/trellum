@@ -82,6 +82,11 @@ def test_static_product_contract(client):
     assert 'class="htab' not in body
     assert "virtual environment" not in body
     assert "python -m trellum" not in body
+    assert "trellum init" not in body
+    assert "trellum setup project" in body
+    assert "trellum review start reports/sales" in body
+    site_js = (Path(settings.BASE_DIR) / "static" / "site.js").read_text(encoding="utf-8")
+    assert "btn.dataset.copyLabel" in site_js
     assert "who opened it" not in body
     assert "MFA on every tier" not in body
     assert "Review what ships" in body

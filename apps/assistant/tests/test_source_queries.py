@@ -84,7 +84,7 @@ def test_describe_uses_trusted_executor_path(source_context, executor):
     service.process_next(worker_id="worker")
     executor.validate_query.assert_not_called()
     executor.execute_query.assert_not_called()
-    assert executor.describe_source.call_args.args[1] == ["analytics.sales"]
+    assert executor.describe_source.call_args.args[1] == ["*"]
     assert public(job, source_context)["state"] == Job.SUCCEEDED
 
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Prefetch, Q
+from django.db.models import Count, Exists, OuterRef, Prefetch, Q
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
@@ -208,36 +208,80 @@ def _effective_member(request, group):
         ).annotate(report_count=Count("report_grants"))
     }
     from apps.assistant.models import OrgSourcePolicy, SourceReadGrant
+    from apps.assistant.source_models import SUPPORTED_ASSISTANT_TYPES, is_source_eligible
+    from apps.datasources.models import DataSource, RepoDataSource
+    from apps.orgs.models import OrgAssistantConfig
 
-    grants_qs = (
-        SourceReadGrant.objects.filter(studio_id__in=studio_ids, enabled=True)
-        .filter(Q(users=user) | Q(groups__in=member_groups))
-        .distinct()
-        .select_related("datasource", "datasource__org_assistant_policy")
-        .prefetch_related("datasource__org_assistant_policy__users", "datasource__org_assistant_policy__groups")
-        .order_by("datasource__name", "pk")
-    )
-    member_group_ids = {g.pk for g in member_groups}
     ai_by_studio: dict[int, list[dict]] = {}
-    for sg in grants_qs:
-        ds = sg.datasource
-        if ds.studio_id is None:
-            try:
-                pol = ds.org_assistant_policy
-            except OrgSourcePolicy.DoesNotExist:
-                pol = None
-            if pol is None or not pol.enabled or pol.org_id != request.org.pk:
-                continue
-            pol_covered = (
-                any(u.pk == user.pk for u in pol.users.all())
-                or any(g.pk in member_group_ids for g in pol.groups.all())
+    full_ai_studio_ids = [s.pk for s in studios if er.has_full_studio_visibility(s)]
+    if (
+        full_ai_studio_ids
+        and user.is_active
+        and OrgAssistantConfig.objects.filter(org=request.org, enabled=True).exists()
+    ):
+        direct = SourceReadGrant.users.through.objects.filter(
+            sourcereadgrant_id=OuterRef("pk"), user_id=user.pk
+        )
+        group_match = PermissionGroupMembership.objects.filter(
+            user=user, group__org=request.org, group__source_read_grants=OuterRef("pk")
+        )
+        org_direct = OrgSourcePolicy.users.through.objects.filter(
+            orgsourcepolicy__datasource_id=OuterRef("datasource_id"),
+            orgsourcepolicy__org=request.org,
+            orgsourcepolicy__enabled=True,
+            user_id=user.pk,
+        )
+        org_group = PermissionGroupMembership.objects.filter(
+            user=user,
+            group__org=request.org,
+            group__org_source_policies__datasource_id=OuterRef("datasource_id"),
+            group__org_source_policies__org=request.org,
+            group__org_source_policies__enabled=True,
+        )
+        grants_qs = list(
+            SourceReadGrant.objects.filter(
+                studio_id__in=full_ai_studio_ids,
+                enabled=True,
+                datasource__type__in=SUPPORTED_ASSISTANT_TYPES,
             )
-            if not pol_covered:
-                continue
-        ai_by_studio.setdefault(sg.studio_id, []).append({
-            "name": ds.name,
-            "scope": ds.scope,
-        })
+            .alias(
+                _direct=Exists(direct),
+                _group=Exists(group_match),
+                _org_direct=Exists(org_direct),
+                _org_group=Exists(org_group),
+            )
+            .filter(
+                Q(datasource__studio_id__in=full_ai_studio_ids)
+                | (
+                    Q(datasource__studio__isnull=True, datasource__org=request.org)
+                    & (Q(_org_direct=True) | Q(_org_group=True))
+                )
+            )
+            .filter(Q(_direct=True) | Q(_group=True))
+            .select_related("datasource", "studio")
+            .order_by("datasource__name", "pk")[:200]
+        )
+        if grants_qs:
+            decls = {
+                (d.studio_id, d.name): d
+                for d in RepoDataSource.objects.filter(
+                    studio_id__in=full_ai_studio_ids, present=True
+                )
+            }
+            shadowed_names = set(
+                DataSource.objects.filter(studio_id__in=full_ai_studio_ids)
+                .values_list("studio_id", "name")
+            )
+            for sg in grants_qs:
+                ds = sg.datasource
+                if ds.studio_id is None and (sg.studio_id, ds.name) in shadowed_names:
+                    continue
+                if not is_source_eligible(ds, studio=sg.studio, declaration=decls.get((sg.studio_id, ds.name))):
+                    continue
+                ai_by_studio.setdefault(sg.studio_id, []).append({
+                    "name": ds.name,
+                    "scope": ds.scope,
+                })
 
     rows = []
     for studio in studios:

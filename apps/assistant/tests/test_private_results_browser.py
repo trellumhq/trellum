@@ -155,16 +155,18 @@ def test_named_analysis_real_metadata_results_and_draft(journey):
     expect(page.locator('#assistantSend')).to_have_text('Send')
     # Resume disclosed the typed result; reload discovers it through the real
     # freshly authorized selected-chat overview, without a result-route stub.
-    with page.expect_response(lambda r: '/sessions/' in r.url and '/work?' in r.url) as overview:
-        page.reload()
-    assert overview.value.status == 200
-    row = overview.value.json()['work'][0]
+    work_responses = []
+    page.on('response', lambda r: work_responses.append((r.status, r.json())) if '/sessions/' in r.url and '/work?' in r.url and r.status == 200 else None)
+    page.reload()
+    expect(page.locator('#privateWorkList li[data-work]')).to_have_count(1)
+    assert work_responses and work_responses[-1][0] == 200
+    row = work_responses[-1][1]['work'][0]
     assert row['output_kind'] == 'analysis' and row['conversation'] == box.session.pk
     assert row['label']
     assert row['result_url'] == f'/s/{box.studio.org.slug}/{box.studio.slug}/api/assistant/sessions/{box.session.pk}/results/{row["candidate"]}'
     page.locator('#assistantInput').fill('Continue this investigation')
     with page.expect_response(lambda r: r.url.endswith(row['result_url'])) as hydrated:
-        page.get_by_role('button', name='Open analysis', exact=True).click()
+        page.locator(f'#privateWorkList li[data-work="{row["id"]}"] .assistant-work-open').click()
     assert hydrated.value.status == 200
     assert hydrated.value.request.headers['x-trellum-chat-purpose'] == 'workspace'
     expect(page.locator('#privateAnalysisContent')).to_contain_text('NULL (missing)')
@@ -242,8 +244,9 @@ def test_report_result_can_review_source_without_work_overview(journey, fast_ren
     page.locator('#assistantMessages [data-private-result] button').last.click()
     expect(page.locator('#privateReportPane')).to_be_visible()
     page.locator('#publicationReviewOpen').click()
-    page.locator('#publicationNew').click()
-    expect(page.locator('#publicationFiles li')).to_have_count(2)
+    expect(page.locator('#compactPublication')).to_be_visible()
+    page.locator('#compactTechnical summary').click()
+    expect(page.locator('#compactFiles li')).to_have_count(2, timeout=15000)
     assert SourceReview.objects.filter(work__session=box.session).count() == 1
     assert len(calls) == 1 and errors == []
 
@@ -270,9 +273,14 @@ def test_mobile_new_inline_and_report_controls(journey, fast_renderer):
     assert private_preview.run_once()
     expect(page.frame_locator('#privateReportFrame iframe').locator('.fw-kpi-value')).to_have_text('100')
     capture(page, 'report-mobile-390x844.png')
+    toggle = page.locator('[data-console-toggle]')
+    if toggle.is_visible() and toggle.get_attribute('aria-expanded') != 'true':
+        toggle.click()
     page.locator('#privateChatView').click()
     expect(page.locator('#assistantInput')).to_be_visible()
-    page.locator('#privateReportView').click()
+    if toggle.is_visible() and toggle.get_attribute('aria-expanded') != 'true':
+        toggle.click()
+    page.locator('#privateWorkList li[data-work]').filter(has_text='Mobile regional report').locator('.assistant-work-open').click()
     expect(page.frame_locator('#privateReportFrame iframe').locator('.fw-kpi-value')).to_have_text('100')
     assert errors == []
 

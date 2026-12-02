@@ -36,3 +36,15 @@ def test_post_requires_json_and_uses_existing_body_limit(settings):
     request = RequestFactory().post("/choices", {"q": "x" * 100}, content_type="application/json")
     with pytest.raises(RequestDataTooBig):
         choice_request_params(request)
+
+
+def test_json_accepts_source_parameter():
+    request = RequestFactory().post(
+        "/choices",
+        {"source": "42", "selected": ["1", "2"], "q": "alice"},
+        content_type="application/json",
+    )
+    parameters = choice_request_params(request)
+    assert parameters.get("source") == "42"
+    assert parameters.getlist("selected") == ["1", "2"]
+    assert parameters.get("q") == "alice"

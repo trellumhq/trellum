@@ -194,3 +194,20 @@ def test_staged_expiry_cleanup_never_decrypts_payloads(ready):
             assert activation.purge_expired() == 1
     assert not activation.Output.objects.filter(pk=row.pk).exists()
     assert NativeReportArtifact.objects.count() == 1
+
+
+@pytest.mark.parametrize('field', ['name', 'description', 'category'])
+def test_null_yaml_metadata_rejected_before_activation(ready, field):
+    from apps.reports.native_metadata import project
+    with pytest.raises(work.WorkError):
+        project({'slug': 'fresh', field: None})
+    ctx, source, _, _, _ = ready[:5]
+    rev = work.WorkRevision.objects.filter(work=source).latest('number')
+    files = [
+        {'path': 'reports/fresh/report.yaml', 'content': f'slug: fresh\n{field}: null\n'},
+        next(f for f in rev.content if f['path'].endswith('generator.py')),
+    ]
+    r2 = work.append_revision(source, parent_revision=rev, files=files, **ctx)
+    with pytest.raises(work.WorkError):
+        activation.reviews.create_review(source, r2, selected_paths=[f['path'] for f in files], slug='fresh',
+            audience={'audience': 'studio', 'grants': []}, **ctx)

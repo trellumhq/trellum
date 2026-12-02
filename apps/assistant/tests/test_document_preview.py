@@ -202,3 +202,32 @@ def test_real_bwrap_sandbox_renders_analysis_document(auth_box, trusted_install)
     delivered = document_preview.deliver(job.pk, **context)
     assert 'Real Sandbox' in delivered['html'] and 'img-src data:' in delivered['html']
     assert PreparedDocumentPreview.objects.filter(preparation=job).exists()
+
+
+def test_expired_query_pin_in_authoring_context_does_not_block_analysis_document(
+    source_context, assistant_config, fast_renderer
+):
+    from apps.assistant.tests.test_private_work import expire_query_result, succeeded_query
+    studio, actor, session, grant = source_context
+    OrgAssistantConfig.objects.filter(pk=assistant_config.pk).update(actions_enabled=True)
+    Report.objects.create(studio=studio, slug='sales', name='Sales Overview')
+    box = make_box(studio, actor, session=session)
+    context = ctx(box)
+    q = succeeded_query(context, grant)
+    _, _ = work.create_work(
+        files=[{'path': 'analysis.py', 'content': 'print(1)\n'}],
+        source_query_ids=[q.pk],
+        **context,
+    )
+    from apps.assistant import authoring_access as access
+    access.remember(box, [{'id': str(q.pk), 'policy': q.policy_fingerprint}])
+    expire_query_result(q)
+
+    cap = _ready_capture(context)
+    files = [
+        {'path': 'reports/after-expiry/report.yaml', 'content': 'kind: analysis\nslug: after-expiry\nname: After Expiry\n'},
+        {'path': 'reports/after-expiry/content.md', 'content': '![Sales](evidence/sales_chart.png)\n'},
+    ]
+    created = json.loads(tools.execute(box, 'create_private_source', {'files': files, 'capture_ids': [str(cap.pk)]}))
+    assert created['source_kind'] == 'analysis_document'
+    assert document_preview.run_once() is True

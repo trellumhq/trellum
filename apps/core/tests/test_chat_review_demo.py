@@ -199,7 +199,7 @@ def test_scenario_persists_real_private_results_and_denies_other_user(studio, or
     monkeypatch.setattr(scenario, 'scoped', lambda toolbox: ctx)
     original = analysis_receipts.decode
     consumers = (analysis_receipts, analysis_candidates, analysis_controller,
-                 candidate_access, private_results)
+                 candidate_access)
     # Preload every consumer, then exercise the actual startup binding. Register
     # the originals for restoration so this profile never leaks into other tests.
     for consumer in consumers:
@@ -248,7 +248,7 @@ def synthetic_publication_native(ctx, fast_renderer, monkeypatch):
     monkeypatch.setattr(scenario, 'guard', lambda: None)
     monkeypatch.setattr(scenario, 'profile_guard', lambda: None)
     original = analysis_receipts.decode
-    for consumer in (analysis_receipts, analysis_candidates, analysis_controller, candidate_access, private_results):
+    for consumer in (analysis_receipts, analysis_candidates, analysis_controller, candidate_access):
         monkeypatch.setattr(consumer, 'decode', original)
     scenario._install_receipt_decoder()
     assert turns.claim(ctx['session'], 300)

@@ -230,10 +230,8 @@ def test_inline_charts_all_types_click_to_reply_and_csp(
             details.locator("summary").click()
             expect(details.locator("tbody tr")).to_have_count(4)
 
-            # Build full report pre-fills composer safely.
-            cards.nth(0).get_by_role("button", name="Build full report", exact=True).click()
-            expect(page.locator("#assistantInput")).to_have_value("Build an interactive report from this chart: Records by region")
-            page.locator("#assistantInput").fill("")
+            # Viewers cannot run private authoring, so "Build full report" is omitted cleanly.
+            expect(cards.nth(0).get_by_role("button", name="Build full report", exact=True)).to_have_count(0)
 
             ARTIFACTS.mkdir(parents=True, exist_ok=True)
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
@@ -243,6 +241,83 @@ def test_inline_charts_all_types_click_to_reply_and_csp(
             page.wait_for_timeout(150)
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             page.screenshot(path=str(ARTIFACTS / "inline-charts-mobile-390.png"), full_page=False)
+
+            assert errors == []
+            assert console_errors == []
+        finally:
+            browser.close()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_inline_charts_developer_build_full_report_and_modal_a11y(
+    live_server, viewer, org, studio_tree, login, assistant_config, settings, monkeypatch
+):
+    from apps.studios.models import StudioMembership
+
+    monkeypatch.setenv("DJANGO_ALLOW_ASYNC_UNSAFE", "true")
+    monkeypatch.setitem(connection.settings_dict, "CONN_MAX_AGE", 0)
+    settings.CSP_REPORT_ONLY = False
+
+    StudioMembership.objects.filter(user=viewer, studio=studio_tree).update(role="developer")
+    charts = _sample_charts()
+    session = AssistantSession.objects.create(
+        user=viewer,
+        org=org,
+        studio=studio_tree,
+        purpose="workspace",
+        title="Developer region charts",
+        state={
+            "transcript": [
+                {"role": "user", "content": "Show stacked mix"},
+                {
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": "Channel mix summary."}],
+                    "charts": charts,
+                },
+            ]
+        },
+    )
+
+    client = login(viewer)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        try:
+            ctx = browser.new_context(viewport={"width": 1280, "height": 860})
+            ctx.add_cookies(
+                [{"name": name, "value": cookie.value, "url": live_server.url} for name, cookie in client.cookies.items()]
+            )
+            page = ctx.new_page()
+            errors = []
+            console_errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
+
+            page.goto(f"{live_server.url}/s/{org.slug}/{studio_tree.slug}/chat?conversation={session.pk}")
+            cards = page.locator(".assistant-inline-chart")
+            expect(cards).to_have_count(len(charts))
+
+            # Studio developer sees Build full report and it pre-fills the composer.
+            cards.nth(0).get_by_role("button", name="Build full report", exact=True).click()
+            expect(page.locator("#assistantInput")).to_have_value("Build an interactive report from this chart: Records by region")
+            page.locator("#assistantInput").fill("")
+
+            # Expand modal supports % toggle on stacked_bar and traps Tab focus inside the modal.
+            cards.nth(3).get_by_role("button", name="Expand", exact=True).click()
+            modal = page.locator(".assistant-inline-chart-modal")
+            expect(modal).to_be_visible()
+            modal_pct = modal.get_by_role("button", name="%", exact=True)
+            expect(modal_pct).to_be_visible()
+            modal_pct.click()
+            expect(modal_pct).to_have_attribute("aria-pressed", "true")
+            assert modal.evaluate(
+                "() => window.Chart.getChart(document.querySelector('.assistant-inline-chart-modal canvas')).options.scales.y.max === 100"
+            )
+
+            modal.locator("button").last.focus()
+            page.keyboard.press("Tab")
+            assert page.evaluate("() => !!document.activeElement?.closest('.assistant-inline-chart-modal')")
+            page.keyboard.press("Escape")
+            expect(modal).to_have_count(0)
 
             assert errors == []
             assert console_errors == []

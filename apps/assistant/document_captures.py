@@ -10,6 +10,7 @@ import logging
 import re
 import uuid
 from datetime import timedelta
+from urllib.parse import unquote, urlsplit
 
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
@@ -45,23 +46,32 @@ ALLOWED_ORIGINS = ('live_report', 'private_chart', 'import')
 ERROR = 'This capture is unavailable or its source access changed.'
 
 
-def canonicalize_png_bytes(raw: bytes) -> tuple[bytes, int, int]:
+def canonicalize_png_bytes(raw: bytes, *, prevalidated: bool = False) -> tuple[bytes, int, int]:
     """Decode, size-bound, and re-encode PNG bytes to strip ancillary/metadata chunks."""
     if not isinstance(raw, (bytes, bytearray)) or not 0 < len(raw) <= MAX_PNG_BYTES:
         raise work.WorkError('Capture PNG exceeds 1 MiB limit or is empty.')
     data = bytes(raw)
-    try:
-        validate_png(data)
-    except ValueError as exc:
-        raise work.WorkError(str(exc)) from None
+    if not prevalidated:
+        try:
+            validate_png(data, max_dimension=MAX_IMAGE_DIMENSION, max_pixels=MAX_IMAGE_PIXELS)
+        except ValueError as exc:
+            raise work.WorkError(str(exc)) from None
 
-    prev_max_pixels = Image.MAX_IMAGE_PIXELS
-    Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
     try:
         with Image.open(io.BytesIO(data)) as img:
             if img.format != 'PNG':
                 raise work.WorkError('Capture image must be a PNG file.')
-            width, height = img.size
+            raw_w, raw_h = img.size
+            if (
+                not isinstance(raw_w, int) or not isinstance(raw_h, int)
+                or raw_w <= 0 or raw_h <= 0
+                or raw_w > MAX_IMAGE_DIMENSION or raw_h > MAX_IMAGE_DIMENSION
+                or raw_w * raw_h > MAX_IMAGE_PIXELS
+            ):
+                raise work.WorkError('Capture PNG dimensions exceed allowed bounds.')
+            img.load()
+            normalized = ImageOps.exif_transpose(img)
+            width, height = normalized.size
             if (
                 not isinstance(width, int) or not isinstance(height, int)
                 or width <= 0 or height <= 0
@@ -69,8 +79,6 @@ def canonicalize_png_bytes(raw: bytes) -> tuple[bytes, int, int]:
                 or width * height > MAX_IMAGE_PIXELS
             ):
                 raise work.WorkError('Capture PNG dimensions exceed allowed bounds.')
-            img.load()
-            normalized = ImageOps.exif_transpose(img)
             mode = 'RGBA' if 'A' in normalized.getbands() else 'RGB'
             if normalized.mode != mode:
                 normalized = normalized.convert(mode)
@@ -83,13 +91,11 @@ def canonicalize_png_bytes(raw: bytes) -> tuple[bytes, int, int]:
         raise
     except Exception:
         raise work.WorkError('Capture image could not be decoded as a valid PNG.') from None
-    finally:
-        Image.MAX_IMAGE_PIXELS = prev_max_pixels
 
     if not 0 < len(canonical) <= MAX_PNG_BYTES:
         raise work.WorkError('Canonicalized capture PNG exceeds 1 MiB limit.')
     try:
-        validate_png(canonical)
+        validate_png(canonical, max_dimension=MAX_IMAGE_DIMENSION, max_pixels=MAX_IMAGE_PIXELS)
     except ValueError as exc:
         raise work.WorkError(str(exc)) from None
     return canonical, width, height
@@ -105,15 +111,20 @@ def _require_author(studio, actor, session):
     return current, user, conversation
 
 
+def _sanitize_stem(value: str) -> str:
+    return re.sub(r'[^a-zA-Z0-9_-]+', '-', (value or '').strip()).strip('_-').lower()[:64]
+
+
 def _unique_stem(session_id, raw_hint: str, *, fallback: str = 'evidence') -> str:
-    base_raw = re.sub(r'[^a-zA-Z0-9._-]+', '-', (raw_hint or '').strip()).strip('.-_').lower()
-    if not base_raw:
-        base_raw = fallback
-    base_raw = base_raw[:64]
+    base_raw = _sanitize_stem(raw_hint) or _sanitize_stem(fallback) or 'evidence'
     try:
         base = safe_name(base_raw)
     except ValueError:
-        base = fallback
+        fb = _sanitize_stem(fallback)
+        try:
+            base = safe_name(fb) if fb else 'evidence'
+        except ValueError:
+            base = 'evidence'
     existing = {
         s.casefold()
         for s in WorkspaceCapture.objects.filter(session_id=session_id).exclude(
@@ -140,7 +151,7 @@ def _decode_b64_png(b64_text: object) -> bytes:
     if not 0 < len(raw) <= MAX_PNG_BYTES:
         raise work.WorkError('Capture PNG exceeds 1 MiB limit.')
     try:
-        validate_png(raw)
+        validate_png(raw, max_dimension=MAX_IMAGE_DIMENSION, max_pixels=MAX_IMAGE_PIXELS)
     except ValueError as exc:
         raise work.WorkError(str(exc)) from None
     return raw
@@ -151,9 +162,46 @@ def _bounded_filters(raw_filters: object) -> dict:
         return {}
     if not isinstance(raw_filters, dict):
         raise work.WorkError('Capture filters must be a JSON object.')
-    if len(json.dumps(raw_filters, ensure_ascii=True, allow_nan=False).encode('utf-8')) > MAX_FILTERS_JSON_BYTES:
+    try:
+        encoded = json.dumps(raw_filters, ensure_ascii=True, allow_nan=False).encode('utf-8')
+    except (ValueError, TypeError):
+        raise work.WorkError('Capture filter metadata must be valid finite JSON.') from None
+    if len(encoded) > MAX_FILTERS_JSON_BYTES:
         raise work.WorkError('Capture filter metadata exceeds its size limit.')
     return raw_filters
+
+
+def _clean_text(value: object, name: str) -> str:
+    if not isinstance(value, str):
+        raise work.WorkError(f'Capture {name} must be a string.')
+    if '\x00' in value:
+        raise work.WorkError(f'Capture {name} cannot contain NUL bytes.')
+    try:
+        value.encode('utf-8', errors='strict')
+    except UnicodeError:
+        raise work.WorkError(f'Capture {name} must be valid UTF-8 text.') from None
+    return value
+
+
+def _studio_report_url(raw_url: object, *, studio, report) -> str | None:
+    if not raw_url:
+        return None
+    if not isinstance(raw_url, str):
+        raise work.WorkError('Source URL must be a string.')
+    try:
+        url = safe_source_url(raw_url)
+    except ValueError as exc:
+        raise work.WorkError(str(exc)) from None
+    path = unquote(urlsplit(url).path).rstrip('/')
+    allowed = {
+        f'/s/{studio.org.slug}/{studio.slug}/r/{report.slug}',
+        f'/s/{studio.org.slug}/{studio.slug}/r/{report.slug}/index.html',
+        f'/r/{report.slug}',
+        f'/r/{report.slug}/index.html',
+    }
+    if path not in allowed:
+        raise work.WorkError('Capture source_url must match the target studio report.')
+    return url
 
 
 def _iso_timestamp(value: object, *, default=None) -> str:
@@ -182,11 +230,19 @@ def _provenance_summary(row: WorkspaceCapture) -> dict:
     }
 
 
-def _metadata_dict(row: WorkspaceCapture, *, bound_revs: set | None = None, studio=None) -> dict:
+def _metadata_dict(row: WorkspaceCapture, *, bound_revs: set | None = None, studio=None, available: bool = True) -> dict:
     facts = row.origin_facts if isinstance(row.origin_facts, dict) else {}
     expired = row.data_expired_at is not None
-    state = 'data_expired' if expired else row.state
-    summary = _provenance_summary(row)
+    if not available:
+        state = 'unavailable'
+        message = ERROR
+        summary = {'origin': row.origin, 'badge': 'Unavailable'}
+        note = ''
+    else:
+        state = 'data_expired' if expired else row.state
+        message = 'Generated data expired. Your source is saved.' if expired else row.message
+        summary = _provenance_summary(row)
+        note = str(facts.get('note') or '')
     prefix = ''
     if studio is not None:
         prefix = f'/s/{studio.org.slug}/{studio.slug}/api/assistant/sessions/{row.session_id}'
@@ -197,8 +253,8 @@ def _metadata_dict(row: WorkspaceCapture, *, bound_revs: set | None = None, stud
         'origin': row.origin,
         'stem_hint': row.stem_hint,
         'label': row.label,
-        'note': str(facts.get('note') or ''),
-        'message': 'Generated data expired. Your source is saved.' if expired else row.message,
+        'note': note,
+        'message': message,
         'png_sha256': row.png_sha256,
         'png_byte_count': row.png_byte_count,
         'sidecar_byte_count': row.sidecar_byte_count,
@@ -216,6 +272,7 @@ def _metadata_dict(row: WorkspaceCapture, *, bound_revs: set | None = None, stud
 
 def admit(*, studio, actor, session, operation_uuid, origin, raw_payload, stem_hint='', label='', note=''):
     """Admit a new studio-authorized evidence capture into async canonicalization."""
+    recover()
     current, user, conversation = _require_author(studio, actor, session)
     if origin not in ALLOWED_ORIGINS:
         raise work.WorkError('Unsupported capture origin.')
@@ -227,10 +284,16 @@ def admit(*, studio, actor, session, operation_uuid, origin, raw_payload, stem_h
         raise work.WorkError('Capture payload must be a JSON object.')
     if note is not None and not isinstance(note, str):
         raise work.WorkError('Capture note must be a string.')
-    if len(json.dumps(raw_payload, ensure_ascii=True, allow_nan=False).encode('utf-8')) > 1_800_000:
+    _clean_text(stem_hint or '', 'stem_hint')
+    _clean_text(label or '', 'label')
+    try:
+        encoded_payload = json.dumps(raw_payload, ensure_ascii=True, allow_nan=False).encode('utf-8')
+    except (ValueError, TypeError):
+        raise work.WorkError('Capture payload must be valid finite JSON.') from None
+    if len(encoded_payload) > 1_800_000:
         raise work.WorkError('Capture payload exceeds bounded upload size.')
 
-    clean_note = (note or '').replace('\x00', '').strip()[:MAX_NOTE_LEN]
+    clean_note = _clean_text((note or '').replace('\x00', ''), 'note').strip()[:MAX_NOTE_LEN]
     digest_input = {'origin': origin, 'op': str(op_id), 'payload': raw_payload}
     if clean_note:
         digest_input['note'] = clean_note
@@ -255,9 +318,9 @@ def admit(*, studio, actor, session, operation_uuid, origin, raw_payload, stem_h
             raise work.WorkLimitReached(f'This conversation holds at most {MAX_SESSION_CAPTURES} captures; remove unused captures first.')
 
         if origin == 'live_report':
-            slug = str(raw_payload.get('report_slug') or '').strip()
-            comp_id = str(raw_payload.get('component_id') or '').strip()[:120]
-            comp_title = str(raw_payload.get('component_title') or comp_id or 'Chart').strip()[:200]
+            slug = _clean_text(str(raw_payload.get('report_slug') or ''), 'report_slug').strip()
+            comp_id = _clean_text(str(raw_payload.get('component_id') or ''), 'component_id').strip()[:120]
+            comp_title = _clean_text(str(raw_payload.get('component_title') or comp_id or 'Chart'), 'component_title').strip()[:200]
             if not slug or not comp_id:
                 raise work.WorkError('Live report capture requires report_slug and component_id.')
             report = visible_reports(user, Report.objects.filter(studio=current, slug=slug)).first()
@@ -268,14 +331,7 @@ def admit(*, studio, actor, session, operation_uuid, origin, raw_payload, stem_h
             raw_png = _decode_b64_png(raw_payload.get('png_base64'))
             filters = _bounded_filters(raw_payload.get('filters'))
             captured_at = _iso_timestamp(raw_payload.get('captured_at'), default=now)
-            raw_url = raw_payload.get('source_url')
-            if raw_url:
-                try:
-                    source_url = safe_source_url(str(raw_url))
-                except ValueError as exc:
-                    raise work.WorkError(str(exc)) from None
-            else:
-                source_url = None
+            source_url = _studio_report_url(raw_payload.get('source_url'), studio=current, report=report)
             sidecar = {
                 'report_slug': report.slug,
                 'report_name': (report.name or report.slug)[:200],
@@ -306,8 +362,8 @@ def admit(*, studio, actor, session, operation_uuid, origin, raw_payload, stem_h
                 prev_id = uuid.UUID(str(raw_payload.get('preview_id')))
             except (ValueError, TypeError, AttributeError):
                 raise work.WorkError('Private chart capture requires valid work_id, revision_id, and preview_id.') from None
-            comp_id = str(raw_payload.get('component_id') or '').strip()[:120]
-            comp_title = str(raw_payload.get('component_title') or comp_id or 'Draft chart').strip()[:200]
+            comp_id = _clean_text(str(raw_payload.get('component_id') or ''), 'component_id').strip()[:120]
+            comp_title = _clean_text(str(raw_payload.get('component_title') or comp_id or 'Draft chart'), 'component_title').strip()[:200]
             if not comp_id:
                 raise work.WorkError('Private chart capture requires component_id.')
             preview = PreparedPreview.objects.select_related('revision', 'candidate').filter(
@@ -354,7 +410,11 @@ def admit(*, studio, actor, session, operation_uuid, origin, raw_payload, stem_h
         else:
             # 'import' (.trellum-capture.json)
             try:
-                raw_png, source = validate_capture(raw_payload)
+                raw_png, source = validate_capture(
+                    raw_payload,
+                    max_dimension=MAX_IMAGE_DIMENSION,
+                    max_pixels=MAX_IMAGE_PIXELS,
+                )
             except ValueError as exc:
                 raise work.WorkError(str(exc)) from None
             if len(raw_png) > MAX_PNG_BYTES:
@@ -370,8 +430,8 @@ def admit(*, studio, actor, session, operation_uuid, origin, raw_payload, stem_h
             sidecar = dict(source)
             sidecar['report_slug'] = report.slug
             sidecar['report_name'] = (source.get('report_name') or report.name or report.slug)[:200]
-            if not sidecar.get('url'):
-                sidecar['url'] = None
+            sidecar['url'] = _studio_report_url(sidecar.get('url'), studio=current, report=report)
+            sidecar['user_supplied'] = True
             origin_facts = {
                 'verified_origin': 'import',
                 'user_supplied': True,
@@ -433,7 +493,7 @@ def admit(*, studio, actor, session, operation_uuid, origin, raw_payload, stem_h
 
 
 def recover() -> int:
-    """Transition captures with expired worker leases to unconfirmed without releasing bytes silently."""
+    """Transition expired captures to unconfirmed/failed without releasing leased bytes silently."""
     now = timezone.now()
     with transaction.atomic():
         work.lock_scope()
@@ -442,20 +502,35 @@ def recover() -> int:
                 state='running',
                 lease_expires_at__isnull=False,
                 lease_expires_at__lte=now,
-            ).values_list('pk', flat=True)[:100]
+            ).defer('payload', 'origin_facts').order_by('accepted_at')[:100]
         )
-        if stale:
-            WorkspaceCapture.objects.filter(pk__in=stale, state='running').update(
-                state='unconfirmed',
-                payload=None,
-                byte_count=0,
-                retained_byte_count=0,
-                message='Capture processing timed out before confirmation.',
-                finished_at=now,
-                lease_token=None,
-                lease_expires_at=None,
-            )
-    return len(stale)
+        for row in stale:
+            row.state = 'unconfirmed'
+            row.payload = None
+            row.message = 'Capture processing timed out before confirmation.'
+            row.finished_at = now
+            row.lease_token = None
+            row.lease_expires_at = None
+            row.save(update_fields=[
+                'state', 'payload', 'message', 'finished_at', 'lease_token', 'lease_expires_at',
+            ])
+        expired = list(
+            WorkspaceCapture.objects.filter(
+                state='accepted',
+                accepted_at__lte=now - PENDING_TTL,
+            ).defer('payload', 'origin_facts').order_by('accepted_at')[:100]
+        )
+        for row in expired:
+            row.state = 'failed'
+            row.payload = None
+            row.byte_count = 0
+            row.retained_byte_count = 0
+            row.message = 'Capture expired before processing started.'
+            row.finished_at = now
+            row.save(update_fields=[
+                'state', 'payload', 'byte_count', 'retained_byte_count', 'message', 'finished_at',
+            ])
+    return len(stale) + len(expired)
 
 
 @transaction.atomic
@@ -571,7 +646,7 @@ def run_once() -> bool:
     row, token, raw_payload = claimed
     try:
         raw_png = _decode_b64_png(raw_payload.get('raw_png_b64'))
-        canonical_png, width, height = canonicalize_png_bytes(raw_png)
+        canonical_png, width, height = canonicalize_png_bytes(raw_png, prevalidated=True)
         sidecar = validate_source(raw_payload.get('sidecar'))
         sidecar_json = json.dumps(sidecar, ensure_ascii=True, separators=(',', ':'), sort_keys=True)
         if len(sidecar_json.encode('utf-8')) > MAX_SIDECAR_BYTES:
@@ -593,13 +668,20 @@ def run_once() -> bool:
     return True
 
 
-def _load_owned_capture(capture_id, *, studio, actor, session, check_access=True) -> WorkspaceCapture:
+def _load_owned_capture(
+    capture_id, *, studio, actor, session, check_access=True, load_payload=False
+) -> WorkspaceCapture:
     current, user, conversation = work.context(studio=studio, actor=actor, session=session)
     try:
         cap_uuid = uuid.UUID(str(capture_id))
     except (ValueError, TypeError, AttributeError):
         raise PermissionDenied(ERROR) from None
-    row = WorkspaceCapture.objects.filter(pk=cap_uuid, session=conversation, session__studio=current, session__user=user).first()
+    qs = WorkspaceCapture.objects.filter(
+        pk=cap_uuid, session=conversation, session__studio=current, session__user=user
+    )
+    if not load_payload:
+        qs = qs.defer('payload')
+    row = qs.first()
     if row is None:
         raise PermissionDenied(ERROR)
     if check_access and row.provenance:
@@ -613,18 +695,47 @@ def status(capture_id, *, studio, actor, session) -> dict:
     return _metadata_dict(row, studio=studio)
 
 
-def list_captures(*, studio, actor, session) -> list[dict]:
+def list_captures(*, studio, actor, session, include_pins: bool = False):
     current, user, conversation = work.context(studio=studio, actor=actor, session=session)
-    rows = list(WorkspaceCapture.objects.filter(session=conversation).order_by('created_at', 'pk')[:25])
+    rows = list(WorkspaceCapture.objects.defer('payload').filter(session=conversation).order_by('created_at', 'pk')[:25])
+    now = timezone.now()
+    if any(
+        (r.state == 'running' and r.lease_expires_at is not None and r.lease_expires_at <= now)
+        or (r.state == 'accepted' and r.accepted_at <= now - PENDING_TTL)
+        for r in rows
+    ):
+        recover()
+        rows = list(WorkspaceCapture.objects.defer('payload').filter(session=conversation).order_by('created_at', 'pk')[:25])
     if not rows:
-        return []
-    pins = authoring_access.merge(*(r.provenance or [] for r in rows))
-    if pins:
-        authoring_access.authorize(pins, studio=current, actor=user, session=conversation)
+        return ([], []) if include_pins else []
+
+    revoked_ids: set = set()
+    all_pins = authoring_access.merge(*(r.provenance or [] for r in rows))
+    available_pins = all_pins
+    if all_pins:
+        try:
+            authoring_access.authorize(all_pins, studio=current, actor=user, session=conversation)
+        except PermissionDenied:
+            valid_pins = []
+            for r in rows:
+                row_pins = r.provenance or []
+                if not row_pins:
+                    continue
+                try:
+                    authoring_access.authorize(row_pins, studio=current, actor=user, session=conversation)
+                    valid_pins.append(row_pins)
+                except PermissionDenied:
+                    revoked_ids.add(r.pk)
+            available_pins = authoring_access.merge(*valid_pins) if valid_pins else []
+
     bound_ids = set(
         RevisionCapture.objects.filter(capture_id__in=[r.pk for r in rows]).values_list('capture_id', flat=True)
     )
-    return [_metadata_dict(r, bound_revs=bound_ids, studio=current) for r in rows]
+    items = [
+        _metadata_dict(r, bound_revs=bound_ids, studio=current, available=r.pk not in revoked_ids)
+        for r in rows
+    ]
+    return (items, available_pins) if include_pins else items
 
 
 @transaction.atomic
@@ -648,7 +759,9 @@ def delete_capture(capture_id, *, studio, actor, session) -> dict:
 
 
 def deliver_image(capture_id, *, studio, actor, session) -> bytes:
-    row = _load_owned_capture(capture_id, studio=studio, actor=actor, session=session, check_access=True)
+    row = _load_owned_capture(
+        capture_id, studio=studio, actor=actor, session=session, check_access=True, load_payload=True
+    )
     if row.data_expired_at is not None:
         raise GeneratedDataExpired()
     if row.state != 'ready' or not isinstance(row.payload, dict) or not row.payload.get('png_b64'):
@@ -677,7 +790,7 @@ def resolve_for_save(capture_ids, *, studio, actor, session) -> tuple[list[tuple
         return [], [], []
     rows = {
         row.pk: row
-        for row in WorkspaceCapture.objects.filter(
+        for row in WorkspaceCapture.objects.defer('payload').filter(
             pk__in=unique_ids,
             session=conversation,
             session__studio=current,

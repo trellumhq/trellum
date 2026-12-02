@@ -21,7 +21,7 @@
           <button type="button" class="ui-btn ghost" id="privateAnalysisBack">← Back to chat</button>
           <span class="assistant-analysis-toolbar-spacer" aria-hidden="true"></span>
           <button type="button" class="ui-btn ghost" id="privateAnalysisAsk">Ask about this analysis</button>
-          <button type="button" class="ui-btn primary" id="privateAnalysisBuildReport">Build report from this</button>
+          <button type="button" class="ui-btn primary" id="privateAnalysisBuildReport"{% if not regeneration_author %} hidden{% endif %}>Build report from this</button>
         </div>
         <div id="privateAnalysisContent"></div>
       </section>
@@ -32,7 +32,7 @@
           <button type="button" class="ui-btn primary" id="privateReportKeep" hidden>Keep this version</button>
           <button type="button" class="ui-btn primary" id="privateReportPrepare" hidden>Prepare preview</button>
           <button type="button" class="ui-btn ghost" id="privateReportCancel" hidden>Cancel preparation</button>
-          <button type="button" class="ui-btn ghost" id="publicationReviewOpen">Review publication</button>
+          <button type="button" class="ui-btn ghost" id="publicationReviewOpen"{% if not regeneration_author %} hidden{% endif %}>Review publication</button>
           <button type="button" class="ui-btn ghost" id="privateReportClose">Close report</button>
         </div>
         <div class="assistant-review-bar" id="privateReviewBar" role="toolbar" aria-label="Report review tools">
@@ -80,7 +80,7 @@
           <div class="compact-footer"><button type="button" class="ui-btn ghost" id="compactBack">Back to report</button><button type="button" class="ui-btn ghost" id="compactCheck" hidden>Check report again</button><button type="button" class="ui-btn ghost" id="compactCancel" hidden>Stop publishing</button><a class="ui-btn ghost" id="compactOpen" hidden>Open report</a><button type="button" class="ui-btn primary" id="compactPublish" disabled>Publish report</button></div>
         </section>
         <section id="publicationReview" aria-label="Review publication" hidden>
-          <h2 id="publicationHeading">Review publication</h2>
+          <h2 id="publicationHeading" tabindex="-1">Review publication</h2>
           <p>Review the complete unchanged report directory. Partial files and relocated dependencies are not supported.</p>
           <div id="publicationSetup">
           <label for="publicationAudience">Portal report audience</label>

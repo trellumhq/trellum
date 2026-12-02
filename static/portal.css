@@ -1474,8 +1474,8 @@ dialog.ops-diag-dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
         display: flex; align-items: center; gap: 6px; color: var(--text2);
         font-size: 12px;
     }
-    .list-sort-select {
-        min-height: 44px; padding: 7px 30px 7px 10px;
+    .summary-right .list-sort-select {
+        min-height: 44px; height: auto; padding: 7px 30px 7px 10px;
         border: 1px solid var(--border); border-radius: 8px;
         background: var(--bg-card); color: var(--text); font: 16px/1.4 var(--font);
     }

@@ -78,10 +78,15 @@ unconfirmed outcomes remain distinct and have no candidate reference.
 A terminal metadata reference alone is not answer evidence. Resume now performs
 result integration before consuming the continuation:
 
-- Analysis is normalized through `analysis_results.read_result` and compared
-  with the exact candidate/run/work/revision/content binding. The saved tool
-  result changes to `status=analysis_result, validated=true`, meaning typed
-  document validation only. It does not validate calculations or semantics.
+- Analysis is normalized through `apps.assistant.analysis_results.read_result(candidate, *, studio, actor, session)`
+  and compared with the exact candidate/run/work/revision/content binding. It
+  accepts only completed, stopped, quarantined analysis candidates, authorizes
+  the current owner/org/studio/originating chat and inherited source/report
+  policies before decryption, freshly checks authority and binding after
+  normalization, and raises a fixed `PermissionDenied` on any invalid or
+  unavailable case. The saved tool result changes to
+  `status=analysis_result, validated=true`, meaning typed document validation
+  only. It does not validate calculations or semantics.
 - For reports, installed-package identity is inspected before entering the
   resume transaction. The transaction admits native preview preparation with
   deterministic key `chat-run:<run UUID>` and saves its acknowledgement with

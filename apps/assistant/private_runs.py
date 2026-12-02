@@ -203,10 +203,11 @@ def _resume(session, *, actor, studio, run_uuid, provider_identity, renderer=Non
     if work.WorkRevision.objects.filter(work=source, number__gt=run.input_revision.number).exists():
         raise PermissionDenied('The private source changed.')
     if run.state == AgentRun.SUCCEEDED:
+        from . import preview_process
         from .candidate_access import read_candidate
         candidate_id = run.candidates.values_list('pk', flat=True).get()
         candidate, revision, source, binding, _ = read_candidate(candidate_id,
-            content=False, max_bytes=2 * 1024 * 1024, kind=run.kind, **context)
+            content=False, max_bytes=preview_process.MAX_INPUT if run.kind == 'report' else 2 * 1024 * 1024, kind=run.kind, **context)
         payload.update(candidate_id=str(candidate.pk), candidate_binding=binding,
             content_sha256=candidate.manifest[0]['sha256'],
             status='candidate_reference', validated=False,

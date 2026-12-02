@@ -134,3 +134,49 @@ def test_doughnut_bucketing_and_validation_bounds():
 
     with pytest.raises(PreviewError):
         build_inline_chart({"type": "bar", "title": "Bad key", "x": "cat", "y": ["amt"], "extra": 1}, cols, rows)
+
+
+def test_bar_top_n_preserves_null_and_stacked_y_labels_collision_guarded():
+    cols = ["cat", "amt"]
+    rows = [["NegHigh", -5], ["Missing", None], ["NegLow", -20], ["Pos", 10]]
+    chart = build_inline_chart(
+        {"type": "bar", "title": "Top 2 with null", "x": "cat", "y": ["amt"], "top_n": 2},
+        cols,
+        rows,
+    )
+    assert chart["labels"] == ["Pos", "NegHigh", "Other (2 items)"]
+    assert chart["datasets"][0]["data"] == [10, -5, -20]
+
+    # All-null tail keeps Other as None rather than 0.
+    many_nulls = [[f"N{i}", None] for i in range(22)] + [["Valid", 5]]
+    capped = build_inline_chart(
+        {"type": "bar", "title": "Null tail", "x": "cat", "y": ["amt"]},
+        cols,
+        many_nulls,
+    )
+    assert capped["labels"][0] == "Valid"
+    assert capped["datasets"][0]["data"][0] == 5
+    assert capped["datasets"][0]["data"][-1] is None
+
+    # y_labels matching x is rejected cleanly; stack_by with y_labels rejected; stack_by value matching x works.
+    wide_cols = ["month", "a", "b"]
+    wide_rows = [["Jan", 10, 20]]
+    with pytest.raises(PreviewError):
+        build_inline_chart(
+            {"type": "stacked_bar", "title": "Collision", "x": "month", "y": ["a", "b"], "y_labels": ["month", "B"]},
+            wide_cols,
+            wide_rows,
+        )
+    with pytest.raises(PreviewError):
+        build_inline_chart(
+            {"type": "stacked_bar", "title": "Stack labels", "x": "month", "stack_by": "a", "value": "b", "y_labels": ["X"]},
+            wide_cols,
+            wide_rows,
+        )
+    long_chart = build_inline_chart(
+        {"type": "stacked_bar", "title": "Value matches x", "x": "month", "stack_by": "channel", "value": "orders"},
+        ["month", "channel", "orders"],
+        [["Jan", "month", 15], ["Jan", "organic", 25]],
+    )
+    assert long_chart["labels"] == ["Jan"]
+    assert {ds["label"]: ds["data"] for ds in long_chart["datasets"]} == {"organic": [25], "month": [15]}

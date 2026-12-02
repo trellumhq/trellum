@@ -22,10 +22,12 @@ ip = ipaddress.ip_address(sys.argv[1])
 assert ip.version == 4 and (ip.is_loopback or any(ip in ipaddress.ip_network(n) for n in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'))), 'Private IPv4 or loopback binding required'
 PY
 review_compose() { docker compose -p "$PROJECT" -f scripts/demo/compose.chat-review.yml "$@"; }
-if [ "${1:-}" = --down ]; then
-  review_compose down -v
-  exit 0
-fi
+for arg in "$@"; do
+  if [ "$arg" = --down ]; then
+    review_compose down -v
+    exit 0
+  fi
+done
 if [ ! -e "$ENV_FILE" ]; then
   umask 077
   "$python_bin" - "$ENV_FILE" "$TRELLUM_BIND_ADDRESS" "$TRELLUM_PORT" "$PROJECT" "$review_user" "$review_db" <<'PY'

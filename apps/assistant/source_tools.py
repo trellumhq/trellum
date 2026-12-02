@@ -86,7 +86,7 @@ def execute(toolbox, name, args):
             from django.core.exceptions import ValidationError
             from apps.assistant.source_access import resolved_fields, validate_grant
             from apps.assistant.source_models import TABULAR_TYPES
-            from trellum.data.assistant_http_api import parse_bool
+            from trellum.data.assistant_http_api import parse_bool, parse_post_paths
             import os
             sources_out = []
             valid_grants = []
@@ -108,14 +108,18 @@ def execute(toolbox, name, args):
                 elif g.datasource.type == "http_api":
                     valid_grants.append(g)
                     if len(sources_out) < 25:
-                        sources_out.append({
+                        allow_post_flag = parse_bool(fields.get("allow_post"), default=False)
+                        entry = {
                             "source_id": g.pk,
                             "name": g.datasource.name,
                             "type": "http_api",
                             "base_url": str(fields.get("base_url") or ""),
-                            "allow_post": parse_bool(fields.get("allow_post"), default=False),
+                            "allow_post": allow_post_flag,
                             "description": g.datasource.description or "",
-                        })
+                        }
+                        if allow_post_flag:
+                            entry["allowed_post_paths"] = parse_post_paths(fields.get("allowed_post_paths"))
+                        sources_out.append(entry)
                 elif g.datasource.type in TABULAR_TYPES:
                     valid_grants.append(g)
                     if len(sources_out) < 25:
@@ -129,7 +133,7 @@ def execute(toolbox, name, args):
                         if g.datasource.type in ("file", "onedrive") and raw_path:
                             entry["file_name"] = os.path.basename(raw_path)
                         sources_out.append(entry)
-            authorized_ds_ids = {g.datasource_id for g in valid_grants}
+            authorized_ds_ids = None if len(grants) > 25 else {g.datasource_id for g in valid_grants}
             restricted, restricted_truncated = discoverable_restricted_sources(
                 toolbox.studio, toolbox.actor, session=toolbox.session,
                 search=search, authorized_ds_ids=authorized_ds_ids, limit=25,
@@ -234,6 +238,8 @@ def execute(toolbox, name, args):
         return "Error: " + str(exc)
     except source_queries.PendingLimitReached:
         return "Error: A source read is already queued or running. Wait for its result before submitting another."
+    except source_queries.QueryAdmissionError as exc:
+        return "Error: " + (str(exc) or "Invalid source read request.")
     except ValueError as exc:
         if name in ("fetch_api_source", "read_tabular_source"):
             return "Error: " + (str(exc) or "Invalid source read request.")

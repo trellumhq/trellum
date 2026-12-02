@@ -77,14 +77,15 @@ def _envelope(title, document, *, max_output):
               'runtime': __version__, 'source_url': source_url(), 'licence': LICENSE_ID,
               'licence_text': Path(__file__).resolve().parents[1].joinpath('LICENSE').read_text()}
     if len(json.dumps(result, ensure_ascii=True).encode()) > max_output:
-        raise ValueError('Output limit')
+        raise PreviewError('$', 'prepared output exceeds limit', 'resource-limit')
     return result
 
 
 def prepare(payload):
     parsed = _parse(payload)
     if isinstance(parsed, dict) and parsed.get('kind') == DOCUMENT_KIND:
-        if isinstance(payload, (bytes, bytearray)) and len(payload) > MAX_DOCUMENT_INPUT_BYTES:
+        if (isinstance(payload, (bytes, bytearray)) and len(payload) > MAX_DOCUMENT_INPUT_BYTES
+                or isinstance(payload, str) and len(payload.encode('utf-8', errors='ignore')) > MAX_DOCUMENT_INPUT_BYTES):
             raise PreviewError('$', 'document payload exceeds 4 MiB', 'resource-limit')
         title, document = render_analysis_document(parsed)
         scripts = _Scripts()

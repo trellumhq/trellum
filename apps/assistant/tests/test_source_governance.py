@@ -609,3 +609,187 @@ def test_datasource_lists_keep_flat_queries_with_ai_governance(org, studio, org_
         r_org = client.get(f"/orgs/{org.slug}/settings/datasources")
     assert r_org.status_code == 200
     assert len(org_q) <= 28, len(org_q)
+
+
+def test_soc3_disabled_policy_or_grant_with_principals_blocks_quick_approve_and_preserves_draft(
+    org, studio, org_admin, make_user, grant_studio, make_group, attach_group, assistant_config, login,
+):
+    other = make_user("other-member@demo.example", org=org)
+    requester = make_user("req-soc3@demo.example", org=org)
+    grant_studio(requester, studio, roles.DEVELOPER)
+    org_ds = DataSource.objects.create(
+        org=org, name="soc3_org_api", type="http_api",
+        config={"base_url": "https://org-soc3.example.com/v1", "auth_mode": "none"},
+    )
+    pol = OrgSourcePolicy.objects.create(org=org, datasource=org_ds, enabled=False)
+    pol.users.add(other)
+    req_org = SourceAccessRequest.objects.create(org=org, studio=studio, datasource=org_ds, requester=requester, reason="Need API")
+
+    o_client = login(org_admin)
+    # One-click Approve is hidden in org datasources and edit #ai-access, and POST approve returns 400
+    list_html = o_client.get(f"/orgs/{org.slug}/settings/datasources").content.decode()
+    assert "Review in AI access" in list_html
+    resp_block = o_client.post(
+        f"/orgs/{org.slug}/settings/datasources/access-requests/{req_org.pk}/decide",
+        {"action": "approve"},
+        HTTP_X_TRELLUM_FORM="1",
+    )
+    assert resp_block.status_code == 400
+    pol.refresh_from_db()
+    req_org.refresh_from_db()
+    assert pol.enabled is False and list(pol.users.all()) == [other]
+    assert req_org.status == SourceAccessRequest.PENDING
+
+    # Non-JS invalid org_policy_save re-renders edit.html 400 and preserves draft selections (never discards!)
+    bad_save = o_client.post(
+        f"/orgs/{org.slug}/settings/datasources/soc3_org_api/access",
+        {"revision": pol.revision, "enabled": "on", "ai_discoverable": "false"},
+    )
+    assert bad_save.status_code == 400
+    assert 'value="false" selected' in bad_save.content.decode()
+
+    # Studio grant disabled with existing principals also blocks one-click approve
+    studio_ds = DataSource.objects.create(
+        studio=studio, name="soc3_studio_api", type="http_api",
+        config={"base_url": "https://st-soc3.example.com/v1", "auth_mode": "none"},
+    )
+    sg = SourceReadGrant.objects.create(studio=studio, datasource=studio_ds, enabled=False)
+    sg.users.add(other)
+    req_st = SourceAccessRequest.objects.create(org=org, studio=studio, datasource=studio_ds, requester=requester)
+    resp_st = o_client.post(
+        f"/s/{org.slug}/{studio.slug}/settings/assistant-sources/access-requests/{req_st.pk}/decide",
+        {"action": "approve"},
+        HTTP_X_TRELLUM_FORM="1",
+    )
+    assert resp_st.status_code == 400
+    sg.refresh_from_db()
+    req_st.refresh_from_db()
+    assert sg.enabled is False and req_st.status == SourceAccessRequest.PENDING
+
+
+def test_revoked_card_ineligible_request_org_ceiling_preservation_500_cap_and_csp(
+    settings, org, studio, org_admin, make_user, grant_studio, make_group, attach_group, assistant_config, login,
+):
+    import re
+    from django.contrib.auth import get_user_model
+    from apps.assistant.source_grant_forms import SourceGrantForm
+    from apps.assistant.source_views import hydrate_source_access_cards
+    from apps.orgs.models import OrgMembership, PermissionGroupGrant
+
+    settings.TRELLUM_REPORT_SCOPED_ACCESS_READY = True
+    dev = make_user("dev-r09@demo.example", org=org)
+    grant_studio(dev, studio, roles.DEVELOPER)
+    restricted_viewer = make_user("rviewer@demo.example", org=org)
+    rviewer_group = make_group("Restricted Viewers")
+    attach_group(restricted_viewer, rviewer_group)
+    PermissionGroupGrant.objects.create(
+        group=rviewer_group,
+        studio=studio,
+        role=roles.VIEWER,
+        viewer_scope=PermissionGroupGrant.REPORT_SCOPE_SELECTED,
+    )
+
+    ds = DataSource.objects.create(
+        org=org, name="r09_api", type="http_api",
+        config={"base_url": "https://r09.example.com/v1", "auth_mode": "none"},
+    )
+    pol = OrgSourcePolicy.objects.create(org=org, datasource=ds, enabled=True)
+    pol.users.add(dev, restricted_viewer)
+    sg = SourceReadGrant.objects.create(studio=studio, datasource=ds, enabled=True)
+    sg.users.add(dev, restricted_viewer)
+
+    # 1. group_detail hides AI sources from restricted viewers without full studio visibility
+    o_client = login(org_admin)
+    eff_html = o_client.get(f"/orgs/{org.slug}/settings/groups/{rviewer_group.pk}?tab=effective&member={restricted_viewer.pk}").content.decode()
+    assert "AI data sources" not in eff_html
+
+    # 2. hydrate_source_access_cards resets stale approved cards when grant is revoked
+    SourceAccessRequest.objects.create(
+        org=org, studio=studio, datasource=ds, requester=dev, status=SourceAccessRequest.APPROVED,
+    )
+    sg.enabled = False
+    sg.save()
+    transcript = [{"role": "tool", "source_access_card": {"datasource_name": "r09_api", "already_authorized": True, "request_status": "approved"}}]
+    hydrate_source_access_cards(studio, dev, transcript)
+    card = transcript[0]["source_access_card"]
+    assert card["already_authorized"] is False and card["request_status"] == "none"
+
+    # 3. settings_page saving enabled=False with missing org ceiling preserves disabled studio principals
+    pol.enabled = False
+    pol.save()
+    grant_path = f"/s/{org.slug}/{studio.slug}/settings/assistant-sources"
+    keep_res = o_client.post(grant_path, {"datasource": ds.pk, "revision": sg.revision, "enabled": ""}, HTTP_X_TRELLUM_FORM="1")
+    assert keep_res.status_code == 200
+    sg.refresh_from_db()
+    assert set(sg.users.values_list("pk", flat=True)) == {dev.pk, restricted_viewer.pk}
+
+    # 4. Ineligible source cannot be requested via POST source_access_requests (404)
+    bad_api = DataSource.objects.create(studio=studio, name="bad_post_req", type="http_api", config={"base_url": "https://bad.example.com/v1", "auth_mode": "none", "allow_post": True})
+    req_resp = login(dev).post(
+        f"/s/{org.slug}/{studio.slug}/api/assistant/source-access-requests",
+        data=json.dumps({"datasource_name": "bad_post_req"}),
+        content_type="application/json",
+    )
+    assert req_resp.status_code == 404
+
+    # 5. Revocation (enabled=False) succeeds even if source is now ineligible!
+    o_client = login(org_admin)
+    sg_bad = SourceReadGrant.objects.create(studio=studio, datasource=DataSource.objects.create(studio=studio, name="temp_api", type="http_api", config={"base_url": "https://t.example.com/v1", "auth_mode": "none"}), enabled=True)
+    sg_bad.users.add(dev)
+    DataSource.objects.filter(pk=sg_bad.datasource_id).update(config={"base_url": "https://t.example.com/v1", "auth_mode": "none", "allow_post": True})
+    rev_res = o_client.post(grant_path, {"datasource": sg_bad.datasource_id, "revision": 1, "enabled": ""}, HTTP_X_TRELLUM_FORM="1")
+    assert rev_res.status_code == 200
+    assert SourceReadGrant.objects.get(pk=sg_bad.pk).enabled is False
+
+    # 6. >500-user cap flags approve_request_limit_reached instead of silently truncating
+    bulk_users = get_user_model().objects.bulk_create([get_user_model()(email=f"cap-{i}@demo.example") for i in range(500)])
+    OrgMembership.objects.bulk_create([OrgMembership(user=u, org=org) for u in bulk_users])
+    cap_ds = DataSource.objects.create(studio=studio, name="cap_ds", type="http_api", config={"base_url": "https://cap.example.com/v1", "auth_mode": "none"})
+    cap_sg = SourceReadGrant.objects.create(studio=studio, datasource=cap_ds, enabled=True)
+    cap_sg.users.set(bulk_users)
+    cap_req = SourceAccessRequest.objects.create(org=org, studio=studio, datasource=cap_ds, requester=dev)
+    cap_form = SourceGrantForm(studio=studio, grant=cap_sg, base_url=grant_path, approve_request=cap_req)
+    assert cap_form.approve_request_limit_reached is True
+
+    # 7. CSP check across all 4 governance/editor templates: zero executable inline <script> or on*= handlers
+    urls = [
+        grant_path + f"?source={ds.pk}",
+        f"/orgs/{org.slug}/settings/datasources/r09_api/edit",
+        f"/orgs/{org.slug}/settings/datasources",
+        f"/orgs/{org.slug}/settings/groups/{rviewer_group.pk}?tab=effective&member={restricted_viewer.pk}",
+    ]
+    for page_url in urls:
+        body = o_client.get(page_url).content.decode()
+        inline_scripts = [
+            tag for tag in re.findall(r"<script\b[^>]*>", body, re.I)
+            if "src=" not in tag.lower() and 'type="application/json"' not in tag.lower()
+        ]
+        assert not inline_scripts, (page_url, inline_scripts)
+        assert not re.search(r"\son(?:click|submit|change|input|load|error)=", body, re.I), page_url
+
+
+def test_bare_assistant_sources_page_preselects_first_source_and_saves_grant(studio, org_admin, member, login):
+    ds = DataSource.objects.create(
+        studio=studio,
+        name="bare_first_api",
+        type="http_api",
+        config={"base_url": "https://bare.example.com/v1", "auth_mode": "none"},
+    )
+    sg = SourceReadGrant.objects.create(studio=studio, datasource=ds, enabled=True, revision=2)
+    client = login(org_admin)
+    grant_path = f"/s/{studio.org.slug}/{studio.slug}/settings/assistant-sources"
+    get_res = client.get(grant_path)
+    assert get_res.status_code == 200
+    html = get_res.content.decode()
+    assert f'name="datasource" value="{ds.pk}"' in html
+    assert 'name="revision" value="2"' in html
+
+    post_res = client.post(
+        grant_path,
+        {"datasource": str(ds.pk), "revision": "2", "enabled": "on", "users": [str(member.pk)]},
+        HTTP_X_TRELLUM_FORM="1",
+    )
+    assert post_res.status_code == 200
+    sg.refresh_from_db()
+    assert sg.revision == 3
+    assert set(sg.users.values_list("pk", flat=True)) == {member.pk}

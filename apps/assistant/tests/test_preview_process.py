@@ -77,6 +77,7 @@ def isolated_probe(installed_package):
 
 def test_real_filesystem_network_environment_and_resource_profile(isolated_probe,monkeypatch,tmp_path):
     secret_file=tmp_path/'HOST-SOURCE-SECRET';secret_file.write_text('host private source')
+    repo_root=str(Path(__file__).resolve().parents[3])
     monkeypatch.setenv('DATABASE_URL','postgresql://secret')
     monkeypatch.setenv('OPENAI_API_KEY','secret-provider')
     installed=isolated_probe('''
@@ -84,7 +85,7 @@ import json,os,resource,socket,sys
 resource.setrlimit(resource.RLIMIT_NPROC,(16,16))
 data=json.loads(sys.stdin.read())
 observed={'env':dict(os.environ),'cwd':os.getcwd(),'source_visible':os.path.exists(data['host_path']),
-          'home_visible':os.path.exists('/home/haarbal/projects/trellum'),
+          'home_visible':os.path.exists(data['repo_path']),
           'root_entries':os.listdir('/'),
           'limits':{k:resource.getrlimit(getattr(resource,k)) for k in ['RLIMIT_AS','RLIMIT_CPU','RLIMIT_NPROC','RLIMIT_NOFILE','RLIMIT_FSIZE']}}
 try:
@@ -92,7 +93,7 @@ try:
 except OSError: observed['network']=False
 print(json.dumps({'protocol':1,'title':'Synthetic isolation probe','html':json.dumps(observed),'runtime':'test','source_url':'https://example.invalid','licence':'AGPL-3.0-only','licence_text':'Synthetic test licence metadata'}))
 ''')
-    result=process.render(json.dumps({'host_path':str(secret_file)}).encode(),installed,alive=lambda:True)
+    result=process.render(json.dumps({'host_path':str(secret_file),'repo_path':repo_root}).encode(),installed,alive=lambda:True)
     observed=json.loads(result['html'])
     assert not observed['source_visible'] and not observed['home_visible'] and not observed['network']
     assert observed['cwd']=='/tmp' and 'DATABASE_URL' not in observed['env'] and 'OPENAI_API_KEY' not in observed['env']

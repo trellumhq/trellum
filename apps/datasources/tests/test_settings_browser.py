@@ -8,12 +8,10 @@ ROOT = Path(__file__).resolve().parents[3]
 
 
 def page_html(*, test_timeout=30000):
-    source = (ROOT / "templates/datasources/settings.html").read_text(encoding="utf-8")
-    script = source.rsplit("<script>", 1)[1].split("</script>", 1)[0]
-    script = script.replace("{% if org_page %}true{% else %}false{% endif %}", "false")
-    script = script.replace("{{ max_upload_bytes }}", "0").replace("{{ test_url_base }}", "/api/datasources/")
+    script = (ROOT / "static/datasource-editor.js").read_text(encoding="utf-8")
     script = script.replace("}, 30000);", "}, " + str(test_timeout) + ");")
     driver = (ROOT / "static/settings-forms.js").read_text(encoding="utf-8")
+    mgmt = (ROOT / "static/management.js").read_text(encoding="utf-8")
     css = (ROOT / "static/ui.css").read_text(encoding="utf-8")
     return f"<style>{css}</style>" + """
       <meta charset="utf-8"><body class="mgmt"><main>
@@ -53,6 +51,7 @@ def page_html(*, test_timeout=30000):
         <button type="submit">Save</button>
       </form><form data-settings-form><input name="other" value="Untouched"><button>Save other</button></form>
       <div style="height:1200px"></div>
+      <div id="ds-page-config" hidden data-org-page="" data-max-upload-bytes="0" data-test-url-base="/api/datasources/"></div>
       <script id="type-fields" type="application/json">{"postgres":[]}</script>
       <script>
         window.requests = []; window.saveCount = 0;
@@ -83,7 +82,7 @@ def page_html(*, test_timeout=30000):
           };
         };
       </script>
-    """ + f"<script>{script}</script><script>{driver}</script>"
+    """ + f"<script>{script}</script><script>{driver}</script><script>{mgmt}</script>"
 
 
 def load_page(page, **kwargs):

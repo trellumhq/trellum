@@ -23,6 +23,88 @@ def _check(condition):
         raise PermissionDenied(ERROR)
 
 
+def verify_candidate_receipt(
+    *,
+    candidate_id,
+    run_id,
+    revision_id,
+    kind,
+    source_hash,
+    provenance,
+    input_hash,
+    request_sha256,
+    input_manifest_sha256,
+    termination_report_sha256,
+    quarantine_sha256,
+    manifest,
+    byte_count,
+    file_count,
+    record_receipt,
+    record_lease_token,
+    record_input_hash,
+    max_bytes=None,
+):
+    from apps.runner.analysis_backend import digest
+
+    receipt = decode(record_receipt)
+    if not (
+        receipt.phase.value == 'terminated'
+        and type(receipt.exit_code) is int
+        and receipt.exit_code == 0
+        and receipt.identity.execution_id == run_id
+        and receipt.identity.attempt_id == record_lease_token
+        and type(receipt.identity.fence) is int
+        and receipt.identity.fence == 1
+        and record_input_hash == input_hash
+        and receipt.input_revision == revision_id
+        and receipt.sandbox_id is not None
+        and receipt.request_sha256 == request_sha256
+        and receipt.content_hash == input_manifest_sha256
+        and 'destroy' in receipt.mutations
+        and receipt.stop_requested_at is not None
+        and len(manifest) == 1
+        and file_count == 1
+    ):
+        return None, None
+    entry = manifest[0]
+    if not (
+        set(entry) == {'path', 'media_type', 'sha256', 'byte_count'}
+        and entry['path'] == 'result.json'
+        and entry['media_type'] == 'application/json'
+        and type(entry['byte_count']) is int
+        and (0 < entry['byte_count'] <= max_bytes if max_bytes is not None else entry['byte_count'] > 0)
+        and stored_size_matches(byte_count, entry['byte_count'], contract=receipt.execution_contract, kind=kind)
+        and re.fullmatch('[a-f0-9]{64}', entry['sha256']) is not None
+        and re.fullmatch('[a-f0-9]{64}', termination_report_sha256) is not None
+    ):
+        return None, None
+    quarantine = digest(
+        (
+            receipt.request_sha256,
+            receipt.sandbox_id,
+            [(entry['path'], entry['media_type'], entry['sha256'], entry['byte_count'])],
+        )
+    )
+    if quarantine != quarantine_sha256:
+        return None, None
+    binding = work.digest(
+        {
+            'candidate': str(candidate_id),
+            'run': str(run_id),
+            'revision': str(revision_id),
+            'source': source_hash,
+            'provenance': provenance,
+            'manifest': manifest,
+            'request': request_sha256,
+            'input_manifest': input_manifest_sha256,
+            'termination': termination_report_sha256,
+            'quarantine': quarantine_sha256,
+            'receipt': record_receipt,
+        }
+    )
+    return receipt, binding
+
+
 def read_candidate(identifier, *, studio, actor, session, content=False, max_bytes, kind=None):
     current, user, conversation = work.context(studio=studio, actor=actor, session=session)
     try:
@@ -56,53 +138,28 @@ def read_candidate(identifier, *, studio, actor, session, content=False, max_byt
     _check(pins == candidate.provenance and all(p in pins for p in merge(revision.provenance)))
     try:
         record = AnalysisExecutionReceipt.objects.get(pk=run.pk)
-        receipt = decode(record.receipt)
-        _check(
-            receipt.phase.value == 'terminated'
-            and type(receipt.exit_code) is int
-            and receipt.exit_code == 0
-            and receipt.identity.execution_id == run.pk
-            and receipt.identity.attempt_id == record.lease_token
-            and type(receipt.identity.fence) is int
-            and receipt.identity.fence == 1
-            and record.input_hash == candidate.input_hash
-            and receipt.input_revision == revision.pk
-            and receipt.sandbox_id is not None
-            and receipt.request_sha256 == candidate.request_sha256
-            and receipt.content_hash == candidate.input_manifest_sha256
-            and 'destroy' in receipt.mutations
-            and receipt.stop_requested_at is not None
+        receipt, binding = verify_candidate_receipt(
+            candidate_id=candidate.pk,
+            run_id=run.pk,
+            revision_id=revision.pk,
+            kind=run.kind,
+            source_hash=revision.source_hash,
+            provenance=pins,
+            input_hash=candidate.input_hash,
+            request_sha256=candidate.request_sha256,
+            input_manifest_sha256=candidate.input_manifest_sha256,
+            termination_report_sha256=candidate.termination_report_sha256,
+            quarantine_sha256=candidate.quarantine_sha256,
+            manifest=candidate.manifest,
+            byte_count=candidate.byte_count,
+            file_count=candidate.file_count,
+            record_receipt=record.receipt,
+            record_lease_token=record.lease_token,
+            record_input_hash=record.input_hash,
+            max_bytes=max_bytes,
         )
-        _check(len(candidate.manifest) == 1 and candidate.file_count == 1)
+        _check(receipt is not None)
         manifest = candidate.manifest[0]
-        _check(
-            set(manifest) == {'path', 'media_type', 'sha256', 'byte_count'}
-            and manifest['path'] == 'result.json'
-            and manifest['media_type'] == 'application/json'
-            and type(manifest['byte_count']) is int
-            and 0 < manifest['byte_count'] <= max_bytes
-            and stored_size_matches(candidate.byte_count, manifest['byte_count'],
-                                    contract=receipt.execution_contract, kind=run.kind)
-            and re.fullmatch('[a-f0-9]{64}', manifest['sha256']) is not None
-            and re.fullmatch('[a-f0-9]{64}', candidate.termination_report_sha256) is not None
-        )
-        from apps.runner.analysis_backend import digest
-
-        quarantine = digest(
-            (
-                receipt.request_sha256,
-                receipt.sandbox_id,
-                [
-                    (
-                        manifest['path'],
-                        manifest['media_type'],
-                        manifest['sha256'],
-                        manifest['byte_count'],
-                    )
-                ],
-            )
-        )
-        _check(quarantine == candidate.quarantine_sha256)
     except (
         AnalysisExecutionReceipt.DoesNotExist,
         KeyError,
@@ -118,21 +175,6 @@ def read_candidate(identifier, *, studio, actor, session, content=False, max_byt
             candidate_evidence(candidate, revision, dict(studio=current, actor=user, session=conversation))
         except (AnalysisError, KeyError, TypeError, ValueError, ImproperlyConfigured):
             raise PermissionDenied(ERROR) from None
-    binding = work.digest(
-        {
-            'candidate': str(candidate.pk),
-            'run': str(run.pk),
-            'revision': str(revision.pk),
-            'source': revision.source_hash,
-            'provenance': pins,
-            'manifest': candidate.manifest,
-            'request': candidate.request_sha256,
-            'input_manifest': candidate.input_manifest_sha256,
-            'termination': candidate.termination_report_sha256,
-            'quarantine': candidate.quarantine_sha256,
-            'receipt': record.receipt,
-        }
-    )
     payload = None
     if content:
         if candidate.data_expired_at is not None:

@@ -39,8 +39,13 @@ def parse_report_dir_paths(files) -> tuple[str, dict[str, str]]:
             raise _work_error('Invalid file entry in private source.')
         path = entry.get('path')
         content = entry.get('content')
-        if not isinstance(path, str) or not isinstance(content, str) or '\x00' in content:
+        if not isinstance(path, str) or not isinstance(content, str) or '\x00' in path or '\x00' in content:
             raise _work_error('Source files must provide valid UTF-8 text.')
+        try:
+            path.encode('utf-8', errors='strict')
+            content.encode('utf-8', errors='strict')
+        except UnicodeError:
+            raise _work_error('Source files must provide valid UTF-8 text.') from None
         if '\\' in path or path.startswith('/') or '..' in path.split('/'):
             raise _work_error('Invalid source path traversal.')
         if PurePosixPath(path).as_posix() != path:

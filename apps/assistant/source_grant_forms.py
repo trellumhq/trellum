@@ -4,27 +4,19 @@ from django.contrib.auth import get_user_model
 from django.db.models import Q
 
 from apps.assistant.models import OrgSourcePolicy
+from apps.assistant.source_access import supported_sources_queryset
 from apps.assistant.source_models import (
     MAX_PRINCIPALS,
-    SUPPORTED_ASSISTANT_TYPES,
-    TABULAR_TYPES,
     validate_source_eligible,
 )
 from apps.core.choice_requests import choice_id
-from apps.datasources.models import DataSource, SSH_FIELDS
-from apps.orgs.models import PermissionGroup
+from apps.datasources.models import DataSource
+from apps.orgs.models import PermissionGroup, PermissionGroupMembership
 from apps.reports.recipient_choices import cap_model_choices
 
 
 def source_choices(studio):
-    scope = Q(studio=studio) | Q(studio__isnull=True, org=studio.org)
-    pg = Q(type="postgres")
-    for field in SSH_FIELDS:
-        if field not in {"ssh_password", "ssh_private_key"}:
-            pg &= Q(**{f"config__{field}__isnull": True}) | Q(**{f"config__{field}": ""})
-    return DataSource.objects.filter(scope).filter(
-        pg | Q(type__in=("http_api", *TABULAR_TYPES))
-    ).order_by("name", "pk")
+    return supported_sources_queryset(studio).order_by("name", "pk")
 
 
 def org_principal_choices(org):
@@ -61,6 +53,49 @@ class BoundedPrincipals(forms.ModelMultipleChoiceField):
         return super().clean(value)
 
 
+class _RecipientCheckboxSelectMultiple(forms.CheckboxSelectMultiple):
+    """Add searchable recipient metadata attributes to checkbox options."""
+
+    def create_option(self, name, value, label, selected, index, subindex=None, attrs=None):
+        option = super().create_option(name, value, label, selected, index, subindex=subindex, attrs=attrs)
+        instance = getattr(value, "instance", None)
+        if instance is not None:
+            display = getattr(instance, "name", "") or getattr(instance, "email", "") or str(label)
+            identity = getattr(instance, "email", "") or ""
+            option["attrs"]["data-recipient-name"] = display
+            option["attrs"]["data-recipient-identity"] = identity
+        return option
+
+
+def _selected_values(data, is_bound: bool, initial: dict, name: str):
+    if not is_bound:
+        return initial.get(name, [])
+    if hasattr(data, "getlist"):
+        return data.getlist(name)[:MAX_PRINCIPALS]
+    raw = (data or {}).get(name) or []
+    return (list(raw) if isinstance(raw, (list, tuple, set)) else [raw])[:MAX_PRINCIPALS]
+
+
+def _prefill_approve_request(initial: dict, approve_request, *, org_id: int) -> bool:
+    """Include approve_request's requester cleanly; return True if 500-user cap blocks."""
+    initial["approve_request"] = str(approve_request.pk)
+    initial["enabled"] = True
+    existing_users = list(initial.get("users") or [])
+    existing_groups = list(initial.get("groups") or [])
+    req_uid = approve_request.requester_id
+    if req_uid in existing_users:
+        return False
+    if existing_groups and PermissionGroupMembership.objects.filter(
+        user_id=req_uid, group__org_id=org_id, group_id__in=existing_groups
+    ).exists():
+        return False
+    if len(existing_users) >= MAX_PRINCIPALS:
+        return True
+    existing_users.append(req_uid)
+    initial["users"] = existing_users
+    return False
+
+
 class SourceGrantForm(forms.Form):
     datasource = forms.ModelChoiceField(queryset=DataSource.objects.none(), label="Source")
     revision = forms.IntegerField(min_value=0, widget=forms.HiddenInput, initial=0)
@@ -74,13 +109,14 @@ class SourceGrantForm(forms.Form):
         ],
         initial="true",
     )
-    users = BoundedPrincipals(queryset=get_user_model().objects.none(), required=False, widget=forms.CheckboxSelectMultiple)
-    groups = BoundedPrincipals(queryset=PermissionGroup.objects.none(), required=False, widget=forms.CheckboxSelectMultiple)
+    users = BoundedPrincipals(queryset=get_user_model().objects.none(), required=False, widget=_RecipientCheckboxSelectMultiple)
+    groups = BoundedPrincipals(queryset=PermissionGroup.objects.none(), required=False, widget=_RecipientCheckboxSelectMultiple)
     enabled = forms.BooleanField(required=False, label="Enable source reads for the selected people and groups")
 
     def __init__(self, *args, studio, grant=None, base_url, approve_request=None, **kwargs):
         self.studio = studio
-        initial = dict(kwargs.pop("initial", {}))
+        self.approve_request_limit_reached = False
+        initial = dict(kwargs.pop("initial", None) or {})
         if grant:
             initial.update(
                 datasource=grant.datasource_id,
@@ -91,9 +127,18 @@ class SourceGrantForm(forms.Form):
             )
         bound = len(args) > 0 and args[0] is not None or kwargs.get("data") is not None
         data_map = args[0] if (len(args) > 0 and args[0] is not None) else kwargs.get("data")
+        if approve_request is not None and not bound and not initial.get("datasource"):
+            initial["datasource"] = approve_request.datasource_id
         raw_ds_id = choice_id(data_map.get("datasource")) if bound and data_map is not None else choice_id(initial.get("datasource"))
         sources_qs = source_choices(studio)
-        self.selected_source = sources_qs.filter(pk=raw_ds_id).first() if raw_ds_id else sources_qs.first()
+        if raw_ds_id:
+            self.selected_source = sources_qs.filter(pk=raw_ds_id).first()
+        elif not bound:
+            self.selected_source = sources_qs.first()
+            if self.selected_source is not None and not initial.get("datasource"):
+                initial["datasource"] = self.selected_source.pk
+        else:
+            self.selected_source = None
         self.org_policy = None
         self.org_ceiling_missing = False
         if self.selected_source is not None and self.selected_source.studio_id is None:
@@ -101,13 +146,15 @@ class SourceGrantForm(forms.Form):
                 datasource=self.selected_source, org=studio.org
             ).first()
             self.org_ceiling_missing = self.org_policy is None or not self.org_policy.enabled
-        if approve_request is not None and not bound:
-            initial["approve_request"] = str(approve_request.pk)
-            initial["enabled"] = True
-            existing_users = list(initial.get("users") or [])
-            if approve_request.requester_id not in existing_users:
-                existing_users.append(approve_request.requester_id)
-            initial["users"] = existing_users[:MAX_PRINCIPALS]
+        if (
+            approve_request is not None
+            and not bound
+            and self.selected_source is not None
+            and approve_request.datasource_id == self.selected_source.pk
+        ):
+            self.approve_request_limit_reached = _prefill_approve_request(
+                initial, approve_request, org_id=studio.org_id
+            )
         if self.selected_source is not None and self.selected_source.studio_id == studio.pk:
             initial.setdefault("ai_discoverable", "false" if self.selected_source.ai_discoverable is False else "true")
         super().__init__(*args, initial=initial, **kwargs)
@@ -127,26 +174,21 @@ class SourceGrantForm(forms.Form):
         self.fields["groups"].queryset = groups
         self.fields["groups"].label_from_instance = lambda g: g.name
 
-        def selected(name):
-            return self.data.getlist(name)[:MAX_PRINCIPALS] if self.is_bound else initial.get(name, [])
-
-        if cap_model_choices(self.fields["datasource"], [self.data.get("datasource")] if self.is_bound else [initial.get("datasource")]):
+        raw_ds_choice = (self.data.get("datasource") if self.is_bound else initial.get("datasource"))
+        if cap_model_choices(self.fields["datasource"], [raw_ds_choice]):
             self.fields["datasource"].widget.attrs["data-choice-source"] = base_url + "/sources"
         self.recipient_source = ""
-        large = cap_model_choices(self.fields["users"], lambda: selected("users"))
-        large = cap_model_choices(self.fields["groups"], lambda: selected("groups")) or large
+        large = cap_model_choices(self.fields["users"], lambda: _selected_values(self.data, self.is_bound, initial, "users"))
+        large = cap_model_choices(self.fields["groups"], lambda: _selected_values(self.data, self.is_bound, initial, "groups")) or large
         if large:
             suffix = f"?source={self.selected_source.pk}" if self.selected_source is not None else ""
             self.recipient_source = base_url + "/principals" + suffix
 
-    def clean_datasource(self):
-        source = self.cleaned_data["datasource"]
-        _validate_source_eligibility(source, studio=self.studio)
-        return source
-
     def clean(self):
         data = super().clean()
         source = data.get("datasource")
+        if source is not None and data.get("enabled"):
+            _validate_source_eligibility(source, studio=self.studio)
         if source is not None and source.studio_id is None:
             org_policy = OrgSourcePolicy.objects.filter(datasource=source, org=self.studio.org).first()
             if org_policy is None or not org_policy.enabled:
@@ -177,13 +219,14 @@ class OrgSourcePolicyForm(forms.Form):
         ],
         initial="true",
     )
-    users = BoundedPrincipals(queryset=get_user_model().objects.none(), required=False, widget=forms.CheckboxSelectMultiple)
-    groups = BoundedPrincipals(queryset=PermissionGroup.objects.none(), required=False, widget=forms.CheckboxSelectMultiple)
+    users = BoundedPrincipals(queryset=get_user_model().objects.none(), required=False, widget=_RecipientCheckboxSelectMultiple)
+    groups = BoundedPrincipals(queryset=PermissionGroup.objects.none(), required=False, widget=_RecipientCheckboxSelectMultiple)
     enabled = forms.BooleanField(required=False, label="Approve AI access for the selected people and groups")
 
     def __init__(self, *args, org, datasource, policy=None, base_url, approve_request=None, **kwargs):
         self.org = org
         self.datasource = datasource
+        self.approve_request_limit_reached = False
         initial = dict(kwargs.pop("initial", {}))
         if policy is not None:
             initial.update(
@@ -193,13 +236,10 @@ class OrgSourcePolicyForm(forms.Form):
                 groups=list(policy.groups.values_list("pk", flat=True)[:MAX_PRINCIPALS]),
             )
         bound = len(args) > 0 and args[0] is not None or kwargs.get("data") is not None
-        if approve_request is not None and not bound:
-            initial["approve_request"] = str(approve_request.pk)
-            initial["enabled"] = True
-            existing_users = list(initial.get("users") or [])
-            if approve_request.requester_id not in existing_users:
-                existing_users.append(approve_request.requester_id)
-            initial["users"] = existing_users[:MAX_PRINCIPALS]
+        if approve_request is not None and not bound and approve_request.datasource_id == datasource.pk:
+            self.approve_request_limit_reached = _prefill_approve_request(
+                initial, approve_request, org_id=org.pk
+            )
         initial.setdefault("ai_discoverable", "false" if datasource.ai_discoverable is False else "true")
         super().__init__(*args, initial=initial, **kwargs)
         users, groups = org_principal_choices(org)
@@ -208,18 +248,16 @@ class OrgSourcePolicyForm(forms.Form):
         self.fields["groups"].queryset = groups
         self.fields["groups"].label_from_instance = lambda g: g.name
 
-        def selected(name):
-            return self.data.getlist(name)[:MAX_PRINCIPALS] if self.is_bound else initial.get(name, [])
-
         self.recipient_source = ""
-        large = cap_model_choices(self.fields["users"], lambda: selected("users"))
-        large = cap_model_choices(self.fields["groups"], lambda: selected("groups")) or large
+        large = cap_model_choices(self.fields["users"], lambda: _selected_values(self.data, self.is_bound, initial, "users"))
+        large = cap_model_choices(self.fields["groups"], lambda: _selected_values(self.data, self.is_bound, initial, "groups")) or large
         if large:
             self.recipient_source = base_url
 
     def clean(self):
         data = super().clean()
-        _validate_source_eligibility(self.datasource, studio=None)
+        if data.get("enabled"):
+            _validate_source_eligibility(self.datasource, studio=None)
         if data.get("enabled") and not (data.get("users") or data.get("groups")):
             raise forms.ValidationError("Select people or groups before approving organization AI access.")
         return data

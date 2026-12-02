@@ -61,6 +61,8 @@ def _plain_text(tokens) -> str:
 
 def _caption(source: dict) -> str:
     parts = []
+    if source.get("user_supplied") is True:
+        parts.append("Imported · user supplied")
     for label, title, identity in (("Report", "report_name", "report_slug"),
                                    ("Component", "component_title", "component_id")):
         value = source.get(title) or source.get(identity)
@@ -324,10 +326,14 @@ def validate_slides_document(document: object, *, max_slides: int = 64) -> list[
         if required - set(slide):
             raise ValueError(f"{label} requires {', '.join(sorted(required - set(slide)))}")
         if set(slide) - allowed:
-            raise ValueError(f"{label} has unsupported fields: {', '.join(str(k) for k in set(slide) - allowed)}")
+            raise ValueError(f"{label} has unsupported fields: {', '.join(sorted(str(k) for k in set(slide) - allowed))}")
         for key in allowed & set(slide):
-            if not isinstance(slide[key], str) or not slide[key].strip():
+            if not isinstance(slide[key], str) or not slide[key].strip() or "\x00" in slide[key]:
                 raise ValueError(f"{label} {key} must be a non-empty string")
+            try:
+                slide[key].encode("utf-8", errors="strict")
+            except UnicodeError as exc:
+                raise ValueError(f"{label} {key} must be valid UTF-8 text") from exc
         try:
             safe_name(slide["id"])
         except ValueError as exc:

@@ -51,7 +51,7 @@ def test_exact_files_consent_recovery_stale_and_chat_preserved(workspace_browser
     StudioRepo.objects.create(studio=old.studio, repo_url='https://github.com/owner/repository', auth_method='none')
     ctx = dict(studio=old.studio, actor=old.user, session=old)
     files = [FILES[0], FILES[1] | {'content': '# Synthetic exact source\n# </pre><img src=x onerror="window.pwned=true">\n'} ,
-             {'path': 'reports/fresh/<script>.py', 'content': '# Hostile filename stays plain text\n'}]
+             {'path': 'reports/fresh/extra_helper.py', 'content': '# <script>window.pwned=true</script> stays plain text\n'}]
     w, r = work.create_work(files=files, **ctx)
     # Historical exact-file renewal; new work uses optional compact inspection.
     seed_legacy_history(w, r, ctx)
@@ -100,7 +100,7 @@ def test_exact_files_consent_recovery_stale_and_chat_preserved(workspace_browser
         expect(page.locator('#publicationFilePath')).to_have_text(sorted(f['path'] for f in files)[i])
     buttons.nth(1).click()
     expect(page.locator('#publicationSource')).to_contain_text('</pre><img')
-    expect(page.locator('#publicationSource img, #publicationFiles script')).to_have_count(0)
+    expect(page.locator('#publicationSource img, #publicationSource script, #publicationFiles script')).to_have_count(0)
     assert page.evaluate('window.pwned') is None
     page.locator('#publicationSource').scroll_into_view_if_needed()
     page.screenshot(path=str(artifacts / ('synthetic-exact-source-' + size + '.png')))

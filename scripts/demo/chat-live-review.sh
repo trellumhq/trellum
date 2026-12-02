@@ -12,11 +12,13 @@ export TRELLUM_DEMO_PROJECT="$PROJECT"
 export TRELLUM_DEMO_ENV_FILE="$(pwd)/$ENV_FILE"
 python_bin="${TRELLUM_DEMO_PYTHON:-python3}"
 live_compose() { docker compose --env-file "$ENV_FILE" -p "$PROJECT" -f scripts/demo/compose.chat-live-review.yml "$@"; }
-if [ "${1:-}" = --down ]; then
-  [ -f "$ENV_FILE" ] || die 'Start the dedicated profile before teardown.'
-  live_compose down -v
-  exit 0
-fi
+for arg in "$@"; do
+  if [ "$arg" = --down ]; then
+    [ -f "$ENV_FILE" ] || die 'Start the dedicated profile before teardown.'
+    live_compose down -v
+    exit 0
+  fi
+done
 if [ ! -e "$ENV_FILE" ]; then
   umask 077
   "$python_bin" - "$ENV_FILE" "$TRELLUM_PORT" <<'PY'

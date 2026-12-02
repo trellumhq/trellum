@@ -372,3 +372,91 @@ def test_worker_obeys_current_browser_security_policy(browser_ready, superuser, 
         OrgSecurityPolicy.objects.create(org=ctx['studio'].org, require_mfa=True, mfa_grace_days=0)
     flow.process_next()
     assert PublicationOperation.objects.get().state == 'refused' and not calls
+
+
+def test_deleted_studio_repo_and_quarantine_busy_do_not_strand_or_downgrade(browser_ready, monkeypatch):
+    from apps.reports import quarantine
+    ctx, _, review, client, body, calls, transport = browser_ready
+    status_url = publish(browser_ready).json()['status_url']
+    # QuarantineBusy after permitted_at must preserve 'unconfirmed' (never downgrade to 'queued').
+    def uncertain(value, *, alive):
+        if value['mode'] == 'publish':
+            calls.append(copy.deepcopy(value)); raise publisher.Refused()
+        return transport(value, alive=alive)
+    monkeypatch.setattr(publisher_process, 'run', uncertain)
+    flow.process_next()
+    assert PublicationOperation.objects.get().state == 'unconfirmed'
+    PublicationOperation.objects.update(next_at=timezone.now())
+    with patch.object(publisher, 'reconcile', side_effect=quarantine.QuarantineBusy('busy')):
+        flow.process_next()
+    assert PublicationOperation.objects.get().state == 'unconfirmed'
+    # Deleting StudioRepo transitions the operation cleanly instead of looping forever.
+    StudioRepo.objects.filter(studio=ctx['studio']).delete()
+    PublicationOperation.objects.update(next_at=timezone.now())
+    flow.process_next()
+    row = PublicationOperation.objects.get()
+    assert row.state == 'unconfirmed_done' and row.worker is None
+    assert client.get(status_url).status_code == 200
+
+
+def test_deleted_studio_repo_before_dispatch_marks_refused(browser_ready):
+    ctx, _, _, client, body, calls, _ = browser_ready
+    status_url = publish(browser_ready).json()['status_url']
+    StudioRepo.objects.filter(studio=ctx['studio']).delete()
+    flow.process_next()
+    row = PublicationOperation.objects.get()
+    assert row.state == 'refused' and row.worker is None and not calls
+    assert client.get(status_url).json()['state'] == 'refused'
+
+
+def test_analysis_document_sidecar_text_and_disclosure_reasons(native, login, fast_renderer, settings):
+    import base64
+    import io
+    from PIL import Image
+    from apps.assistant import document_captures, document_preview, output_evidence
+    settings.TRELLUM_REPORT_SCOPED_ACCESS_READY = True
+    ctx, _, _, _, repo, _ = native
+    Report.objects.create(studio=ctx['studio'], slug='sales', name='Sales Overview')
+    buf = io.BytesIO()
+    Image.new('RGB', (16, 12), 'navy').save(buf, format='PNG')
+    cap, _ = document_captures.admit(
+        **ctx, operation_uuid=str(uuid.uuid4()), origin='live_report', stem_hint='sales_chart', label='Sales Chart',
+        raw_payload={'report_slug': 'sales', 'component_id': 'c1', 'component_title': 'Sales Chart',
+                     'png_base64': base64.b64encode(buf.getvalue()).decode('ascii'), 'filters': {'country': 'NL'}},
+    )
+    assert document_captures.run_once() is True
+    doc_files = [
+        {'path': 'reports/doc-story/report.yaml', 'content': 'kind: analysis\nslug: doc-story\nname: Doc Story\n'},
+        {'path': 'reports/doc-story/content.md', 'content': '## Finding\n\n![Chart](evidence/sales_chart.png)\n'},
+    ]
+    doc_work, doc_rev = work.create_work(files=doc_files, captures=[(cap.pk, 'sales_chart')], **ctx)
+    prep = document_preview.admit(doc_work.pk, doc_rev.pk, idempotency_key='doc-flow-test', **ctx)
+    assert document_preview.run_once() is True
+    from apps.assistant import remote_verification as remote
+    check = remote.admit(doc_work, doc_rev, selected_paths=[f['path'] for f in doc_files], slug='doc-story',
+                         idempotency_key='doc-check', **ctx)
+    with patch('apps.assistant.remote_verify_process.run',
+               return_value={'state': 'success', 'proof': {**PROOF, 'path': 'reports/doc-story'}}):
+        remote.run_once(check.pk, **ctx)
+    doc_out = output_evidence.for_document(doc_rev.pk, output_evidence.renderer_identity(), ctx, preparation=prep.pk)
+    review = reviews._create_review(doc_work.pk, doc_rev.pk, selected_paths=[f['path'] for f in doc_files],
+                                    slug='doc-story', audience={'audience': 'studio', 'grants': []},
+                                    verification=check.pk, renderer=output_evidence.renderer_identity(),
+                                    preparation=prep.pk, document_output=doc_out, **ctx)
+    client = login(ctx['actor'])
+    summary = client.get(url(ctx, review_id=review.pk)).json()
+    json_idx = next(i for i, f in enumerate(summary['files']) if f['path'].endswith('sales_chart.json'))
+    resp = client.get(url(ctx, review_id=review.pk) + f'/files/{json_idx}')
+    assert resp.status_code == 200, resp.content
+    assert '"report_slug":"sales"' in resp.json()['source']
+    # Disclosure failure reasons are specific to missing token, renderer, or missing repo.
+    disc_url = url(ctx, 'assistant-publication-disclosure', review_id=review.pk)
+    no_token = client.get(disc_url).json()
+    assert not no_token['dispatch_available'] and 'HTTPS token' in no_token['reason']
+    StudioRepo.objects.filter(pk=repo.pk).update(auth_method='https_token', token='synthetic-token')
+    with patch('apps.assistant.output_evidence.renderer_identity', return_value=None):
+        no_renderer = client.get(disc_url).json()
+        assert not no_renderer['dispatch_available'] and 'renderer' in no_renderer['reason']
+    StudioRepo.objects.filter(pk=repo.pk).delete()
+    no_repo = client.get(disc_url).json()
+    assert not no_repo['dispatch_available'] and 'configure a repository' in no_repo['reason']

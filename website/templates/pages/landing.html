@@ -46,15 +46,15 @@
         </button>
       </div>
       <div class="vid-chapters" role="tablist" aria-label="Walkthrough chapters">
-        <button type="button" class="vid-chap on" role="tab" aria-selected="true" data-seek="0"><b>0:00</b><span>1. AI chat</span></button>
-        <button type="button" class="vid-chap" role="tab" aria-selected="false" data-seek="18"><b>0:18</b><span>2. Refine live</span></button>
-        <button type="button" class="vid-chap" role="tab" aria-selected="false" data-seek="30"><b>0:30</b><span>3. Publish</span></button>
-        <button type="button" class="vid-chap" role="tab" aria-selected="false" data-seek="44"><b>0:44</b><span>4. Analyses</span></button>
-        <button type="button" class="vid-chap" role="tab" aria-selected="false" data-seek="57"><b>0:57</b><span>5. Metrics</span></button>
-        <button type="button" class="vid-chap" role="tab" aria-selected="false" data-seek="68"><b>1:08</b><span>6. Annotations</span></button>
-        <button type="button" class="vid-chap" role="tab" aria-selected="false" data-seek="75"><b>1:15</b><span>7. Deliveries</span></button>
-        <button type="button" class="vid-chap" role="tab" aria-selected="false" data-seek="86"><b>1:26</b><span>8. Operations</span></button>
-        <button type="button" class="vid-chap" role="tab" aria-selected="false" data-seek="100"><b>1:40</b><span>9. AI alerts</span></button>
+        <button type="button" class="vid-chap on" role="tab" aria-selected="true" aria-controls="walkthrough-video" tabindex="0" data-seek="0"><b>0:00</b><span>1. AI chat</span></button>
+        <button type="button" class="vid-chap" role="tab" aria-selected="false" aria-controls="walkthrough-video" tabindex="-1" data-seek="18"><b>0:18</b><span>2. Refine live</span></button>
+        <button type="button" class="vid-chap" role="tab" aria-selected="false" aria-controls="walkthrough-video" tabindex="-1" data-seek="30"><b>0:30</b><span>3. Publish</span></button>
+        <button type="button" class="vid-chap" role="tab" aria-selected="false" aria-controls="walkthrough-video" tabindex="-1" data-seek="44"><b>0:44</b><span>4. Analyses</span></button>
+        <button type="button" class="vid-chap" role="tab" aria-selected="false" aria-controls="walkthrough-video" tabindex="-1" data-seek="57"><b>0:57</b><span>5. Metrics</span></button>
+        <button type="button" class="vid-chap" role="tab" aria-selected="false" aria-controls="walkthrough-video" tabindex="-1" data-seek="68"><b>1:08</b><span>6. Annotations</span></button>
+        <button type="button" class="vid-chap" role="tab" aria-selected="false" aria-controls="walkthrough-video" tabindex="-1" data-seek="75"><b>1:15</b><span>7. Deliveries</span></button>
+        <button type="button" class="vid-chap" role="tab" aria-selected="false" aria-controls="walkthrough-video" tabindex="-1" data-seek="86"><b>1:26</b><span>8. Operations</span></button>
+        <button type="button" class="vid-chap" role="tab" aria-selected="false" aria-controls="walkthrough-video" tabindex="-1" data-seek="100"><b>1:40</b><span>9. AI alerts</span></button>
       </div>
       <div class="cs-cap">
         <span>Recorded on a real self-hosted Trellum portal. Pick a chapter to jump ahead, or open fullscreen for crisp 2560×1600.</span>
@@ -83,14 +83,14 @@
         <span class="fn-k">01 · Start anywhere</span>
         <b id="fn-1-t">Claude Code, Codex, Cursor, or Gemini CLI</b>
         <p id="fn-1-p">Use the AI coding subscription you already pay for. No extra API keys needed.</p>
-        <code id="fn-1-c">trellum init</code>
+        <code id="fn-1-c">trellum setup project</code>
       </div>
       <div class="flow-arr" aria-hidden="true">→</div>
       <div class="flow-node">
         <span class="fn-k">02 · Build &amp; preview</span>
         <b id="fn-2-t">Python + any data source + live review</b>
         <p id="fn-2-p">Pull data from databases, APIs, spreadsheets, or files in Python. Check charts live and click anything to tweak it.</p>
-        <code id="fn-2-c">review start reports/sales</code>
+        <code id="fn-2-c">trellum review start reports/sales</code>
       </div>
       <div class="flow-arr" aria-hidden="true">→</div>
       <div class="flow-node">
@@ -259,7 +259,7 @@
   <div class="rail">
     <div class="kick">Quickstart</div>
     <h2>Start from your terminal or cloud agent in 30 seconds.</h2>
-    <p class="lead">Run <code>trellum init</code> in any repo to set up built-in analyst and design guides for your AI coding tool. No extra API keys needed, and easy to remove anytime.</p>
+    <p class="lead">Run <code>trellum setup project</code> in any repo to set up built-in analyst and design guides for your AI coding tool. No extra API keys needed, and easy to remove anytime.</p>
 
     <div class="flow-prompt-wrap">
       <div class="chatmock agent-prompt-card">
@@ -274,7 +274,7 @@ Setup guide: https://github.com/trellumhq/trellum</pre>
       </div>
 
       <div class="flow-files">
-        <b>What <code>trellum init</code> sets up for your AI tool:</b>
+        <b>What <code>trellum setup project</code> sets up for your AI tool:</b>
         <code>.agents/skills/trellum-analyst/</code>
         <span>Checks data accuracy, joins, and metric definitions.</span>
         <code>.agents/skills/trellum-design/</code>
@@ -346,6 +346,7 @@ Setup guide: https://github.com/trellumhq/trellum</pre>
     var currentTier = null;
     var tierSwitching = false;
     var pendingSeek = null;
+    var pendingResume = false;
     var dprMql = null;
 
     function isFullscreen() {
@@ -384,30 +385,18 @@ Setup guide: https://github.com/trellumhq/trellum</pre>
       currentTier = tier;
       video.dataset.activeTier = tier.id;
       if (tier.poster) { video.poster = tier.poster; }
-      video.preload = 'metadata';
       video.setAttribute('src', tier.src);
 
-      if (!hadSrc) {
-        video.load();
+      // Keep preload="none" and avoid fetching metadata until playback begins.
+      if (!hadSrc || (video.preload === 'none' && video.readyState === 0 && video.paused)) {
         return;
       }
 
+      if (savedTime > 0 && pendingSeek === null) {
+        pendingSeek = savedTime;
+      }
+      pendingResume = wasPlaying;
       tierSwitching = true;
-      video.addEventListener('loadedmetadata', function onTierMeta() {
-        video.removeEventListener('loadedmetadata', onTierMeta);
-        tierSwitching = false;
-        var seekTo = pendingSeek !== null ? pendingSeek : savedTime;
-        pendingSeek = null;
-        if (seekTo > 0 && isFinite(video.duration)) {
-          try {
-            video.currentTime = Math.min(seekTo, Math.max(0, video.duration - 0.05));
-          } catch (e) {}
-        }
-        if (wasPlaying) {
-          var p = video.play();
-          if (p && typeof p.catch === 'function') { p.catch(function () {}); }
-        }
-      });
       video.load();
     }
 
@@ -439,26 +428,39 @@ Setup guide: https://github.com/trellumhq/trellum</pre>
         var on = btn === active;
         btn.classList.toggle('on', on);
         btn.setAttribute('aria-selected', String(on));
+        btn.setAttribute('tabindex', on ? '0' : '-1');
       });
     }
 
+    video.addEventListener('loadedmetadata', function () {
+      var wasSwitching = tierSwitching;
+      var resumePlay = wasSwitching && (pendingResume || !video.paused);
+      tierSwitching = false;
+      pendingResume = false;
+      var seekTo = pendingSeek;
+      pendingSeek = null;
+      if (seekTo !== null && isFinite(video.duration)) {
+        try {
+          video.currentTime = Math.min(seekTo, Math.max(0, video.duration - 0.05));
+        } catch (e) {}
+      }
+      if (resumePlay) {
+        var p = video.play();
+        if (p && typeof p.catch === 'function') { p.catch(function () {}); }
+      }
+    });
+
     function startPlayback(seekSec) {
+      video.preload = 'metadata';
       video.controls = true;
       if (playBtn) { playBtn.classList.add('hidden'); }
       if (typeof seekSec === 'number') {
         setChapByTime(seekSec);
         if (!tierSwitching && video.readyState >= 1) {
+          pendingSeek = null;
           try { video.currentTime = seekSec; } catch (e) {}
         } else {
           pendingSeek = seekSec;
-          video.addEventListener('loadedmetadata', function onMeta() {
-            video.removeEventListener('loadedmetadata', onMeta);
-            if (pendingSeek !== null) {
-              var t = pendingSeek;
-              pendingSeek = null;
-              try { video.currentTime = t; } catch (e) {}
-            }
-          });
         }
       }
       var p = video.play();
@@ -476,15 +478,29 @@ Setup guide: https://github.com/trellumhq/trellum</pre>
       if (playBtn) { playBtn.classList.add('hidden'); }
     });
     video.addEventListener('ended', function () {
+      video.controls = false;
       if (playBtn) { playBtn.classList.remove('hidden'); }
     });
     video.addEventListener('timeupdate', function () {
+      if (pendingSeek !== null) { return; }
       setChapByTime(video.currentTime);
     });
 
-    Array.prototype.forEach.call(chaps, function (btn) {
+    Array.prototype.forEach.call(chaps, function (btn, idx) {
       btn.addEventListener('click', function () {
         startPlayback(Number(btn.getAttribute('data-seek')) || 0);
+      });
+      btn.addEventListener('keydown', function (ev) {
+        var next = -1;
+        if (ev.key === 'ArrowRight') next = (idx + 1) % chaps.length;
+        else if (ev.key === 'ArrowLeft') next = (idx - 1 + chaps.length) % chaps.length;
+        else if (ev.key === 'Home') next = 0;
+        else if (ev.key === 'End') next = chaps.length - 1;
+        if (next >= 0) {
+          ev.preventDefault();
+          chaps[next].focus();
+          startPlayback(Number(chaps[next].getAttribute('data-seek')) || 0);
+        }
       });
     });
 
@@ -502,13 +518,13 @@ Setup guide: https://github.com/trellumhq/trellum</pre>
   /* ---- Interactive 3-way workflow switcher ------------------------------- */
   var FLOWS = {
     local: [
-      ['Claude Code, Codex, Cursor, or Gemini CLI', 'Use the AI coding subscription you already pay for. No extra API keys needed.', 'trellum init'],
-      ['Python + any data source + live review', 'Pull data from databases, APIs, spreadsheets, or files in Python. Check charts live and click anything to tweak it.', 'review start reports/sales'],
+      ['Claude Code, Codex, Cursor, or Gemini CLI', 'Use the AI coding subscription you already pay for. No extra API keys needed.', 'trellum setup project'],
+      ['Python + any data source + live review', 'Pull data from databases, APIs, spreadsheets, or files in Python. Check charts live and click anything to tweak it.', 'trellum review start reports/sales'],
       ['Clean pull request or commit', 'Every calculation, metric definition, and chart snapshot is a normal file your team can review and version.', 'git push origin main'],
       ['Live for your whole team', 'Your self-hosted Portal handles scheduled refreshes, build logs, email and PDF delivery, alerts, and permissions.', 'Review what ships → Publish']
     ],
     cloud: [
-      ['Start from any cloud agent or CI runner', 'Point a remote coding agent at your repo with read-only access to the data sources it needs.', 'pip install trellum && trellum init'],
+      ['Start from any cloud agent or CI runner', 'Point a remote coding agent at your repo with read-only access to the data sources it needs.', 'pip install trellum && trellum setup project'],
       ['Generate reports, write-ups, or slide decks', 'The agent connects your data in Python, builds interactive pages, and runs automatic checks before finishing.', 'trellum validate reports/sales'],
       ['Review plain files with saved previews', 'Teammates inspect readable Python and YAML diffs alongside saved chart screenshots right in Git.', 'gh pr create --fill'],
       ['Published automatically on merge', 'Once merged, your self-hosted Portal picks up the update, runs schedules on time, and alerts the team.', 'Portal Operations → Healthy ✓']

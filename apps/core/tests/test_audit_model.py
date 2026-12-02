@@ -109,7 +109,7 @@ audit_system(dynamic_action)
         an accidental duplicate key silently dropping an entry. The size
         assertion makes additions and removals deliberate.
         """
-        assert len(ACTIONS) == 129
+        assert len(ACTIONS) == 134
         reserved = [name for name, spec in ACTIONS.items() if spec.reserved]
         assert len(reserved) == 0
 

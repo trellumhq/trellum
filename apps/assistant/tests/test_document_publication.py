@@ -220,8 +220,9 @@ def test_schema5_publication_binary_git_and_admin_only_delivery(
 
 
 def test_review_marks_stale_if_bound_capture_expires(
-    studio_tree, org_admin, assistant_config, fast_renderer, monkeypatch
+    studio_tree, org_admin, assistant_config, fast_renderer, monkeypatch, settings
 ):
+    settings.TRELLUM_REPORT_SCOPED_ACCESS_READY = True
     OrgAssistantConfig.objects.filter(pk=assistant_config.pk).update(actions_enabled=True)
     Report.objects.create(studio=studio_tree, slug='orders', name='Orders')
     StudioRepo.objects.create(

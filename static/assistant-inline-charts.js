@@ -298,7 +298,7 @@
         var valAxis = {
             stacked: !!chart.stacked,
             beginAtZero: !hasNegative,
-            max: normalized ? 100 : undefined,
+            max: (normalized && !hasNegative) ? 100 : undefined,
             grid: { color: tokens.grid, drawBorder: false },
             ticks: {
                 color: tokens.muted,
@@ -446,7 +446,7 @@
         if (!_activeModal) return;
         var modal = _activeModal;
         _activeModal = null;
-        document.removeEventListener('keydown', modal.onKey);
+        document.removeEventListener('keydown', modal.onKey, true);
         if (modal.record && modal.record.instance) {
             _activeCharts.delete(modal.record);
             modal.record.instance.destroy();
@@ -454,6 +454,36 @@
         }
         modal.overlay.remove();
         if (modal.opener && modal.opener.isConnected) modal.opener.focus({ preventScroll: true });
+    }
+
+    function appendScaleToggle(targetActions, chart, targetState, onToggle) {
+        if (chart.kind !== 'stacked_bar' || !chart.normalizeToggle) return null;
+        var seg = el('div', 'assistant-inline-chart-seg');
+        seg.setAttribute('role', 'group');
+        seg.setAttribute('aria-label', 'Stack scale');
+        var absBtn = el('button', 'assistant-inline-chart-seg-btn' + (targetState.normalized ? '' : ' is-active'), 'Absolute');
+        absBtn.type = 'button';
+        absBtn.setAttribute('aria-pressed', targetState.normalized ? 'false' : 'true');
+        var pctBtn = el('button', 'assistant-inline-chart-seg-btn' + (targetState.normalized ? ' is-active' : ''), '%');
+        pctBtn.type = 'button';
+        pctBtn.setAttribute('aria-pressed', targetState.normalized ? 'true' : 'false');
+        absBtn.addEventListener('click', function () {
+            if (!targetState.normalized) return;
+            targetState.normalized = false;
+            absBtn.classList.add('is-active'); absBtn.setAttribute('aria-pressed', 'true');
+            pctBtn.classList.remove('is-active'); pctBtn.setAttribute('aria-pressed', 'false');
+            if (onToggle) onToggle();
+        });
+        pctBtn.addEventListener('click', function () {
+            if (targetState.normalized) return;
+            targetState.normalized = true;
+            pctBtn.classList.add('is-active'); pctBtn.setAttribute('aria-pressed', 'true');
+            absBtn.classList.remove('is-active'); absBtn.setAttribute('aria-pressed', 'false');
+            if (onToggle) onToggle();
+        });
+        seg.append(absBtn, pctBtn);
+        targetActions.appendChild(seg);
+        return seg;
     }
 
     function openExpandModal(chart, opener, state, onClickPoint) {
@@ -471,6 +501,10 @@
         titleWrap.appendChild(el('h3', 'assistant-inline-chart-title', chart.title || 'Chart'));
         if (chart.subtitle) titleWrap.appendChild(el('p', 'assistant-inline-chart-sub', chart.subtitle));
         var actions = el('div', 'assistant-inline-chart-actions');
+        var modalState = { normalized: !!state.normalized, hidden: Object.assign({}, state.hidden || {}) };
+        var inst = null;
+        var record = null;
+        appendScaleToggle(actions, chart, modalState, function () { if (record && record.rebuild) record.rebuild(); });
         var closeBtn = el('button', 'assistant-inline-chart-btn', 'Close');
         closeBtn.type = 'button';
         closeBtn.addEventListener('click', closeActiveModal);
@@ -490,9 +524,7 @@
         overlay.appendChild(dialog);
         (panel || document.body).appendChild(overlay);
 
-        var modalState = { normalized: !!state.normalized, hidden: Object.assign({}, state.hidden || {}) };
-        var inst = null;
-        var record = {
+        record = {
             chart: chart,
             canvas: canvas,
             panel: panel,
@@ -528,10 +560,21 @@
         if (window.Chart) rebuild(false);
 
         function onKey(e) {
-            if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeActiveModal(); }
+            if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeActiveModal(); return; }
+            if (e.key !== 'Tab') return;
+            var focusables = Array.from(dialog.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')).filter(function (n) {
+                return n.offsetParent !== null || n.getClientRects().length > 0;
+            });
+            if (!focusables.length) { e.preventDefault(); return; }
+            var first = focusables[0], last = focusables[focusables.length - 1];
+            if (e.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) {
+                e.preventDefault(); last.focus();
+            } else if (!e.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) {
+                e.preventDefault(); first.focus();
+            }
         }
         overlay.addEventListener('click', function (e) { if (e.target === overlay) closeActiveModal(); });
-        document.addEventListener('keydown', onKey);
+        document.addEventListener('keydown', onKey, true);
         _activeModal = { overlay: overlay, record: record, opener: opener, onKey: onKey };
         closeBtn.focus({ preventScroll: true });
     }
@@ -556,20 +599,38 @@
         if (document.body) _themeObserver.observe(document.body, { attributes: true, attributeFilter: ['data-theme', 'class'] });
     }
 
+    function formatReplyValue(val, fmt, currency) {
+        if (val === null || val === undefined || typeof val === 'boolean') return 'missing';
+        if (typeof val !== 'number') return String(val);
+        if (!isFinite(val)) return 'missing';
+        if (fmt === 'percent') {
+            var pct = val * 100;
+            return (Number.isInteger(pct) ? String(pct) : pct.toFixed(1)) + '%';
+        }
+        var num = Number.isInteger(val)
+            ? Math.trunc(val).toLocaleString('en-US')
+            : val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        if (fmt === 'currency' && currency) return currency + ' ' + num;
+        return num;
+    }
+
     function buildReplyExcerpt(chart, pointIndex, seriesIndex) {
         var title = chart.title || 'Chart';
         var fmt = chart.valueFormat || 'number';
         var cur = chart.currency || null;
-        if (pointIndex == null) return 'Chart "' + title + '"';
+        if (pointIndex == null) {
+            var kindLabel = String(chart.kind || 'chart').replace(/_/g, ' ');
+            return 'Chart "' + title + '" (' + kindLabel + ')';
+        }
         var label = (chart.labels || [])[pointIndex];
         if (chart.chartType === 'doughnut') {
             var dval = (chart.data || [])[pointIndex];
-            return 'Chart "' + title + '" · ' + label + ': ' + formatValue(dval, fmt, cur, false);
+            return 'Chart "' + title + '" · ' + label + ': ' + formatReplyValue(dval, fmt, cur);
         }
         var dsList = chart.datasets || [];
         var ds = dsList[seriesIndex || 0] || dsList[0] || {};
         var val = (ds.data || [])[pointIndex];
-        var formatted = formatValue(val, fmt, cur, false);
+        var formatted = formatReplyValue(val, fmt, cur);
         if (dsList.length > 1 && ds.label) {
             return 'Chart "' + title + '" · ' + ds.label + ' · ' + label + ': ' + formatted;
         }
@@ -578,7 +639,9 @@
 
     function destroyIn(root) {
         if (!root) return;
-        closeActiveModal();
+        if (_activeModal && (!_activeModal.overlay.isConnected || root.contains(_activeModal.overlay) || (_activeModal.opener && root.contains(_activeModal.opener)))) {
+            closeActiveModal();
+        }
         var list = _mountedByRoot.get(root);
         if (list) {
             list.forEach(function (rec) {
@@ -623,34 +686,7 @@
 
             var actions = el('div', 'assistant-inline-chart-actions');
             var rebuildFn = null;
-
-            if (chart.kind === 'stacked_bar' && chart.normalizeToggle) {
-                var seg = el('div', 'assistant-inline-chart-seg');
-                seg.setAttribute('role', 'group');
-                seg.setAttribute('aria-label', 'Stack scale');
-                var absBtn = el('button', 'assistant-inline-chart-seg-btn is-active', 'Absolute');
-                absBtn.type = 'button';
-                absBtn.setAttribute('aria-pressed', 'true');
-                var pctBtn = el('button', 'assistant-inline-chart-seg-btn', '%');
-                pctBtn.type = 'button';
-                pctBtn.setAttribute('aria-pressed', 'false');
-                absBtn.addEventListener('click', function () {
-                    if (!state.normalized) return;
-                    state.normalized = false;
-                    absBtn.classList.add('is-active'); absBtn.setAttribute('aria-pressed', 'true');
-                    pctBtn.classList.remove('is-active'); pctBtn.setAttribute('aria-pressed', 'false');
-                    if (rebuildFn) rebuildFn();
-                });
-                pctBtn.addEventListener('click', function () {
-                    if (state.normalized) return;
-                    state.normalized = true;
-                    pctBtn.classList.add('is-active'); pctBtn.setAttribute('aria-pressed', 'true');
-                    absBtn.classList.remove('is-active'); absBtn.setAttribute('aria-pressed', 'false');
-                    if (rebuildFn) rebuildFn();
-                });
-                seg.append(absBtn, pctBtn);
-                actions.appendChild(seg);
-            }
+            appendScaleToggle(actions, chart, state, function () { if (rebuildFn) rebuildFn(); });
 
             function triggerReply(pointIdx, seriesIdx) {
                 if (!opts.onReply) return;

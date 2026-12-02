@@ -105,14 +105,18 @@ class AlertRule(models.Model):
             pk=self.studio_id, org_id=self.org_id
         ).exists():
             errors["studio"] = "The studio must belong to the rule's organization."
-        if self.report_id and self.studio_id and not Report.objects.filter(
-            pk=self.report_id, studio_id=self.studio_id
-        ).exists():
-            errors["report"] = "The report must belong to the rule's studio."
-        if self.report_id and Report.objects.filter(pk=self.report_id, kind=Report.KIND_ANALYSIS).exists():
-            errors["report"] = "Analyses do not support alert rules."
-        if self.report_id and Report.objects.filter(pk=self.report_id, native_artifact__isnull=False).exists():
-            errors["report"] = "Frozen report versions do not support alert rules."
+        if self.report_id:
+            info = (
+                Report.objects.filter(pk=self.report_id)
+                .values("studio_id", "kind", "native_artifact")
+                .first()
+            )
+            if self.studio_id and (not info or info["studio_id"] != self.studio_id):
+                errors["report"] = "The report must belong to the rule's studio."
+            if info and info["kind"] == Report.KIND_ANALYSIS:
+                errors["report"] = "Analyses do not support alert rules."
+            if info and info["native_artifact"] is not None:
+                errors["report"] = "Frozen report versions do not support alert rules."
         if errors:
             raise ValidationError(errors)
 

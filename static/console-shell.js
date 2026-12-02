@@ -225,7 +225,7 @@
             if (!link.hidden) shown++;
         });
         var empty = menu.querySelector('.tl-console-scope-empty');
-        if (empty) empty.hidden = shown > 0 || !!(menu.querySelector('[data-jump-loading]:not([hidden])'));
+        if (empty) empty.hidden = shown > 0 || !!menu._jumpFailed || !!(menu.querySelector('[data-jump-loading]:not([hidden])'));
         if (menu.dataset.scopeSource) searchScopes(menu, input, empty, shown);
         return shown;
     }
@@ -456,6 +456,8 @@
             attempt(0).catch(function () {
                 jumpMenu._jumpFailed = true;
                 jumpMenu.querySelector('[data-jump-loading]').hidden = true;
+                var empty = jumpMenu.querySelector('.tl-console-scope-empty');
+                if (empty) empty.hidden = true;
                 if (hint) { hint.textContent = 'Could not load reports. Keep typing to try again.'; hint.hidden = false; }
             }).then(function () {
                 window.clearTimeout(timeout);
@@ -631,7 +633,7 @@
             return;
         }
         if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || (event.key || '').toLowerCase() !== 'k') return;
-        if (document.querySelector('.error-log-drawer.open, .validation-drawer.open, .server-log-drawer.open')) return;
+        if (document.querySelector('.error-log-drawer.open, .validation-drawer.open, .server-log-drawer.open, dialog[open], #metModal:not([hidden])')) return;
         var field = visiblePageSearch();
         if (field) {
             event.preventDefault();

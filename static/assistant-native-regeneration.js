@@ -4,7 +4,7 @@
     var root = document.querySelector('[data-native-regeneration]');
     if (!root) return;
     var button = root.querySelector('[data-regenerate]'), link = root.querySelector('[data-regeneration-chat]');
-    var status = root.querySelector('[data-regeneration-status]'), controller, timer, disposed = false, canNew = false;
+    var status = root.querySelector('[data-regeneration-status]'), controller, timer, disposed = false, canNew = false, failedGets = 0;
     var key = 'trellum-native-regeneration:' + root.dataset.actor + ':' + root.dataset.url + ':' + root.dataset.receipt;
     var id; try { id = sessionStorage.getItem(key); } catch (_) {}
     function operationIdentity() {
@@ -28,9 +28,10 @@
         }
         var deadline = setTimeout(function () { active.abort(); }, 15000);
         fetch(root.dataset.url + (post ? '' : '/' + id), options).then(function (r) {
-            return r.json().then(function (j) { if (!r.ok) { var e = new Error(j.error || 'Source import unavailable.'); e.status = r.status; throw e; } return j; });
+            return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) { var e = new Error((j && j.error) || 'Source import unavailable.'); e.status = r.status; throw e; } return j; });
         }).then(function (j) {
             if (disposed || document.hidden || active.signal.aborted) return;
+            failedGets = 0;
             canNew = ['needs_input', 'cancelled', 'refused'].indexOf(j.state) >= 0;
             button.disabled = !canNew; if (canNew) button.textContent = 'Start new source import';
             link.href = j.chat_url; link.hidden = false;
@@ -40,11 +41,14 @@
             if (['pending', 'running'].indexOf(j.state) >= 0) timer = setTimeout(function () { request(false); }, 1000);
         }).catch(function (e) {
             if (disposed || document.hidden || controller !== active) return;
-            if (post && e.status >= 400 && e.status < 500) {
+            if ((post && e.status >= 400 && e.status < 500) || (!post && (e.status === 404 || (e.status !== 403 && ++failedGets >= 5)))) {
                 try { if (sessionStorage.getItem(key) === id) sessionStorage.removeItem(key); } catch (_) {}
                 id = null; canNew = e.status !== 403; button.disabled = !canNew;
                 button.textContent = canNew ? 'Start new source import' : 'Regenerate';
-                status.textContent = canNew ? e.message : 'Your current access does not permit regeneration.'; return;
+                status.textContent = !canNew
+                    ? 'Your current access does not permit regeneration.'
+                    : (e.status && e.status < 500 && e.status !== 404 ? e.message : 'Source import could not be confirmed. Start a new source import when ready.');
+                return;
             }
             status.textContent = e.status === 403 ? 'Your current access does not permit regeneration.' : 'Import outcome unconfirmed. Checking the same operation; no request is repeated.';
             if (e.status !== 403) timer = setTimeout(function () { request(false); }, 3000);
@@ -52,7 +56,7 @@
     }
     button.addEventListener('click', function () {
         if (id && !canNew) return;
-        canNew = false;
+        canNew = false; failedGets = 0;
         id = operationIdentity(); button.disabled = true;
         try { sessionStorage.setItem(key, id); } catch (_) {}
         status.textContent = 'Preparing repository source…'; request(true);

@@ -65,17 +65,34 @@ def source_wildcard_targets(ds_type: str) -> list[str]:
     return ["/"] if ds_type == "http_api" else ["*"]
 
 
-def validate_source_eligible(ds, *, studio=None):
+_UNSET = object()
+
+
+def validate_source_eligible(ds, *, studio=None, declaration=_UNSET):
     """Validate that ``ds`` supports AI assistant reads."""
+    from apps.datasources.models import credential_binding_mismatch
     from apps.datasources.status import declaration_for, effective_fields
-    fields = effective_fields(declaration_for(ds, studio=studio) if studio is not None else None, ds)
+
+    decl = declaration_for(ds, studio=studio) if declaration is _UNSET else declaration
+    fields = effective_fields(decl, ds)
     if ds.type == "postgres":
         if any(fields.get(k) for k in fields if k.startswith("ssh_")):
             raise ValidationError("Only direct PostgreSQL sources without SSH support assistant reads.")
     elif ds.type == "http_api":
-        from trellum.data.assistant_http_api import ApiRequestRejected, validate_base_url
+        from trellum.data.assistant_http_api import (
+            ApiRequestRejected,
+            parse_bool,
+            validate_base_url,
+            validate_post_paths,
+        )
+
+        mismatch = credential_binding_mismatch(decl, ds)
+        if mismatch:
+            raise ValidationError(mismatch)
         try:
             validate_base_url(str(fields.get("base_url") or ""))
+            if parse_bool(fields.get("allow_post"), default=False):
+                validate_post_paths(fields.get("allowed_post_paths"))
         except ApiRequestRejected as exc:
             raise ValidationError(str(exc)) from None
     elif ds.type in TABULAR_TYPES:
@@ -104,6 +121,26 @@ def validate_source_eligible(ds, *, studio=None):
         raise ValidationError("Only direct PostgreSQL, HTTP API, file, Google Sheets, and OneDrive sources support assistant reads.")
 
 
+def is_source_eligible(ds, *, studio=None, declaration=_UNSET) -> bool:
+    """Return True when ``ds`` passes eligibility and path safety checks."""
+    try:
+        decl = declaration
+        if decl is _UNSET:
+            from apps.datasources.status import declaration_for
+
+            decl = declaration_for(ds, studio=studio)
+        validate_source_eligible(ds, studio=studio, declaration=decl)
+        if ds.type == "file":
+            from apps.datasources.materialize import resolve_path
+            from apps.datasources.status import effective_fields
+
+            fields = effective_fields(decl, ds)
+            resolve_path(ds, str(fields.get("path") or "").strip())
+    except (ValidationError, ValueError):
+        return False
+    return True
+
+
 class OrgSourcePolicy(models.Model):
     """Organization-level AI read ceiling for an organization-scoped DataSource."""
 
@@ -126,7 +163,8 @@ class OrgSourcePolicy(models.Model):
             ds = self.datasource
             if ds.studio_id is not None or ds.org_id != self.org_id:
                 raise ValidationError("Organization source policies apply only to organization-scoped data sources.")
-            validate_source_eligible(ds, studio=None)
+            if self.enabled:
+                validate_source_eligible(ds, studio=None)
         if self.pk:
             if self.groups.exclude(org_id=self.org_id).exists():
                 raise ValidationError("Organization source policy groups must belong to the organization.")
@@ -195,7 +233,8 @@ class SourceReadGrant(models.Model):
             ds = self.datasource
             if not (ds.studio_id == self.studio_id or (ds.studio_id is None and ds.org_id == self.studio.org_id)):
                 raise ValidationError("The source must belong to this studio or its organization.")
-            validate_source_eligible(ds, studio=self.studio)
+            if self.enabled:
+                validate_source_eligible(ds, studio=self.studio)
         if self.pk:
             if self.groups.exclude(org_id=self.studio.org_id).exists():
                 raise ValidationError("Source grant groups must belong to the organization.")

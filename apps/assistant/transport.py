@@ -46,7 +46,7 @@ def _openai_quota_error(error):
 
 _STREAM_SERVER_CODES = frozenset({
     "server_error", "internal_error", "service_unavailable", "engine_overloaded",
-    "model_error", "server_is_overloaded",
+    "model_error", "server_is_overloaded", "api_error",
 })
 _STREAM_RATE_LIMIT_CODES = frozenset({
     "rate_limit_exceeded", "rate_limit_error", "too_many_requests", "slow_down",
@@ -105,7 +105,7 @@ def normalize_error(error):
         return TransportError("rate_limit", "The provider is rate limiting requests.")
     if overload or (isinstance(status, int) and 500 <= status < 600):
         return TransportError("server", "The provider is temporarily unavailable.")
-    if status is None:
+    if status is None or status == 200:
         if _openai_quota_error(error):
             return TransportError("quota", "The provider account has reached a credit, spend, or usage limit.")
         if stream_rate_limit:
@@ -344,11 +344,22 @@ def stream_anthropic(config, messages, system_blocks, schemas, *, max_tokens,
         with client.messages.stream(**kwargs) as stream:
             if hasattr(stream, "__iter__"):
                 for event in stream:
-                    streamed += event_size(event, storage.FRAME_BYTES - streamed)
+                    kind = _value(event, "type")
+                    # SDK helper events carry accumulated snapshots of already-charged deltas;
+                    # the final message is bounded once after the stream finishes.
+                    if kind in ("text", "input_json", "citation", "thinking", "signature"):
+                        continue
+                    if kind == "content_block_stop":
+                        payload = {"type": "content_block_stop", "index": _value(event, "index")}
+                    elif kind == "message_stop":
+                        payload = {"type": "message_stop"}
+                    else:
+                        payload = event
+                    streamed += event_size(payload, storage.FRAME_BYTES - streamed)
                     if streamed > storage.FRAME_BYTES:
                         raise TransportError('protocol', 'The provider response exceeds its byte limit.')
                     yield {"type": "keepalive"}
-                    if _value(event, "type") == "content_block_delta":
+                    if kind == "content_block_delta":
                         delta = _value(event, "delta")
                         if _value(delta, "type") == "text_delta" and _value(delta, "text"):
                             yield {"type": "text_delta", "text": _value(delta, "text")}
@@ -361,6 +372,7 @@ def stream_anthropic(config, messages, system_blocks, schemas, *, max_tokens,
                     if text:
                         yield {"type": "text_delta", "text": text}
             response = stream.get_final_message()
+            event_size(response, storage.FRAME_BYTES)
         visible, native = [], []
         has_private = False
         for block in response.content:

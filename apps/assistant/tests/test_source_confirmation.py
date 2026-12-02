@@ -174,7 +174,7 @@ def test_concurrent_cookie_confirmation_records_one_event(setup_review, login):
     gate = Barrier(2)
     def submit(_):
         try:
-            own = Client(); own.cookies = client.cookies.copy()
+            own = Client(**client.defaults); own.cookies = client.cookies.copy()
             gate.wait(timeout=10)
             return post(own, ctx, row, body).status_code
         finally:
