@@ -1409,15 +1409,17 @@ dialog.ops-diag-dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
     color: var(--red); background: color-mix(in srgb, var(--red) 12%, transparent);
     margin-left: 8px;
 }
-.ds-actions { display: flex; gap: 6px; align-items: center; }
+.ds-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .ds-action-btn {
+    position: relative; flex-shrink: 0; white-space: nowrap;
     padding: 3px 8px; border: 1px solid var(--border); border-radius: 4px;
     background: transparent; color: var(--text2); font-size: 12px;
     cursor: pointer; font-family: inherit; transition: all 0.12s;
     display: inline-flex; align-items: center; gap: 3px;
 }
 .ds-action-btn:hover { border-color: var(--accent); color: var(--accent-ink); }
-.ds-upload-input { display: none; }
+.ds-action-btn:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ds-upload-input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 
 @media (max-width: 767px) {
     .console-dashboard [data-console-inert] > .page-head { padding: 10px 12px 8px; }

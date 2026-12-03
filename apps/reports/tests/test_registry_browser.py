@@ -127,3 +127,44 @@ def test_every_open_terminal_follows_its_build(live_server, login, org_admin, or
         for slug in slugs:
             expect(page.locator(f"#opsTermBody_{slug}")).to_contain_text(f"{slug} output line")
         assert "limited to" not in page.locator("#content").inner_text()
+
+
+def test_developer_can_upload_and_replace_studio_file(
+    live_server, login, member, grant_studio, org, studio_tree,
+):
+    grant_studio(member, studio_tree, "developer")
+    for name in ("budget", "shared"):
+        RepoDataSource.objects.create(
+            studio=studio_tree, name=name, type="file", config={"upload": True},
+            source_file="data-sources/config.yaml",
+        )
+    DataSource.objects.create(org=org, name="shared", type="file", config={"upload": True})
+    Report.objects.create(
+        studio=studio_tree, slug="budget-report", name="Budget",
+        config={"data_sources": ["budget", "shared"]},
+    )
+    base = f"{live_server.url}/s/{org.slug}/{studio_tree.slug}"
+    with open_page(live_server, login(member)) as page:
+        page.goto(base + "/operations")
+        expect(page.locator("#dsBody")).to_be_visible()
+        budget = page.locator("#dsBody tbody tr").filter(has=page.locator(".ds-name", has_text="budget"))
+        shared = page.locator("#dsBody tbody tr").filter(has=page.locator(".ds-name", has_text="shared"))
+        expect(budget.locator(".ds-upload-input")).to_have_count(1)
+        expect(shared.locator(".ds-upload-input")).to_have_count(0)
+        expect(budget.get_by_role("link", name="Configure")).to_have_count(0)
+        # The same control and endpoint handle both a first file and its replacement.
+        for contents in (b"value\noriginal\n", b"value\nreplacement\n"):
+            with page.expect_response(lambda response: response.url == base + "/api/datasources/budget/upload") as uploaded:
+                upload = budget.get_by_label("Upload", exact=False)
+                upload.focus()
+                with page.expect_file_chooser() as chooser:
+                    page.keyboard.press("Enter")
+                chooser.value.set_files({
+                    "name": "budget.csv", "mimeType": "text/csv", "buffer": contents,
+                })
+            assert uploaded.value.status == 200
+            assert uploaded.value.json()["ok"] is True
+            download = page.request.get(base + "/api/datasources/budget/download")
+            assert download.status == 200
+            assert download.body() == contents
+            expect(budget.locator(".ds-upload-input")).to_have_count(1)

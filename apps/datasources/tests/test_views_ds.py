@@ -170,9 +170,21 @@ class TestUpload:
         )
         assert resp.status_code == 400
 
-    def test_viewer_cannot_upload(self, login, viewer, prefix, file_source):
-        resp = login(viewer).post(f"{prefix}/api/datasources/budget/upload", {})
+    @pytest.mark.parametrize("existing", [False, True])
+    def test_viewer_cannot_upload(self, login, viewer, prefix, file_source, studio_tree, existing):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        target = studio_tree.project_root / file_source.config["path"]
+        if existing:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(b"original")
+        resp = login(viewer).post(f"{prefix}/api/datasources/budget/upload", {
+            "file": SimpleUploadedFile("budget.csv", b"replacement"),
+        })
         assert resp.status_code == 403
+        assert target.exists() is existing
+        if existing:
+            assert target.read_bytes() == b"original"
 
     def test_download(self, login, developer, prefix, file_source, studio_tree):
         target = studio_tree.project_root / "data-sources/files/budget.csv"

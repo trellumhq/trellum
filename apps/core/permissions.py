@@ -21,7 +21,8 @@ from functools import wraps
 from django.contrib.auth.views import redirect_to_login
 from django.db.models import Prefetch
 from django.http import Http404, JsonResponse
-from django.shortcuts import get_object_or_404
+from django.shortcuts import get_object_or_404, render
+from django.urls import reverse
 
 from apps.core import roles
 
@@ -294,9 +295,44 @@ def _unauthenticated(request):
 def _forbidden(request, why: str = "forbidden"):
     if _wants_json(request):
         return JsonResponse({"error": why}, status=403)
-    from django.http import HttpResponseForbidden
+    explanations = {
+        "studio admin required": "This page is only available to studio administrators.",
+        "studio developer required": "This page requires developer or administrator access to this studio.",
+        "organization admin required": "This page is only available to organization administrators.",
+        "instance operator required": "This page is only available to instance operators.",
+        "full studio access required": "Your access covers selected reports. This page requires access to all reports in the studio.",
+    }
+    studio = getattr(request, "studio", None)
+    org = getattr(request, "org", None)
+    if studio is not None:
+        return_url = reverse("studio-dashboard", args=[studio.org.slug, studio.slug])
+        return_label = "Back to reports"
+    elif org is not None:
+        return_url = reverse("org-home", args=[org.slug])
+        return_label = "Back to studios"
+    else:
+        return_url = reverse("home")
+        return_label = "Go to your studios"
+    response = render(request, "403.html", {
+        "console_page_title": "Access restricted",
+        "access_explanation": explanations.get(why, "Your account doesn't have permission to open this page or perform this action."),
+        "access_help": (
+            "Contact your instance operator if you need access."
+            if why == "instance operator required" else
+            "Ask your studio or organization administrator if you need access."
+            if why.startswith("studio ") else
+            "Ask your organization administrator if you need access."
+        ),
+        "access_return_url": return_url,
+        "access_return_label": return_label,
+    }, status=403)
+    response["Cache-Control"] = "private, no-store"
+    return response
 
-    return HttpResponseForbidden(why)
+
+def permission_denied(request, exception):
+    # Exception text can contain internal details; show only our own safe copy.
+    return _forbidden(request)
 
 
 def require_org_role(minimum: str):
@@ -316,10 +352,10 @@ def require_org_role(minimum: str):
             er = request_org_access(request, org)
             if not er.is_member:
                 raise Http404
-            if minimum == roles.ORG_ADMIN and not er.is_org_admin:
-                return _forbidden(request, "organization admin required")
             request.org = org
             request.org_roles = er
+            if minimum == roles.ORG_ADMIN and not er.is_org_admin:
+                return _forbidden(request, "organization admin required")
             return view(request, *args, org_slug=org_slug, **kwargs)
 
         return wrapper
@@ -355,12 +391,12 @@ def require_studio_role(minimum: str):
             if role is None:
                 # A member with no grant on this studio: hide its existence.
                 raise Http404
-            if not roles.at_least(role, minimum):
-                return _forbidden(request, f"studio {minimum} required")
             request.org = org
             request.org_roles = er
             request.studio = studio
             request.studio_role = role
+            if not roles.at_least(role, minimum):
+                return _forbidden(request, f"studio {minimum} required")
             # Readiness is report-specific. Catalogs filter with visible_reports;
             # content and aggregate routes enforce their own narrower guards.
             return view(request, *args, org_slug=org_slug, studio_slug=studio_slug, **kwargs)

@@ -605,11 +605,16 @@ class TestAnalyticsPage:
         assert resp.status_code == 302
         assert "/login" in resp["Location"]
 
-    def test_no_n_plus_one_across_report_count(self, login, developer, prefix, studio_tree, write_report):
+    def test_no_n_plus_one_across_report_count(self, login, developer, prefix, studio_tree, write_report, monkeypatch):
         """The four aggregate queries the view runs must not scale with the
         number of reports -- same guard as the dashboard's own registry
         payload (test_dashboard_meta_and_badge's equivalent test)."""
+        from apps.accounts import session_policy
         from apps.reports.scan import sync_studio_registry
+
+        # Keep policy-cache expiry from adding unrelated queries between captures.
+        monkeypatch.setattr(session_policy, "_POLICY_CACHE_TTL", None)
+        session_policy.invalidate_policy_cache()
 
         write_report("solo")
         sync_studio_registry(studio_tree)
