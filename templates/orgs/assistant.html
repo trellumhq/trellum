@@ -3,12 +3,16 @@
 {% block title %}AI settings — {{ org.name }}{% endblock %}
 {% block settings %}
 <div class="ui-form-rail">
-<header class="page-head">
-  <div class="ui-label page-kicker scope-org">Organization · {{ org.name }}</div>
-  <h1>AI settings</h1>
-  <p class="muted page-sub">These settings choose the shared provider and model for chats, alert evaluations and report builds.
-    Proposed actions wait for an organization member to approve them. Credentials are stored encrypted, used only server-side, and never sent to the browser.</p>
+<header class="page-head-row">
+  <div>
+    <div class="ui-label page-kicker scope-org">Organization · {{ org.name }}</div>
+    <h1>AI settings</h1>
+  </div>
+  <span class="spacer"></span>
+  <a class="ui-btn ghost" data-console-nav href="{% url 'org-assistant-insights' org.slug %}">View AI insights</a>
 </header>
+<p class="muted page-sub">These settings choose the shared provider and model for chats, alert evaluations and report builds.
+  Proposed actions wait for an organization member to approve them. Credentials are stored encrypted, used only server-side, and never sent to the browser.</p>
 
 <div id="assistant-readiness" class="ui-flash {% if readiness_ok %}success{% else %}error{% endif %}" role="status">
   <span class="ui-flash-mark" id="assistant-readiness-mark" aria-hidden="true">{% if readiness_ok %}✓{% else %}×{% endif %}</span>

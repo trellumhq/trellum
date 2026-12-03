@@ -36,6 +36,7 @@ from apps.accounts.models import ApiKey, Invitation, RecoveryCode, TotpDevice, U
 from apps.alerts.models import AlertRule
 from apps.assistant.models import (
     AssistantSession,
+    AssistantTurnLog,
     LlmUsage,
     OrgSourcePolicy,
     PrivateWork,
@@ -286,6 +287,8 @@ def preview(user, org) -> dict:
          DataSource.objects.filter(updated_by=user).filter(_org_scope_q(org)).count()),
         ("LLM spend records — a billing ledger, never purged",
          LlmUsage.objects.filter(user=user, org=org).count()),
+        ("AI turn telemetry logs",
+         AssistantTurnLog.objects.filter(user=user, org=org).count()),
     ])
 
     # Organization property that merely happens to name them. Deleting any of
@@ -501,6 +504,21 @@ def _export_activity(user, org, *, actor=None) -> dict:
             {"month": u.month.isoformat(), "cost_usd": str(u.cost_usd)}
             for u in LlmUsage.objects.filter(user=user, org=org)
         ],
+        "assistant_turn_logs": [
+            {
+                "at": _dt(t.created_at),
+                "studio": t.studio.slug if t.studio_id else None,
+                "purpose": t.purpose,
+                "trigger": t.trigger,
+                "model": t.model,
+                "outcome": t.outcome,
+                "duration_ms": t.duration_ms,
+                "input_tokens": t.input_tokens,
+                "output_tokens": t.output_tokens,
+                "cost_usd": str(t.cost_usd),
+            }
+            for t in AssistantTurnLog.objects.filter(user=user, org=org).select_related("studio")
+        ],
         "report_views": [
             {
                 "studio": v.report.studio.slug,
@@ -707,6 +725,8 @@ def erase(request, user, org) -> dict:
     removed["Report delivery subscriptions"] = _unsubscribe(user, org)
     removed["Alert rule subscriptions"] = _unsubscribe_alerts(user, org)
     removed["AI data source read memberships"] = _revoke_source_access(user, org)
+    if not full:
+        AssistantTurnLog.objects.filter(user=user, org=org).update(user=None)
 
     scrubbed = 0
     if full:

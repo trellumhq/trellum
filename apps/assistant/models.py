@@ -453,3 +453,4 @@ from .native_replacement_models import NativeSourceImport, NativeReplacementOper
 from .regeneration_models import RegenerationPreparation  # noqa: F401,E402
 from .disclosure_models import PublicationDisclosureIntent  # noqa: E402,F401
 from .document_models import WorkspaceCapture, RevisionCapture, DocumentPreviewPreparation, PreparedDocumentPreview  # noqa: E402,F401
+from .insights_models import AssistantTurnLog  # noqa: E402,F401

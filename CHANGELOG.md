@@ -7,6 +7,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Add an organization-admin **AI insights** page (`/orgs/<org>/settings/ai-insights`) with 7/30/90-day usage, error-rate, latency (`avg` and `p95`), and spend tiles, a **Needs attention** failure and pending source-access panel, daily/studio/surface/source/tool breakdowns, an expandable filterable turn-telemetry log (`AssistantTurnLog`) with instant-apply filters and debounced search, privacy-preserving metadata capture (never storing chat prompts, replies, SQL, or secrets), audited CSV export (`assistant.insights.export`), GDPR export/preview/single-org erasure handling, and configurable `RETENTION_ASSISTANT_TURN_LOG_DAYS` cleanup.
+
 ## [0.12.0] — 2026-12-03
 
 ### Added

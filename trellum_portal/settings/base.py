@@ -482,6 +482,7 @@ RETENTION = {
     "audit_archive": env.bool("RETENTION_AUDIT_ARCHIVE", default=True),
     # LlmUsage is never purged — it is a billing ledger, not a log.
     "assistant_session_days": env.int("RETENTION_ASSISTANT_SESSION_DAYS", default=180),
+    "assistant_turn_log_days": env.int("RETENTION_ASSISTANT_TURN_LOG_DAYS", default=90),
     "invitation_days": env.int("RETENTION_INVITATION_DAYS", default=30),
     "tmp_run_hours": env.int("RETENTION_TMP_RUN_HOURS", default=48),
     # Raw per-view events (internal planning#4); the daily rollup (ReportViewDaily)

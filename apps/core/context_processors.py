@@ -20,6 +20,7 @@ CONSOLE_PAGE_TITLES = {
     "org-datasources": "Data sources",
     "org-datasource-edit": "Edit data source",
     "org-assistant": "AI settings",
+    "org-assistant-insights": "AI insights",
     "org-my-chats": "Manage my chats",
     "org-my-chat-delete": "Review chat deletion",
     "studio-assistant-from-alert": "Open alert chat",
