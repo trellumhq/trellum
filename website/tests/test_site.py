@@ -22,6 +22,54 @@ def test_public_pages_render(client, path):
 def test_static_product_contract(client):
     body = client.get("/").content.decode()
     assert "AGPL-3.0-only" in body
+    assert "Free &amp; open source" in body
+    assert "Your AI data studio," in body
+    assert "powered by Git." in body
+    assert "free, open-source, and self-hosted" in body
+    assert "Python + any data source + live review" in body
+    assert "\u2014" not in body
+    prose = re.sub(
+        r"<!--.*?-->|<(?:pre|code|script)\b[^>]*>.*?</(?:pre|code|script)>",
+        "",
+        body,
+        flags=re.I | re.S,
+    )
+    assert "--" not in prose
+    assert "cs-beta" not in body
+    assert ">Beta<" not in body
+    assert 'id="walkthrough"' in body
+    assert 'id="walkthrough-video"' in body
+    assert "/static/media/report-walkthrough.mp4" in body
+    assert "/static/media/report-walkthrough-poster.png" in body
+    for attr in ("data-src-1280", "data-src-1600", "data-src-1920", "data-src-2560"):
+        assert attr in body
+    media_root = Path(settings.BASE_DIR) / "static" / "media"
+    for media_name in (
+        "report-walkthrough.mp4",
+        "report-walkthrough-1600.mp4",
+        "report-walkthrough-1920.mp4",
+        "report-walkthrough-2560.mp4",
+        "report-walkthrough-poster.png",
+        "report-walkthrough-poster-2560.png",
+    ):
+        assert (media_root / media_name).is_file()
+    for review_shot in ("report-review-before.png", "report-review-after.png"):
+        png = (media_root / review_shot).read_bytes()
+        assert png[:8] == b"\x89PNG\r\n\x1a\n"
+        assert struct.unpack(">II", png[16:24]) == (2880, 2000)
+    assert "Shared annotations" in body
+    assert "events.yaml" in body
+    assert 'id="git-flow"' in body
+    assert 'data-flow="local"' in body
+    assert 'data-flow="cloud"' in body
+    assert 'data-flow="portal"' in body
+    assert "Start from your terminal or cloud agent in 30 seconds." in body
+    assert (
+        body.index('id="git-flow"')
+        < body.index('id="features"')
+        < body.index('id="governance"')
+        < body.index('id="framework"')
+    )
     assert "https://github.com/trellumhq/trellum" in body
     assert 'href="/demo/"' in body
     assert 'href="/demo/">Explore demos →</a>' in body
@@ -34,6 +82,11 @@ def test_static_product_contract(client):
     assert 'class="htab' not in body
     assert "virtual environment" not in body
     assert "python -m trellum" not in body
+    assert "trellum init" not in body
+    assert "trellum setup project" in body
+    assert "trellum review start reports/sales" in body
+    site_js = (Path(settings.BASE_DIR) / "static" / "site.js").read_text(encoding="utf-8")
+    assert "btn.dataset.copyLabel" in site_js
     assert "who opened it" not in body
     assert "MFA on every tier" not in body
     assert "Review what ships" in body

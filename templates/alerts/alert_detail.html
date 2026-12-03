@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load static %}
 {% block title %}{{ rule.name }} — Alerts — {{ studio.name }}{% endblock %}
 {% block content %}
 <style>
@@ -17,7 +18,13 @@
 .al-run-meta { margin-top:6px; font-size:var(--fs-sm); color:var(--text3); }
 .al-run-error { margin:6px 0 0; color:var(--red); white-space:pre-wrap; }
 .al-spin { display:inline-block; width:.85em; height:.85em; border:2px solid currentColor; border-right-color:transparent; border-radius:50%; vertical-align:-.1em; animation:al-spin .7s linear infinite; }
+.al-spin-accent { width:14px; height:14px; border-color:var(--accent-ink); border-right-color:transparent; }
+.al-run-pending { background:var(--accent-soft); border:1px solid var(--accent-ink); margin:0 -12px 4px; padding:12px; border-radius:var(--r-md); }
+.al-run-pulse { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--accent-ink); margin-left:auto; animation:al-pulse 1.2s ease-in-out infinite; }
 @keyframes al-spin { to { transform:rotate(360deg); } }
+@keyframes al-pulse { 0%, 100% { opacity:1; transform:scale(1); } 50% { opacity:.35; transform:scale(.78); } }
+.ui-btn.is-testing { opacity:.88; gap:8px; }
+@media (prefers-reduced-motion: reduce) { .al-spin, .al-run-pulse { animation:none; } }
 </style>
 <header class="page-head-row">
   <div>
@@ -52,7 +59,7 @@
     This delivery may still be running. Automatic delivery is held until its outcome is confirmed; recovery does not release an unresolved claim.
     {% if can_edit %}
     <p>Check the mail provider and evaluation outcome before resolving. These actions send no mail.</p>
-    <form method="post" action="{{ prefix }}/{{ rule.pk }}/reconcile" onsubmit="return confirm('Check the provider first. Marking notified starts cooldown now. Confirming nothing was accepted allows a future evaluation to send, which risks duplicates if the provider actually accepted it. Continue?')">
+    <form method="post" action="{{ prefix }}/{{ rule.pk }}/reconcile" data-confirm="Check the provider first. Marking notified starts cooldown now. Confirming nothing was accepted allows a future evaluation to send, which risks duplicates if the provider actually accepted it. Continue?">
       {% csrf_token %}<input type="hidden" name="run_id" value="{{ rule.live_state.claim.run_id }}"><input type="hidden" name="token" value="{{ rule.live_state.claim.token }}">
       <button class="ui-btn" name="resolution" value="notified">Mark as notified</button>
       <button class="ui-btn danger" name="resolution" value="not_accepted">Confirm nothing was accepted</button>
@@ -62,7 +69,7 @@
   {% endif %}
   {% if can_edit %}<p class="muted" style="margin:0 0 14px">Test now evaluates the rule with delivery off: the decision lands in the log below, nobody is emailed, and the cooldown is not touched.</p>{% endif %}
 
-  <h2 style="margin:0 0 8px">Run log</h2>
+  <h2 id="alRunLogHeading" style="margin:0 0 8px">Run log</h2>
   {% for run in page %}
   <div class="al-run{% if run.pk == highlight %} is-new{% endif %}" id="run-{{ run.pk }}">
     <div class="al-run-head">
@@ -98,19 +105,11 @@
     </div>
   </div>
   {% empty %}
-  <div class="ui-empty">No runs yet.{% if can_edit %} Test now evaluates the rule once without sending anything.{% endif %}</div>
+  <div class="ui-empty" data-al-empty>No runs yet.{% if can_edit %} Test now evaluates the rule once without sending anything.{% endif %}</div>
   {% endfor %}
   {% include "_pagination.html" with page=page %}
   <p class="muted">Accepted for delivery means the mail transport accepted the message; it does not confirm inbox receipt.</p>
   <p class="muted">OK describes execution only. Unknown means insufficient evidence. Evaluations continue during cooldown and consume assistant budget. A delivery with uncertain acceptance is held for operator review; SMTP cannot guarantee exactly once.</p>
 </div>
-{% if can_edit %}<script>
-document.addEventListener('submit', function (ev) {
-  var form = ev.target.closest && ev.target.closest('form[data-test-now]');
-  if (!form) return;
-  var btn = form.querySelector('button');
-  btn.disabled = true;
-  btn.innerHTML = '<span class="al-spin"></span> Testing…';
-});
-</script>{% endif %}
+{% if can_edit %}<script src="{% static 'alert-detail.js' %}"></script>{% endif %}
 {% endblock %}

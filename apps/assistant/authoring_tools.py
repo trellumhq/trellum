@@ -1,0 +1,434 @@
+"""Private ordinary Python source tools. Saving source never executes it."""
+from __future__ import annotations
+
+import json
+import re
+import uuid
+
+from django.core.exceptions import PermissionDenied
+from django.core.serializers.json import DjangoJSONEncoder
+from django.db import transaction
+
+from apps.core import roles
+from apps.orgs.models import OrgAssistantConfig
+from . import authoring_access as access, turns, work
+from .authoring_models import PrivateInvocation
+from .models import AssistantSession
+
+TOPICS = (
+    "report-starter", "analyst", "design", "queries", "format", "generator",
+    "components", "filters", "report-yaml", "private-preview", "analysis-results",
+    "snapshots", "analysis",
+)
+QUERY_IDS = {"type": "array", "maxItems": 16, "uniqueItems": True,
+             "items": {"type": "string", "format": "uuid"}}
+CAPTURE_IDS = {"type": "array", "maxItems": 8, "uniqueItems": True,
+               "items": {"type": "string", "format": "uuid"}}
+FILES = {"type": "array", "items": {"type": "object", "properties": {
+    "path": {"type": "string"}, "content": {"type": "string"}},
+    "required": ["path", "content"], "additionalProperties": False}}
+
+
+def _schema(name, description, properties, required=(), *, write=False):
+    return {"name": name, "description": description, "mutates": write,
+            "mutation_scope": "private" if write else None,
+            "role": roles.DEVELOPER if write else roles.VIEWER,
+            "input_schema": {"type": "object", "properties": properties,
+                "required": list(required), "additionalProperties": False}}
+
+
+AUTHORING_SCHEMAS = [
+    _schema("private_source_guidance", "Read fixed package-owned guidance for ordinary Trellum Python reports or Analysis documents. No file paths, plugins or commands. Source tools save privately; they do not run code.",
+            {"topic": {"type": "string", "enum": list(TOPICS)}}, ["topic"]),
+    _schema("list_workspace_captures", "List chart and image evidence captures attached to this workspace conversation with IDs, stem hints, state, dimensions, provenance summaries, and user context notes (`note`).", {}),
+    _schema("list_private_work", "List this user's private work in this conversation, 25 metadata records per page.", {"page": {"type": "integer"}}),
+    _schema("list_private_revisions", "List a private work's revisions, 25 metadata records per page.", {"work_id": {"type": "string"}, "page": {"type": "integer"}}, ["work_id"]),
+    _schema("read_private_revision", "Read an exact private source revision in this conversation. Inherited permissions are checked again.",
+            {"work_id": {"type": "string"}, "revision_id": {"type": "string"}}, ["work_id", "revision_id"]),
+    _schema("read_private_recipes", "Read preserved query recipes for an exact owned revision; current full inherited access is required. Does not execute queries.",
+            {"work_id": {"type": "string"}, "revision_id": {"type": "string"}}, ["work_id", "revision_id"]),
+    _schema("create_private_source", "Save private Trellum report source, Analysis document (reports/<slug>/report.yaml + content.md or slides.yaml), or root analysis.py. For Analysis documents, pass capture_ids of the attached evidence captures referenced as evidence/<stem>.png. Read package guidance first. Saving does not Keep, share, publish, or write Git.",
+            {"files": FILES, "source_query_ids": QUERY_IDS, "capture_ids": CAPTURE_IDS}, ["files"], write=True),
+    _schema("append_private_source", "Save a complete replacement file set as the next private revision when the user requests an edit. Supply the exact expected latest revision. Omit source_query_ids or capture_ids to inherit from the parent revision; [] selects none. Saving an Analysis document queues an isolated preview automatically.",
+            {"work_id": {"type": "string"}, "expected_revision": {"type": "string"}, "files": FILES, "source_query_ids": QUERY_IDS, "capture_ids": CAPTURE_IDS},
+            ["work_id", "expected_revision", "files"], write=True),
+    _schema("run_private_source", "Request execution of an exact private Python report or analysis.py revision. Never call this for kind: analysis documents (those preview automatically on save). Never claim a result or retry an uncertain execution.",
+            {"work_id": {"type": "string"}, "revision_id": {"type": "string"},
+             "kind": {"type": "string", "enum": ["analysis", "report"]}},
+            ["work_id", "revision_id", "kind"], write=True),
+]
+AUTHORING_NAMES = frozenset(s["name"] for s in AUTHORING_SCHEMAS)
+PRIVATE_WRITES = frozenset(s["name"] for s in AUTHORING_SCHEMAS if s["mutates"])
+
+
+def available(toolbox):
+    return bool(toolbox.actor is not None and getattr(toolbox.session, "pk", None)
+                and getattr(toolbox.session, "purpose", None) == "workspace"
+                and not toolbox.is_report_bound and not toolbox.report_id)
+
+
+def _context(toolbox, *, write=False):
+    if not available(toolbox):
+        raise PermissionDenied("Private source tools require your own persisted full-studio conversation.")
+    context = dict(studio=toolbox.studio, actor=toolbox.actor, session=toolbox.session)
+    current, actor, conversation = work.context(**context)
+    turns.check(toolbox.session)
+    config = OrgAssistantConfig.objects.filter(org_id=current.org_id, enabled=True).first()
+    if config is None or write and (not config.actions_enabled or not toolbox.may_write):
+        raise PermissionDenied("Private source writes are disabled by organization action policy.")
+    if write:
+        from apps.core.request_access import actor_studio_access
+        from apps.assistant.actions import rank
+        if rank(actor_studio_access(actor, current).role) < rank(roles.DEVELOPER):
+            raise PermissionDenied("Private source writes require developer access.")
+    return context
+
+
+def _ordinary(files):
+    from . import document_source
+
+    normalized, _, _ = work.validate_files(files)
+    # These are names within an encrypted revision, never host filesystem paths.
+    # Keep ordinary package inputs; do not admit dependency installers/plugins.
+    paths = {f["path"] for f in normalized}
+    if any(p.split("/")[0].casefold() == "snapshots" for p in paths):
+        raise work.WorkError("The snapshots directory is reserved for trusted query inputs.")
+    if document_source.is_analysis_document_files(normalized):
+        return normalized
+    reports = any(p.split("/")[-1] == "generator.py" for p in paths)
+    if "analysis.py" in paths:
+        if reports or any(not p.endswith(".py") for p in paths):
+            raise work.WorkError("Analysis accepts analysis.py and Python helpers only, without report source.")
+    elif not reports:
+        raise work.WorkError("Provide ordinary Trellum report source including generator.py, an Analysis document (report.yaml + content.md or slides.yaml), or root analysis.py.")
+    if any(not (f["path"].endswith(".py") or f["path"].split("/")[-1] == "report.yaml") for f in normalized):
+        raise work.WorkError("Private report authoring accepts Python source and report.yaml only.")
+    return normalized
+
+
+def _snapshot_bounds(ids, context):
+    """Match the controller's cumulative snapshot budget before saving inputs."""
+    from .analysis_controller import MAX_SNAPSHOTS, MAX_SNAPSHOT_BYTES
+    from .source_models import SourceQuery
+    if len(ids) > MAX_SNAPSHOTS:
+        raise work.WorkError("Inherited query inputs exceed the 16-snapshot execution limit.")
+    total = 0
+    for result in SourceQuery.objects.filter(pk__in=ids, session=context['session'],
+            studio=context['studio'], user=context['actor']).values_list('result', flat=True):
+        from .query_recipes import snapshot_bytes
+        total += len(snapshot_bytes(result))
+        if total > MAX_SNAPSHOT_BYTES:
+            raise work.WorkError("Inherited query inputs exceed the 8 MiB execution limit.")
+
+
+@transaction.atomic
+def mutate(toolbox, name, args):
+    work.lock_scope()
+    # Serialize generation replacement, result identity and source mutation.
+    AssistantSession.objects.select_for_update().get(pk=toolbox.session.pk)
+    context = _context(toolbox, write=True)
+    pins = access.inherited(toolbox)
+    response, call = getattr(toolbox, "response_identity", None), getattr(toolbox, "call_identity", None)
+    if (type(response) is not str or re.fullmatch("[a-f0-9]{64}", response) is None
+            or type(call) is not str or not 1 <= len(call) <= 200):
+        raise work.WorkError("Private writes require a durable provider response and call identity.")
+    expected = uuid.UUID(args["expected_revision"]) if name == "append_private_source" else None
+    files = _ordinary(args["files"])
+    kind = work.source_kind(files)
+    if "capture_ids" in args and kind != "analysis_document":
+        raise work.WorkError("capture_ids can only be passed when saving an Analysis document (kind: analysis).")
+    selected = args.get("source_query_ids", [])
+    if not isinstance(selected, list) or len(selected) > 16:
+        raise work.WorkError("Select at most 16 successful source queries from this chat.")
+    try:
+        selected = sorted({str(uuid.UUID(value)) for value in selected})
+    except (ValueError, TypeError, AttributeError):
+        raise work.WorkError("Select valid source query IDs.") from None
+
+    selected_capture_ids = None
+    if "capture_ids" in args:
+        raw_caps = args["capture_ids"]
+        if not isinstance(raw_caps, list) or len(raw_caps) > 8:
+            raise work.WorkError("Select at most 8 workspace captures.")
+        try:
+            selected_capture_ids = sorted({str(uuid.UUID(value)) for value in raw_caps})
+        except (ValueError, TypeError, AttributeError):
+            raise work.WorkError("Select valid workspace capture IDs.") from None
+
+    # IDs select inputs; only server-resolved policies provide authority.
+    pins = work.provenance_for(selected, inherited=pins, **context)
+    normalized = {"files": files}
+    if "source_query_ids" in args:
+        normalized["source_query_ids"] = selected
+    if "capture_ids" in args:
+        normalized["capture_ids"] = selected_capture_ids
+    if expected:
+        normalized.update(work_id=str(uuid.UUID(args["work_id"])), expected_revision=str(expected))
+    argument_hash = work.digest({"tool": name, "arguments": normalized})
+    identity = dict(session=toolbox.session, generation=toolbox.session._turn_token,
+                    response_identity=response, call_identity=call)
+    old = PrivateInvocation.objects.filter(**identity).first()
+    if old is not None:
+        if old.argument_hash != argument_hash or old.expected_revision != expected or old.tool != name:
+            raise work.WorkError("This invocation identity was already used with different arguments.")
+        # Reconciliation cannot disclose a revoked or deliberately discarded revision.
+        source = work._work(old.result["work_id"], context["studio"], context["actor"], context["session"])
+        revision = work._revision(old.result["revision_id"], source)
+        work.provenance_for((), inherited=revision.provenance, **context)
+        if expected:
+            from . import context_refs
+            context_refs.advance_work(toolbox, source.pk, expected, revision.pk)
+        return old.result
+    if (PrivateInvocation.objects.filter(session=toolbox.session).count() >= 512
+            or PrivateInvocation.objects.filter(session__org_id=toolbox.studio.org_id).count() >= 8192):
+        raise work.WorkLimitReached("Private invocation history is full; start a new conversation or discard unneeded conversations.")
+    parent = None
+    if expected:
+        parent_work = work._work(normalized['work_id'], context['studio'], context['actor'], context['session'])
+        parent = work._revision(expected, parent_work)
+        pins = access.merge(parent.provenance, pins)
+        work.provenance_for((), inherited=pins, **context)
+        if parent.source_kind and parent.source_kind != kind:
+            raise work.WorkError("Keep analysis documents, Python analysis, and report source in separate private work.")
+
+    capture_bindings = ()
+    doc_meta = None
+    if kind == "analysis_document":
+        from . import document_captures, document_source
+        from .document_models import RevisionCapture
+        cap_ids = selected_capture_ids
+        if cap_ids is None:
+            cap_ids = (
+                [str(cid) for cid in RevisionCapture.objects.filter(revision=parent).order_by('stem').values_list('capture_id', flat=True)]
+                if parent is not None else []
+            )
+        capture_bindings, cap_pins, cap_rows = document_captures.resolve_for_save(cap_ids, **context)
+        if cap_pins:
+            pins = access.merge(pins, cap_pins)
+            work.provenance_for((), inherited=pins, **context)
+        doc_meta = document_source.validate_analysis_document(
+            files,
+            captures=[(stem, row) for (_, stem), row in zip(capture_bindings, cap_rows)],
+        )
+
+    from .query_recipes import query_ids, selection
+    if kind == "analysis_document":
+        if selected:
+            raise work.WorkError("source_query_ids is not used for Analysis documents (kind: analysis).")
+        selected = []
+    elif 'source_query_ids' in args:
+        selected = selection(selected, pins)
+    elif parent is not None:
+        selected = selection(parent.snapshot_query_ids, pins)
+    else:
+        selected = []
+    _snapshot_bounds(selected, context)
+
+    work_pins = pins
+    parent_ids = {p['id'] for p in (parent.provenance or [])} if parent is not None else set()
+    extra_query_ids = [qid for qid in query_ids(pins) if qid not in selected and qid not in parent_ids]
+    if extra_query_ids:
+        from .source_models import SourceQuery
+        expired_grants = {
+            str(row['pk']): {"id": f"grant:{row['grant_id']}", "policy": row['policy_fingerprint']}
+            for row in SourceQuery.objects.filter(
+                pk__in=extra_query_ids, result_expired_at__isnull=False
+            ).values('pk', 'grant_id', 'policy_fingerprint')
+        }
+        if expired_grants:
+            work_pins = access.merge(
+                [expired_grants.get(p['id'], p) for p in pins]
+            )
+
+    from .storage import tool_admission
+    tool_admission(toolbox, name, args)
+    if name == "create_private_source":
+        source, revision = work.create_work(
+            **context, files=files, dependencies=work_pins, source_query_ids=selected, captures=capture_bindings
+        )
+    else:
+        source = work._work(normalized["work_id"], context["studio"], context["actor"], context["session"])
+        revision = work.append_revision(
+            source, parent_revision=expected, files=files, dependencies=work_pins,
+            source_query_ids=selected, captures=capture_bindings, **context,
+        )
+    result = dict(
+        status="saved_privately",
+        executed=False,
+        source_kind=kind,
+        work_id=str(source.pk),
+        revision_id=str(revision.pk),
+        number=revision.number,
+        source_hash=revision.source_hash,
+        snapshot_query_ids=revision.snapshot_query_ids,
+        message="Private source revision saved. It has not been run.",
+    )
+    if doc_meta is not None:
+        result["document_format"] = doc_meta["format"]
+        result["capture_stems"] = doc_meta["stems"]
+    # A failure here rolls source and audit records back; a lost acknowledgement
+    # after commit is resolved from this row, never by repeating the mutation.
+    turns.check(toolbox.session)
+    PrivateInvocation.objects.create(**identity, argument_hash=argument_hash, expected_revision=expected, tool=name, result=result)
+    if expected:
+        from . import context_refs
+        context_refs.advance_work(toolbox, source.pk, expected, revision.pk)
+    return result
+
+
+def execute(toolbox, name, args):
+    try:
+        schema = next(s for s in AUTHORING_SCHEMAS if s["name"] == name)["input_schema"]
+        from .llm import _validate_arguments
+        _validate_arguments(args, schema)
+        if set(args) - set(schema["properties"]):
+            raise work.WorkError("Unexpected private source argument.")
+        context = _context(toolbox, write=name in PRIVATE_WRITES)
+        if name == "run_private_source":
+            from .private_runs import admit
+            payload = admit(toolbox, args)
+        elif name in PRIVATE_WRITES:
+            payload = mutate(toolbox, name, args)
+            if payload.get("source_kind") == "analysis_document":
+                from . import document_preview
+                from .preview_process import PreviewUnavailable
+                try:
+                    job = document_preview.admit(
+                        payload["work_id"],
+                        payload["revision_id"],
+                        idempotency_key=f"save:{payload['revision_id']}",
+                        **context,
+                    )
+                    payload = dict(payload)
+                    payload["preview_preparation"] = {"id": str(job.pk), "state": job.state}
+                    payload["message"] = "Analysis draft saved and queued for isolated preview."
+                except (PreviewUnavailable, work.WorkLimitReached, work.WorkError) as exc:
+                    payload = dict(payload)
+                    payload["preview_warning"] = str(exc)
+        elif name == "list_workspace_captures":
+            access.inherited(toolbox)
+            from . import document_captures
+            captures, all_pins = document_captures.list_captures(**context, include_pins=True)
+            if all_pins:
+                access.remember(toolbox, all_pins)
+            payload = {"captures": captures, "count": len(captures)}
+        elif name == "private_source_guidance":
+            if args["topic"] not in TOPICS:
+                raise work.WorkError("Choose an allowlisted package guidance topic.")
+            from trellum.agent import agentdoc
+            from trellum import __version__
+            from trellum.validation.private_preview import VERSION
+            from . import private_runtime
+            runtime_active = private_runtime.get_runtime() is not None
+            snapshots_guidance = (
+                "Select succeeded same-chat source_query_ids when saving source. The server resolves "
+                "current policies and retains all inherited dependencies. Inputs use "
+                "snapshots/<query UUID>.json containing the query result JSON ({'columns': [...], 'rows': [...]}), "
+                "sorted by query identity. Read them in reports/<slug>/generator.py via "
+                "Path('snapshots/<query UUID>.json') or Path(os.environ['TRELLUM_SNAPSHOTS_DIR']) / '<query UUID>.json' "
+                "(and in root analysis.py via Path(os.environ['TRELLUM_SNAPSHOTS_DIR']) / '<query UUID>.json'). "
+                "Selected query inputs count toward 16 snapshots and 8 MiB total serialized bytes. "
+                "Each query snapshot holds up to 5,000 scalar rows (2 MiB), even though chat displays only the "
+                "first 50 preview rows — so multi-dimensional breakdowns (e.g. 90 days x country x channel) run "
+                "cleanly in one query without chunking or packing rows into JSON/arrays (call query_source one at a time). "
+                "The snapshots directory is reserved. Analysis uses root analysis.py and Python helpers "
+                "and writes result.json with trellum.analysis_results.export_analysis_result. "
+                "No credentials, installers, host commands or live connections are supplied. "
+                + (
+                    "Saving does not execute code; call run_private_source on the saved revision to execute it "
+                    "in the isolated sandbox and render a private report preview."
+                    if runtime_active
+                    else "Saving does not execute code. Ordinary deployment execution remains unavailable."
+                )
+            )
+            if args["topic"] == "report-starter":
+                preview_v1_note = (
+                    "Private report previews use the native preview profile. "
+                    "Use ONLY these 14 native components with these exact keyword names:\n"
+                    "- DataSource(id='...', df=df)  # must precede its consumers in tree order\n"
+                    "- FilterBar(dataset_id='...', df=df, filters=[{'column':'...','type':'date_range'|'dropdown'|'toggle','label':'...'}], propagate_to={'other_ds': {'src_col': 'dst_col'}})\n"
+                    "- KpiRow(kpis=[{'label':'...','column':'...','agg':'sum'|'abssum'|'count','format':'currency'|'number'|'percent','precision':0,'sub':'...'} "
+                    "or {'label':'...','agg':'ratio','numerator':'...','denominator':'...','format':'percent','precision':2,'sub':'...'} "
+                    "or {'label':'...','value':123,'format':'...','sub':'...'}], dataset_id='...', static=False)  # parameter is kpis=, NOT metrics=; dicts only, NOT KpiCard\n"
+                    "- LineChart(df=df, x='...', y=['col'], y_labels=['Label'], title='...', dataset_id='...', colors=['#RRGGBB'], y_format='currency'|'percent'|'number', height='compact'|'balanced'|'roomy', header_context='...')  # y_labels is a list of strings matching y, NOT a dict\n"
+                    "- BarChart(df=df, x='...', y='col', title='...', y_cols=[...], y_labels=[...], horizontal=False, stacked=False, net_color=False, dataset_id='...', y_format='number'|'currency'|'percent', sort='desc'|'asc', top_n=10, show_labels=False, show_values=True, header_context='...')\n"
+                    "- StackedBar(df=df, x='...', y_cols=['col'], title='...', dataset_id='...', stack_by='dim_col', stack_by_options={'Label':'col'}, normalize_toggle=True, value_format='number'|'currency'|'percent', show_totals=False, header_context='...')\n"
+                    "- ComboChart(df=df, x='...', bar_cols=['col1'], line_cols=['col2'], title='...', bar_labels=['...'], line_labels=['...'], bar_format='number', line_format='percent', left_axis_label='...', right_axis_label='...', dataset_id='...', header_context='...')\n"
+                    "- AreaChart(df=df, x='...', y=['col'], title='...', y_labels=['...'], stacked=True, dataset_id='...', y_format='number'|'currency'|'percent', header_context='...')\n"
+                    "- DoughnutChart(df=df, label='dim_col', value='metric_col', title='...', dataset_id='...', center_total=True, center_label='Total', value_format='number'|'currency'|'percent', show_labels=True, header_context='...')\n"
+                    "- ComparisonTable(df=df, title='...', value_col='current', compare_cols=['delta_pct'], columns=[...], dataset_id='...', row_limit=20)  # automatic green/red comparison styling\n"
+                    "- DataTable(df=df, title='...', dataset_id='...', columns=[...], max_rows=50, sortable=True, searchable=True)  # only when row-level lookup is needed\n"
+                    "- Grid(children=[...], columns=2)  # parameter is children=, columns 1-4\n"
+                    "- Panel(children=[...], title='...')\n"
+                    "- Section(title='...', children=[...], collapsible=False, default_collapsed=False)\n"
+                    "Set report subtitle via ctx.header_meta['subtitle'] = '...' (report title comes from report.yaml name). "
+                    "Currency formatting: format='currency' / y_format='currency' ALWAYS prefixes '$' (USD). For EUR, GBP, or other non-USD currencies, use format='number' / y_format='number' and put the currency code (e.g. 'EUR') in the KPI label/sub and chart header_context. "
+                    "Date columns: FilterBar date_range REQUIRES typed Python date objects (df['day'] = pd.to_datetime(df['day']).dt.date), NOT plain strings. "
+                    "Unsupported in native preview: RawHTML, header_summary, category_colors, annotations, trend_line, ratios on LineChart/BarChart, custom themes."
+                )
+                parts = []
+                for sub in ("analyst", "design", "generator", "components", "report-yaml"):
+                    section = agentdoc.guide(sub)
+                    if section is not None:
+                        parts.append(f"# {sub}\n\n{section.render()}")
+                parts.append(f"# private-preview-v1\n\n{preview_v1_note}")
+                parts.append(f"# snapshots\n\n{snapshots_guidance}")
+                guidance = "\n\n---\n\n".join(parts)
+            elif args["topic"] == "analysis-results":
+                from importlib.resources import files
+                guidance = files("trellum").joinpath("docs", "analysis-results.md").read_text(encoding="utf-8")
+            elif args["topic"] == "snapshots":
+                guidance = snapshots_guidance
+            elif args["topic"] == "private-preview":
+                from importlib.resources import files
+                guidance = files("trellum").joinpath("docs", "native-private-preview.md").read_text(encoding="utf-8")
+            elif args["topic"] == "analysis":
+                guidance = (
+                    "# Creating a Portal Analysis (`kind: analysis`)\n\n"
+                    "Analyses are read-only narrative findings or slide decks that reference chart evidence "
+                    "captured in this workspace conversation (or standalone findings with no captures).\n\n"
+                    "1. Call `list_workspace_captures` to see attached captures, their `id`, `stem_hint`, `provenance_summary`, and any user-provided `note` explaining what to highlight or how to use each chart (follow those notes carefully when writing or placing charts).\n"
+                    "2. Author two files under `reports/<slug>/` (lowercase slug matching directory name):\n"
+                    "   - `reports/<slug>/report.yaml`: `kind: analysis`, `slug: <slug>`, `name: <Title>`, "
+                    "`format: article` (default) or `presentation`, optional `presentation_view: document | slides`, "
+                    "`author`, `description`, `category`, `tags`. Do NOT include `generator.py`, `schedule`, or `data_sources`.\n"
+                    "   - For `format: article`: `reports/<slug>/content.md` written in clean Markdown. Reference attached "
+                    "captures using `![Descriptive caption](evidence/<stem_hint>.png)`. External image URLs and raw HTML are disabled.\n"
+                    "   - For `format: presentation`: `reports/<slug>/slides.yaml` with `version: 1` and `slides:` "
+                    "(up to 64 slides; layouts `title`, `text`, `image`, `image-text`; each slide needs unique `id`, `layout`, `title`; "
+                    "`image` and `image-text` use `image: evidence/<stem_hint>.png` and `alt: ...`).\n"
+                    "3. Call `create_private_source` (or `append_private_source` for edits) with `capture_ids` set to ONLY the capture IDs "
+                    "actually referenced as `evidence/<stem>.png` (every bound capture must appear in the document).\n"
+                    "4. Saving validates and queues an isolated native preview automatically; do NOT call `run_private_source`."
+                )
+            else:
+                section = agentdoc.guide(args["topic"])
+                if section is None:
+                    raise work.WorkError("Package guidance is unavailable.")
+                guidance = section.render()
+            payload = {"topic": args["topic"], "guidance": guidance[:32000],
+                       "package_version": __version__, "private_preview_version": VERSION,
+                       "compatibility": "Ordinary Trellum BaseReport.generate(ctx) report source or analysis.py with the package analysis-result contract. Saving does not execute, validate or preview it."}
+        elif name in ("list_private_work", "list_private_revisions"):
+            page = (work.list_work(**context, page=args.get("page", 1)) if name == "list_private_work" else
+                    work.list_revisions(args["work_id"], **context, page=args.get("page", 1)))
+            payload = {"items": list(page.object_list), "page": page.number, "pages": page.paginator.num_pages}
+        else:
+            # A retained legacy chat may have source but no representable
+            # record of the context used to author it. Do not feed it back to
+            # a model under a newly initialized context.
+            access.inherited(toolbox)
+            if name == 'read_private_recipes':
+                from .query_recipes import read
+                payload = read(args['work_id'], args['revision_id'], **context)
+            else:
+                payload = work.read_revision(args["work_id"], args["revision_id"], **context)
+            source = work._work(args["work_id"], context["studio"], context["actor"], context["session"])
+            row = work._revision(args["revision_id"], source)
+            access.remember(toolbox, row.provenance)
+        turns.check(toolbox.session)
+        return json.dumps(payload, cls=DjangoJSONEncoder)
+    except (PermissionDenied, work.WorkError) as exc:
+        return "Error: " + str(exc)
+    except Exception:
+        return "Error: Private source operation is unavailable; no uncertain write will be retried automatically."

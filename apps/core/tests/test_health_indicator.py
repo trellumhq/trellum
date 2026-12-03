@@ -35,6 +35,7 @@ def _prepare_local_health(settings, tmp_path):
 def test_quick_checks_are_the_bounded_subset(settings, tmp_path, monkeypatch):
     _prepare_local_health(settings, tmp_path)
     settings.CLEANUP_ENABLED = True
+    OpsState.record("cleanup_assistant", last_completed_at=timezone.now().isoformat())
     OpsState.record("cleanup", removed={})
     WorkerHeartbeat.objects.create(worker_id="combined", role=WorkerHeartbeat.ROLE_ALL)
 

@@ -83,11 +83,12 @@ class TestGroupDetailSummaryStrip:
         assert (
             f'action="/orgs/{org.slug}/settings/groups/{group.pk}/delete"' in overview
         )
-        assert "return confirm('Delete group" in overview
+        assert 'data-confirm="Delete group Devs?' in overview
+        assert '/static/group-detail.js' in overview
 
         members = html(f"/orgs/{org.slug}/settings/groups/{group.pk}?tab=members")
         assert 'name="action" value="remove_user"' in members
-        assert "return confirm('Remove " in members
+        assert f'data-confirm="Remove {member.email} from Devs?' in members
 
 
 class TestInvitesScreen:

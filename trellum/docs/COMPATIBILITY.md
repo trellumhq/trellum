@@ -1,5 +1,43 @@
 # Framework Compatibility Policy
 
+## Unreleased: source-level assistant PostgreSQL wildcard
+
+`trellum.data.assistant_query` (`validate_query`, `execute_query`, and `describe_source`)
+now accepts `relations=["*"]` as an opt-in wildcard for portals that grant access
+at the whole data-source level. Under `["*"]`, `validate_query` still requires
+explicit schema-qualified table references, blocks `pg_catalog` and
+`information_schema`, enforces all read-only SQL AST/function/type bounds,
+locks the referenced tables with `LOCK TABLE ... IN ACCESS SHARE MODE`, and
+validates built-in UDT column types at runtime. Passing explicit
+`["schema.table", ...]` allowlists keeps exact existing behaviour, and zero
+Django or portal imports are added.
+
+## Unreleased: inline chat chart compilation
+
+`trellum.preview.build_inline_chart(spec, columns, rows, *, currency=None)` compiles
+bounded chat chart descriptors for `bar` (`BarChart`), `line` (`LineChart`), `area`
+(`AreaChart`), `stacked_bar` (`StackedBar`), and `doughnut` (`DoughnutChart`) directly
+from verified tabular results using `static=True`, strict numeric/row bounds (`<= 200`
+input rows, `<= 60` plotted categories/points, `<= 32 KiB` encoded JSON output), and
+zero Django/portal imports. Existing report generation and native private preview
+contracts are unchanged.
+
+## Unreleased: restricted native private preview v1
+
+The standalone package exposes `trellum.preview.export_preview`,
+`validate_preview`, `render_preview` and `PreviewError` to local reports and
+embedding applications. This optional versioned profile exports the native
+report object tree and reconstructs a bounded subset with native component,
+filter, chart and table engines. It does not accept arbitrary report HTML or
+execute report Python during validation/rendering. Ordinary report output is
+unchanged. See [the supported profile and controller boundary](native-private-preview.md).
+
+`trellum.preview.build.build_preview(report_dir)` and
+`python -m trellum.preview.build REPORT_DIR --output NEW_FILE` explicitly execute
+an ordinary generator and return/write bounded native preview bytes. This build
+surface executes arbitrary report Python and belongs in a separate qualified
+sandbox for untrusted source. Validation and rendering never import the loader.
+
 For an illustrated overview of this report update, start with the
 [visual upgrade guide](report-visual-upgrade.md). It separates the defaults
 received after rebuilding from features authors explicitly enable. The
@@ -418,6 +456,9 @@ is internal and may change in a patch release without warning.
 
 | Surface | What it is |
 |---|---|
+| `trellum.repository_context` | Optional version-1 UTF-8 note snapshots: `materialize`, `load`, `note_path` and the module's size/path bounds. POSIX materialization replaces a host-owned snapshot atomically; file/revision hashes identify evidence, not access. Hosts enforce disclosure permissions and result budgets. Notes never execute or become report build inputs. |
+| Native preview interaction v1 | The fixed renderer includes a passive message-channel adapter for bounded selection and control/scroll state. Hosts retain origin/sandbox/CSP and authorization ownership. See [adapter protocol](native-private-preview.md#native-interaction-adapter). |
+| `trellum.preview` | Versioned restricted native preview: `export_preview(ctx)` returns JSON bytes; `validate_preview(document)` returns a detached validated object; `render_preview(document)` revalidates and returns self-contained native HTML; `PreviewError` identifies rejected content. See [v1 options and limits](native-private-preview.md). |
 | `trellum.meta.read_meta` / `write_meta` | Read and write a report's `_meta.json` |
 | `trellum.meta.META_SCHEMA_VERSION` | Schema version of that artifact |
 | `trellum.meta.normalize_metrics_used` | A report's claimed metrics as `[{"id", "definition_hash", "version"}]`, regardless of which `metrics_used` schema version wrote the file — the way to read that key without hand-rolling a v1/v2 branch |
@@ -427,6 +468,8 @@ is internal and may change in a patch release without warning.
 | `trellum.testing.runner.test_all_reports()` | Build every report against mock data, for a host's own "test run" action |
 | `trellum.themes.THEME_REGISTRY` | Available themes |
 | `trellum.data.assistant_query.validate_query`, `execute_query`, `describe_source` | Restricted PostgreSQL source reads: explicit relation grants, read-only identity, execution/cancellation deadlines and bounded JSON evidence. Synchronous worker API; callbacks run on auxiliary threads. `QueryRejected` is a safe rejection; `QueryExecutionError.confirmed` distinguishes a confirmed remote completion from an uncertain outcome, and `.cancelled` identifies confirmed caller cancellation. |
+| `trellum.data.assistant_http_api` | Read-only external HTTPS API reads: `validate_base_url`, `validate_auth`, `validate_endpoint_prefixes`, `validate_request_spec`, `parse_bool`, `execute_api_request`, `probe_api_source`, `ApiRequestRejected`, `ApiExecutionError`. Worker-injected credentials, SSRF/redirect guards, secret scrubbing, and bounded tabular JSON/CSV normalization. |
+| `trellum.data.assistant_tabular` | Bounded read-only tabular file (`.csv`, `.xlsx`, `.parquet`), Google Sheets, and OneDrive/SharePoint reads: `SUPPORTED_FILE_EXTS`, `validate_sheet_targets`, `validate_tabular_request`, `describe_tabular_source`, `execute_tabular_request`, `TabularRequestRejected`, `TabularExecutionError`. Worker-side credential handling, sheet allowlists, and bounded JSON evidence. |
 | `trellum.data.query_df` / `resolve_connection` | Run a query against a configured data source, per the `query_df()` Tier 1 row |
 | `trellum.data.query.sql_dialect_for(source_type)` | The string-literal dialect a host must bind parameters with for a datasource type |
 | `trellum.data.query.bind_params(sql, params, dialect="standard")` | Substitute `:name` placeholders with escaped literals; `dialect` from `sql_dialect_for` |
@@ -673,3 +716,10 @@ New builds may opt in to keyword-only `DataTable.pin_header`, `pin_footer` and
 `pin_height`; all default to the existing unpinned output. Footer pinning
 requires declared totals. Existing reports need no edits; rebuild only to use
 the new behavior. See [report data tables](report-data-tables.md#optional-datatable-edge-pinning).
+
+## Ad hoc analysis data
+
+`trellum.analysis_results.export_analysis_result`, `dataframe_table` and
+`validate_analysis_result` define the version 1 data-only analysis contract.
+See [types, exact limits and integration](analysis-results.md). This surface is
+independent of report authoring and adds no host execution or rendering bridge.

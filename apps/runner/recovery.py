@@ -180,6 +180,12 @@ def dispatch_due(*, limit=25):
     ids = list(RunRecovery.objects.filter(state="pending", due_at__lte=now).order_by("due_at").values_list("pk", "report_id")[:limit])
     for chain_id, report_id in ids:
         with transaction.atomic():
+            from apps.reports.quarantine import admission_lock, held_slugs, QuarantineBusy
+            studio_id = Report.objects.values_list("studio_id", flat=True).get(pk=report_id)
+            try:
+                admission_lock(studio_id)
+            except QuarantineBusy:
+                continue  # preserve this intent and dispatch other studios
             report = Report.objects.select_for_update().select_related("studio").get(pk=report_id)
             chain = RunRecovery.objects.select_for_update().get(pk=chain_id)
             if chain.state != "pending" or not chain.due_at or chain.due_at > now:
@@ -188,6 +194,8 @@ def dispatch_due(*, limit=25):
                 chain.state, chain.reason, chain.due_at = "expired", "recovery_age_exceeded", None
             elif Run.objects.filter(report=report, status=Run.SUCCESS, created_at__gt=chain.root_run.created_at).exists():
                 chain.state, chain.reason, chain.due_at = "superseded", "newer_successful_build", None
+            elif {report.slug, (report.config or {}).get("slug")} & held_slugs(report.studio):
+                chain.state, chain.reason, chain.due_at = "cancelled", "source_quarantined", None
             elif not report.present_in_scan or report.disabled or report.refresh_suspended_at is not None or not replay_safe(report):
                 chain.state, chain.reason, chain.due_at = "cancelled", "report_unavailable_or_unsafe", None
             elif Run.objects.filter(report=report, status__in=Run.ACTIVE_STATUSES).exists():

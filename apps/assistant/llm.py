@@ -19,8 +19,10 @@ import hashlib
 import logging
 import math
 import time
+import uuid
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
+from itertools import islice
 from typing import Any, Callable, Generator
 from urllib.parse import urlsplit
 
@@ -28,6 +30,27 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_MAX_TOKENS = 4096
 MAX_TURNS_PER_MESSAGE = 30
+
+# Older models reject requests whose max_tokens exceeds their hard API ceiling.
+_LEGACY_MAX_OUTPUT_TOKENS = (
+    ("gpt-4o", 16384),
+    ("gpt-4-turbo", 4096),
+    ("gpt-4-", 4096),
+    ("gpt-3.5", 4096),
+    ("claude-3-5-", 8192),
+    ("claude-3-7-", 64000),
+    ("claude-3-", 4096),
+)
+
+
+def _effective_max_tokens(model: str, requested: int) -> int:
+    name = (model or "").strip().lower()
+    if "/" in name:
+        name = name.rsplit("/", 1)[-1]
+    for prefix, ceiling in _LEGACY_MAX_OUTPUT_TOKENS:
+        if name == prefix.rstrip("-") or name.startswith(prefix):
+            return min(requested, ceiling)
+    return requested
 
 #: How long to block on a running tool before emitting a keepalive so the
 #: browser (and any proxy in between) sees the connection is alive.
@@ -106,6 +129,7 @@ class LLMConfig:
     connection_check: dict = field(default_factory=dict)
     budgeted: bool = False
     custom_endpoint: bool = False
+    openai_api: str = "chat_completions"
 
     def __post_init__(self):
         from .provider_registry import effective_base_url
@@ -148,6 +172,7 @@ class LLMConfig:
             share_report_source=cfg.share_report_source,
             actions_enabled=cfg.actions_enabled,
             auth_mode=auth_mode,
+            openai_api=getattr(cfg, "openai_api", None) or "chat_completions",
             cloud_config=getattr(cfg, "cloud_config", {}) or {},
             cloud_credentials=getattr(cfg, "cloud_credentials", {}) or {},
             org_id=str(cfg.org_id), config_id=cfg.pk,
@@ -243,7 +268,7 @@ def is_available(org, purpose="chat", *, model=None) -> tuple[bool, str]:
         check = checks.get(name)
         if check is not None and not check.get("ok"):
             return False, check.get("message") or f"The connection failed its {name} check."
-        if check is None and config.provider not in ("anthropic", "openai"):
+        if check is None and (config.provider not in ("anthropic", "openai") or config.openai_api == "responses"):
             return False, f"Test the connection in AI settings to verify {name} support."
     return True, ""
 
@@ -318,6 +343,8 @@ def _openai_client(config: LLMConfig, timeout=None):
 def _validate_credentials(config):
     from .provider_registry import PROVIDERS
     from .transport import TransportError
+    from .openai_protocol import validate_selection
+    validate_selection(config)
     provider = getattr(config, "provider", "openai")
     mode = getattr(config, "auth_mode", "api_key")
     if provider in ("litellm", "custom") and not config.base_url:
@@ -369,6 +396,7 @@ def stream_turn(
     toolbox,
     system_blocks: list,
     page_context: str | None = None,
+    reply_to: dict | None = None,
     max_turns: int = MAX_TURNS_PER_MESSAGE,
     max_tokens: int = DEFAULT_MAX_TOKENS,
     remaining: Callable[[], float] | None = None,
@@ -396,6 +424,19 @@ def stream_turn(
     Mutates ``state`` (transcript + usage). Persisting it, recording spend and
     writing SSE frames are the view's job, same contract as the legacy portal.
     """
+    from .turns import boundary
+    from . import storage
+    def checkpoint():
+        boundary(toolbox)
+        callback = getattr(toolbox, "checkpoint", None)
+        if callback:
+            callback()
+
+    boundary(toolbox)
+    if state.get('_private_run_continuing') and not getattr(toolbox, 'private_resume', False):
+        yield {'type': 'error', 'code': 'continuation_unconfirmed',
+               'message': 'The provider continuation cannot be safely repeated.'}
+        return
     if state.get("_continuation_error"):
         yield {"type": "error", "code": "new_conversation",
                "message": "This conversation has unfinished provider tool calls. Start a new conversation."}
@@ -414,14 +455,17 @@ def stream_turn(
         entry = {"role": "user", "content": user_message, "ts": time.time()}
         if page_context:
             entry["page"] = page_context
+        if reply_to:
+            entry["reply_to"] = reply_to
         transcript_of(state).append(entry)
         if review_required:
             answer_review.start(state)
     if review_required and "_answer_review" not in state:
         # Old pending reads have no approval to carry forward.
         answer_review.start(state)
+    checkpoint()
     clock = _Clock(remaining, deadline_s)
-    from .transport import TransportError, normalize_error
+    from .transport import TransportError, normalize_error, event_size
     try:
         adapter = _adapter(config.provider)
     except TransportError as error:
@@ -429,6 +473,7 @@ def stream_turn(
         return
     transcript = transcript_of(state)
     for turn in range(max_turns):
+        boundary(toolbox)
         if getattr(toolbox, "session", None) is not None:
             from apps.assistant.source_tools import check_history
             check_history(toolbox.session, actor=toolbox.actor, studio=toolbox.studio)
@@ -442,26 +487,48 @@ def stream_turn(
             yield clock.expired_event()
             return
         if review_required and state["_answer_review"].get("status") in {"accepted", "limited"}:
-            yield {"type": "done", "stop_reason": "stop"}
-            return
-        turn_system = [*system_blocks, answer_review.prompt(state)] if review_required else system_blocks
+            start_idx = state["_answer_review"].get("start", 0) or 0
+            has_reply = any(
+                entry.get("role") == "assistant" and not entry.get("_internal") and any(
+                    isinstance(block, dict) and block.get("type") == "text" and (block.get("text") or "").strip()
+                    for block in (entry.get("content") if isinstance(entry.get("content"), list)
+                                  else [{"type": "text", "text": str(entry.get("content") or "")}])
+                )
+                for entry in transcript[start_idx:]
+            )
+            if has_reply:
+                yield {"type": "done", "stop_reason": "stop"}
+                return
+            state["_answer_review"].pop("status", None)
+        from .private_results import evidence as private_evidence
+        turn_system = [*system_blocks, answer_review.prompt(state, private_evidence(toolbox))] if review_required else system_blocks
         messages = _with_page_context([dict(entry) for entry in transcript], transcript)
         for index, metadata in (state.get("_provider", {}).get("messages", {})).items():
             if int(index) < len(messages):
                 messages[int(index)]["_provider"] = metadata
+        storage.serialized({'messages': messages, 'system': turn_system, 'tools': schemas}, maximum=storage.INPUT_BYTES)
+        session = getattr(toolbox, 'session', None)
+        if getattr(session, 'pk', None):
+            storage.reserve(session, key='provider:' + str(session._turn_token) + ':' + str(turn),
+                binding=[identity, turn], ordinary=storage.FRAME_BYTES + 131072)
         response, delay = None, RETRY_BASE_DELAY
         for attempt in range(RETRY_MAX_ATTEMPTS):
+            boundary(toolbox)
             if clock.remaining() <= 0:
                 yield clock.expired_event()
                 return
             emitted = False
             received_progress = False
             heartbeat = time.monotonic()
+            streamed_bytes = 0
             try:
                 timeout = None if math.isinf(clock.remaining()) else max(clock.remaining(), 0.001)
                 for event in adapter(config, messages, turn_system, schemas,
-                                     max_tokens=max_tokens, force_tool=force_tool,
+                                     max_tokens=_effective_max_tokens(config.model, max_tokens),
+                                     force_tool=force_tool,
                                      timeout=timeout, purpose=purpose):
+                    if event.get("type") == "response":
+                        boundary(toolbox)
                     if clock.remaining() <= 0:
                         add_usage(state, None, None)
                         _invalidate_metering(config)
@@ -472,15 +539,26 @@ def stream_turn(
                     if event.get("type") == "text_delta":
                         if not isinstance(event.get("text"), str):
                             raise TransportError("protocol", "The provider returned invalid text.")
+                        streamed_bytes += event_size(event['text'], storage.FRAME_BYTES - streamed_bytes)
+                        if streamed_bytes > storage.FRAME_BYTES:
+                            raise TransportError("protocol", "The provider response exceeds its byte limit.")
                         if event["text"]:
-                            emitted = True
                             heartbeat = time.monotonic()
                             if not review_required:
+                                emitted = True
                                 yield event
                     elif event.get("type") == "response":
                         if response is not None:
                             raise TransportError("protocol", "The provider returned multiple final responses.")
-                        response = event
+                        try:
+                            storage.serialized(event, maximum=storage.FRAME_BYTES)
+                            response = event
+                        except storage.StorageError:
+                            # Preserve metering from a completed rejected response;
+                            # none of its untrusted arguments or native data persist.
+                            response = {'type': 'response', 'blocks': [], 'stop_reason': 'error',
+                                'usage': event.get('usage'),
+                                'failure': 'The provider response exceeds its byte or structural limit.'}
                     elif event.get("type") == "keepalive":
                         if time.monotonic() - heartbeat >= TOOL_WAIT_SLICE_S:
                             heartbeat = time.monotonic()
@@ -490,15 +568,18 @@ def stream_turn(
                     raise TransportError("protocol", "The stream ended before a final response.")
                 break
             except Exception as error:
+                from django.core.exceptions import PermissionDenied
+                if isinstance(error, PermissionDenied):
+                    raise
                 safe = normalize_error(error)
                 if received_progress or safe.kind in ("connection", "protocol"):
                     add_usage(state, None, None)
                     _invalidate_metering(config)
                     yield (clock.expired_event() if clock.remaining() <= 0 else
-                           _cut_off() if emitted else _provider_error(safe, config.base_url))
+                           _cut_off() if emitted else _provider_error(safe, config.base_url, exc_name=type(error).__name__))
                     return
                 if safe.kind not in ("rate_limit", "server") or attempt == RETRY_MAX_ATTEMPTS - 1:
-                    yield _call_failed(clock, safe, config.base_url)
+                    yield _call_failed(clock, safe, config.base_url, exc_name=type(error).__name__)
                     return
                 if clock.remaining() <= delay:
                     yield clock.expired_event()
@@ -507,6 +588,16 @@ def stream_turn(
                 time.sleep(delay)
                 delay = min(delay * 2, RETRY_MAX_DELAY)
                 response = None
+        boundary(toolbox)
+        # A provider call ID is only unique inside its response. Persist a
+        # server response nonce as well, including for gateways lacking IDs.
+        native_response = response.get("response_id")
+        if native_response is not None and (type(native_response) is not str or len(native_response) > 512):
+            yield _provider_error(TransportError("protocol", "The provider response identity exceeds its bounds."))
+            return
+        response_identity = hashlib.sha256(json.dumps([
+            identity, str(uuid.uuid4()), native_response
+        ], sort_keys=True).encode()).hexdigest()
         usage = _valid_usage(response.get("usage"))
         cost = _normalized_cost(config, usage)
         if usage is None:
@@ -521,21 +612,37 @@ def stream_turn(
         except TransportError as error:
             validation_error = error
         if validation_error is None:
+            state.pop('_private_run_continuing', None)
             blocks = [_block_to_dict(b) for b in response["blocks"]]
             if review_required:
                 # Draft prose and unapproved submission arguments never enter
                 # outward history. Native signed blocks stay provider-private.
                 blocks = [dict(b, input={}) if b.get("name") == answer_review.NAME else b
                           for b in blocks if b["type"] == "tool_use"]
-            if blocks:
+            if response.get('provider_data') and config.openai_api == 'responses':
+                import copy
+                projected = copy.deepcopy(state.get('_provider') or {'identity': identity, 'messages': {}})
+                projected['messages'][str(len(transcript))] = response['provider_data']
+                if len(json.dumps(projected, ensure_ascii=True).encode()) > 524288:
+                    state['_continuation_error'] = True
+                    yield {'type': 'error', 'code': 'new_conversation',
+                           'message': 'Private provider context reached its limit. Start a new conversation.'}
+                    return
+            retain_native = bool((response.get("provider_data") or {}).get("responses_items"))
+            if blocks or retain_native:
                 transcript.append({"role": "assistant", "content": blocks,
-                                   **({"_internal": True} if review_required and all(b.get("name") == answer_review.NAME for b in blocks) else {}),
-                                   "ts": time.time(), "stop_reason": response["stop_reason"]})
+                                   **({"_internal": True} if not blocks or review_required and all(b.get("name") == answer_review.NAME for b in blocks) else {}),
+                                   "ts": time.time(), "stop_reason": response["stop_reason"],
+                                   "_response_identity": response_identity,
+                                   "_generation": str(getattr(getattr(toolbox, "session", None), "_turn_token", ""))})
             if any(block["type"] == "tool_use" for block in response["blocks"]):
                 state["_continuation_error"] = True
-            if response.get("provider_data") and blocks:
+            if blocks and any(b.get('name') == 'run_private_source' for b in blocks):
+                state.setdefault('_provider', {'identity': identity, 'messages': {}})
+            if response.get("provider_data") and (blocks or retain_native):
                 private = state.setdefault("_provider", {"identity": identity, "messages": {}})
                 private["messages"][str(len(transcript) - 1)] = response["provider_data"]
+        checkpoint()
         yield {"type": "usage", "model": config.model,
                "input_tokens": (usage or {}).get("input_tokens", 0),
                "output_tokens": (usage or {}).get("output_tokens", 0),
@@ -554,7 +661,10 @@ def stream_turn(
                    "message": "The provider omitted usage. Test the connection before another budgeted request."}
             return
         if review_required and not tools:
-            text, feedback = answer_review.reject(state, "A prose draft cannot finish this question; submit the structured assessment.")
+            text, feedback = answer_review.reject(
+                state, "A prose draft cannot finish this question; submit the structured assessment.",
+                session_id=getattr(session, "pk", None), mode="prose_draft",
+            )
             if text:
                 answer_review.recheck(toolbox)
                 if clock.remaining() <= 0:
@@ -569,7 +679,10 @@ def stream_turn(
             name, args = block["name"], block["input"]
             if review_required and name == answer_review.NAME:
                 if len(tools) != 1:
-                    text, feedback = answer_review.reject(state, "Submit the assessment alone, after tool results are available.")
+                    text, feedback = answer_review.reject(
+                        state, "Submit the assessment alone, after tool results are available.",
+                        session_id=getattr(session, "pk", None), mode="batched",
+                    )
                 else:
                     text, feedback = answer_review.submit(args, state, toolbox)
                 transcript.append({"role": "tool", "tool_use_id": block["id"], "name": name,
@@ -589,24 +702,50 @@ def stream_turn(
                         yield clock.expired_event()
                         return
                     yield answer_review.deliver(state, text)
-                    yield {"type": "done", "stop_reason": "stop"}
+                    yield answer_review.done_event(state)
                     return
                 continue
-            # Stable per provider invocation, scoped by the persisted session.
-            toolbox.source_call_id = hashlib.sha256(block["id"].encode()).hexdigest()
+            boundary(toolbox)
+            toolbox.response_identity, toolbox.call_identity = response_identity, block["id"]
+            toolbox.source_call_id = hashlib.sha256(json.dumps([
+                str(getattr(getattr(toolbox, "session", None), "_turn_token", "")),
+                response_identity, block["id"]
+            ]).encode()).hexdigest()
             yield {"type": "tool_use", "id": block["id"], "name": name, "input": args}
+            storage.tool_admission(toolbox, name, args)
             result = yield from _run_tool(toolbox, name, args, clock)
+            boundary(toolbox)
             if result is None:
                 yield clock.expired_event()
                 return
+            if state.get('_private_run_pending'):
+                # Admission already saved the acknowledgement and every deferred
+                # batch result atomically. Do not append a duplicate tool result.
+                yield {'type': 'private_run_wait', **state['_private_run_pending']}
+                return
             is_error = result.startswith("Error")
             framed = toolbox.frame(name, args, result)
-            provenance, proposal = getattr(toolbox, "provenance", None), getattr(toolbox, "proposal", None)
+            provenance = getattr(toolbox, "provenance", None)
+            proposal = getattr(toolbox, "proposal", None)
+            source_access_card = getattr(toolbox, "source_access_card", None)
             entry = {"role": "tool", "tool_use_id": block["id"], "name": name,
                      "input": args, "result": framed, "is_error": is_error,
                      "provenance": provenance, "ts": time.time()}
             if proposal:
                 entry["proposal"] = proposal
+            if source_access_card:
+                entry["source_access_card"] = source_access_card
+            try:
+                storage.serialized(entry, maximum=storage.FRAME_BYTES)
+            except storage.StorageError:
+                # Only read-only producers may use this typed size error. Every
+                # mutating producer has a bounded durable outcome contract.
+                result = 'Error: Tool result exceeds the chat frame limit.'
+                is_error, provenance, proposal, source_access_card = True, None, None, None
+                entry.update(result=result, is_error=True, provenance=None)
+                entry.pop('proposal', None)
+                entry.pop('source_access_card', None)
+                storage.serialized(entry, maximum=storage.FRAME_BYTES)
             transcript.append(entry)
             if tool_index == len(tools) - 1:
                 state.pop("_continuation_error", None)
@@ -618,10 +757,10 @@ def stream_turn(
                     transcript.append({
                         "role": "tool", "tool_use_id": deferred["id"],
                         "name": deferred["name"],
-                        "input": {} if review_required and deferred["name"] == answer_review.NAME else deferred["input"],
+                        "input": {},
                         **({"_internal": True} if review_required and deferred["name"] == answer_review.NAME else {}),
-                        "result": "Not executed: wait for the pending source read, then request this tool again.",
-                        "is_error": True, "ts": time.time(),
+                        "result": "Not executed (deferred): one source read runs at a time. Wait for the pending source read to finish, then request this tool one at a time if still needed.",
+                        "is_error": False, "ts": time.time(),
                     })
                 state.pop("_continuation_error", None)
                 from apps.assistant.source_tools import status_url
@@ -629,10 +768,13 @@ def stream_turn(
                     "id": toolbox.source_pending, "tool_use_id": block["id"],
                     "status_url": status_url(toolbox.studio, toolbox.session, toolbox.source_pending),
                 }
+            checkpoint()
             yield {"type": "tool_result", "id": block["id"], "name": name,
                    "excerpt": _excerpt(result, 400), "is_error": is_error, "provenance": provenance}
             if proposal:
                 yield {"type": "proposal", **proposal}
+            if source_access_card:
+                yield {"type": "source_access_card", **source_access_card}
             if getattr(toolbox, "source_pending", None):
                 yield {"type": "source_wait", **state["_source_pending"]}
                 return
@@ -726,11 +868,17 @@ def _adapter(provider):
 
 def _validate_response(response, schemas, force_tool=None):
     from .transport import TransportError
+    if response.get("failure"):
+        raise TransportError("protocol", response["failure"])
+    from .storage import serialized, FRAME_BYTES
+    serialized(response, maximum=FRAME_BYTES)
     blocks = response.get("blocks")
     if not isinstance(blocks, list) or not isinstance(response.get("stop_reason"), str):
         raise TransportError("protocol", "The provider returned an invalid final response.")
     known = {schema["name"]: schema["input_schema"] for schema in schemas}
     ids, names = set(), []
+    if len(blocks) > 128:
+        raise TransportError("protocol", "The provider returned too many blocks.")
     for block in blocks:
         if not isinstance(block, dict) or block.get("type") not in ("text", "tool_use"):
             raise TransportError("protocol", "The provider returned an unsupported response block.")
@@ -739,7 +887,7 @@ def _validate_response(response, schemas, force_tool=None):
                 raise TransportError("protocol", "The provider returned invalid text.")
             continue
         tool_id, name, args = block.get("id"), block.get("name"), block.get("input")
-        if not isinstance(tool_id, str) or not tool_id or tool_id in ids or not isinstance(name, str) or name not in known or not isinstance(args, dict):
+        if not isinstance(tool_id, str) or not tool_id or tool_id in ids or len(tool_id) > 200 or not isinstance(name, str) or len(name) > 64 or name not in known or not isinstance(args, dict):
             raise TransportError("protocol", "The model returned an invalid tool call.")
         _validate_arguments(args, known[name])
         ids.add(tool_id)
@@ -846,12 +994,15 @@ def _run_tool(toolbox, name: str, args: dict, clock: _Clock):
     """
     from django.db import connections
 
+    from .turns import boundary
+    boundary(toolbox)
     error = toolbox.authorize(args)
     if error:
         return f"Error: {error}"
 
     def work():
         try:
+            boundary(toolbox)
             return toolbox.execute(name, args)
         finally:
             connections.close_all()
@@ -878,10 +1029,16 @@ def _with_page_context(messages: list, transcript: list) -> list:
     out = []
     for message in messages:
         copy = dict(message)
-        page = copy.get("page")
-        if page and copy.get("role") == "user" and isinstance(copy.get("content"), str):
-            copy["content"] += (f"\n\n[Context: the user is currently viewing {page}. "
-                                "If the question refers to 'this report' or 'this chart', it means that page.]")
+        if copy.get("role") == "user" and isinstance(copy.get("content"), str):
+            reply = copy.get("reply_to")
+            if isinstance(reply, dict) and isinstance(reply.get("excerpt"), str) and reply["excerpt"].strip():
+                num = int(reply["index"]) + 1 if type(reply.get("index")) is int and reply["index"] >= 0 else None
+                label = f"earlier assistant message #{num}" if num is not None else "an earlier assistant message"
+                copy["content"] += f'\n\n[Replying directly to {label}: "{reply["excerpt"]}"]'
+            page = copy.get("page")
+            if page:
+                copy["content"] += (f"\n\n[Context: the user is currently viewing {page}. "
+                                    "If the question refers to 'this report' or 'this chart', it means that page.]")
         out.append(copy)
     return out
 
@@ -892,6 +1049,8 @@ def _connection_identity(config):
             "org": config.org_id, "config": config.config_id, "revision": config.config_revision,
             "auth": config.auth_mode, "cloud": config.cloud_config,
             "key": config.api_key, "credentials": config.cloud_credentials}
+    if config.openai_api != "chat_completions":
+        data["openai_api"] = config.openai_api
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
 
@@ -933,22 +1092,30 @@ def _cut_off() -> dict:
     }
 
 
-def _call_failed(clock: "_Clock", e: Exception, base_url: str = "") -> dict:
+def _call_failed(clock: "_Clock", e: Exception, base_url: str = "", *, exc_name: str = "") -> dict:
     """A request that dies once the deadline has passed *is* the deadline --
     the provider timed out because we told it to -- so say that, without a
     traceback. Anything earlier is the provider's."""
     if clock.remaining() <= 0:
         return clock.expired_event()
-    return _provider_error(e, base_url)
+    return _provider_error(e, base_url, exc_name=exc_name)
 
 
-def _provider_error(e: Exception, base_url: str = "") -> dict:
+def _provider_error(e: Exception, base_url: str = "", *, exc_name: str = "") -> dict:
     from .transport import normalize_error
     safe = normalize_error(e)
-    logger.warning("assistant: provider call failed (%s)", safe.kind)
+    logger.warning("assistant: provider call failed (%s, exc=%s)", safe.kind, exc_name or type(e).__name__)
     return {
         "type": "error", "code": "provider",
-        "message": "The model provider returned an error. Try again in a moment.",
+        "message": {
+            "quota": "Chat stopped because the model provider account reached a credit, spend, or usage limit. Contact your administrator to check the provider account and limits.",
+            "authentication": "Chat could not access the model provider. Contact your administrator to check the provider credentials and access.",
+            "unsupported": "The model provider could not accept this request. Contact your administrator to check the configured endpoint and model.",
+            "connection": "Chat could not confirm a response from the model provider because the connection failed. Try again later; contact your administrator if this continues.",
+            "protocol": "Chat stopped because the model provider returned an incomplete or invalid response. Contact your administrator if this continues.",
+            "rate_limit": "The model provider is temporarily limiting requests. Try again in a moment.",
+            "server": "The model provider is temporarily unavailable. Try again in a moment.",
+        }.get(safe.kind, "Chat stopped because the model provider could not complete the request. Contact your administrator if this continues."),
         "detail": error_detail(safe, base_url),
     }
 
@@ -1110,8 +1277,34 @@ def list_models(config: LLMConfig, timeout: float = 10.0) -> list[dict]:
             return list_cloud_models(config, timeout=timeout)
         client = _anthropic_client(config) if config.provider == "anthropic" else _openai_client(config)
         with closing_client(client):
-            page = client.models.list(timeout=timeout)
-            return [{"id": model.id, "label": model.id} for model in page if isinstance(model.id, str)]
+            from .openai_protocol import catalog_entry
+            result, seen_cursors, count = [], set(), 0
+            deadline, remaining = time.monotonic() + timeout, timeout
+            options = {"limit": 500} if config.provider == "anthropic" else {}
+            while True:
+                if remaining <= 0:
+                    raise TransportError("connection", "Model discovery timed out.")
+                page = client.models.list(timeout=remaining, **options)
+                previous_count = count
+                for model in islice(getattr(page, "data", page), 500 - count):
+                    count += 1
+                    if isinstance(model.id, str) and len(model.id.encode()) <= 2048:
+                        entry = catalog_entry(config, model.id)
+                        if entry is not None:
+                            result.append(entry)
+                # OpenAI's model catalog is a single SyncPage. Anthropic uses
+                # cursor pages; use its public list API so each next request
+                # receives the remaining time, not a fresh full timeout.
+                if (config.provider != "anthropic" or count >= 500
+                        or not page.has_next_page()):
+                    return result
+                cursor = getattr(page, "last_id", None)
+                if (count == previous_count or not isinstance(cursor, str) or not cursor
+                        or len(cursor.encode()) > 2048 or cursor in seen_cursors):
+                    raise TransportError("protocol", "The provider returned an invalid model catalog page.")
+                seen_cursors.add(cursor)
+                options["after_id"] = cursor
+                remaining = deadline - time.monotonic()
     except Exception as error:
         raise normalize_error(error) from None
 
@@ -1184,9 +1377,13 @@ def check_connection(config: LLMConfig, timeout: float = 45.0) -> dict:
         checks["alerts"] = {"ok": False, "message": "The required tool succeeded, but alerts also require streaming and the chat tool roundtrip."}
     usage_ok = bool(metered) and all(metered)
     checks["usage"] = {"ok": usage_ok, "message": "Every probe returned usage." if usage_ok else "One or more probes omitted usage or did not complete. Budgeted inference requires metering."}
+    from .provider_registry import PROVIDERS
     return {"ok": checks["chat"]["ok"], "message": f"{config.model} answered." if checks["chat"]["ok"] else checks["chat"]["message"],
             "latency_ms": int((time.monotonic() - started) * 1000), "checks": checks,
-            "hints": mismatch_hints(config)}
+            "hints": mismatch_hints(config),
+            "protocol": "responses" if config.provider == "openai" and config.openai_api == "responses" else
+                        PROVIDERS.get(config.provider, {}).get("protocol"),
+            "tested_model": config.model}
 
 
 # ---------------------------------------------------------------------------

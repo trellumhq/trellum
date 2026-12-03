@@ -237,6 +237,25 @@ class Command(BaseCommand):
                 is_runner=is_runner, pools=settings.TRELLUM_RUNNER_POOLS, worker_id=worker_id
             )
 
+        from apps.assistant.private_preview import start_for_worker as start_previews
+        preview_thread = start_previews(is_runner=is_runner) if not opts['once'] else None
+        from apps.runner.analysis_docker import start_for_worker as start_private_analysis
+        private_analysis_thread = start_private_analysis(is_runner=is_runner) if not opts['once'] else None
+
+        publication_thread = None
+        if not opts['once']:
+            from apps.assistant.publication_operations import start_for_worker as start_publications
+            publication_thread = start_publications(is_runner=is_runner, pools=settings.TRELLUM_RUNNER_POOLS)
+        review_thread = None
+        if not opts['once']:
+            from apps.assistant.review_preparation import start_for_worker as start_reviews
+            review_thread = start_reviews(is_runner=is_runner, pools=settings.TRELLUM_RUNNER_POOLS)
+
+        regeneration_thread = None
+        if not opts['once']:
+            from apps.assistant.regeneration import start_for_worker as start_regeneration
+            regeneration_thread = start_regeneration(is_runner=is_runner, pools=settings.TRELLUM_RUNNER_POOLS)
+
         last_reap = time.time()  # _recover_stale_runs already ran above
         try:
             while not shutdown.is_set():
@@ -274,8 +293,18 @@ class Command(BaseCommand):
                     break
                 time.sleep(1)
         finally:
+            if regeneration_thread is not None:
+                regeneration_thread.stop()
+            if publication_thread is not None:
+                publication_thread.stop()
+            if review_thread is not None:
+                review_thread.stop()
             if source_query_thread is not None:
                 source_query_thread.stop()
+            if private_analysis_thread is not None:
+                private_analysis_thread.stop()
+            if preview_thread is not None:
+                preview_thread.stop()
             if maintenance_thread is not None:
                 maintenance_thread.stop()
             if summary_thread is not None:
@@ -422,7 +451,7 @@ class Command(BaseCommand):
         from apps.runner.services import enqueue
 
         n = 0
-        for report in Report.objects.filter(present_in_scan=True, disabled=False).select_related(
+        for report in Report.objects.filter(present_in_scan=True, disabled=False, native_artifact__isnull=True).select_related(
             "studio", "studio__org"
         ):
             try:
@@ -476,6 +505,19 @@ class Command(BaseCommand):
         if report_id is None:
             return False
         with transaction.atomic():
+            from apps.reports.quarantine import admission_lock, deny, QuarantineBusy
+            from django.core.exceptions import PermissionDenied
+            target = Report.objects.select_related("studio").get(pk=report_id)
+            try:
+                admission_lock(target.studio_id)
+            except QuarantineBusy:
+                return False
+            try:
+                deny(target.studio, target.slug, (target.config or {}).get("slug"), Run.objects.values_list("slug", flat=True).get(pk=run_id))
+            except PermissionDenied:
+                Run.objects.filter(pk=run_id, status=Run.QUEUED).update(
+                    status=Run.STOPPED, stop_requested=True, finished_at=timezone.now(), stderr_tail="Source destination quarantined.")
+                return False
             if not Report.objects.select_for_update(skip_locked=True).filter(pk=report_id).exists():
                 return False
             run = (
@@ -687,6 +729,16 @@ class _SchedulerManager:
             coalesce=True,
             max_instances=1,
         )
+        self._scheduler.add_job(
+            _run_assistant_retention_tick, trigger="interval", seconds=30,
+            id="assistant-retention-continuation", replace_existing=True,
+            coalesce=True, max_instances=1, misfire_grace_time=30,
+        )
+        self._scheduler.add_job(
+            _run_generated_retention_tick, trigger="interval", seconds=30,
+            id="generated-retention-continuation", replace_existing=True,
+            coalesce=True, max_instances=1, misfire_grace_time=30,
+        )
         logger.info(f"retention cleanup at {settings.CLEANUP_CRON}")
 
     def _schedule_update_check(self) -> None:
@@ -739,7 +791,7 @@ class _SchedulerManager:
         desired: dict[str, tuple[int, str, str]] = {}
         rows = (
             Report.objects.filter(
-                present_in_scan=True, disabled=False, kind=Report.KIND_REPORT, refresh_suspended_at__isnull=True
+                present_in_scan=True, disabled=False, kind=Report.KIND_REPORT, refresh_suspended_at__isnull=True, native_artifact__isnull=True
             )
             .exclude(schedule_cron="")
         )
@@ -749,7 +801,7 @@ class _SchedulerManager:
 
         # Shared report delivery cadences ride the same diffed-every-60s scheduler
         # as the build cron above — one less mechanism to keep symmetrical.
-        email_rows = EmailSchedule.objects.filter(enabled=True).select_related("report__studio__org")
+        email_rows = EmailSchedule.objects.filter(enabled=True, report__native_artifact__isnull=True).select_related("report__studio__org")
         for s in email_rows:
             if s.report.present_in_scan and not s.report.disabled and not delivery_pause(s.report.studio.org_id):
                 desired[f"email-{s.pk}"] = (s.pk, s, s.timezone)
@@ -757,7 +809,7 @@ class _SchedulerManager:
         # Schedule-triggered alert rules (apps.alerts): same cadence fields,
         # same trigger builder, a different job target.
         alert_rows = AlertRule.objects.filter(
-            enabled=True, trigger=AlertRule.TRIGGER_SCHEDULE, report__kind=Report.KIND_REPORT
+            enabled=True, trigger=AlertRule.TRIGGER_SCHEDULE, report__kind=Report.KIND_REPORT, report__native_artifact__isnull=True
         ).select_related("report")
         for a in alert_rows:
             if a.report.present_in_scan and not a.report.disabled:
@@ -867,7 +919,7 @@ def _enqueue_scheduled(report_id: int) -> None:
     from apps.runner.services import enqueue
 
     report = (
-        Report.objects.filter(pk=report_id, present_in_scan=True, disabled=False, kind=Report.KIND_REPORT)
+        Report.objects.filter(pk=report_id, present_in_scan=True, disabled=False, kind=Report.KIND_REPORT, native_artifact__isnull=True)
         .select_related("studio", "studio__org")
         .first()
     )
@@ -934,7 +986,7 @@ def _evaluate_alert(rule_id: int) -> None:
     try:
         rule = (
             AlertRule.objects.filter(
-                pk=rule_id, enabled=True, report__present_in_scan=True, report__disabled=False,
+                pk=rule_id, enabled=True, report__present_in_scan=True, report__disabled=False, report__native_artifact__isnull=True,
                 report__kind="report",
             )
             .select_related("report", "studio", "org", "created_by")
@@ -944,3 +996,33 @@ def _evaluate_alert(rule_id: int) -> None:
             evaluate(rule, evaluation_key=scheduled_evaluation_key(rule))
     except Exception as exc:  # noqa: BLE001 - must never wedge the scheduler thread
         logger.exception(f"alert {rule_id} evaluation failed: {exc!r}")
+
+
+def _run_assistant_retention_tick():
+    from apps.assistant.retention import coordinator_tick
+    try:
+        coordinator_tick()
+    except Exception as exc:
+        logger.exception("Assistant retention coordinator tick failed")
+        from django.db import transaction
+        from apps.assistant.retention import _limits
+        from apps.core.models import OpsState
+        try:
+            with transaction.atomic():
+                _limits()
+                prior = OpsState.objects.filter(key='assistant_retention_coordinator').first()
+                OpsState.record('assistant_retention_coordinator', ok=False,
+                    **{**(prior.payload if prior else {}), 'failure_code': type(exc).__name__})
+        except Exception:
+            logger.exception("Could not record assistant retention coordinator failure")
+
+
+def _run_generated_retention_tick():
+    close_old_connections()
+    try:
+        from apps.orgs.generated_retention_coordinator import tick
+        tick()
+    except Exception:
+        logger.exception("Generated-data policy coordinator tick failed")
+    finally:
+        close_old_connections()

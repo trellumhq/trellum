@@ -95,7 +95,7 @@ def _walk_batch(request, binding, studio) -> tuple[int, int | None, bool]:
     from trellum.meta import read_meta
 
     batch = list(
-        Report.objects.filter(studio=studio, present_in_scan=True, disabled=False, pk__gt=request.cursor_report_id)
+        Report.objects.filter(studio=studio, present_in_scan=True, disabled=False, pk__gt=request.cursor_report_id, native_artifact__isnull=True)
         .order_by("pk").select_related("studio")[:BATCH_REPORTS]
     )
     if not batch:

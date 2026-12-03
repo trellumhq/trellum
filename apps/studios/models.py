@@ -171,6 +171,8 @@ class StudioRepo(models.Model):
     pulls, re-scans, and (optionally) rebuilds what changed.
     """
 
+    configuration_generation = models.PositiveBigIntegerField(default=1, db_default=1, editable=False)
+
     AUTH_CHOICES = [("https_token", "HTTPS + token"), ("none", "Public / no auth")]
     PUBLISH_CHOICES = [("auto", "Publish every push"), ("manual", "Review, then publish")]
     SYNC_REASONS = [("schedule", "schedule"), ("manual", "manual"), ("webhook", "webhook")]

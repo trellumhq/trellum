@@ -5,7 +5,7 @@ from __future__ import annotations
 from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Prefetch, Q
+from django.db.models import Count, Exists, OuterRef, Prefetch, Q
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
@@ -207,6 +207,82 @@ def _effective_member(request, group):
             group__in=member_groups, studio_id__in=studio_ids
         ).annotate(report_count=Count("report_grants"))
     }
+    from apps.assistant.models import OrgSourcePolicy, SourceReadGrant
+    from apps.assistant.source_models import SUPPORTED_ASSISTANT_TYPES, is_source_eligible
+    from apps.datasources.models import DataSource, RepoDataSource
+    from apps.orgs.models import OrgAssistantConfig
+
+    ai_by_studio: dict[int, list[dict]] = {}
+    full_ai_studio_ids = [s.pk for s in studios if er.has_full_studio_visibility(s)]
+    if (
+        full_ai_studio_ids
+        and user.is_active
+        and OrgAssistantConfig.objects.filter(org=request.org, enabled=True).exists()
+    ):
+        direct = SourceReadGrant.users.through.objects.filter(
+            sourcereadgrant_id=OuterRef("pk"), user_id=user.pk
+        )
+        group_match = PermissionGroupMembership.objects.filter(
+            user=user, group__org=request.org, group__source_read_grants=OuterRef("pk")
+        )
+        org_direct = OrgSourcePolicy.users.through.objects.filter(
+            orgsourcepolicy__datasource_id=OuterRef("datasource_id"),
+            orgsourcepolicy__org=request.org,
+            orgsourcepolicy__enabled=True,
+            user_id=user.pk,
+        )
+        org_group = PermissionGroupMembership.objects.filter(
+            user=user,
+            group__org=request.org,
+            group__org_source_policies__datasource_id=OuterRef("datasource_id"),
+            group__org_source_policies__org=request.org,
+            group__org_source_policies__enabled=True,
+        )
+        grants_qs = list(
+            SourceReadGrant.objects.filter(
+                studio_id__in=full_ai_studio_ids,
+                enabled=True,
+                datasource__type__in=SUPPORTED_ASSISTANT_TYPES,
+            )
+            .alias(
+                _direct=Exists(direct),
+                _group=Exists(group_match),
+                _org_direct=Exists(org_direct),
+                _org_group=Exists(org_group),
+            )
+            .filter(
+                Q(datasource__studio_id__in=full_ai_studio_ids)
+                | (
+                    Q(datasource__studio__isnull=True, datasource__org=request.org)
+                    & (Q(_org_direct=True) | Q(_org_group=True))
+                )
+            )
+            .filter(Q(_direct=True) | Q(_group=True))
+            .select_related("datasource", "studio")
+            .order_by("datasource__name", "pk")[:200]
+        )
+        if grants_qs:
+            decls = {
+                (d.studio_id, d.name): d
+                for d in RepoDataSource.objects.filter(
+                    studio_id__in=full_ai_studio_ids, present=True
+                )
+            }
+            shadowed_names = set(
+                DataSource.objects.filter(studio_id__in=full_ai_studio_ids)
+                .values_list("studio_id", "name")
+            )
+            for sg in grants_qs:
+                ds = sg.datasource
+                if ds.studio_id is None and (sg.studio_id, ds.name) in shadowed_names:
+                    continue
+                if not is_source_eligible(ds, studio=sg.studio, declaration=decls.get((sg.studio_id, ds.name))):
+                    continue
+                ai_by_studio.setdefault(sg.studio_id, []).append({
+                    "name": ds.name,
+                    "scope": ds.scope,
+                })
+
     rows = []
     for studio in studios:
         role = er.role_for(studio)
@@ -257,6 +333,7 @@ def _effective_member(request, group):
                 "full": full,
                 "reports": reports,
                 "reports_count": reports_count,
+                "ai_sources": ai_by_studio.get(studio.pk, []),
                 "sources": sources,
             }
         )
@@ -430,7 +507,16 @@ def group_detail(request, org_slug, group_id):  # noqa: ARG001
         "access_rows": [], "grants": [],
     }
     if tab == "overview":
+        from apps.assistant.models import OrgSourcePolicy, SourceReadGrant
         context["grants"] = list(group.grants.select_related("studio").order_by("studio__slug", "pk")[: present.CHOICE_LIMIT])
+        context["ai_org_policies"] = list(
+            OrgSourcePolicy.objects.filter(org=request.org, groups=group, enabled=True)
+            .select_related("datasource").order_by("datasource__name")[:25]
+        )
+        context["ai_studio_grants"] = list(
+            SourceReadGrant.objects.filter(studio__org=request.org, groups=group, enabled=True)
+            .select_related("studio", "datasource").order_by("studio__slug", "datasource__name")[:25]
+        )
     elif tab == "members":
         members = group.memberships.select_related("user").order_by("user__email", "pk")
         if context["q"]:
@@ -440,12 +526,24 @@ def group_detail(request, org_slug, group_id):  # noqa: ARG001
         context.update(member_page=member_page, member_total=member_page.paginator.count,
                        addable_members=addable, addable_remote=addable_remote)
     elif tab == "access":
+        from apps.assistant.models import OrgSourcePolicy, SourceReadGrant
         rows, studios_more = present.access_rows(
             request.org, group,
             lambda studio, initial: StudioAccessForm(org=request.org, studio=studio, initial=initial),
             access_form,
         )
-        context.update(access_rows=rows, studios_more=studios_more, studio_limit=present.STUDIO_LIMIT)
+        ai_org_policies = list(
+            OrgSourcePolicy.objects.filter(org=request.org, groups=group)
+            .select_related("datasource").order_by("datasource__name")[:25]
+        )
+        ai_studio_grants = list(
+            SourceReadGrant.objects.filter(studio__org=request.org, groups=group)
+            .select_related("studio", "datasource").order_by("studio__slug", "datasource__name")[:50]
+        )
+        context.update(
+            access_rows=rows, studios_more=studios_more, studio_limit=present.STUDIO_LIMIT,
+            ai_org_policies=ai_org_policies, ai_studio_grants=ai_studio_grants,
+        )
     elif tab == "effective":
         selected_member, effective_rows = _effective_member(request, group)
         members, members_remote = present.limited(group.memberships.select_related("user").order_by("user__email", "pk"))

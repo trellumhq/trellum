@@ -1441,6 +1441,7 @@ class TestReportSessionRuntime:
         body = resp.content
         assert body.count(b"data-trellum-report-session") == 1
         assert b'"developer": false' in body
+        assert b'"admin": false' in body
         # First thing in <head>: ahead of every widget and report script.
         assert body.index(b"<head><script data-trellum-report-session>") >= 0
         assert body.index(b"data-trellum-report-session") < body.index(
@@ -1454,6 +1455,8 @@ class TestReportSessionRuntime:
     ):
         resp = self._page(login, request.getfixturevalue(who), prefix)
         assert b'"developer": true' in resp.content
+        expected_admin = b'"admin": true' if who == "org_admin" else b'"admin": false'
+        assert expected_admin in resp.content
 
     def test_capability_follows_the_viewer_not_the_build(
         self, login, viewer, developer, prefix, built_report

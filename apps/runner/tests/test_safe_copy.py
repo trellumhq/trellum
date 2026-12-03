@@ -83,7 +83,7 @@ def test_symlinked_repo_ancestor_is_rejected_and_does_not_read_outside(tmp_path)
     assert (report / "generator.py").read_text() == "synthetic sentinel"
 
 
-def test_gitsync_preserves_last_good_report_when_source_is_rejected(tmp_path):
+def test_gitsync_preserves_last_good_report_when_source_is_rejected(tmp_path, studio_tree):
     from types import SimpleNamespace
 
     from apps.runner.gitsync import StudioGitSync
@@ -95,16 +95,14 @@ def test_gitsync_preserves_last_good_report_when_source_is_rejected(tmp_path):
     report.mkdir(parents=True)
     (report / "generator.py").write_text("outside sentinel")
     _directory_link(cache / "reports", outside)
-    destination = tmp_path / "project" / "reports" / "alpha"
+    destination = studio_tree.reports_dir / "alpha"
     destination.mkdir(parents=True)
     (destination / "generator.py").write_text("last good")
 
     sync = object.__new__(StudioGitSync)
     sync.cache_dir = str(cache)
     sync.repo = SimpleNamespace(path="reports")
-    sync.studio = SimpleNamespace(
-        project_root=destination.parent.parent, reports_dir=destination.parent,
-    )
+    sync.studio = studio_tree
     with pytest.raises(ValueError, match="symlinks"):
         sync._copy_reports()
     assert (destination / "generator.py").read_text() == "last good"

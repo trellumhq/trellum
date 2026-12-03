@@ -1,0 +1,56 @@
+# Standalone opt-in topology: no inherited .env, sockets, runner or host mounts.
+name: ${TRELLUM_DEMO_PROJECT:-trellum-chat314-review}
+x-review: &review
+  image: ${TRELLUM_DEMO_PROJECT:-trellum-chat314-review}:dev
+  build:
+    context: ../..
+    dockerfile: Dockerfile
+  env_file: ${TRELLUM_DEMO_ENV_FILE}
+  environment:
+    DJANGO_SETTINGS_MODULE: trellum_portal.settings.chat_review
+  volumes:
+    - review-data:/data
+  networks: [review]
+services:
+  db:
+    image: postgres:16-alpine
+    env_file: ${TRELLUM_DEMO_ENV_FILE}
+    volumes: [review-db:/var/lib/postgresql/data]
+    networks: [review]
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  migrate:
+    <<: *review
+    command: [migrate]
+    depends_on:
+      db: {condition: service_healthy}
+  web:
+    <<: *review
+    command: [web]
+    networks: [review, ingress]
+    ports: ['${TRELLUM_BIND_ADDRESS}:${TRELLUM_PORT}:8050']
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    healthcheck:
+      test: [CMD, curl, -sf, 'http://127.0.0.1:8050/healthz']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  review-worker:
+    <<: *review
+    entrypoint: [python, manage.py, chat_review, worker]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+networks:
+  review:
+    internal: true
+  ingress:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: 'false'
+volumes:
+  review-data:
+  review-db:

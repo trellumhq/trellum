@@ -186,8 +186,7 @@ class ReportContext:
         """
         import pandas as pd
 
-        from trellum.data.query import read_source as _read_source
-        from trellum.data.resolvers import resolve_credentials
+        from trellum.data._report_sources import read_declared_source
         from trellum.project import get_project_root
 
         source = self._resolve_source(name)
@@ -238,25 +237,7 @@ class ReportContext:
                     f"Unsupported file extension '{ext}' for data source '{name}'."
                 )
 
-        cred_info = resolve_credentials(source) or {}
-
-        if source.get("site_url"):
-            cred_info["site_url"] = source["site_url"]
-
-        path = cred_info.get("path") or source.get("path")
-        if not path:
-            raise ValueError(
-                f"Data source '{name}' has type '{source_type}' but no path was resolved.",
-            )
-
-        return _read_source(
-            source_type=source_type,
-            path=path,
-            credentials_path=cred_info.get("credentials_path"),
-            credentials_json=cred_info.get("credentials_json"),
-            credentials=cred_info,
-            **kwargs,
-        )
+        return read_declared_source(source, source_type, name, kwargs)
 
     def metrics(self, ids: list[str], by: list[str] | None = None, window=None):
         """Rows for metrics.yaml metrics, from the dataset they bind to.

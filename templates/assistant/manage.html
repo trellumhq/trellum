@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Manage my chats · Trellum{% endblock %}
+{% block content %}
+<header class="page-head"><div class="ui-label page-kicker">Organization · {{ request.org.name }}</div><h1>Manage my chats</h1>
+<p class="muted">{{ count }} stored chats · limit {{ cap }}. All studios and purposes count. Only your own chats appear here.</p></header>
+<p>Reading history does not extend inactivity. Deleting a chat removes its private conversation and drafts. Published reports are preserved.</p>
+<form method="get" data-auto-filter data-console-nav class="ui-toolbar"><label for="chat-search">Search my chats</label><input class="ui-input" id="chat-search" data-page-search type="search" name="q" value="{{ query }}" maxlength="200" placeholder="Search chats"></form>
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+<div class="ui-table-scroll"><table class="ui-table" data-mobile-cards><thead><tr><th>Chat</th><th>Last activity</th><th>Stored work</th><th>Actions</th></tr></thead><tbody>
+{% for chat in page %}<tr><td data-label="Chat">{{ chat.owned_title|default:"Untitled chat" }}</td><td data-label="Last activity">{{ chat.updated_at|date:"Y-m-d H:i" }}</td><td data-label="Stored work">{% if chat.kept %}<span class="ui-badge">Kept work</span>{% else %}Private drafts{% endif %}{% if chat.active %} · <span class="ui-badge">Active or unconfirmed operation</span>{% endif %}</td><td data-label="Actions"><a class="ui-btn ghost" data-console-nav href="{% url 'org-my-chat-delete' request.org.slug chat.id %}">Review deletion</a></td></tr>
+{% empty %}<tr><td colspan="4">{% if query %}No matching chats.{% else %}No stored chats.{% endif %}</td></tr>{% endfor %}
+</tbody></table></div>
+{% include "_pagination.html" with page=page %}
+{% endblock %}

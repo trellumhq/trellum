@@ -26,7 +26,8 @@ def eligible_reports(*, pools=None):
     from apps.runner.models import Run
 
     active = Run.objects.filter(report_id=OuterRef("pk"), status__in=Run.ACTIVE_STATUSES)
-    rows = Report.objects.filter(present_in_scan=True, data_expired_at__isnull=True).annotate(
+    rows = Report.objects.filter(present_in_scan=True, data_expired_at__isnull=True,
+                                 native_artifact__isnull=True).annotate(
         active_source_run=Exists(active)
     ).filter(Q(active_source_run=False) | Q(source_summary__operation__startswith="expiry:"))
     if pools:

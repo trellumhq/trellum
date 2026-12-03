@@ -45,13 +45,14 @@ _NODES = frozenset("""
 Select Union Intersect Except Subquery With CTE From Join Table TableAlias
 Identifier Column Star Alias Literal Null Boolean Paren Tuple Distinct
 Where Group Having Order Ordered Limit Offset Window WindowSpec Filter WithinGroup
-And Or Not EQ NEQ GT GTE LT LTE Is In Between Like ILike Escape Exists
-Add Sub Mul Div Mod Neg Case If Cast DataType DataTypeParam Interval Var
+And Or Not EQ NEQ NullSafeEQ NullSafeNEQ GT GTE LT LTE Is In Between Like ILike Escape Exists
+Add Sub Mul Div Mod Neg Case If Cast DataType DataTypeParam Interval Var AtTimeZone
 """.split())
 _FUNCTIONS = frozenset("""
 Count Sum Avg Min Max Abs Round Ceil Floor Sqrt Pow Sign Coalesce Nullif
 Greatest Least Lower Upper Length Trim LTrim RTrim Substring Replace Concat
-ConcatWs Left Right StrPosition TimestampTrunc DateTrunc Extract CurrentDate
+ConcatWs Left Right StrPosition TimestampTrunc DateTrunc DateBin TimeToStr
+Extract CurrentDate
 CurrentTimestamp RowNumber Rank DenseRank PercentRank CumeDist Ntile Lag Lead
 FirstValue LastValue NthValue PercentileCont PercentileDisc Stddev StddevPop
 StddevSamp Variance VariancePop VarianceSamp LogicalAnd LogicalOr
@@ -60,9 +61,10 @@ _ANONYMOUS = frozenset({"date_bin", "to_char", "btrim", "char_length"})
 _TYPES = frozenset({"BOOLEAN", "SMALLINT", "INT", "BIGINT", "DECIMAL", "FLOAT",
                     "DOUBLE", "TEXT", "VARCHAR", "CHAR", "DATE", "TIME",
                     "TIMESTAMP", "TIMESTAMPTZ", "TIMETZ", "INTERVAL"})
-_UNITS = frozenset("""year quarter month week day hour minute second millisecond
-microsecond decade century millennium dow isodow doy epoch isoyear timezone
- timezone_hour timezone_minute""".split())
+_UNITS = frozenset("""year years quarter quarters month months week weeks day days
+hour hours minute minutes second seconds millisecond milliseconds
+microsecond microseconds decade decades century centuries millennium millennia
+dow isodow doy epoch isoyear timezone timezone_hour timezone_minute""".split())
 # Only built-in scalar output types: domains, composites, arrays and extension
 # types could execute administrator-defined casts/operators/output routines.
 _UDT = frozenset({"bool", "int2", "int4", "int8", "numeric", "float4", "float8",
@@ -93,6 +95,10 @@ def _parse(sql):
         raise QueryRejected("Query syntax or complexity is unsupported.") from None
 
 
+def _is_wildcard(relations) -> bool:
+    return isinstance(relations, list) and relations == ["*"]
+
+
 def _relations(relations):
     if not isinstance(relations, list) or not 1 <= len(relations) <= 100:
         raise QueryRejected("Explicit schema-qualified relation grants are required.")
@@ -114,18 +120,22 @@ def _relations(relations):
     return allowed
 
 
-def validate_query(sql: str, relations: list[str]) -> str:
-    """Return normalized PostgreSQL SQL or reject it with a fixed safe message."""
-    allowed = _relations(relations)
+def _validate_and_extract(sql: str, relations: list[str]) -> tuple[str, set[tuple[str, str]]]:
+    """Return (normalized PostgreSQL SQL, referenced (schema, table) pairs) or reject."""
+    wildcard = _is_wildcard(relations)
+    allowed = None if wildcard else _relations(relations)
     tree = _parse(sql)
     if type(tree) not in (exp.Select, exp.Union, exp.Intersect, exp.Except):
         raise QueryRejected("Only a single analytical SELECT is supported.")
+    referenced: set[tuple[str, str]] = set()
     try:
         for node in tree.walk():
             name = type(node).__name__
             if name not in _NODES and name not in _FUNCTIONS:
                 if not (type(node) is exp.Anonymous and node.name.lower() in _ANONYMOUS):
                     raise ValueError
+            if isinstance(node, exp.Select) and not node.expressions:
+                raise ValueError
             if isinstance(node, exp.With) and node.args.get("recursive"):
                 raise ValueError
             if isinstance(node, exp.DataType):
@@ -145,17 +155,36 @@ def validate_query(sql: str, relations: list[str]) -> str:
                     if isinstance(node, exp.Table):
                         seen.add(id(node))
                     continue
-                if not isinstance(source, exp.Table) or (source.db, source.name) not in allowed:
+                if not isinstance(source, exp.Table):
+                    raise ValueError
+                if wildcard:
+                    if not isinstance(source.args.get("db"), exp.Identifier):
+                        raise ValueError
+                    if source.db.startswith("pg_") or source.db == "information_schema":
+                        raise ValueError
+                    referenced.add((source.db, source.name))
+                elif (source.db, source.name) not in allowed:
                     raise ValueError
                 seen.add(id(source))
+        if wildcard and len(referenced) > 100:
+            raise ValueError
         if any(id(table) not in seen for table in tree.find_all(exp.Table)):
             raise ValueError
         # Re-render rather than forwarding the original text or comments. Fail
         # closed when the PostgreSQL generator cannot represent an AST feature.
-        return tree.sql(dialect="postgres", identify=True, comments=False,
-                        unsupported_level=sqlglot.ErrorLevel.RAISE)
+        normalized = tree.sql(
+            dialect="postgres", identify=True, comments=False,
+            unsupported_level=sqlglot.ErrorLevel.RAISE,
+        )
+        return normalized, referenced
     except Exception:
         raise QueryRejected("Query uses an unsupported operation or relation.") from None
+
+
+def validate_query(sql: str, relations: list[str]) -> str:
+    """Return normalized PostgreSQL SQL or reject it with a fixed safe message."""
+    normalized, _ = _validate_and_extract(sql, relations)
+    return normalized
 
 
 def _connection_options(conn_info, timeout):
@@ -237,6 +266,22 @@ def _metadata_query(allowed):
             .sql(dialect="postgres", identify=True, comments=False))
 
 
+def _wildcard_metadata_query() -> str:
+    return (
+        'SELECT "c"."table_schema", "c"."table_name", "c"."column_name", "c"."data_type", '
+        '"c"."udt_schema", "c"."udt_name", "c"."domain_name", "c"."ordinal_position" '
+        'FROM "information_schema"."columns" AS "c" '
+        'JOIN "pg_catalog"."pg_namespace" AS "n" ON "n"."nspname" = "c"."table_schema" '
+        'JOIN "pg_catalog"."pg_class" AS "cls" ON "cls"."relnamespace" = "n"."oid" '
+        'AND "cls"."relname" = "c"."table_name" '
+        "WHERE \"n\".\"nspname\" NOT LIKE 'pg_%' "
+        "AND \"n\".\"nspname\" <> 'information_schema' "
+        "AND \"cls\".\"relkind\" IN ('r', 'p', 'v', 'm', 'f') "
+        "AND pg_catalog.has_table_privilege(\"cls\".\"oid\", 'SELECT') "
+        'ORDER BY "c"."table_schema", "c"."table_name", "c"."ordinal_position"'
+    )
+
+
 async def _watch(conn, operation, deadline, cancelled):
     """Poll without worker threads; cancellation targets this connection's key."""
     try:
@@ -305,18 +350,19 @@ async def _execute(options, query, allowed, timeout, max_rows, max_bytes, cancel
                              "pg_catalog.has_table_privilege(c.oid, 'INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER'))")
         if (await writable.fetchone())[0]:
             raise QueryRejected("A dedicated read-only PostgreSQL identity is required.")
-        # Stabilize relation definitions across metadata validation and both
-        # cursor plans. The lock also refuses unsupported foreign relations.
-        locks = compose.SQL(", ").join(compose.Identifier(schema, table) for schema, table in sorted(allowed))
-        await run(compose.SQL("LOCK TABLE {} IN ACCESS SHARE MODE").format(locks))
-        # A bounded catalog preflight prevents overloaded operators/casts on
-        # custom source types. Granted views themselves remain trusted.
-        types = await run("SELECT table_schema, table_name, udt_schema, udt_name, domain_name "
-                          "FROM (" + _metadata_query(allowed) + ") AS source_columns LIMIT 2001")
-        columns = await types.fetchmany(2001)
-        if (len(columns) > 2000 or {(r[0], r[1]) for r in columns} != allowed
-                or (not metadata and any(r[2] != "pg_catalog" or r[3] not in _UDT or r[4] is not None for r in columns))):
-            raise QueryRejected("Source relations or column types are unsupported.")
+        if allowed:
+            # Stabilize relation definitions across metadata validation and both
+            # cursor plans. The lock also refuses unsupported foreign relations.
+            locks = compose.SQL(", ").join(compose.Identifier(schema, table) for schema, table in sorted(allowed))
+            await run(compose.SQL("LOCK TABLE {} IN ACCESS SHARE MODE").format(locks))
+            # A bounded catalog preflight prevents overloaded operators/casts on
+            # custom source types. Granted views themselves remain trusted.
+            types = await run("SELECT table_schema, table_name, udt_schema, udt_name, domain_name "
+                              "FROM (" + _metadata_query(allowed) + ") AS source_columns LIMIT 2001")
+            columns = await types.fetchmany(2001)
+            if (len(columns) > 2000 or {(r[0], r[1]) for r in columns} != allowed
+                    or (not metadata and any(r[2] != "pg_catalog" or r[3] not in _UDT or r[4] is not None for r in columns))):
+                raise QueryRejected("Source relations or column types are unsupported.")
         if cancelled and await asyncio.to_thread(cancelled):
             raise QueryExecutionError("Query cancelled.", confirmed=True, cancelled=True)
         if on_started:
@@ -379,8 +425,8 @@ def _dispatch(conn_info, query, allowed, *, timeout_seconds=10, max_rows=200,
               max_bytes=65536, cancelled=None, on_started=None, metadata=False):
     if (isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, (int, float))
             or not 0.05 <= timeout_seconds <= 60
-            or type(max_rows) is not int or not 1 <= max_rows <= 1000
-            or type(max_bytes) is not int or not 1024 <= max_bytes <= 1048576):
+            or type(max_rows) is not int or not 1 <= max_rows <= 10000
+            or type(max_bytes) is not int or not 1024 <= max_bytes <= 4 * 1024 * 1024):
         raise QueryRejected("Execution bounds are unsupported.")
     # Record the effective output cap in evidence. The extra row only detects
     # truncation; the cap makes no promise about work scanned by PostgreSQL.
@@ -410,12 +456,15 @@ def _dispatch(conn_info, query, allowed, *, timeout_seconds=10, max_rows=200,
 def execute_query(conn_info: dict, sql: str, relations: list[str], *, timeout_seconds=10,
                   max_rows=200, max_bytes=65536, cancelled=None, on_started=None) -> dict:
     """Execute a validated query with server deadlines and bounded result bytes."""
-    query = validate_query(sql, relations)
-    return _dispatch(conn_info, query, _relations(relations), timeout_seconds=timeout_seconds,
+    query, referenced = _validate_and_extract(sql, relations)
+    allowed = referenced if _is_wildcard(relations) else _relations(relations)
+    return _dispatch(conn_info, query, allowed, timeout_seconds=timeout_seconds,
                      max_rows=max_rows, max_bytes=max_bytes, cancelled=cancelled, on_started=on_started)
 
 
 def describe_source(conn_info: dict, relations: list[str], **kwargs) -> dict:
-    """Read only granted column metadata through the same bounded executor."""
+    """Read permitted table and column metadata through the same bounded executor."""
+    if _is_wildcard(relations):
+        return _dispatch(conn_info, _wildcard_metadata_query(), None, metadata=True, **kwargs)
     allowed = _relations(relations)
     return _dispatch(conn_info, _metadata_query(allowed), allowed, metadata=True, **kwargs)

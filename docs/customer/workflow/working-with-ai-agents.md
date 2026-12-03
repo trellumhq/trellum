@@ -76,7 +76,7 @@ an available update and its upgrade command. Trellum does not upgrade itself.
 Offline checks stay quiet, as do CI runs and projects with `update_check: false`
 in `config.yaml` or `FW_UPDATE_CHECK=0` in the environment.
 
-`trellum init` does this for a new project; for an existing one run it
+`python -m trellum.init` does this for a new project; for an existing one run it
 yourself, from the repository root:
 
 ```bash

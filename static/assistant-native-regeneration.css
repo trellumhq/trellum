@@ -1,0 +1,5 @@
+/* Native report actions stay outside the frozen report-content boundary. */
+[data-native-regeneration] [hidden] { display: none !important; }
+@media (max-width: 767px) {
+    [data-native-regeneration] .ui-btn { min-height: 44px; }
+}

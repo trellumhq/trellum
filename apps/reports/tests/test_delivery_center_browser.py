@@ -254,6 +254,7 @@ def test_new_delivery_browser_timezone_default_stays_pristine(delivery_browser):
         page.locator('body').evaluate("node => node.classList.add('mgmt')")
         for name, width, height in [('desktop', 1440, 1100), ('mobile', 390, 844)]:
             page.set_viewport_size({'width': width, 'height': height})
+            page.evaluate('() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
             assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
             assert form.locator('label.ui-check-row').first.evaluate("node => getComputedStyle(node).display") == 'flex'
             page.screenshot(path=str(evidence / f'delivery-form-{name}-{theme}.png'), full_page=True, animations='disabled')

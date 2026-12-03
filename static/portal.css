@@ -2,7 +2,8 @@
 /* Scrollbar policy (html { overflow-y: scroll }) lives in ui.css: both
    surfaces must reserve it or the centred rails shift between pages. */
 body {
-    font-family: 'Inter', -apple-system, sans-serif;
+    font-family: 'DM Sans', 'Inter', -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; text-rendering: optimizeLegibility;
     background: var(--bg);
     color: var(--text);
     min-height: 100vh;
@@ -722,7 +723,7 @@ body.mgmt .folder-rail input.catalog-search-input:focus { border-color: var(--ac
    only ever changed how the report launcher lays out, so it lives beside
    the launcher's own sort control. Rendered by portal.js renderSummary. */
 .summary-right .view-toggle {
-    display: flex; gap: 2px; padding: 2px;
+    display: flex; align-items: center; gap: 2px; padding: 2px; height: 28px; box-sizing: border-box;
     background: var(--bg-card); border: 1px solid var(--border); border-radius: 6px;
 }
 .summary-right .view-btn {
@@ -738,7 +739,7 @@ body.mgmt .folder-rail input.catalog-search-input:focus { border-color: var(--ac
 
 /* ── Card sort select ── */
 .summary-right .card-sort-select, .summary-right .list-sort-select {
-    font-size: 12px; padding: 4px 8px;
+    font-size: 12px; height: 28px; padding: 0 8px; box-sizing: border-box;
     border: 1px solid var(--border); border-radius: 6px;
     background: var(--bg-card); color: var(--text2);
     cursor: pointer; outline: none;
@@ -752,10 +753,28 @@ body.mgmt .folder-rail input.catalog-search-input:focus { border-color: var(--ac
 }
 .summary-right button.list-sort-direction {
     display: inline-flex; align-items: center; justify-content: center;
-    width: 26px; height: 26px; padding: 0;
+    width: 28px; height: 28px; padding: 0; box-sizing: border-box;
     border: 1px solid var(--border); border-radius: 6px;
     background: var(--bg-card); color: var(--text2); font-size: 14px;
     cursor: pointer;
+}
+.summary-right .shell-icon-btn {
+    width: 28px; height: 28px; border-radius: 6px; box-sizing: border-box;
+}
+body.mgmt .summary-right #createAnalysisBtn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+    height: 28px; min-height: 28px; padding: 0 11px; box-sizing: border-box;
+    border: 1px solid var(--primary); border-radius: 6px;
+    background: var(--primary); color: var(--on-accent);
+    font-size: 12px; font-weight: 600; line-height: 1; white-space: nowrap;
+    text-decoration: none;
+}
+body.mgmt .summary-right #createAnalysisBtn:hover {
+    background: var(--primary-hover); border-color: var(--primary-hover); text-decoration: none;
+}
+body.mgmt .empty-state a.ui-btn.primary {
+    display: inline-flex; align-items: center; justify-content: center;
+    color: var(--on-accent); text-decoration: none;
 }
 
 /* ── Clickable tags ── */
@@ -1447,15 +1466,18 @@ dialog.ops-diag-dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
     .studio-bar { padding: 4px 12px; top: auto; position: relative; }
     .summary-bar { gap: 8px; }
     .summary-right { width: 100%; margin-left: 0; flex-wrap: wrap; }
-    .summary-right .view-toggle { margin-left: auto; }
+    .summary-right .view-toggle { margin-left: auto; height: auto; }
     .summary-right .view-btn, .summary-right .shell-icon-btn,
-    .list-sort-direction { min-width: 44px; height: 44px; }
+    .list-sort-direction { min-width: 44px; width: 44px; height: 44px; }
+    body.mgmt .summary-right #createAnalysisBtn {
+        height: 44px; min-height: 44px; padding: 0 14px; font-size: 14px; border-radius: 8px;
+    }
     .summary-right label.list-sort-label {
         display: flex; align-items: center; gap: 6px; color: var(--text2);
         font-size: 12px;
     }
-    .list-sort-select {
-        min-height: 44px; padding: 7px 30px 7px 10px;
+    .summary-right .list-sort-select {
+        min-height: 44px; height: auto; padding: 7px 30px 7px 10px;
         border: 1px solid var(--border); border-radius: 8px;
         background: var(--bg-card); color: var(--text); font: 16px/1.4 var(--font);
     }

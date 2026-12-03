@@ -361,7 +361,7 @@ function renderStudioPills() {
     var allActive = activeStudios.size >= _allStudios.length;
     var html = '<button class="studio-pill' + (allActive ? ' active' : '') + '" data-studio="__all__">All</button>';
     _allStudios.forEach(function(s) {
-        html += '<button class="studio-pill' + (activeStudios.has(s) ? ' active' : '') + '" data-studio="' + esc(s) + '">'
+        html += '<button class="studio-pill' + (activeStudios.has(s) ? ' active' : '') + '" data-studio="' + escAttr(s) + '">'
             + esc(s.toUpperCase()) + '</button>';
     });
     el.innerHTML = html;
@@ -385,7 +385,7 @@ function renderSearchFeedback(total, q) {
     return '<div class="summary-search-row"><span class="summary-search">' + SEARCH_SVG
         + ' Found <strong>' + total + '</strong> report' + (total !== 1 ? 's' : '')
         + ' matching "' + esc(q) + '"'
-        + '<span class="search-clear" onclick="clearSearch()">Clear</span></span></div>';
+        + '<span class="search-clear" data-clear-search>Clear</span></span></div>';
 }
 
 function renderSummary() {
@@ -422,7 +422,10 @@ function renderSummary() {
             + '<button class="list-sort-direction" id="listSortDirection" aria-label="Reverse sort order" title="Reverse sort order">'
             + (sortAsc ? '↑' : '↓') + '</button>';
     }
-    rightHtml += '<button class="shell-icon-btn" id="errorLogBtn" onclick="toggleErrorLog(this)"'
+    if (IS_ANALYSES_PAGE && P && P.user && (P.user.role === 'developer' || P.user.role === 'admin')) {
+        rightHtml += '<a class="ui-btn primary" id="createAnalysisBtn" href="' + escAttr(P.prefix + '/chat?intent=analysis') + '" data-console-nav>Create analysis</a>';
+    }
+    rightHtml += '<button class="shell-icon-btn" id="errorLogBtn" data-error-log-toggle'
         + ' title="Error log" aria-label="Error log">'
         + '<svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clip-rule="evenodd"/></svg>'
         + '<span class="error-log-badge" id="errorLogBadge" style="display:none">0</span>'
@@ -586,23 +589,23 @@ function availabilityBadgesHtml(r) {
 function cardHtml(r) {
     const disabled = !canOpen(r);
     const entry = r.html_entry || 'index.html';
-    const href = disabled ? '#' : consoleReportUrl(apiUrl('/r/' + r.slug + '/' + entry));
+    const href = disabled ? '#' : consoleReportUrl(apiUrl('/r/' + r.slug + '/' + (r.native ? '' : entry)));
     const cls = disabled ? ' disabled' : '';
     const tags = (r.tags || []).map(function(t) {
-        return '<span class="tag" data-tag="' + esc(t) + '">' + esc(t) + '</span>';
+        return '<span class="tag" data-tag="' + escAttr(t) + '">' + esc(t) + '</span>';
     }).join('');
     const dot = statusDot(r);
 
     var runBtn = '';
 
-    return '<a class="card' + cls + '" href="' + href + '" data-slug="' + r.slug + '"'
+    return '<a class="card' + cls + '" href="' + href + '" data-slug="' + escAttr(r.slug) + '"'
         + ' data-console-report-title="' + escAttr(r.name) + '"'
-        + (disabled ? ' onclick="return false"' : '') + '>'
+        + (disabled ? ' aria-disabled="true"' : '') + '>'
         + '<div class="card-top">'
         +   '<div class="card-name">' + esc(r.name) + '</div>'
         +   '<div class="card-actions">'
         +     runBtn
-        +     emailBtnHtml(r.slug)
+        +     (r.native ? '' : emailBtnHtml(r.slug))
         +     favBtnHtml(r.slug)
         +     '<div class="card-status ' + dot.cls + '"' + (dot.title ? ' title="' + escAttr(dot.title) + '"' : '') + '></div>'
         +   '</div>'
@@ -617,7 +620,7 @@ function cardHtml(r) {
         +   refreshPausedBadgeHtml(r)
         + '</div>'
         + '<div class="card-footer">'
-        +   '<span>' + (r.last_run ? 'Updated ' + relativeTime(r.last_run) : 'Not yet run') + '</span>'
+        +   '<span>' + (r.native ? (r.kind === 'analysis' ? 'Frozen analysis version' : 'Frozen report version') : r.last_run ? 'Updated ' + relativeTime(r.last_run) : 'Not yet run') + '</span>'
         +   '<span>' + cronLabel(r.schedule) + '</span>'
         + '</div>'
         + '<div class="card-views">' + esc(viewsMetaText(r)) + '</div>'
@@ -626,7 +629,7 @@ function cardHtml(r) {
 
 /* ── List / table HTML ── */
 function statusLabel(s) {
-    var labels = { success: 'Success', error: 'Error', not_run: 'Not run', waiting: 'Needs setup' };
+    var labels = { native: 'Available in portal', success: 'Success', error: 'Error', not_run: 'Not run', waiting: 'Needs setup' };
     return labels[s] || s;
 }
 
@@ -641,6 +644,7 @@ function sourceFailure(text) {
    on a data source, or is built but its source fails now (the build still
    serves); red for a failure of the build itself; grey never built; green. */
 function statusDot(r) {
+    if (r.native) return {cls: r.has_output ? 'success' : 'not_run', label: r.has_output ? 'Available in portal' : (r.kind === 'analysis' ? 'Analysis version unavailable' : 'Report version unavailable'), title: r.kind === 'analysis' ? 'Frozen analysis version' : 'Frozen report version'};
     var status = r.last_status || 'not_run';
     if (r.waiting) {
         return { cls: 'waiting', label: 'Needs setup',
@@ -726,7 +730,7 @@ function listTableHtml(groups) {
         group.items.forEach(function(r) {
         var disabled = !canOpen(r);
         var entry = r.html_entry || 'index.html';
-        var href = disabled ? '' : consoleReportUrl(apiUrl('/r/' + r.slug + '/' + entry));
+        var href = disabled ? '' : consoleReportUrl(apiUrl('/r/' + r.slug + '/' + (r.native ? '' : entry)));
         var cls = disabled ? ' class="disabled"' : '';
         var rowTarget = disabled ? '' : ' data-console-report-url="' + escAttr(href) + '"'
             + ' data-console-report-title="' + escAttr(r.name) + '"';
@@ -735,11 +739,11 @@ function listTableHtml(groups) {
         // whole group is a single unbreakable word, which keeps the Report
         // column as wide as every tag side by side.
         var tagHtml = (r.tags || []).map(function(t) {
-            return '<span class="tag" data-tag="' + esc(t) + '" style="margin-left:4px">' + esc(t) + '</span>';
+            return '<span class="tag" data-tag="' + escAttr(t) + '" style="margin-left:4px">' + esc(t) + '</span>';
         }).join('<wbr>');
         html += '<tr' + cls + rowTarget + ' data-slug="' + r.slug + '">';
         html += '<td class="list-fav" data-label="Favorite">' + favBtnHtml(r.slug) + '</td>';
-        html += '<td class="list-email" data-label="Deliveries">' + emailBtnHtml(r.slug) + '</td>';
+        html += '<td class="list-email" data-label="Deliveries">' + (r.native ? '' : emailBtnHtml(r.slug)) + '</td>';
         html += '<td class="list-report" data-label="' + (IS_ANALYSES_PAGE ? 'Analysis' : 'Report') + '"><div class="list-name">'
             + (disabled ? '<span class="list-title">' + esc(r.name) + '</span>'
                 : '<a class="list-title" href="' + escAttr(href) + '" data-console-report-title="'
@@ -751,7 +755,7 @@ function listTableHtml(groups) {
         html += '<td data-label="Status"><span class="list-status ' + dot.cls + '"' + (dot.title ? ' title="' + escAttr(dot.title) + '"' : '') + '></span><span class="list-status-label">' + esc(dot.label) + '</span> ' + availabilityBadgesHtml(r) + '</td>';
         if (!IS_ANALYSES_PAGE) html += '<td data-label="Schedule">' + cronLabel(r.schedule)
             + (r.refresh_suspended_at ? ' ' + refreshPausedBadgeHtml(r) : '') + '</td>';
-        html += '<td data-label="Last updated">' + (r.last_run ? relativeTime(r.last_run) : '<span style="color:var(--text3)">Never</span>') + '</td>';
+        html += '<td data-label="Last updated">' + (r.native ? 'Available ' + relativeTime(r.last_built_at) : r.last_run ? relativeTime(r.last_run) : '<span style="color:var(--text3)">Never</span>') + '</td>';
         html += '</tr>';
         });
     });
@@ -986,8 +990,13 @@ function emptyStateHtml(isSearching) {
         return '<div class="empty-state">' + SEARCH_SVG + '<p>Loading favorites…</p></div>';
     }
     if (IS_ANALYSES_PAGE && !isSearching && dashboardReports().length === 0) {
+        var cta = (P && P.user && (P.user.role === 'developer' || P.user.role === 'admin'))
+            ? '<p style="margin-top:12px"><a class="ui-btn primary" data-console-nav href="'
+                + escAttr(P.prefix + '/chat?intent=analysis') + '">Create analysis</a></p>'
+            : '';
         return '<div class="empty-state">' + SEARCH_SVG
-            + '<p>No analyses yet. Publish an article from your analytics repository to share a finding here.</p></div>';
+            + '<p>No analyses yet. Create an analysis in AI workspace or publish one from your analytics repository to share a finding here.</p>'
+            + cta + '</div>';
     }
     /* First run: the studio has no reports at all. Point an admin at the one
        action that fixes it — connecting the studio's reports repository. */
@@ -1137,6 +1146,7 @@ function clearSearch() {
     document.getElementById('searchInput').value = '';
     searchQuery = '';
     clearTimeout(_opsSearchTimer);
+    clearTimeout(_localSearchTimer);
     render();
 }
 document.addEventListener('click', function(e) {
@@ -1155,7 +1165,8 @@ document.getElementById('searchInput').addEventListener('input', function(e) {
         _opsSearchTimer = setTimeout(render, 400);
         return;
     }
-    render();
+    clearTimeout(_localSearchTimer);
+    _localSearchTimer = setTimeout(render, 150);
     if (_catalogPartial()) {
         clearTimeout(_catalogSearchTimer);
         _catalogSearchTimer = setTimeout(function() { _catalogServerSearch(searchQuery); }, 400);
@@ -1299,7 +1310,8 @@ document.getElementById('content').addEventListener('click', function(e) {
 
     /* Track recent on card click */
     var card = e.target.closest('a.card[data-slug]');
-    if (card && !card.classList.contains('disabled')) {
+    if (card) {
+        if (card.classList.contains('disabled')) { e.preventDefault(); return; }
         trackRecent(card.dataset.slug);
         return;
     }
@@ -1466,7 +1478,7 @@ function updateErrorBadge() {
 var _drawerReturnFocus = {};
 function drawerFocusables(drawer) {
     return Array.prototype.filter.call(drawer.querySelectorAll(
-        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        'a[href], button:not([disabled]), summary, input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
     ), function(el) { return el.getClientRects().length > 0; });
 }
 
@@ -1520,7 +1532,7 @@ function renderErrorLog() {
             + '<span class="error-log-entry-name">' + esc(entry.name) + '</span>'
             + '<span style="display:flex;align-items:center;gap:8px;">'
             + '<span class="error-log-entry-time">' + relativeTime(entry.timestamp) + '</span>'
-            + '<button class="error-log-entry-dismiss" onclick="event.stopPropagation(); dismissError(' + idx + ')" title="Dismiss">&times;</button>'
+            + '<button class="error-log-entry-dismiss" type="button" data-dismiss-error="' + idx + '" title="Dismiss">&times;</button>'
             + '</span>'
             + '</div>'
             + '<div class="error-log-entry-msg">' + esc(entry.message) + '</div>'
@@ -1653,10 +1665,7 @@ function _renderValidationBody(r) {
     }
 
     if (groups.pass.length > 0) {
-        checksHtml += '<button class="validation-passed-toggle" onclick="'
-            + 'var el=this.nextElementSibling;el.style.display=el.style.display===\'none\'?\'block\':\'none\';'
-            + 'this.textContent=el.style.display===\'none\'?\'Show \'+' + groups.pass.length + '+\' passed checks\':\'Hide passed checks\';'
-            + '">Show ' + groups.pass.length + ' passed checks</button>'
+        checksHtml += '<button type="button" class="validation-passed-toggle" data-validation-passed-toggle data-pass-count="' + groups.pass.length + '">Show ' + groups.pass.length + ' passed checks</button>'
             + '<div style="display:none"><div class="validation-group">'
             + '<div class="validation-group-title">Passed (' + groups.pass.length + ')</div>';
         groups.pass.forEach(function(c) {
@@ -1843,28 +1852,110 @@ document.addEventListener('keydown', function(e) {
     if (activeDrawer && e.key !== 'Escape') return;
     /* Ctrl/Cmd+K is bound once, in console-shell.js. */
     if (e.key === 'Escape') {
-        /* Close one layer per Esc, most-recently-layered first. The category
-           menu sits above the drawers. */
-        var moreMenu = document.querySelector('.folder-more[open]');
-        if (moreMenu) {
-            moreMenu.open = false;
-            return;
-        }
+        if (document.querySelector('dialog[open]')) return;
+        /* Close open modal drawers before background dropdowns/menus. */
         var sDrawer = document.getElementById('serverLogDrawer');
         if (sDrawer && sDrawer.classList.contains('open')) {
+            e.preventDefault();
             closeServerLog();
             return;
         }
         var vDrawer = document.getElementById('validationDrawer');
         if (vDrawer && vDrawer.classList.contains('open')) {
+            e.preventDefault();
             toggleValidation();
             return;
         }
         var drawer = document.getElementById('errorLogDrawer');
         if (drawer && drawer.classList.contains('open')) {
+            e.preventDefault();
             toggleErrorLog();
+            return;
+        }
+        var runMenu = document.querySelector('.ops-run-menu.open');
+        if (runMenu) {
+            e.preventDefault();
+            var drop = runMenu.closest('.ops-run-dropdown');
+            var trigger = drop && drop.querySelector('.ops-row-btn, .ops-action-btn');
+            document.querySelectorAll('.ops-run-menu.open').forEach(function(m) { m.classList.remove('open'); });
+            if (trigger && trigger.isConnected) trigger.focus({ preventScroll: true });
+            return;
+        }
+        var secMenu = document.querySelector('.ops-secondary[open]');
+        if (secMenu) {
+            e.preventDefault();
+            secMenu.open = false;
+            var secSummary = secMenu.querySelector('summary');
+            if (secSummary && secSummary.isConnected) secSummary.focus({ preventScroll: true });
+            return;
+        }
+        var moreMenu = document.querySelector('.folder-more[open]');
+        if (moreMenu) {
+            e.preventDefault();
+            moreMenu.open = false;
+            var moreSummary = moreMenu.querySelector('summary');
+            if (moreSummary && moreSummary.isConnected) moreSummary.focus({ preventScroll: true });
         }
     }
+});
+
+/* CSP-safe delegated UI handlers (no inline onclick/onchange attributes). */
+document.addEventListener('click', function(e) {
+    var t = e.target;
+    if (!t || !t.closest) return;
+    var disabledCard = t.closest('a.card.disabled');
+    if (disabledCard) { e.preventDefault(); return; }
+    var errBtn = t.closest('[data-error-log-toggle]');
+    if (errBtn) { toggleErrorLog(errBtn); return; }
+    var errClear = t.closest('[data-error-clear]');
+    if (errClear) { clearErrorLog(); return; }
+    var dismissBtn = t.closest('[data-dismiss-error]');
+    if (dismissBtn) { e.stopPropagation(); dismissError(Number(dismissBtn.dataset.dismissError)); return; }
+    var drawerClose = t.closest('[data-drawer-close]');
+    if (drawerClose) {
+        var kind = drawerClose.dataset.drawerClose;
+        if (kind === 'errorLog') toggleErrorLog();
+        else if (kind === 'validation') toggleValidation();
+        else if (kind === 'serverLog') closeServerLog();
+        return;
+    }
+    var passToggle = t.closest('[data-validation-passed-toggle]');
+    if (passToggle) {
+        var box = passToggle.nextElementSibling;
+        if (box) {
+            var hidden = box.style.display === 'none';
+            box.style.display = hidden ? 'block' : 'none';
+            passToggle.textContent = hidden ? 'Hide passed checks' : 'Show ' + (passToggle.dataset.passCount || '') + ' passed checks';
+        }
+        return;
+    }
+    var showVal = t.closest('[data-show-validation]');
+    if (showVal) { e.stopPropagation(); showValidation(showVal.dataset.showValidation); return; }
+    var sysMenuBtn = t.closest('[data-ops-sys-menu-toggle]');
+    if (sysMenuBtn) { e.stopPropagation(); opsToggleSysRunMenu(); return; }
+    var sysAct = t.closest('[data-ops-sys-action]');
+    if (sysAct) { e.stopPropagation(); opsCloseSysRunMenu(); _opsDoAction(sysAct.dataset.opsSysAction); return; }
+    var stopBtn = t.closest('[data-ops-stop]');
+    if (stopBtn) { e.stopPropagation(); opsStop(stopBtn.dataset.opsStop); return; }
+    var runMenuBtn = t.closest('[data-ops-run-menu]');
+    if (runMenuBtn) { e.stopPropagation(); opsToggleRunMenu(runMenuBtn.dataset.opsRunMenu); return; }
+    var runItem = t.closest('[data-ops-run-slug]');
+    if (runItem) { e.stopPropagation(); opsRun(runItem.dataset.opsRunSlug, runItem.dataset.opsRunMode); return; }
+    var resumeBtn = t.closest('[data-ops-resume]');
+    if (resumeBtn) { e.stopPropagation(); opsResumeRefresh(resumeBtn.dataset.opsResume); return; }
+    var openRep = t.closest('[data-open-console-report]');
+    if (openRep) { e.stopPropagation(); openConsoleReport(openRep.href, e, openRep.dataset.consoleReportTitle); return; }
+    var toggleExp = t.closest('[data-ops-toggle-expand]');
+    if (toggleExp) { e.stopPropagation(); opsToggleExpand(toggleExp.dataset.opsToggleExpand); return; }
+    if (t.closest('.ops-secondary')) { e.stopPropagation(); return; }
+    var dsToggle = t.closest('[data-ds-toggle]');
+    if (dsToggle) { toggleDsSection(); return; }
+    var dsDl = t.closest('[data-ds-download]');
+    if (dsDl) { dsDownload(dsDl.dataset.dsDownload); return; }
+});
+document.addEventListener('change', function(e) {
+    var input = e.target && e.target.closest ? e.target.closest('[data-ds-upload]') : null;
+    if (input) dsSendUpload(input.dataset.dsUpload, input);
 });
 
 /* fw-theme one-time adoption (retired): theme is a per-studio property now
@@ -1883,6 +1974,7 @@ document.addEventListener('keydown', function(e) {
    ══════════════════════════════════════════════════ */
 var _opsFilter = 'all';
 var _opsSearchTimer = null;
+var _localSearchTimer = null;
 var _opsCatalogController = null;
 var _opsCatalog = null;
 /* The page lists every report the server returns in one read (up to
@@ -1947,6 +2039,7 @@ var _opsExpandedSlugs = {};
 var _opsActiveTabs = {};
 var _opsSelectedRunIds = {};
 var _opsHistoryCache = {};
+var _opsHistoryFailed = {};
 var _opsOpenDiag = null;
 var _opsLivePollers = {};
 var _opsUserRoles = null;
@@ -2162,11 +2255,11 @@ function _buildOpsHTML(status, reportList) {
         html += '<div class="ops-actions"><span class="ops-actions-label">System</span>';
         if (opsHasRole('admin')) {
             html += '<div class="ops-run-dropdown">'
-                + '<button class="ops-action-btn" onclick="event.stopPropagation(); opsToggleSysRunMenu()">&#9654; Run All Reports &#9662;</button>'
+                + '<button type="button" class="ops-action-btn" data-ops-sys-menu-toggle>&#9654; Run All Reports &#9662;</button>'
                 + '<div class="ops-run-menu" id="opsSysRunMenu" style="left:0;right:auto;bottom:auto;top:100%;margin-top:4px">'
-                + '<button class="ops-run-menu-item" onclick="event.stopPropagation(); opsCloseSysRunMenu(); _opsDoAction(\'run-all\')">&#9654; Run All<span class="ops-run-menu-hint">default cache</span></button>'
-                + '<button class="ops-run-menu-item" onclick="event.stopPropagation(); opsCloseSysRunMenu(); _opsDoAction(\'run-all-fresh\')">&#8635; Run All Fresh<span class="ops-run-menu-hint">no cache</span></button>'
-                + (IS_LOCAL ? '<button class="ops-run-menu-item" onclick="event.stopPropagation(); opsCloseSysRunMenu(); _opsDoAction(\'run-all-cached\')">&#9889; Run All Cached<span class="ops-run-menu-hint">fast</span></button>' : '')
+                + '<button type="button" class="ops-run-menu-item" data-ops-sys-action="run-all">&#9654; Run All<span class="ops-run-menu-hint">default cache</span></button>'
+                + '<button type="button" class="ops-run-menu-item" data-ops-sys-action="run-all-fresh">&#8635; Run All Fresh<span class="ops-run-menu-hint">no cache</span></button>'
+                + (IS_LOCAL ? '<button type="button" class="ops-run-menu-item" data-ops-sys-action="run-all-cached">&#9889; Run All Cached<span class="ops-run-menu-hint">fast</span></button>' : '')
                 + '</div></div>';
             html += _opsActionBtn('stop-all', '&#9632; Stop All Running', 'danger');
             html += _opsActionBtn('clear-cache', 'Clear Query Cache');
@@ -2356,7 +2449,7 @@ function _opsMemoryCell(slug) {
 function _opsDetailsCell(r) {
     if (!r.validation || !r.validation.summary) return '<span style="color:var(--text3);font-size:11px">\u2014</span>';
     var v = r.validation.summary;
-    var html = '<div class="ops-details" onclick="event.stopPropagation(); showValidation(\'' + r.slug + '\')" style="cursor:pointer" title="View report details">';
+    var html = '<div class="ops-details" data-show-validation="' + escAttr(r.slug) + '" style="cursor:pointer" title="View report details">';
     if (v.pass) html += '<span class="ops-details-badge pass">\u2713 ' + v.pass + '</span>';
     if (v.warn) html += '<span class="ops-details-badge warn">\u26A0 ' + v.warn + '</span>';
     if (v.fail) html += '<span class="ops-details-badge fail">\u2717 ' + v.fail + '</span>';
@@ -2379,44 +2472,45 @@ function _opsDetailsCell(r) {
     return html;
 }
 function _opsActionsCell(r, isRunning, isQueued) {
+    if (r.native) return '<span class="muted">Frozen version · rebuild and delivery unavailable</span>';
     if (!opsHasRole('developer', 'admin')) return '';
     var h = '<div class="ops-row-actions">';
     if ((window._opsRunPending || {})[r.slug]) {
         h += '<button class="ops-row-btn" disabled>Starting...</button>';
     } else if (isRunning || isQueued) {
-        h += '<button class="ops-row-btn stop" onclick="event.stopPropagation(); opsStop(\'' + r.slug + '\')">Stop</button>';
+        h += '<button type="button" class="ops-row-btn stop" data-ops-stop="' + escAttr(r.slug) + '">Stop</button>';
     } else {
         h += '<div class="ops-run-dropdown">'
-            + '<button class="ops-row-btn" onclick="event.stopPropagation(); opsToggleRunMenu(\'' + r.slug + '\')">&#9654; Run</button>'
-            + '<div class="ops-run-menu" id="opsRunMenu_' + r.slug + '">'
-            + '<button class="ops-run-menu-item" onclick="event.stopPropagation(); opsRun(\'' + r.slug + '\',\'normal\')">&#9654; Generate<span class="ops-run-menu-hint">default</span></button>'
-            + '<button class="ops-run-menu-item" onclick="event.stopPropagation(); opsRun(\'' + r.slug + '\',\'fresh\')">&#8635; Fresh data<span class="ops-run-menu-hint">no cache</span></button>'
-            + (IS_LOCAL ? '<button class="ops-run-menu-item" onclick="event.stopPropagation(); opsRun(\'' + r.slug + '\',\'force\')">&#9889; Cached only<span class="ops-run-menu-hint">fast</span></button>' : '')
-            + '<button class="ops-run-menu-item" onclick="event.stopPropagation(); opsRun(\'' + r.slug + '\',\'debug\')">&#128269; Debug run<span class="ops-run-menu-hint">verbose + cache</span></button>'
-            + '<button class="ops-run-menu-item" onclick="event.stopPropagation(); opsRun(\'' + r.slug + '\',\'debug-fresh\')">&#128269; Debug fresh<span class="ops-run-menu-hint">verbose + no cache</span></button>'
+            + '<button type="button" class="ops-row-btn" data-ops-run-menu="' + escAttr(r.slug) + '">&#9654; Run</button>'
+            + '<div class="ops-run-menu" id="opsRunMenu_' + escAttr(r.slug) + '">'
+            + '<button type="button" class="ops-run-menu-item" data-ops-run-slug="' + escAttr(r.slug) + '" data-ops-run-mode="normal">&#9654; Generate<span class="ops-run-menu-hint">default</span></button>'
+            + '<button type="button" class="ops-run-menu-item" data-ops-run-slug="' + escAttr(r.slug) + '" data-ops-run-mode="fresh">&#8635; Fresh data<span class="ops-run-menu-hint">no cache</span></button>'
+            + (IS_LOCAL ? '<button type="button" class="ops-run-menu-item" data-ops-run-slug="' + escAttr(r.slug) + '" data-ops-run-mode="force">&#9889; Cached only<span class="ops-run-menu-hint">fast</span></button>' : '')
+            + '<button type="button" class="ops-run-menu-item" data-ops-run-slug="' + escAttr(r.slug) + '" data-ops-run-mode="debug">&#128269; Debug run<span class="ops-run-menu-hint">verbose + cache</span></button>'
+            + '<button type="button" class="ops-run-menu-item" data-ops-run-slug="' + escAttr(r.slug) + '" data-ops-run-mode="debug-fresh">&#128269; Debug fresh<span class="ops-run-menu-hint">verbose + no cache</span></button>'
             + '</div></div>';
     }
     if (r.refresh_suspended_at) {
-        h += '<button class="ops-row-btn" onclick="event.stopPropagation(); opsResumeRefresh(\'' + r.slug + '\')"'
+        h += '<button type="button" class="ops-row-btn" data-ops-resume="' + escAttr(r.slug) + '"'
             + ' title="Rebuild now and restart the refresh schedule">Resume</button>';
     }
-    h += '<details class="ops-secondary" onclick="event.stopPropagation()">'
+    h += '<details class="ops-secondary">'
         + '<summary class="ops-row-btn">More</summary><div class="ops-secondary-menu">';
     if (canOpen(r)) {
         var entry = r.html_entry || 'index.html';
-        var href = consoleReportUrl(apiUrl('/r/' + r.slug + '/' + entry));
+        var href = consoleReportUrl(apiUrl('/r/' + r.slug + '/' + (r.native ? '' : entry)));
         h += '<a class="ops-row-btn" href="' + escAttr(href) + '" data-console-report-title="'
-            + escAttr(r.name) + '" onclick="return openConsoleReport(this.href,event,this.dataset.consoleReportTitle)"'
+            + escAttr(r.name) + '" data-open-console-report'
             + ' title="Open report">Open</a>';
     }
-    h += '<button class="ops-row-btn" onclick="event.stopPropagation(); opsToggleExpand(\'' + r.slug + '\')" title="Toggle log">Log</button>';
+    h += '<button type="button" class="ops-row-btn" data-ops-toggle-expand="' + escAttr(r.slug) + '" title="Toggle log">Log</button>';
     if (r.validation && r.validation.summary) {
         var vs = r.validation.summary;
         var hStyle = '';
         if (vs.fail > 0) hStyle = ' style="color:var(--red);border-color:var(--red)"';
         else if (vs.warn > 0) hStyle = ' style="color:var(--warn);border-color:var(--warn)"';
         else hStyle = ' style="color:var(--green);border-color:var(--green)"';
-        h += '<button class="ops-row-btn"' + hStyle + ' onclick="event.stopPropagation(); showValidation(\'' + r.slug + '\')" title="Report details">Details</button>';
+        h += '<button type="button" class="ops-row-btn"' + hStyle + ' data-show-validation="' + escAttr(r.slug) + '" title="Report details">Details</button>';
     }
     return h + '</div></details></div>';
 }
@@ -2458,6 +2552,9 @@ function _opsHealthSummary(r, status, history) {
         history.forEach(function(h) { if (_opsIsFailedStatus(h.status)) failCount++; });
     }
     var buildStatus = r.build_status || r.last_status || (latest && latest.status) || 'not_run';
+    if (buildStatus === 'finishing') return { level: 'running', text: 'Finishing build\u2026', meta: meta };
+    if (buildStatus === 'running' || buildStatus === 'starting') return { level: 'running', text: 'Building live\u2026', meta: meta };
+    if (buildStatus === 'queued') return { level: 'queued', text: 'Queued for worker', meta: meta };
     if (rec.state === 'pending' || rec.state === 'running') {
         var recMsg = rec.state === 'running' ? 'Automatic retry running' : 'Automatic retry pending';
         if (rec.attempt != null) recMsg += ' \u00b7 ' + rec.attempt + ' of 2 retries used';
@@ -2470,6 +2567,9 @@ function _opsHealthSummary(r, status, history) {
         var err = r.last_error ? ' \u00b7 ' + r.last_error.substring(0, 90) : '';
         var suffix = failCount > 1 ? ' (' + failCount + ' of ' + history.length + ' recent failed)' : '';
         return { level: 'error', text: 'Last run failed' + suffix + err, meta: meta };
+    }
+    if (history === undefined && !_opsHistoryFailed[r.slug] && (buildStatus === 'success' || r.last_run)) {
+        return { level: buildStatus === 'success' ? 'ok' : 'idle', text: 'Checking recent runs\u2026', meta: meta };
     }
     if (buildStatus === 'success') {
         var v = r.validation && r.validation.summary;
@@ -2568,7 +2668,7 @@ function _opsInfoPaneHTML(r) {
             + (v.warn ? ' \u00b7 ' + v.warn + ' warnings' : '')
             + (v.fail ? ' \u00b7 ' + v.fail + ' failed' : '')
             + '</span>'
-            + '<button type="button" class="ops-row-btn" onclick="event.stopPropagation(); showValidation(\'' + escAttr(r.slug) + '\')">Open full details</button></div>';
+            + '<button type="button" class="ops-row-btn" data-show-validation="' + escAttr(r.slug) + '">Open full details</button></div>';
         if (checks.length) {
             html += '<ul class="ops-info-check-list">';
             checks.slice(0, 8).forEach(function(c) {
@@ -2617,7 +2717,7 @@ function _opsBuildExpandRowHTML(r, status) {
 }
 function _opsSwitchTab(slug, tabName) {
     _opsActiveTabs[slug] = tabName;
-    var panel = document.querySelector('.ops-panel[data-ops-panel="' + slug + '"]');
+    var panel = document.querySelector('.ops-panel[data-ops-panel="' + CSS.escape(slug) + '"]');
     if (!panel) return;
     panel.querySelectorAll('[data-ops-tab]').forEach(function(btn) {
         var on = btn.dataset.opsTab === tabName;
@@ -2633,7 +2733,14 @@ function _opsSelectRunLog(slug, runId) {
     _opsSelectedRunIds[slug] = runId || null;
     var select = document.getElementById('opsRunSelect_' + slug);
     if (select) select.value = runId || '';
+    var runsPane = document.getElementById('opsTabRuns_' + slug);
+    var active = document.activeElement;
+    var focusInRuns = !!(runsPane && active && runsPane.contains(active));
     _opsSwitchTab(slug, 'terminal');
+    if (focusInRuns || !document.activeElement || document.activeElement === document.body) {
+        var focusTarget = (select && !select.hidden) ? select : document.getElementById('opsTabBtnTerm_' + slug);
+        if (focusTarget && focusTarget.isConnected) focusTarget.focus({ preventScroll: true });
+    }
     if (runId) {
         if (_opsLivePollers[slug]) { clearInterval(_opsLivePollers[slug]); delete _opsLivePollers[slug]; }
         _opsLoadLog(slug, runId);
@@ -2651,7 +2758,7 @@ function _opsSelectRunLog(slug, runId) {
     }
 }
 function _opsBindExpandRow(slug) {
-    var panel = document.querySelector('.ops-panel[data-ops-panel="' + slug + '"]');
+    var panel = document.querySelector('.ops-panel[data-ops-panel="' + CSS.escape(slug) + '"]');
     if (!panel) return;
     var tabButtons = Array.from(panel.querySelectorAll('[data-ops-tab]'));
     tabButtons.forEach(function(btn, index) {
@@ -2712,7 +2819,7 @@ function _opsStartExpandLoads(slug, status) {
     _opsLoadHistory(slug);
 }
 function _opsExpandInPlace(slug) {
-    var row = document.querySelector('[data-ops-row="' + slug + '"]');
+    var row = document.querySelector('[data-ops-row="' + CSS.escape(slug) + '"]');
     var r = reports.find(function(x) { return x.slug === slug; });
     if (!row || !r) {
         _opsExpandedSlugs[slug] = true;
@@ -2738,7 +2845,7 @@ function _opsCollapseInPlace(slug) {
     delete _opsActiveTabs[slug];
     delete _opsSelectedRunIds[slug];
     if (_opsLivePollers[slug]) { clearInterval(_opsLivePollers[slug]); delete _opsLivePollers[slug]; }
-    var row = document.querySelector('[data-ops-row="' + slug + '"]');
+    var row = document.querySelector('[data-ops-row="' + CSS.escape(slug) + '"]');
     if (!row) { renderOperations(); return; }
     row.classList.remove('expanded');
     row.setAttribute('aria-expanded', 'false');
@@ -2834,7 +2941,15 @@ function _opsBindEvents(status, reportList) {
         b.addEventListener('click', function() { _opsDoAction(this.dataset.opsAction); });
     });
     document.querySelectorAll('[data-ops-row]').forEach(function(tr) {
-        tr.addEventListener('click', function() { opsToggleExpand(this.dataset.opsRow); });
+        tr.addEventListener('click', function(e) {
+            var hit = e.target && e.target.closest ? e.target.closest(
+                'button, a, summary, .ops-secondary, .ops-run-dropdown, [data-show-validation], '
+                + '[data-ops-toggle-expand], [data-ops-run-menu], [data-ops-run-slug], '
+                + '[data-ops-stop], [data-ops-resume], [data-open-console-report]'
+            ) : null;
+            if (hit) return;
+            opsToggleExpand(this.dataset.opsRow);
+        });
     });
     Object.keys(_opsExpandedSlugs).forEach(function(slug) {
         _opsBindExpandRow(slug);
@@ -2876,6 +2991,7 @@ function _opsLoadHistory(slug) {
             if (!isCurrent()) return;
             var history = data.history || [];
             var agg = data.aggregates || {};
+            delete _opsHistoryFailed[slug];
             _opsHistoryCache[slug] = history;
             _opsUpdateRunsBadge(slug, history);
             _opsUpdateHealthStrip(slug, window._opsLatestStatus || {}, history);
@@ -2903,7 +3019,9 @@ function _opsLoadHistory(slug) {
         })
         .catch(function() {
             if (!isCurrent()) return;
+            _opsHistoryFailed[slug] = true;
             el._historyNeedsPoll = true;
+            _opsUpdateHealthStrip(slug, window._opsLatestStatus || {});
             if (!el._historyPayload && !el.contains(document.activeElement)) el.textContent = 'Run history is temporarily unavailable.';
         })
         .finally(function() {
@@ -3085,9 +3203,22 @@ function _opsEnsureDiagDialog() {
             _opsSelectRunLog(targetSlug, targetRunId);
         }
     });
+    dialog.addEventListener('focusout', function() {
+        if (!dialog._pendingRefresh) return;
+        setTimeout(function() {
+            var pending = dialog._pendingRefresh;
+            if (!pending || !dialog.open) return;
+            var active = document.activeElement;
+            if (!dialog.contains(active) || active === dialog || active.hasAttribute('data-ops-diag-close')) {
+                dialog._pendingRefresh = null;
+                _opsRefreshOpenDiagDialog(pending.slug, pending.history);
+            }
+        }, 0);
+    });
     dialog.addEventListener('close', function() {
         var prev = _opsOpenDiag;
         _opsOpenDiag = null;
+        dialog._pendingRefresh = null;
         document.querySelectorAll('.ops-diag-btn[aria-expanded="true"]').forEach(function(btn) {
             btn.setAttribute('aria-expanded', 'false');
         });
@@ -3095,7 +3226,8 @@ function _opsEnsureDiagDialog() {
             tr.classList.remove('is-inspected');
         });
         if (prev) {
-            var target = document.querySelector('#opsHist_' + prev.slug + ' [data-ops-diag-run="' + CSS.escape(prev.key) + '"]') || prev.opener;
+            var histEl = document.getElementById('opsHist_' + prev.slug);
+            var target = (histEl && histEl.querySelector('[data-ops-diag-run="' + CSS.escape(prev.key) + '"]')) || prev.opener;
             if (target && target.isConnected) target.focus({ preventScroll: true });
         }
     });
@@ -3186,6 +3318,7 @@ function _opsOpenDiagDialog(slug, key, opener) {
     }
     if (!run) return;
     var dialog = _opsEnsureDiagDialog();
+    dialog._pendingRefresh = null;
     _opsOpenDiag = { slug: slug, key: key, opener: opener || null, payload: JSON.stringify(run) };
     dialog.innerHTML = _opsDiagDialogInnerHTML(slug, run);
     document.querySelectorAll('.ops-diag-btn[aria-expanded="true"]').forEach(function(btn) {
@@ -3215,19 +3348,26 @@ function _opsRefreshOpenDiagDialog(slug, history) {
     var nextPayload = JSON.stringify(run);
     if (nextPayload === _opsOpenDiag.payload) return;
     /* Defer replacement while the person is focused on a copy/action control inside the modal. */
-    if (dialog.contains(document.activeElement) && document.activeElement !== dialog && !document.activeElement.classList.contains('ops-diag-close-btn')) {
+    var active = document.activeElement;
+    if (dialog.contains(active) && active !== dialog && !active.hasAttribute('data-ops-diag-close')) {
+        dialog._pendingRefresh = { slug: slug, history: history };
         return;
     }
+    dialog._pendingRefresh = null;
     var bodyEl = dialog.querySelector('.ops-diag-body');
     var scrollTop = bodyEl ? bodyEl.scrollTop : 0;
-    var hadCloseFocus = document.activeElement && document.activeElement.classList.contains('ops-diag-close-btn');
+    var hadHeaderCloseFocus = active && active.classList.contains('ops-diag-close-btn');
+    var hadFooterCloseFocus = active && !hadHeaderCloseFocus && active.hasAttribute('data-ops-diag-close');
     dialog.innerHTML = _opsDiagDialogInnerHTML(slug, run);
     _opsOpenDiag.payload = nextPayload;
     bodyEl = dialog.querySelector('.ops-diag-body');
     if (bodyEl) bodyEl.scrollTop = scrollTop;
-    if (hadCloseFocus) {
+    if (hadHeaderCloseFocus) {
         var newClose = dialog.querySelector('.ops-diag-close-btn');
         if (newClose) newClose.focus({ preventScroll: true });
+    } else if (hadFooterCloseFocus) {
+        var newFooterClose = dialog.querySelector('.ops-diag-footer [data-ops-diag-close]');
+        if (newFooterClose) newFooterClose.focus({ preventScroll: true });
     }
 }
 function _opsStatusLabel(s) {
@@ -3283,7 +3423,7 @@ function opsRun(slug, mode) {
     _opsSystemStatusController = null;
     _opsSystemStatusRequest = null;
     /* Optimistic UI update — show running immediately */
-    var tr = document.querySelector('[data-ops-row="' + slug + '"]');
+    var tr = document.querySelector('[data-ops-row="' + CSS.escape(slug) + '"]');
     if (tr) {
         var tds = tr.querySelectorAll('td');
         if (tds.length >= 7) {
@@ -3346,7 +3486,7 @@ function opsResumeRefresh(slug) {
 }
 function opsStop(slug) {
     /* Optimistic UI update — swap buttons immediately, don't wait for server */
-    var tr = document.querySelector('[data-ops-row="' + slug + '"]');
+    var tr = document.querySelector('[data-ops-row="' + CSS.escape(slug) + '"]');
     if (tr) {
         var tds = tr.querySelectorAll('td');
         if (tds.length >= 7) {
@@ -3753,7 +3893,7 @@ var _DS_BADGES = {
 
 function _dsSectionHTML(attention) {
     var html = '<div class="ds-section" id="dsSection">';
-    html += '<div class="ds-header" onclick="toggleDsSection()">';
+    html += '<div class="ds-header" data-ds-toggle>';
     html += '<span class="ds-header-title">Data Sources</span>';
     if (attention) html += '<span class="ds-header-count">' + attention + ' need' + (attention === 1 ? 's' : '') + ' attention</span>';
     html += '<span class="ds-header-toggle" id="dsToggle">' + (_dsExpanded ? '&#9660;' : '&#9654;') + '</span>';
@@ -3818,11 +3958,11 @@ function renderDsTable() {
         }
         if (s.upload && opsHasRole('developer', 'admin') && s.binding_scope !== 'org') {
             html += '<label class="ds-action-btn" title="Upload new version">'
-                + '<input class="ds-upload-input" type="file" onchange="dsSendUpload(\'' + escAttr(s.name) + '\', this)">'
+                + '<input class="ds-upload-input" type="file" data-ds-upload="' + escAttr(s.name) + '">'
                 + '↑ Upload</label>';
         }
         if (s.file && opsHasRole('developer', 'admin')) {
-            html += '<button class="ds-action-btn" onclick="dsDownload(\'' + escAttr(s.name) + '\')" title="Download">↓ Download</button>';
+            html += '<button type="button" class="ds-action-btn" data-ds-download="' + escAttr(s.name) + '" title="Download">↓ Download</button>';
         }
         html += '</div></td>';
         html += '</tr>';
@@ -3907,7 +4047,7 @@ function _opsApplyStatus(status, revision, cycle) {
 
     var historyRefresh = Promise.all(Object.keys(_opsExpandedSlugs).map(function(slug) {
         var el = document.getElementById('opsHist_' + slug);
-        var row = document.querySelector('[data-ops-row="' + slug + '"]');
+        var row = document.querySelector('[data-ops-row="' + CSS.escape(slug) + '"]');
         var wasActive = row && row.querySelector('.ops-status.running, .ops-status.queued, .ops-status.finishing');
         if (running[slug] || queueSlugs.indexOf(slug) !== -1 || wasActive || (el && el._historyNeedsPoll)) return _opsLoadHistory(slug);
     }));
@@ -3973,6 +4113,7 @@ function _opsApplyStatus(status, revision, cycle) {
                 /* Just finished — defer until we get the real outcome from
                    the registry refresh below. Show a transient "Finishing…"
                    so the user sees something happening and we don't lie. */
+                if (r) r.build_status = 'finishing';
                 statusTd.innerHTML = '<div class="ops-status finishing"><span class="ops-status-dot"></span><span class="ops-status-text">Finishing…</span></div>'
                     + _opsStatusDetailHTML('');
                 transitioned.push(slug);
@@ -3994,7 +4135,7 @@ function _opsApplyStatus(status, revision, cycle) {
                     if (!isCurrent()) return;
                     transitioned.forEach(function(slug) {
                         var r = reports.find(function(x) { return x.slug === slug; });
-                        var row = document.querySelector('[data-ops-row="' + slug + '"]');
+                        var row = document.querySelector('[data-ops-row="' + CSS.escape(slug) + '"]');
                         if (r && row) {
                             var cells = row.querySelectorAll('td');
                             if (cells[3]) cells[3].innerHTML = _opsStatusCell(r, {}, false);
@@ -4016,7 +4157,7 @@ function _opsApplyStatus(status, revision, cycle) {
                     return _opsFetchRunStats(isCurrent).then(function(updated) {
                         if (!updated || !isCurrent()) return;
                         transitioned.forEach(function(slug) {
-                            var row = document.querySelector('[data-ops-row="' + slug + '"]');
+                            var row = document.querySelector('[data-ops-row="' + CSS.escape(slug) + '"]');
                             if (!row) return;
                             var cells = row.querySelectorAll('td');
                             if (cells[4]) cells[4].innerHTML = _opsDurationCell(slug);
@@ -4403,7 +4544,7 @@ function _catalogTarget(url) {
 function _catalogMark(url) {
     var title = url.pathname.endsWith('/analyses') ? 'Analyses' : 'Reports';
     window.TrellumConsoleShell.setPageTitle(title);
-    document.querySelectorAll('.tl-console-nav-link').forEach(function (link) {
+    document.querySelectorAll('.tl-console-nav-section .tl-console-nav-link').forEach(function (link) {
         var active = new URL(link.href).pathname === url.pathname;
         link.classList.toggle('active', active);
         if (active) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current');
@@ -4493,7 +4634,7 @@ function _catalogNavigate(url, options) {
             reports = rows; _seedErrorLog(); _initStudios(); _catalogInitialized = true;
             // Each history entry owns its filters, including absent query parameters.
             activeFolder = options.pop ? 'all' : (localStorage.getItem('trellum_portal_tab') || 'all'); searchQuery = '';
-            viewMode = options.pop ? 'cards' : (localStorage.getItem('trellum_portal_view') === 'cards' ? 'cards' : 'list');
+            viewMode = options.pop ? 'list' : (localStorage.getItem('trellum_portal_view') === 'cards' ? 'cards' : 'list');
             sortCol = options.pop ? 'last_run' : (localStorage.getItem('trellum_portal_sort_col') || 'last_run');
             sortAsc = options.pop || localStorage.getItem('trellum_portal_sort_asc') !== 'false';
             cardSortCol = options.pop ? 'priority' : (localStorage.getItem('trellum_portal_card_sort') || 'priority');

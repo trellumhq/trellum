@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}{{ report.name }} · Trellum{% endblock %}
+{% block content %}
+{{ native_frame_layout|json_script:"nativeFrameLayout" }}
+<link href="{% static 'assistant-native-regeneration.css' %}" rel="stylesheet">
+<section data-native-report data-content-url="{{ native_content_url }}">
+  <div class="page-head-row">
+    <h1>{{ report.name }}</h1>
+    {% if access_url %}<span class="spacer"></span><a class="ui-btn ghost" href="{{ access_url }}" data-console-nav>Access</a>{% endif %}
+  </div>
+  {% if report.is_hidden %}<p class="ui-badge">Hidden · administrator access only</p>{% endif %}
+  {% if report.is_expired %}<p class="ui-badge">Expired · administrator access only</p>{% endif %}
+  {% if report.data_expired_at %}
+  <div class="panel ui-notice-page wide" role="status">
+    {% if report.kind == 'analysis' %}
+    <p>Generated data expired. Repository source is retained.</p>
+    <p>{{ regeneration_reason }}</p>
+    {% else %}
+    <p>Generated data expired. Repository source is retained. Regeneration uses current data.</p>
+    {% if regeneration_url %}
+    <div data-native-regeneration data-actor="{{ user.pk }}" data-url="{{ regeneration_url }}" data-receipt="{{ regeneration_receipt }}">
+      <button type="button" class="ui-btn primary" data-regenerate>Regenerate</button>
+      <a class="ui-btn ghost" data-regeneration-chat hidden>Open in Chat</a>
+      <p data-regeneration-status aria-live="polite"></p>
+    </div>
+    {% else %}
+    <p>{{ regeneration_reason }}</p>
+    {% if regeneration_settings_url %}<a class="ui-btn ghost" href="{{ regeneration_settings_url }}" data-console-nav>Open AI settings</a>{% endif %}
+    {% endif %}
+    {% endif %}
+  </div>
+  {% else %}
+  <p class="muted">{% if report.kind == 'analysis' %}Frozen published analysis version.{% else %}Frozen validated report version. Refresh, rebuild, export, sharing and scheduled delivery are unavailable.{% endif %}</p>
+  <p role="status" data-native-status>Loading {% if report.kind == 'analysis' %}analysis{% else %}report{% endif %}…</p>
+  <div class="assistant-native-frame" data-native-frame></div>
+  <footer data-native-licence hidden><a data-native-source rel="noopener noreferrer" target="_blank">Trellum source</a><details><summary>Licence · AGPL-3.0-only</summary><pre data-native-licence-text></pre></details></footer>
+  {% endif %}
+</section>
+<script src="{% static 'native-report-frame.js' %}"></script>
+<script src="{% static 'native-report-host.js' %}"></script>
+<script src="{% static 'assistant-native-regeneration.js' %}"></script>
+{% endblock %}

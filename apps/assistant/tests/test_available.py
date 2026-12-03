@@ -21,11 +21,13 @@ class TestStudioScoped:
             "available": True,
             "reason": "",
             "studio_name": "Casino Studio",
+            "actor_id": str(viewer.pk),
             "configured": True,
             "can_configure": False,
+            "can_author_workspace": False,
             "settings_url": None,
             "suggestions": ["Which reports cover revenue?"],
-            "deadline_s": 120,
+            "deadline_s": 240,
         }
 
     def test_unconfigured_admin_gets_setup_state(self, login, org_admin, prefix):
@@ -58,7 +60,7 @@ class TestStudioScoped:
         body = login(org_admin).get(f"{prefix}/available").json()
         assert body["available"] is False
         assert body["configured"] is True
-        assert body["reason"] == "Set input and output prices for model 'claude-future-9' in AI settings to enforce budgets, or leave both budgets blank."
+        assert body["reason"] == "Set input and output prices in AI settings to enforce budgets, or leave both budgets blank."
         assert "api_key" not in body and "sk-test-not-a-real-key" not in str(body)
 
     def test_suggestions_for_a_report_page(
@@ -213,3 +215,64 @@ class TestWidgetBundle:
         # CSS is injected by the bundle prologue, then assistant.js follows.
         assert b"document.head.appendChild" in resp.content
         assert b"assistantPanel" in resp.content
+
+
+@pytest.mark.parametrize("status_actor", ["another-account", ""])
+def test_probe_fences_changed_actor(login, viewer, prefix, status_actor):
+    response = login(viewer).get(f"{prefix}/available", HTTP_X_TRELLUM_CHAT_ACTOR=status_actor)
+    assert response.status_code == 403
+    assert response.json()["code"] == "identity_changed"
+
+
+def test_member_setup_failure_does_not_disclose_configuration(login, viewer, prefix, monkeypatch):
+    from apps.assistant import llm
+    monkeypatch.setattr(llm, "is_available_cached", lambda *_: (False, "Model private-deployment failed: secret-value"))
+    body = login(viewer).get(f"{prefix}/available").json()
+    assert body["reason"] == "AI model or connection setup needs attention. Contact an organization admin."
+    assert body["settings_url"] is None
+    assert "secret-value" not in str(body)
+
+
+def test_admin_probe_does_not_return_raw_connection_diagnostics(login, org_admin, prefix, monkeypatch):
+    from apps.assistant import llm
+    monkeypatch.setattr(llm, "is_available_cached", lambda *_: (False, "Raw provider diagnostic: secret-value"))
+    body = login(org_admin).get(f"{prefix}/available").json()
+    assert body["reason"] == "AI model/API compatibility needs verification in AI settings."
+    assert "secret-value" not in str(body)
+
+
+@pytest.mark.parametrize("lead", [
+    "The AI assistant", "Open a report", "Enter a model", "No LLM API key",
+    "Add cloud credentials", "Set input and output prices", "Test the connection",
+])
+@pytest.mark.parametrize("legacy", [False, True])
+def test_provider_diagnostic_cannot_bypass_safe_copy_with_known_prefix(
+    login, org_admin, org, prefix, monkeypatch, lead, legacy,
+):
+    from apps.assistant import llm
+
+    monkeypatch.setattr(llm, "is_available_cached", lambda *_: (False, lead + ": secret-value"))
+    url = f"/api/assistant/available?org={org.slug}" if legacy else f"{prefix}/available"
+    response = login(org_admin).get(url)
+    assert response.status_code == 200
+    assert response.json()["available"] is False
+    assert "secret-value" not in response.content.decode()
+
+
+def test_changed_configuration_at_message_admission_uses_safe_copy(
+    login, viewer, org, studio_tree, prefix, monkeypatch,
+):
+    from apps.assistant import llm
+    from apps.assistant.models import AssistantSession
+
+    session = AssistantSession.objects.create(user=viewer, org=org, studio=studio_tree)
+    monkeypatch.setattr(llm, "is_available", lambda *_: (False, "Test the connection: secret-value"))
+    response = login(viewer).post(
+        f"{prefix}/sessions/{session.pk}/message", data='{"message":"Keep this question"}',
+        content_type="application/json",
+    )
+    assert response.status_code == 503
+    assert response.json()["error"] == "AI model or connection setup needs attention. Contact an organization admin."
+    assert "secret-value" not in response.content.decode()
+    session.refresh_from_db()
+    assert session.transcript == []

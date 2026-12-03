@@ -70,7 +70,7 @@ def test_worker_success_and_fresh_delivery(source_context, executor):
     assert payload["state"] == Job.SUCCEEDED and payload["result"]["rows"] == [[42]]
     assert executor.validate_query.call_count == 2
     _, kwargs = executor.execute_query.call_args
-    assert kwargs["timeout_seconds"] == 10 and kwargs["max_rows"] == 200
+    assert kwargs["timeout_seconds"] == 10 and kwargs["max_rows"] == service.MAX_QUERY_ROWS and kwargs["max_bytes"] == service.MAX_RESULT_BYTES
     info = executor.execute_query.call_args.args[0]
     assert "connect_timeout" not in info
     assert not service.process_next(worker_id="other")
@@ -84,8 +84,39 @@ def test_describe_uses_trusted_executor_path(source_context, executor):
     service.process_next(worker_id="worker")
     executor.validate_query.assert_not_called()
     executor.execute_query.assert_not_called()
-    assert executor.describe_source.call_args.args[1] == ["analytics.sales"]
+    assert executor.describe_source.call_args.args[1] == ["*"]
     assert public(job, source_context)["state"] == Job.SUCCEEDED
+
+
+def test_expiry_between_authorization_and_payload_read_is_not_an_empty_success(source_context, executor, monkeypatch):
+    from django.db import transaction
+    from apps.assistant import storage, work
+
+    job, _ = admit(source_context)
+    assert service.process_next(worker_id='synthetic-worker')
+    job.refresh_from_db()
+    storage.release(source_context[2], provider=True)
+    original = service._authorized_job
+
+    def expire_after_authorization(*args, **kwargs):
+        authorized = original(*args, **kwargs)
+        assert authorized.result_expired_at is None
+        assert 'result' in authorized.get_deferred_fields()
+        # Deterministically interleave the sanctioned erase between the two
+        # reads. No thread scheduling or sleeps are needed to expose the race.
+        with transaction.atomic():
+            work.lock_scope()
+            assert Job.objects.all()._erase_generated_result(identity=job.pk,
+                expired_at=timezone.now(), digest=job.result_digest,
+                byte_count=job.result_byte_count) == 1
+        return authorized
+
+    monkeypatch.setattr(service, '_authorized_job', expire_after_authorization)
+    payload = public(job, source_context)
+    assert payload['state'] == Job.SUCCEEDED
+    assert payload.get('data_expired') is True and 'result' not in payload
+    assert payload['result_digest'] == job.result_digest
+    assert payload['result_byte_count'] == job.result_byte_count
 
 
 @pytest.mark.parametrize("stage", ["before", "during", "delivery"])
@@ -131,7 +162,8 @@ def test_cancel_accepted_and_running(source_context, executor):
     assert second.state == Job.CANCELLED and second.backend_pid == 12345 and not second.result
 
 
-def test_executor_error_is_safe_and_holds_capacity(source_context, executor):
+def test_executor_error_is_safe_and_holds_capacity(source_context, executor, settings):
+    settings.TRELLUM_CHAT_SESSION_RECOVERY_BYTES = 8 * 1024 * 1024
     job, _ = admit(source_context)
     executor.execute_query.side_effect = RuntimeError("password=secret SELECT private FROM hidden")
     service.process_next(worker_id="worker")
@@ -141,7 +173,12 @@ def test_executor_error_is_safe_and_holds_capacity(source_context, executor):
     with pytest.raises(service.PendingLimitReached):
         admit(source_context, key="second")
     Job.objects.filter(pk=job.pk).update(lease_expires_at=timezone.now() - timedelta(seconds=1))
-    assert admit(source_context, key="second")[1]
+    from apps.assistant.storage import StorageError
+    # Lease expiry is not factual stop evidence. The independent byte closure
+    # allowance remains held and cannot be spent on a second admission.
+    with pytest.raises(StorageError):
+        admit(source_context, key="second")
+    assert executor.execute_query.call_count == 1
 
 
 def test_recovery_ttl_and_no_lease_replay(source_context, executor):
@@ -174,7 +211,7 @@ def test_stale_lease_cannot_publish(source_context, executor):
 
 def test_results_and_ownership_are_bounded(source_context, executor, member):
     job, _ = admit(source_context)
-    executor.execute_query.return_value["rows"] = [["x" * 65536]]
+    executor.execute_query.return_value["rows"] = [["x" * (service.MAX_RESULT_BYTES + 1)]]
     service.process_next(worker_id="worker")
     job.refresh_from_db()
     assert job.state == Job.FAILED and not job.result
@@ -182,12 +219,58 @@ def test_results_and_ownership_are_bounded(source_context, executor, member):
         service.public_result(job, actor=member, studio=source_context[0], session=source_context[2])
 
 
+def test_large_query_preserves_full_snapshot_with_compact_preview(source_context, executor):
+    import json as _json
+    from apps.assistant import query_recipes, source_tools
+
+    rows = [[i, f"2026-10-{(i % 28) + 1:02d}", "US", "organic", i * 10.5, i % 7, i % 3, i % 5, i % 11, i % 13, i % 17, i % 19, i % 23, i % 29]
+            for i in range(5000)]
+    cols = [f"c{i}" for i in range(14)]
+    executor.execute_query.return_value = {
+        "columns": cols, "rows": rows, "truncated": False, "elapsed_ms": 12,
+        "query": "SELECT * FROM analytics.sales", "executed_at": "2026-11-01T12:00:00+00:00",
+    }
+    job, _ = admit(source_context)
+    assert service.process_next(worker_id="worker")
+    job.refresh_from_db()
+    assert job.state == Job.SUCCEEDED
+    assert len(job.result["rows"]) == 5000
+    snap = _json.loads(query_recipes.snapshot_bytes(job.result))
+    assert len(snap["rows"]) == 5000
+
+    payload = public(job, source_context)
+    res = payload["result"]
+    assert len(res["rows"]) == service.PREVIEW_ROWS
+    assert res["total_rows"] == 5000
+    assert res["preview_truncated"] is True
+    assert res["truncated"] is False
+    assert res["snapshot_available"] is True
+
+    ev = source_tools.evidence(job, payload)
+    assert ev["rows_returned"] == 5000
+    assert len(ev["rows"]) == service.PREVIEW_ROWS
+    assert ev["preview_truncated"] is True
+
+    # Describe keeps all columns (up to MAX_DESCRIBE_ROWS) visible to the model.
+    desc_rows = [["analytics", "sales", f"col_{i}", "text", "YES"] for i in range(120)]
+    executor.describe_source.return_value = {
+        "columns": ["table_schema", "table_name", "column_name", "data_type", "is_nullable"],
+        "rows": desc_rows, "truncated": False, "elapsed_ms": 3,
+        "query": "DESCRIBE", "executed_at": "2026-11-01T12:00:00+00:00",
+    }
+    djob, _ = admit(source_context, key="desc-120", sql="", kind="describe")
+    assert service.process_next(worker_id="worker")
+    dpayload = public(djob, source_context)
+    assert len(dpayload["result"]["rows"]) == 120
+    assert dpayload["result"]["preview_truncated"] is False
+
+
 def test_pending_limits_pool_and_retention(source_context, executor, settings):
     studio, user, _, _ = source_context
     job, _ = admit(source_context)
     assert not service.process_next(worker_id="wrong-pool", pools=["large"])
     settings.TRELLUM_SOURCE_QUERY_ORG_PENDING_LIMIT = 1
-    other_session = AssistantSession.objects.create(org=studio.org, studio=studio, user=user)
+    other_session = AssistantSession.objects.create(org=studio.org, studio=studio, user=user, purpose="workspace")
     with pytest.raises(service.PendingLimitReached) as exc:
         admit(source_context, "second", session=other_session)
     assert exc.value.scope == "org"
@@ -303,4 +386,39 @@ def test_executor_completion_classification(source_context, executor, confirmed,
     service.process_next(worker_id="worker")
     job.refresh_from_db()
     assert job.state == expected
+
+
+def test_mid_turn_grant_revocation_records_failed_and_audit(source_context, executor, monkeypatch):
+    from apps.core.models import AuditLog
+    from trellum.data.assistant_query import QueryExecutionError
+
+    clock = [100.0]
+    monkeypatch.setattr(service.time, "monotonic", lambda: clock[0])
+    job, _ = admit(source_context)
+
+    def revoke_during_run(*args, **kwargs):
+        source_context[3].users.clear()
+        clock[0] += 1.0
+        assert kwargs["cancelled"]() is True
+        raise QueryExecutionError("Query cancelled.", confirmed=True, cancelled=True)
+
+    executor.execute_query.side_effect = revoke_during_run
+    assert service.process_next(worker_id="worker") is True
+    job.refresh_from_db()
+    assert job.state == Job.FAILED
+    assert job.message == service.MSG_REVOKED
+    entry = AuditLog.objects.filter(action="assistant.source_finished").order_by("-id").first()
+    assert entry is not None and entry.outcome == "failure"
+    assert entry.metadata["query_id"] == str(job.pk)
+
+
+def test_finish_truncates_overlong_message(source_context, executor):
+    from trellum.data.assistant_query import QueryRejected
+
+    job, _ = admit(source_context)
+    executor.execute_query.side_effect = QueryRejected("x" * 350)
+    assert service.process_next(worker_id="worker") is True
+    job.refresh_from_db()
+    assert job.state == Job.FAILED
+    assert len(job.message) == 200
     assert job.result == {}

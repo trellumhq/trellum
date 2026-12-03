@@ -16,7 +16,14 @@ from django.core.serializers.json import DjangoJSONEncoder
 from django.db import transaction
 from django.utils import timezone
 
-from apps.datasources.models import CREDENTIAL_KEYS, INLINE_TYPES, SCALAR_TYPES, DataSource, RepoDataSource
+from apps.datasources.models import (
+    CREDENTIAL_KEYS,
+    INLINE_TYPES,
+    SCALAR_TYPES,
+    DataSource,
+    RepoDataSource,
+    credential_binding_mismatch,
+)
 from apps.datasources.probe import ProbeBusy, admission, run_probe
 
 TIMEOUT_SECONDS = 10
@@ -173,16 +180,20 @@ def run_check(binding, *, declared_type=None, declared_config=None, declaration=
             config={k: v for k, v in fields.items() if k not in CREDENTIAL_KEYS},
             credentials={k: v for k, v in fields.items() if k in CREDENTIAL_KEYS},
         )
-    if probe.type in UNTESTABLE or (probe.type not in INLINE_TYPES and probe.missing_fields()):
+    mismatch = credential_binding_mismatch(declaration, binding)
+    if mismatch:
+        ok, detail = False, mismatch
+    elif probe.type in UNTESTABLE or (probe.type not in INLINE_TYPES and probe.missing_fields()):
         # Not a connection outcome, so nothing to remember.
         return test_datasource(probe)
-    try:
-        ok, detail = test_datasource(probe)
-    except ProbeBusy as exc:
-        # Not a connection outcome: store nothing, queue nothing.
-        return False, str(exc)
-    except Exception as exc:  # noqa: BLE001 - a check must never take its caller down
-        ok, detail = False, probe.scrub(f"{type(exc).__name__}: {exc}")
+    else:
+        try:
+            ok, detail = test_datasource(probe)
+        except ProbeBusy as exc:
+            # Not a connection outcome: store nothing, queue nothing.
+            return False, str(exc)
+        except Exception as exc:  # noqa: BLE001 - a check must never take its caller down
+            ok, detail = False, probe.scrub(f"{type(exc).__name__}: {exc}")
     with transaction.atomic():
         if not _current_check(binding, lock=True):
             binding._check_stale = True

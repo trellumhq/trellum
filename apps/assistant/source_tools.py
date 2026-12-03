@@ -8,7 +8,7 @@ from django.core.exceptions import PermissionDenied
 from django.urls import reverse
 
 from apps.assistant import source_queries
-from apps.assistant.source_access import grants_for, resolve_grant
+from apps.assistant.source_access import discoverable_restricted_sources, grants_for
 from apps.core import roles
 
 
@@ -18,17 +18,28 @@ def _schema(name, description, properties, required=()):
 
 
 SOURCE_SCHEMAS = [
-    _schema("list_data_sources", "List data sources and schema-qualified relations you may query. Source IDs are grant IDs. Use search to narrow a truncated list.", {"search": {"type": "string"}}),
-    _schema("describe_source", "Read permitted column names and types from a source. Starts a durable read; the application waits or resumes automatically. Never query a source before understanding its schema.",
+    _schema("list_data_sources", "List data sources you may read (PostgreSQL databases, read-only HTTP APIs, uploaded/repo files, Google Sheets, and OneDrive/SharePoint files). Source IDs are grant IDs. Use search to narrow a truncated list.", {"search": {"type": "string"}}),
+    _schema("describe_source", "Read source schema metadata: table and column names/types for a PostgreSQL source, or sheet/tab names, column headers, inferred types, and row counts for a file, Google Sheets, or OneDrive/SharePoint source. Starts a durable read; the application waits or resumes automatically. Call only ONE source read tool per turn (never in parallel). Never query or read a source before understanding its schema.",
             {"source_id": {"type": "integer"}}, ["source_id"]),
-    _schema("query_source", "Run one read-only PostgreSQL analytical SELECT against permitted schema-qualified relations. Joins, CTEs and aggregations are allowed. Use canonical metric definitions where available; otherwise explain the calculation. Results may be truncated; compute aggregates in SQL. The application handles waiting, do not repeatedly submit the same query.",
+    _schema("query_source", "Run ONE read-only PostgreSQL analytical SELECT or CTE per turn against an authorized PostgreSQL source (never call multiple query_source, describe_source, fetch_api_source, or read_tabular_source tools in parallel — wait for the result first). Use schema-qualified table names (e.g. analytics.sales) discovered via describe_source, and return scalar columns only: JSON/array aggregators such as jsonb_agg, json_agg, array_agg, string_agg, and jsonb_build_array are not allowed. Use canonical metric definitions where available; otherwise explain the calculation. Each query fetches up to 5,000 rows (2 MiB) into the full sandbox snapshot (snapshots/<query UUID>.json) while returning a compact preview of the first 50 rows (plus total_rows and preview_truncated) in chat, so multi-dimensional breakdowns run cleanly in a single query without chunking or packing rows. The application handles waiting; do not repeatedly submit the same query.",
             {"source_id": {"type": "integer"}, "sql": {"type": "string"}}, ["source_id", "sql"]),
+    _schema("fetch_api_source", "Run ONE read-only HTTPS request per turn against an authorized HTTP API data source (never call multiple source read tools in parallel — wait for the result first). Credentials are injected securely by the worker and never exposed to the model or sandbox. Specify a path starting with '/', optional scalar query params, optional json_path (dot-separated path such as 'rates', 'daily', 'data.results', or '1' to select a nested array/object), and optional method='POST' + JSON body only when allow_post is true. Results are normalized into up to 5,000 scalar rows (2 MiB) saved as a full sandbox snapshot (snapshots/<query UUID>.json) with a 50-row chat preview.",
+            {"source_id": {"type": "integer"}, "path": {"type": "string"},
+             "query": {"type": "object"}, "method": {"type": "string", "enum": ["GET", "POST"]},
+             "body": {"type": "object"}, "json_path": {"type": "string"}}, ["source_id", "path"]),
+    _schema("read_tabular_source", "Read rows from ONE authorized file (CSV, Excel, Parquet), Google Sheets, or OneDrive/SharePoint data source per turn (never call multiple source read tools in parallel — wait for the result first). Credentials stay strictly inside the worker and never enter the sandbox. Use describe_source first to inspect sheet names and columns. Optional parameters: sheet (exact worksheet/tab name for Excel/Sheets/OneDrive), columns (list of column names to project), limit (1-5000, default 5000), and offset (0-100000). Results are saved as a full sandbox snapshot (snapshots/<query UUID>.json, up to 5,000 rows / 2 MiB) with a 50-row chat preview.",
+            {"source_id": {"type": "integer"}, "sheet": {"type": "string"},
+             "columns": {"type": "array", "items": {"type": "string"}},
+             "limit": {"type": "integer"}, "offset": {"type": "integer"}}, ["source_id"]),
+    _schema("suggest_source_access_request", "Present an interactive Request access card in chat for a restricted discoverable data source so the user can review and submit an access request to administrators. Read-only: never creates a request or grants access directly.",
+            {"datasource_name": {"type": "string"}, "reason": {"type": "string"}}, ["datasource_name"]),
 ]
 SOURCE_NAMES = frozenset(s["name"] for s in SOURCE_SCHEMAS)
 
 
 def available(toolbox):
     return bool(toolbox.actor is not None and toolbox.session is not None
+                and getattr(toolbox.session, "purpose", None) == "workspace"
                 and not toolbox.is_report_bound and not toolbox.report_id)
 
 
@@ -40,13 +51,17 @@ def status_url(studio, session, query_id):
 
 def evidence(job, payload):
     result = payload.get("result")
-    if not result:
+    if not result or job.kind == "describe":
         return None
+    total_rows = result.get("total_rows")
+    if type(total_rows) is not int:
+        total_rows = len(result["rows"])
     return {"schema_version": 1, "status": "answered", "policy_revision": job.policy_fingerprint, "kind": "source_query", "query_id": str(job.pk), "source_id": job.grant_id,
             "assurance": "Exploratory query", "source_name": job.grant.datasource.name, "query": result["query"],
             "executed_at": result["executed_at"], "columns": result["columns"],
             "rows": result["rows"], "truncated": result["truncated"],
-            "rows_returned": len(result["rows"])}
+            "preview_truncated": bool(result.get("preview_truncated", False)),
+            "rows_returned": total_rows}
 
 
 def result_for(toolbox, job):
@@ -54,6 +69,8 @@ def result_for(toolbox, job):
     payload["status_url"] = status_url(toolbox.studio, toolbox.session, payload["id"])
     toolbox.provenance = evidence(job, payload)
     if payload.get("result"):
+        from .authoring_access import remember
+        remember(toolbox, [{"id": "grant:" + str(job.grant_id), "policy": job.policy_fingerprint}])
         toolbox.session.state.setdefault("_source_policies", {})[str(job.grant_id)] = job.policy_fingerprint
     return payload
 
@@ -66,32 +83,151 @@ def execute(toolbox, name, args):
             search = str(args.get("search") or "")[:100]
             grants = list(grants_for(toolbox.studio, toolbox.actor, session=toolbox.session)
                           .filter(datasource__name__icontains=search)[:26])
-            from apps.assistant.source_models import validate_relations
-            grants = [g for g in grants if not any(v for k, v in g.datasource.all_fields().items()
-                                                   if k.startswith("ssh_"))]
-            for grant in grants:
-                validate_relations(grant.relations)
-            payload = {"sources": [{"source_id": g.pk, "name": g.datasource.name,
-                                     "type": "postgres", "relations": g.relations}
-                                    for g in grants[:25]], "truncated": len(grants) > 25}
+            from django.core.exceptions import ValidationError
+            from apps.assistant.source_access import resolved_fields, validate_grant
+            from apps.assistant.source_models import TABULAR_TYPES
+            from trellum.data.assistant_http_api import parse_bool, parse_post_paths
+            import os
+            sources_out = []
+            valid_grants = []
+            for g in grants:
+                try:
+                    validate_grant(g)
+                except (PermissionDenied, ValidationError):
+                    continue
+                fields = resolved_fields(g.datasource, toolbox.studio)
+                if g.datasource.type == "postgres":
+                    valid_grants.append(g)
+                    if len(sources_out) < 25:
+                        sources_out.append({
+                            "source_id": g.pk,
+                            "name": g.datasource.name,
+                            "type": "postgres",
+                            "description": g.datasource.description or "",
+                        })
+                elif g.datasource.type == "http_api":
+                    valid_grants.append(g)
+                    if len(sources_out) < 25:
+                        allow_post_flag = parse_bool(fields.get("allow_post"), default=False)
+                        entry = {
+                            "source_id": g.pk,
+                            "name": g.datasource.name,
+                            "type": "http_api",
+                            "base_url": str(fields.get("base_url") or ""),
+                            "allow_post": allow_post_flag,
+                            "description": g.datasource.description or "",
+                        }
+                        if allow_post_flag:
+                            entry["allowed_post_paths"] = parse_post_paths(fields.get("allowed_post_paths"))
+                        sources_out.append(entry)
+                elif g.datasource.type in TABULAR_TYPES:
+                    valid_grants.append(g)
+                    if len(sources_out) < 25:
+                        entry = {
+                            "source_id": g.pk,
+                            "name": g.datasource.name,
+                            "type": g.datasource.type,
+                            "description": g.datasource.description or "",
+                        }
+                        raw_path = str(fields.get("path") or "").strip()
+                        if g.datasource.type in ("file", "onedrive") and raw_path:
+                            entry["file_name"] = os.path.basename(raw_path)
+                        sources_out.append(entry)
+            authorized_ds_ids = None if len(grants) > 25 else {g.datasource_id for g in valid_grants}
+            restricted, restricted_truncated = discoverable_restricted_sources(
+                toolbox.studio, toolbox.actor, session=toolbox.session,
+                search=search, authorized_ds_ids=authorized_ds_ids, limit=25,
+            )
+            payload = {
+                "sources": sources_out,
+                "truncated": len(valid_grants) > 25,
+                "restricted_sources": restricted,
+                "restricted_truncated": restricted_truncated,
+            }
             if len(json.dumps(payload).encode()) > 65536:
                 return "Error: Source metadata exceeds the discovery limit; narrow the source grants."
             from apps.assistant.source_access import policy_fingerprint
             pins = toolbox.session.state.setdefault("_source_policies", {})
-            current = {str(grant.pk): policy_fingerprint(grant) for grant in grants[:25]}
+            current = {str(grant.pk): policy_fingerprint(grant) for grant in valid_grants[:25]}
             if any(key in pins and pins[key] != value for key, value in current.items()):
                 raise PermissionDenied("Source access changed. Start a new conversation with your current permissions.")
             if len(pins.keys() | current.keys()) > 100:
                 raise PermissionDenied("Start a new conversation; this source history is too large to authorize.")
+            from .authoring_access import remember
+            remember(toolbox, [{"id": "grant:" + key, "policy": value} for key, value in current.items()])
             pins.update(current)
             return json.dumps(payload)
+        if name == "suggest_source_access_request":
+            datasource_name = str(args.get("datasource_name") or "").strip()
+            if not datasource_name:
+                return "Error: No restricted data source with that name is available to request."
+            restricted, _ = discoverable_restricted_sources(
+                toolbox.studio, toolbox.actor, session=toolbox.session,
+                exact_name=datasource_name, limit=5,
+            )
+            item = next((r for r in restricted if r["name"] == datasource_name), None)
+            if item is None:
+                return "Error: No restricted data source with that name is available to request."
+            reason = " ".join(str(args.get("reason") or "").split())[:500]
+            request_url = reverse("studio-assistant-source-access-requests", kwargs={
+                "org_slug": toolbox.studio.org.slug, "studio_slug": toolbox.studio.slug,
+            })
+            cancel_url = (
+                reverse("studio-assistant-source-access-request-cancel", kwargs={
+                    "org_slug": toolbox.studio.org.slug, "studio_slug": toolbox.studio.slug,
+                    "request_id": item["pending_request_id"],
+                }) if item.get("pending_request_id") else ""
+            )
+            toolbox.source_access_card = {
+                "datasource_name": item["name"],
+                "datasource_type": item["type"],
+                "scope": item["scope"],
+                "description": item["description"],
+                "access_status": item["access_status"],
+                "approver_role": item["approver_role"],
+                "request_status": item["request_status"],
+                "pending_request_id": item.get("pending_request_id"),
+                "suggested_reason": reason,
+                "request_url": request_url,
+                "cancel_url": cancel_url,
+                "session_id": toolbox.session.pk,
+            }
+            return json.dumps({
+                "offered": True,
+                "datasource_name": item["name"],
+                "approver_role": item["approver_role"],
+                "request_status": item["request_status"],
+            })
         if toolbox.session.state.get("_source_steps", 0) >= 12:
             return "Error: This question reached its source-read limit. Explain the evidence collected and ask the user to narrow the remaining question."
+        if toolbox.session.state.get('_private_run_pending'):
+            raise PermissionDenied('A private run continuation is outstanding.')
         key = getattr(toolbox, "source_call_id", None) or uuid.uuid4().hex
+        if name == "fetch_api_source":
+            spec = {"method": args.get("method") or "GET", "path": args.get("path"), "query": args.get("query") or {}}
+            if args.get("body") is not None:
+                spec["body"] = args["body"]
+            if args.get("json_path"):
+                spec["json_path"] = args["json_path"]
+            admit_kind, admit_sql = "api", json.dumps(spec, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
+        elif name == "read_tabular_source":
+            spec = {}
+            if args.get("sheet") is not None:
+                spec["sheet"] = args["sheet"]
+            if args.get("columns") is not None:
+                spec["columns"] = args["columns"]
+            if args.get("limit") is not None:
+                spec["limit"] = args["limit"]
+            if args.get("offset") is not None:
+                spec["offset"] = args["offset"]
+            admit_kind, admit_sql = "tabular", json.dumps(spec, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
+        else:
+            admit_kind = "describe" if name == "describe_source" else "query"
+            admit_sql = args.get("sql", "")
         job, created = source_queries.admit(
             studio=toolbox.studio, actor=toolbox.actor, session=toolbox.session,
-            grant_id=args.get("source_id"), kind="describe" if name == "describe_source" else "query",
-            sql=args.get("sql", ""), idempotency_key=key)
+            grant_id=args.get("source_id"), kind=admit_kind,
+            sql=admit_sql, idempotency_key=key)
         if created:
             toolbox.session.state["_source_steps"] = toolbox.session.state.get("_source_steps", 0) + 1
         payload = result_for(toolbox, job)
@@ -102,16 +238,28 @@ def execute(toolbox, name, args):
         return "Error: " + str(exc)
     except source_queries.PendingLimitReached:
         return "Error: A source read is already queued or running. Wait for its result before submitting another."
-    except ValueError:
-        return "Error: This source query is not supported. Use one read-only SELECT over the granted schema-qualified relations."
+    except source_queries.QueryAdmissionError as exc:
+        return "Error: " + (str(exc) or "Invalid source read request.")
+    except ValueError as exc:
+        if name in ("fetch_api_source", "read_tabular_source"):
+            return "Error: " + (str(exc) or "Invalid source read request.")
+        return ("Error: This source query is not supported. Use one read-only PostgreSQL SELECT/CTE returning "
+                "scalar columns only (no jsonb_agg, json_agg, array_agg, string_agg, or JSON/array types) "
+                "over schema-qualified tables.")
     except Exception:
         return "Error: Source reads are temporarily unavailable."
 
 
 def check_history(session, *, actor, studio):
     """Revoked source evidence must not be replayed to a model or browser."""
+    from .private_results import check_history as check_results
+    check_results(session, actor=actor, studio=studio)
+    context = session.authoring_context
+    if context:
+        from .authoring_access import authorize
+        authorize(context.get("pins", []), studio=studio, actor=actor, session=session)
     reports = (session.state or {}).get("_metric_reports", [])
-    if reports:
+    if reports and not (context and not context.get("blocked")):
         from apps.assistant.tools import AssistantToolbox
         if not isinstance(reports, list) or len(reports) > 100:
             raise PermissionDenied("Start a new conversation; this metric history is too large to authorize.")
@@ -121,11 +269,10 @@ def check_history(session, *, actor, studio):
     policies = (session.state or {}).get("_source_policies", {})
     if len(policies) > 100:
         raise PermissionDenied("Start a new conversation; this source history is too large to authorize.")
-    from apps.assistant.source_access import policy_fingerprint
-    for grant_id, fingerprint in policies.items():
-        grant = resolve_grant(studio, actor, grant_id, session=session)
-        if policy_fingerprint(grant) != fingerprint:
-            raise PermissionDenied("Source access changed. Start a new conversation with your current permissions.")
+    if policies:
+        from .authoring_access import authorize
+        authorize([{"id": "grant:" + str(key), "policy": value} for key, value in policies.items()],
+                  studio=studio, actor=actor, session=session, limit=100)
 
 
 def resume(session, *, actor, studio, query_id):
@@ -140,7 +287,11 @@ def resume(session, *, actor, studio, query_id):
     if payload["state"] in SourceQuery.ACTIVE_STATES:
         return False
     prov = evidence(job, payload)
-    if prov:
+    if payload.get("result"):
+        from .authoring_access import remember
+        from .tools import AssistantToolbox
+        box = AssistantToolbox(studio, actor=actor, session=session)
+        remember(box, [{"id": "grant:" + str(job.grant_id), "policy": job.policy_fingerprint}])
         session.state.setdefault("_source_policies", {})[str(job.grant_id)] = job.policy_fingerprint
     for entry in reversed(session.transcript):
         if entry.get("role") == "tool" and entry.get("tool_use_id") == pending["tool_use_id"]:

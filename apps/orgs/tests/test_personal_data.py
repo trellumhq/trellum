@@ -457,3 +457,151 @@ def test_every_email_bearing_audit_call_site_is_on_the_scrub_list():
         "is not in apps.orgs.personal_data.EMAIL_BEARING_ACTIONS, so erasure will "
         "not reach it: " + ", ".join(sorted(missing))
     )
+
+
+def test_export_withholds_workspace_api_tabular_and_authoring_conversations_from_admin(org, studio, subject):
+    from apps.assistant.models import AssistantSession
+
+    sessions = [
+        AssistantSession.objects.create(
+            org=org, studio=studio, user=subject, purpose="workspace",
+            state={"transcript": [{"role": "user", "content": "SECRET_WORKSPACE_TEXT"}]},
+        ),
+        AssistantSession.objects.create(
+            org=org, studio=studio, user=subject,
+            authoring_context={"pins": ["SECRET_PIN"]},
+            state={"transcript": [{"role": "user", "content": "SECRET_AUTHORING_TEXT"}]},
+        ),
+        AssistantSession.objects.create(
+            org=org, studio=studio, user=subject,
+            state={
+                "_private_results": {"q1": {"rows": []}},
+                "transcript": [{"role": "user", "content": "SECRET_TABULAR_TEXT"}],
+            },
+        ),
+        AssistantSession.objects.create(
+            org=org, studio=studio, user=subject,
+            state={
+                "transcript": [
+                    {
+                        "role": "assistant",
+                        "content": [{"type": "tool_use", "id": "t1", "name": "find_context", "input": {"q": "SECRET_CTX"}}],
+                    },
+                    {"role": "assistant", "content": [{"type": "text", "text": "SECRET_CONTEXT_TEXT"}]},
+                ],
+            },
+        ),
+        AssistantSession.objects.create(
+            org=org, studio=None, user=subject,
+            state={
+                "transcript": [
+                    {
+                        "role": "assistant",
+                        "provenance": {"kind": "private_result"},
+                        "content": [{"type": "text", "text": "SECRET_API_OR_UNSCOPED"}],
+                    },
+                ],
+            },
+        ),
+    ]
+    dumped = _export_text(subject, org)
+    for secret in (
+        "SECRET_WORKSPACE_TEXT",
+        "SECRET_AUTHORING_TEXT",
+        "SECRET_TABULAR_TEXT",
+        "SECRET_CONTEXT_TEXT",
+        "SECRET_API_OR_UNSCOPED",
+        "SECRET_PIN",
+        "SECRET_CTX",
+    ):
+        assert secret not in dumped
+    assert len(personal_data.export(subject, org)["activity"]["assistant_conversations"]) == len(sessions)
+
+
+def test_preview_matches_erase_with_full_assistant_and_work_cascades(
+    org, studio, subject, org_admin, rf
+):
+    from datetime import timedelta
+    import uuid
+    from django.utils import timezone
+    from apps.accounts.models import ApiKey
+    from apps.alerts.models import AlertRule
+    from apps.assistant.document_models import RevisionCapture, WorkspaceCapture
+    from apps.assistant.models import (
+        AssistantSession,
+        PrivateInvocation,
+        PrivateWork,
+        ProposedAction,
+        SourceQuery,
+        WorkQueryRecipe,
+    )
+    from apps.assistant.private_run_models import PrivateRunContinuation
+    from apps.assistant.review_models import SourceDisclosureConfirmation, SourceReview
+    from apps.assistant.tests.private_preview_fixtures import synthetic_candidate
+    from apps.assistant.tests.test_generated_data_retention import copies
+    from apps.datasources.models import DataSource
+    from apps.assistant.source_models import SourceReadGrant
+    from apps.reports.models import BrokenReportReceipt, Report
+    from apps.runner.models import Run
+
+    source = DataSource.objects.create(
+        studio=studio, name="warehouse", type="postgres",
+        config={"host": "synthetic.invalid"}, credentials={"user": "synthetic", "password": "test-only"},
+    )
+    grant = SourceReadGrant.objects.create(studio=studio, datasource=source, enabled=True, relations=["analytics.sales"])
+    grant.users.add(subject)
+    session = AssistantSession.objects.create(org=org, studio=studio, user=subject, purpose="workspace")
+    wctx = {"studio": studio, "actor": subject, "session": session}
+    work, revision, candidate = synthetic_candidate(wctx)
+    copies(wctx, work, revision, candidate)
+
+    query = SourceQuery.objects.create(
+        studio=studio, user=subject, session=session, org=org, grant=grant,
+        state="succeeded", kind="query", sql="SELECT 1", policy_fingerprint="fp",
+    )
+    WorkQueryRecipe.objects.create(
+        work=work, original_query_id=query.pk, policy_fingerprint="fp",
+        digest="e" * 64, byte_count=10, recipe={},
+    )
+    ProposedAction.objects.create(
+        session=session, org=org, studio=studio, user=subject,
+        tool="run_report", status=ProposedAction.PROPOSED, arguments={},
+        expires_at=timezone.now() + timedelta(minutes=5),
+    )
+    invocation = PrivateInvocation.objects.create(
+        session=session, generation=uuid.uuid4(), response_identity="resp_1",
+        call_identity="call_1", argument_hash="a" * 64, tool="query_source", result={},
+    )
+    PrivateRunContinuation.objects.create(
+        run=candidate.run, invocation=invocation, provider_identity="prov_1",
+    )
+    review = SourceReview.objects.filter(work=work, revision=revision).first()
+    SourceDisclosureConfirmation.objects.create(review=review, binding="bind_1")
+    cap = WorkspaceCapture.objects.create(
+        session=session, operation_uuid=uuid.uuid4(), request_digest="b" * 64, origin="private_chart",
+    )
+    RevisionCapture.objects.create(revision=revision, capture=cap, stem="chart_1")
+    report = Report.objects.create(studio=studio, slug="r1", name="R1")
+    failure = Run.objects.create(report=report, studio=studio, slug=report.slug, status=Run.ERROR)
+    BrokenReportReceipt.objects.create(
+        report=report, failure_run=failure, user=subject, email=subject.email,
+    )
+    key, _ = ApiKey.mint(org=org, name="k", user=subject)
+    rule = AlertRule.objects.create(org=org, studio=studio, report=report, name="alert", created_by=subject)
+    rule.recipients.add(subject)
+
+    prev = personal_data.preview(subject, org)
+    erase_req = rf.post("/")
+    erase_req.user = org_admin
+    erased = personal_data.erase(erase_req, subject, org)
+
+    preview_counts = {r["label"]: r["count"] for r in prev["deleted"]}
+    for label, erased_count in erased.items():
+        if label in preview_counts:
+            assert preview_counts[label] == erased_count, f"Mismatch for {label}: {preview_counts[label]} vs {erased_count}"
+    assert not ApiKey.objects.filter(pk=key.pk).exists()
+    assert not BrokenReportReceipt.objects.filter(user=subject).exists()
+    assert not rule.recipients.filter(pk=subject.pk).exists()
+    assert not PrivateWork.objects.filter(pk=work.pk).exists()
+    assert not AssistantSession.objects.filter(pk=session.pk).exists()
+

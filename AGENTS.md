@@ -91,9 +91,20 @@ Then:
 - Keep PRs small, with one concern each, and merge to `main` early. Don't
   build up many long-lived parallel branches. If you run parallel agents,
   integrate each one as soon as it passes.
-- Before review, run `python scripts/test.py local <paths>` for the touched
-  areas, `python manage.py makemigrations --check`, and, for broad changes,
-  `python scripts/test.py portal` on the combined branch.
+- Build and integrate the complete feature before handing it over for user
+  feedback. During development, run `python scripts/test.py local <paths>` for
+  affected behavior and permissions, relevant migration/syntax checks, and the
+  required visual checks. Provide a working local review instance and identify
+  simulated or unavailable integrations.
+- Let the user try the feature and address their feedback before full portal
+  verification. Do not run the full portal suite or broad test matrices during
+  implementation or while awaiting feedback, even in the background, unless
+  the user explicitly requests it.
+- Once the user has tried the feature and agreed the flow works, run
+  `python manage.py makemigrations --check` and, for broad changes,
+  `python scripts/test.py portal` on the integrated candidate before reporting
+  final technical readiness. Aim for one final broad run per completed feature;
+  repeat only when changes, failures or unresolved concerns justify it.
 - Delegate long test runs and mechanical execution to cheaper or faster
   models where your tool supports subagents. Give them exact scopes and ask
   for short reports: commit SHA, what passed, what is still open.

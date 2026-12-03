@@ -1,8 +1,8 @@
 """Deleting the things that would otherwise grow forever.
 
-Each target is a small function returning ``(label, count)`` and taking a
-``dry_run`` flag, so `manage.py cleanup --dry-run` reports exactly what the real
-run would remove. They are separate rather than one big sweep because they fail
+Each target exposes a ``dry_run`` flag and a compatibility ``(label, count)``
+result. Assistant cleanup also exposes structured bounded pages; dry runs are
+concurrent estimates, and partial pages are not complete removal totals. They are separate rather than one big sweep because they fail
 independently — a locked table or a missing directory should not stop the rest.
 
 Two rules run through all of them:
@@ -259,20 +259,23 @@ def purge_audit(dry_run: bool = False) -> tuple[str, int]:
     return "audit rows", total
 
 
-def purge_assistant_sessions(dry_run: bool = False) -> tuple[str, int]:
-    """Whole LLM transcripts live in a JSON column, so these rows are large.
-
-    LlmUsage is deliberately untouched: it is the billing ledger.
-    """
-    from apps.assistant.models import AssistantSession
-
-    cutoff = _cutoff(settings.RETENTION["assistant_session_days"])
-    if cutoff is None:
-        return "assistant sessions", 0
-    old = AssistantSession.objects.filter(updated_at__lt=cutoff)
+def purge_source_reviews(dry_run: bool = False) -> tuple[str, int]:
+    """Private review expiry never releases content-free destination fences."""
+    from apps.assistant.review_models import SourceReview
+    from apps.assistant.source_review import purge_expired
     if dry_run:
-        return "assistant sessions", old.count()
-    return "assistant sessions", _delete_in_batches(old)
+        return 'private source reviews', SourceReview.objects.filter(expires_at__lte=timezone.now()).count()
+    return 'private source reviews', purge_expired(limit=100)
+
+
+def purge_assistant_sessions(dry_run: bool = False) -> tuple[str, int]:
+    """Compatibility tuple counts changed chats, excluding unchanged shells.
+
+    The command uses the structured service to distinguish deletion and clearing.
+    """
+    from apps.assistant.retention import run_retention
+    page = run_retention(dry_run=dry_run)
+    return "assistant sessions", page.deleted_chats + page.protected_kept - page.unchanged_shells
 
 
 def purge_invitations(dry_run: bool = False) -> tuple[str, int]:
@@ -760,6 +763,11 @@ def _send_dormancy_warning(user, warned_at=None) -> None:
 
 def built_window(org) -> int:
     """Days before an org's built report data expires. Never above the ceiling."""
+    if getattr(org, 'generated_retention_activation', None) is not None:
+        from apps.orgs.generated_retention import active_revision
+        revision = active_revision(org)
+        # Operator or out-of-band changes require fresh informed notice.
+        return revision['days'] if revision else 0
     ceiling = settings.RETENTION["built_data_days"]
     chosen = getattr(org, "retention_built_days", None)
     if not ceiling:
@@ -1004,6 +1012,8 @@ def _sweep_built_data(*, delete: bool) -> tuple[int, int]:
     from apps.core import storage
     from apps.orgs.models import Organization
     from apps.reports.models import Report
+    from apps.reports.native_models import NativeReportArtifact
+    from django.db.models import OuterRef, Subquery
 
     now = timezone.now()
     count = freed = 0
@@ -1023,13 +1033,15 @@ def _sweep_built_data(*, delete: bool) -> tuple[int, int]:
             studio__org=org,
             last_built_at__lt=now - timedelta(days=days),
             data_expired_at__isnull=True,
-        ).select_related("studio", "studio__org")
+        ).select_related("studio", "studio__org").annotate(_native_bytes=Subquery(
+            NativeReportArtifact.objects.filter(report_id=OuterRef('pk')).values('byte_count')[:1]))
 
         org_count = org_freed = 0
         if not delete:
             for report in expired.iterator():
                 org_count += 1
-                org_freed += storage.output_bytes(report.studio, report.slug)
+                org_freed += (report._native_bytes if report._native_bytes is not None
+                              else storage.output_bytes(report.studio, report.slug))
         else:
             # Batched like every other target here. Stamping data_expired_at
             # shrinks the queryset, so this terminates without a cursor, and a
@@ -1038,20 +1050,13 @@ def _sweep_built_data(*, delete: bool) -> tuple[int, int]:
                 batch = list(expired[:BATCH])
                 if not batch:
                     break
-                from apps.reports.source_summary import begin_expiry, finish_expiry
-
                 completed = 0
                 for report in batch:
-                    operation = begin_expiry(report.pk)
-                    if operation is None:
-                        continue
-                    try:
-                        org_freed += storage.delete_output(report.studio, report.slug)
-                    except Exception:
-                        finish_expiry(report.pk, operation)
-                        raise
-                    finish_expiry(report.pk, operation, expired_at=now)
-                    completed += 1
+                    from apps.orgs.generated_retention_guard import expire_report
+                    removed = expire_report(report, now)
+                    if removed is not None:
+                        org_freed += removed
+                        completed += 1
                 org_count += completed
                 if not completed:
                     break
@@ -1351,6 +1356,7 @@ TARGETS = (
     blank_run_output,
     purge_audit,
     purge_assistant_sessions,
+    purge_source_reviews,
     purge_invitations,
     purge_sessions,
     purge_user_sessions,

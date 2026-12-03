@@ -1,0 +1,6 @@
+# Optional trusted analysis worker only; does not enable execution.
+# Install alongside the portal pins using -c constraints.txt. No pool extras.
+# OpenSandbox and OpenTelemetry API: Apache-2.0; httpx-sse: MIT.
+opensandbox==1.2.1
+httpx-sse==0.4.3
+opentelemetry-api==1.45.1

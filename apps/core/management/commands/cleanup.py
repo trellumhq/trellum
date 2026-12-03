@@ -3,8 +3,8 @@
     manage.py cleanup --dry-run     # what would go, changing nothing
     manage.py cleanup               # actually do it
 
-Runs nightly on the coordinator (see runworker), but is safe to run by hand at
-any time — it takes no lock of its own and deletes in bounded batches.
+Runs nightly on the coordinator (see runworker). Individual targets provide
+their own content locks and bounded maintenance transactions.
 
 Each target is independent: one failing does not stop the others, because a
 locked table should not mean the disk keeps filling for another day.
@@ -53,10 +53,26 @@ class Command(BaseCommand):
 
         results: dict[str, int] = {}
         failures: dict[str, str] = {}
+        assistant_detail = None
 
         for fn in targets:
             try:
-                label, count = fn(dry_run=dry_run)
+                if fn.__name__ == 'purge_assistant_sessions':
+                    from apps.assistant.retention import run_retention
+                    page = run_retention(dry_run=dry_run)
+                    assistant_detail = page.as_dict()
+                    label, count = 'assistant sessions', page.deleted_chats
+                    mode = 'would' if dry_run else 'did'
+                    self.stdout.write(
+                        f"  assistant page: scanned {page.scanned_sessions}; {mode} delete {page.deleted_chats} chats, "
+                        f"clear {page.cleared_transcripts} transcripts, remove {page.removed_private_work} unrelated work; "
+                        f"kept {page.protected_kept}, unchanged shells {page.unchanged_shells}; "
+                        f"deferred active {page.deferred_active}, uncertain {page.deferred_uncertain}, "
+                        f"busy {page.deferred_busy}, oversized {page.deferred_oversized}; "
+                        f"{'pass complete' if page.complete else 'partial page, more remain'}. "
+                        "Kept/clear categories overlap; byte totals unknown.")
+                else:
+                    label, count = fn(dry_run=dry_run)
             except Exception as exc:  # noqa: BLE001 — one target must not stop the rest
                 failures[fn.__name__] = str(exc)
                 self.stdout.write(self.style.ERROR(f"  {fn.__name__:<24} FAILED: {exc}"))
@@ -66,6 +82,8 @@ class Command(BaseCommand):
             verb = "would remove" if dry_run else "removed"
             self.stdout.write(f"  {label:<24} {style(str(count)):>8}  {verb}")
 
+        if assistant_detail is not None:
+            self.stdout.write('  Totals include assistant chat deletions on this bounded page; transcript/work changes are separate.')
         total = sum(results.values())
         self.stdout.write("")
         if dry_run:
@@ -76,13 +94,13 @@ class Command(BaseCommand):
         # so "what went last night" survives the container logs.
         OpsState.record(
             "cleanup", ok=not failures, removed=results, failures=failures,
-            policy=dict(settings.RETENTION),
+            policy=dict(settings.RETENTION), assistant=assistant_detail,
         )
         # One summary row for the whole run, not one per deletion -- the
         # audit trail records that retention happened and what it touched,
         # not a line item per row purged. audit_system(): there is no
         # request behind a nightly job.
-        audit_system("retention.purge", removed=results, failures=failures)
+        audit_system("retention.purge", removed=results, failures=failures, assistant=assistant_detail)
 
         if failures:
             self.stdout.write(self.style.ERROR(

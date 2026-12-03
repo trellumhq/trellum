@@ -319,6 +319,14 @@ class TestRoles:
 
         call_command("runworker", once=True, **opts)
 
+    @pytest.mark.parametrize('role', ['runner', 'coordinator', 'all'])
+    def test_once_does_not_start_review_poller(self, monkeypatch, release_advisory_locks, role):
+        def forbidden(**kwargs):
+            raise AssertionError('--once must not spawn a review poller')
+        monkeypatch.setattr('apps.assistant.review_preparation.start_for_worker', forbidden)
+        monkeypatch.setattr('apps.assistant.publication_operations.start_for_worker', forbidden)
+        self._run(role=role)
+
     def test_default_role_is_all(self, settings):
         from apps.runner.management.commands.runworker import ROLE_ALL
 
@@ -390,6 +398,7 @@ class TestRoles:
 
     def test_runner_beats_before_claiming_work(self, make_run, monkeypatch):
         import threading
+        from types import SimpleNamespace
 
         import apps.runner.management.commands.runworker as runworker
 
@@ -425,8 +434,10 @@ class TestRoles:
             return True
 
         monkeypatch.setattr(Command, "_beat", record_beat)
-        monkeypatch.setattr(runworker.threading, "Event", lambda: shutdown)
-        monkeypatch.setattr(runworker.threading, "Thread", StubThread)
+        # Keep the main-loop shutdown double out of unrelated thread internals.
+        monkeypatch.setattr(runworker, "threading", SimpleNamespace(
+            Event=lambda: shutdown, Thread=StubThread,
+        ))
         monkeypatch.setattr(runworker.time, "sleep", lambda _: shutdown.set())
         monkeypatch.setattr("apps.runner.executor.Executor.tick", lambda self: None)
         monkeypatch.setattr(
@@ -443,6 +454,15 @@ class TestRoles:
         monkeypatch.setattr("apps.runner.gitsync.GitSyncThread", StubGitSyncThread)
         monkeypatch.setattr("apps.reports.source_reconciliation.start_for_worker", lambda **kwargs: None)
         monkeypatch.setattr("apps.runner.maintenance_actions.start_for_worker", lambda **kwargs: None)
+        monkeypatch.setattr("apps.assistant.source_queries.start_for_worker", lambda **kwargs: None)
+        monkeypatch.setattr("apps.assistant.private_preview.start_for_worker", lambda **kwargs: None)
+        def start_reviews(**kwargs):
+            assert events and events[0] == 'beat'
+            assert kwargs == {'is_runner': True, 'pools': settings.TRELLUM_RUNNER_POOLS}
+            return None
+        from django.conf import settings
+        monkeypatch.setattr("apps.assistant.review_preparation.start_for_worker", start_reviews)
+        monkeypatch.setattr("apps.assistant.publication_operations.start_for_worker", start_reviews)
         monkeypatch.setattr("apps.datasources.unblock.process_next", lambda *args, **kwargs: None)
         run = make_run()
         Command().handle(once=False, role="runner")

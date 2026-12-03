@@ -256,7 +256,18 @@
             var next = new URL(current.url.href);
             next.search = event.data.search || '';
             next.hash = event.data.hash || '';
-            active.canonical = canonicalUrl(next);
+            var nextCanon = canonicalUrl(next);
+            if (event.data.push && nextCanon !== active.canonical) {
+                active.canonical = nextCanon;
+                active.depth = (active.depth || 1) + 1;
+                var pushedState = Object.assign({}, history.state || {});
+                pushedState.tlConsoleReport = Object.assign({}, pushedState.tlConsoleReport, {
+                    url: active.canonical, depth: active.depth
+                });
+                history.pushState(pushedState, '', active.canonical);
+                return;
+            }
+            active.canonical = nextCanon;
             var state = Object.assign({}, history.state || {});
             state.tlConsoleReport = Object.assign({}, state.tlConsoleReport, { url: active.canonical });
             history.replaceState(state, '', active.canonical);
@@ -280,6 +291,17 @@
             if (active && report.token === active.token && report.url === active.canonical) return;
             var target = reportTarget(report.url);
             if (target) {
+                var cur = active && reportTarget(active.canonical);
+                if (active && cur && report.token === active.token
+                        && target.url.pathname === cur.url.pathname
+                        && target.url.search === cur.url.search) {
+                    active.depth = report.depth || 1;
+                    active.canonical = report.url;
+                    if (frame && frame.contentWindow) {
+                        frame.contentWindow.postMessage({ type: 'trellum:sync-hash', hash: target.url.hash }, window.location.origin);
+                    }
+                    return;
+                }
                 var token = 'h' + Date.now().toString(36) + (++serial).toString(36);
                 var state = Object.assign({}, event.state);
                 state.tlConsoleReport = Object.assign({}, report, { token: token });
@@ -320,6 +342,13 @@
         if (!target) return;
         event.preventDefault();
         open(target.url.href, { title: link.dataset.consoleReportTitle || target.slug });
+    });
+
+    document.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape' && active && frame && document.body.classList.contains('tl-console-presenting')) {
+            event.preventDefault();
+            frame.contentWindow.postMessage({ type: 'trellum:exit-presentation' }, window.location.origin);
+        }
     });
 
     window.TrellumConsoleReportHost = {

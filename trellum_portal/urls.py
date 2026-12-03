@@ -5,21 +5,28 @@ from django.contrib.auth import views as auth_views
 from django.urls import include, path
 from django.views.generic import RedirectView
 
+from apps.assistant import private_run_views
 from apps.accounts import views as account_views
 from apps.accounts.forms import BoundedPasswordResetForm
 from apps.assistant import mcp as assistant_mcp
 from apps.assistant import views as assistant_views
+from apps.assistant import workspace_views as assistant_workspace_views
+from apps.assistant import history_management as assistant_history_management
+from apps.assistant import context_views as assistant_context_views
+from apps.assistant import source_grant_views
 from apps.assistant import source_views as assistant_source_views
 from apps.core import views as core_views
 from apps.core import shell_scope_views
 from apps.datasources import views as datasource_views
 from apps.orgs import views as org_views
+from apps.orgs import chat_retention_views, generated_retention_views
 from apps.orgs.audit import views as org_audit
 from apps.orgs.groups import views as org_groups
 from apps.orgs.security import views as org_security
 from apps.orgs.sso import views as org_sso
 from apps.reports import livequery as report_livequery
 from apps.reports import metrics_catalog, metric_summaries, metric_workspace
+from apps.reports import native_delivery as report_native_delivery
 from apps.reports import jump as report_jump
 from apps.reports import views as report_views
 from apps.reports.overviews import annotations, experiments
@@ -33,6 +40,8 @@ handler403 = "apps.core.permissions.permission_denied"
 # adapted portal.js keeps working.
 studio_patterns = [
     path("", report_views.dashboard, name="studio-dashboard"),
+    path("chat", assistant_workspace_views.workspace, name="studio-chat"),
+    path("api/assistant/history", assistant_workspace_views.history, name="studio-assistant-history"),
     path("analyses", report_views.analyses, name="studio-analyses"),
     path("deliveries", report_views.studio_deliveries, name="studio-deliveries"),
     path("api/delivery-reports", report_views.api_delivery_report_choices, name="api-delivery-report-choices"),
@@ -124,12 +133,21 @@ studio_patterns = [
     # the public /share/<token>/ routes deliberately get no equivalent.
     path("api/reports/<str:slug>/live-query", report_livequery.api_live_query),
     path("", include("apps.assistant.source_grant_urls")),
+    path("", include("apps.assistant.preview_urls")),
     # AI assistant (studio-scoped: the assistant reads this studio's output)
     path("api/assistant/available", assistant_views.studio_available, name="studio-assistant-available"),
     path("api/assistant/budget", assistant_views.budget, name="studio-assistant-budget"),
+    path("api/assistant/context", assistant_context_views.context, name="studio-assistant-context"),
+    path("api/assistant/sessions/<int:session_id>/handoff", assistant_context_views.handoff, name="studio-assistant-handoff"),
     path("api/assistant/sessions", assistant_views.sessions, name="studio-assistant-sessions"),
+    path("api/assistant/sessions/<int:session_id>/private-runs/<uuid:run_uuid>",
+         private_run_views.run_status, name="studio-assistant-private-run"),
     path("api/assistant/sessions/<int:session_id>/source-queries/<uuid:query_id>",
          assistant_source_views.query_status, name="studio-assistant-source-query"),
+    path("api/assistant/source-access-requests",
+         assistant_source_views.source_access_requests, name="studio-assistant-source-access-requests"),
+    path("api/assistant/source-access-requests/<uuid:request_id>/cancel",
+         assistant_source_views.source_access_request_cancel, name="studio-assistant-source-access-request-cancel"),
     path(
         "api/assistant/sessions/<int:session_id>",
         assistant_views.session_detail,
@@ -169,6 +187,7 @@ studio_patterns = [
     # rail's swatch chip).
     path("theme", studio_views.theme_set, name="studio-theme-set"),
     path("theme/default", studio_views.theme_set_default, name="studio-theme-set-default"),
+    path("api/reports/<str:slug>/native-content", report_native_delivery.content, name="report-native-content"),
     path("r/<str:slug>/", report_views.report_page, name="report-page"),
     path("r/<str:slug>/access", org_groups.report_access, name="report-access"),
     path("r/<str:slug>/<path:asset>", report_views.report_asset, name="report-asset"),
@@ -359,6 +378,10 @@ urlpatterns = [
     path("orgs/<slug:org_slug>/settings/deliveries", org_views.delivery_settings, name="org-delivery-settings"),
     # Org settings -> Data retention: the two per-org data windows (vault
     # #110) -- see apps.orgs.views.retention_settings.
+    path("orgs/<slug:org_slug>/settings/generated-retention/change", generated_retention_views.change, name="org-generated-retention-change"),
+    path("orgs/<slug:org_slug>/settings/generated-retention/confirm", generated_retention_views.confirm, name="org-generated-retention-confirm"),
+    path("orgs/<slug:org_slug>/settings/generated-retention/cancel", generated_retention_views.cancel, name="org-generated-retention-cancel"),
+    path("orgs/<slug:org_slug>/settings/generated-retention/<uuid:impact_id>", generated_retention_views.status, name="org-generated-retention-status"),
     path("orgs/<slug:org_slug>/settings/retention", org_views.retention_settings, name="org-retention-settings"),
     # Settings hubs: bare /settings/ lands on the section's first tab.
     path("orgs/<slug:org_slug>/settings/", org_views.settings_home, name="org-settings"),
@@ -378,6 +401,21 @@ urlpatterns = [
         "orgs/<slug:org_slug>/settings/datasources/new",
         datasource_views.org_create_page,
         name="org-datasource-new",
+    ),
+    path(
+        "orgs/<slug:org_slug>/settings/datasources/principals",
+        source_grant_views.org_principals,
+        name="org-datasource-principals",
+    ),
+    path(
+        "orgs/<slug:org_slug>/settings/datasources/access-requests/<uuid:request_id>/decide",
+        source_grant_views.org_decide_access_request,
+        name="org-datasource-access-decide",
+    ),
+    path(
+        "orgs/<slug:org_slug>/settings/datasources/<str:name>/access",
+        source_grant_views.org_policy_save,
+        name="org-datasource-access",
     ),
     path(
         "orgs/<slug:org_slug>/settings/datasources/<str:name>/edit",
@@ -479,6 +517,12 @@ urlpatterns = [
         org_security.security_settings,
         name="org-security",
     ),
+    path("orgs/<slug:org_slug>/my-chats", assistant_history_management.index, name="org-my-chats"),
+    path("orgs/<slug:org_slug>/my-chats/<int:session_id>/delete", assistant_history_management.delete, name="org-my-chat-delete"),
+    path("orgs/<slug:org_slug>/settings/chat-retention/change", chat_retention_views.change, name="org-chat-retention-change"),
+    path("orgs/<slug:org_slug>/settings/chat-retention/confirm", chat_retention_views.confirm, name="org-chat-retention-confirm"),
+    path("orgs/<slug:org_slug>/settings/chat-retention/cancel", chat_retention_views.cancel, name="org-chat-retention-cancel"),
+    path("orgs/<slug:org_slug>/settings/chat-retention/<uuid:impact_id>", chat_retention_views.status, name="org-chat-retention-status"),
     path("orgs/<slug:org_slug>/settings/assistant", org_views.assistant_settings, name="org-assistant"),
     path("orgs/<slug:org_slug>/settings/assistant/models", org_views.assistant_models, name="org-assistant-models"),
     path(

@@ -44,33 +44,48 @@ class Command(BaseCommand):
         with studio_sync_lock(studio.pk) as locked:
             if not locked:
                 raise CommandError("studio synchronization is already running")
-            studio.ensure_dirs()
-            copied = []
-            for name in ("reports", "data-sources"):
-                src_dir = src / name
-                if src_dir.is_dir():
-                    dst = studio.project_root / name
-                    if dst.exists():
-                        shutil.rmtree(dst)
-                    shutil.copytree(src_dir, dst)
-                    copied.append(name + "/")
-            from apps.runner.executor import project_root_materialized_files
+            from apps.reports.quarantine import safety_lock, check_directory, held_slugs
+            with safety_lock(studio.pk):
+                from apps.runner.safe_copy import reject_symlinks
+                reject_symlinks(src, root=src)
+                held = held_slugs(studio)
+                if (src / "reports").is_dir():
+                    for child in (src / "reports").iterdir():
+                        if child.is_dir():
+                            check_directory(studio, child, held=held)
+                self._copy(studio, src)
+            return
 
-            for name in project_root_materialized_files():
-                if (src / name).is_file():
-                    shutil.copyfile(src / name, studio.project_root / name)
-                    copied.append(name)
-            studio.ensure_dirs()  # recreate anything the copies replaced
+    def _copy(self, studio, src):
+        studio.ensure_dirs()
+        copied = []
+        for name in ("reports", "data-sources"):
+            src_dir = src / name
+            if src_dir.is_dir():
+                dst = studio.project_root / name
+                if dst.exists():
+                    shutil.rmtree(dst)
+                shutil.copytree(src_dir, dst)
+                copied.append(name + "/")
+        from apps.runner.executor import project_root_materialized_files
 
-            from apps.reports.scan import RegistrySyncWarning
+        for name in project_root_materialized_files():
+            if (src / name).is_file():
+                shutil.copyfile(src / name, studio.project_root / name)
+                copied.append(name)
+        from trellum.repository_context import materialize
+        materialize(src, studio.project_root, owner="import")
+        studio.ensure_dirs()  # recreate anything the copies replaced
 
-            try:
-                n = sync_studio_registry(studio)
-            except RegistrySyncWarning as exc:
-                from apps.reports.models import Report
+        from apps.reports.scan import RegistrySyncWarning
 
-                n = Report.objects.filter(studio=studio, present_in_scan=True).count()
-                self.stderr.write(self.style.WARNING(str(exc)))
+        try:
+            n = sync_studio_registry(studio)
+        except RegistrySyncWarning as exc:
+            from apps.reports.models import Report
+
+            n = Report.objects.filter(studio=studio, present_in_scan=True).count()
+            self.stderr.write(self.style.WARNING(str(exc)))
 
         # Data sources become DB rows (the portal owns config.yaml now and
         # rewrites it before every run — YAML-only sources would vanish).

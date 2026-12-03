@@ -29,7 +29,7 @@ PORTAL_TEMPLATE = (settings.BASE_DIR / "templates" / "portal" / "index.html").re
 )
 DRAWERS_HTML = PORTAL_TEMPLATE[
     PORTAL_TEMPLATE.index('<div class="error-log-overlay"') : PORTAL_TEMPLATE.index(
-        '<script id="portal-ctx"'
+        '{{ portal_ctx|json_script:"portal-ctx" }}'
     )
 ]
 

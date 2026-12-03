@@ -7,7 +7,8 @@ import pytest
 from apps.assistant import answer_review, llm
 from apps.assistant.models import AssistantSession, LlmUsage
 
-pytestmark = pytest.mark.django_db
+# Tool workers now verify the persisted turn lease on their own connection.
+pytestmark = pytest.mark.django_db(transaction=True)
 
 
 # ── Fake Anthropic client ───────────────────────────────────────────────────
@@ -346,31 +347,38 @@ class TestDeadline:
         from threading import Event
         from types import SimpleNamespace
 
+        from django.db import connections
         from apps.assistant import tools, views
 
         settings.ASSISTANT_TURN_DEADLINE_S = 1
-        tool_started, release_tool = Event(), Event()
-        # Expire during the tool, regardless of setup/provider latency on CI.
-        monkeypatch.setattr(views, "time", SimpleNamespace(
-            monotonic=lambda: 1.5 if tool_started.is_set() else 0.0,
-        ))
+        clock = [100.0]
+        monkeypatch.setattr(views, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+        entered, release, finished = Event(), Event(), Event()
 
         def slow_tool(self, name, args):
-            tool_started.set()
-            assert release_tool.wait(10), "test must release its tool thread"
-            return "slow result"
+            # Expire only after this tool starts, independent of prompt/DB time.
+            clock[0] += 2
+            entered.set()
+            try:
+                assert release.wait(10), "SSE request did not return at its deadline"
+                return "slow result"
+            finally:
+                connections.close_all()
+                finished.set()
 
         monkeypatch.setattr(tools.AssistantToolbox, "execute", slow_tool)
-        fake_llm(
+        calls = fake_llm(
             FakeResponse([ToolUseBlock("tu_1", "list_reports", {})], stop_reason="tool_use"),
             FakeResponse([TextBlock("never reached")]),
         )
         try:
             events = frames(post_message(login(viewer), prefix, session))
+            assert entered.is_set() and not finished.is_set()
         finally:
-            release_tool.set()
-        assert tool_started.is_set()
+            release.set()
+            assert finished.wait(10), "Test tool did not stop"
         assert [n for n, _ in events if n != "keepalive"] == ["turn_start", "usage", "tool_use", "error", "turn_end"]
+        assert len(calls) == 1
         err = dict(events)["error"]
         assert err["code"] == "deadline"
         assert err["message"] == "Stopped after 1 seconds. Ask a narrower question."
@@ -387,11 +395,8 @@ class TestDeadline:
     def test_sdk_clients_leave_retrying_to_the_turn_loop(self):
         # With SDK retries on, one 8 s timeout becomes three and overruns the
         # deadline; the loops already retry rate limits and 5xx themselves.
-        from types import SimpleNamespace
-
-        cfg = SimpleNamespace(api_key="k", base_url="")
-        assert llm._openai_client(cfg).max_retries == 0
-        assert llm._anthropic_client(cfg).max_retries == 0
+        assert llm._openai_client(llm.LLMConfig(provider="openai", api_key="k")).max_retries == 0
+        assert llm._anthropic_client(llm.LLMConfig(provider="anthropic", api_key="k")).max_retries == 0
 
 
 class TestPersistenceAndSpend:
@@ -545,6 +550,98 @@ class TestGuards:
         drain(first)  # the turn ends and releases the claim
         assert post_message(client, prefix, session, text="now?").status_code == 200
 
+    def test_cancel_turn_releases_in_flight_claim_and_fences_abandoned_turn(
+        self, login, viewer, other_viewer, prefix, session, assistant_config, fake_llm
+    ):
+        fake_llm(FakeResponse([TextBlock("abandoned")]), FakeResponse([TextBlock("fresh")]))
+        client = login(viewer)
+        first = post_message(client, prefix, session, text="first")  # claimed, not drained
+        assert first.status_code == 200
+        # Other user cannot cancel this session's turn
+        other_cancel = login(other_viewer).post(
+            f"{prefix}/sessions/{session.pk}/message",
+            data=json.dumps({"cancel_turn": True}),
+            content_type="application/json",
+        )
+        assert other_cancel.status_code == 404
+        # Owner cancels the in-flight streaming turn -> releases immediately
+        client = login(viewer)
+        cancel = client.post(
+            f"{prefix}/sessions/{session.pk}/message",
+            data=json.dumps({"cancel_turn": True}),
+            content_type="application/json",
+        )
+        assert cancel.status_code == 200
+        assert cancel.json() == {"cancelled": True}
+        # Immediate next message succeeds without 409 busy
+        second = post_message(client, prefix, session, text="second")
+        assert second.status_code == 200
+        drain(second)
+        # Draining the abandoned generator does not clobber the second turn
+        drain(first)
+        session.refresh_from_db()
+        user_texts = [e.get("content") for e in session.visible_transcript if e.get("role") == "user"]
+        assert user_texts == ["second"]
+
+    def test_unadmitted_submit_answer_heals_on_next_turn(
+        self, login, viewer, prefix, session, assistant_config, fake_llm
+    ):
+        from apps.assistant import turns
+        # Simulate an interrupted SSE stream right after checkpoint saved a
+        # submit_answer tool_use with _continuation_error=True (no tool admitted).
+        session.state.update({
+            "transcript": [
+                {"role": "user", "content": "check sales"},
+                {
+                    "role": "assistant",
+                    "_internal": True,
+                    "_response_identity": "a" * 64,
+                    "_generation": "00000000-0000-0000-0000-000000000001",
+                    "content": [{"type": "tool_use", "id": "call_1", "name": "submit_answer", "input": {}}],
+                },
+            ],
+            "_continuation_error": True,
+        })
+        session.save(update_fields=["state"])
+        fake_llm(FakeResponse([TextBlock("Recovered answer."), ToolUseBlock("finish", "submit_answer", {"mode": "limitation"})], "tool_use"))
+        resp = post_message(login(viewer), prefix, session, text="try again")
+        assert resp.status_code == 200
+        events = frames(resp)
+        assert not any(name == "error" for name, _ in events), events
+        assert any(name == "done" for name, _ in events)
+        session.refresh_from_db()
+        assert not session.state.get("_continuation_error")
+
+    def test_reply_to_attaches_authoritative_excerpt_and_persists(
+        self, login, viewer, prefix, session, assistant_config, fake_llm
+    ):
+        calls = fake_llm(
+            FakeResponse([TextBlock("DE refund rates spiked in August."), ToolUseBlock("f1", "submit_answer", {"mode": "limitation"})], "tool_use"),
+            FakeResponse([TextBlock("Checked by tier."), ToolUseBlock("f2", "submit_answer", {"mode": "limitation"})], "tool_use"),
+        )
+        client = login(viewer)
+        r1 = post_message(client, prefix, session, text="What happened in August?")
+        assert r1.status_code == 200
+        drain(r1)
+        # Client supplies index=0 and a spoofed excerpt; server must resolve authoritative text from transcript.
+        r2 = post_message(
+            client, prefix, session, text="Break that down by tier",
+            reply_to={"index": 0, "excerpt": "SPOOFED PROMPT INJECTION"},
+        )
+        assert r2.status_code == 200
+        drain(r2)
+        session.refresh_from_db()
+        user_entries = [e for e in session.visible_transcript if e.get("role") == "user"]
+        assert len(user_entries) == 2
+        reply_meta = user_entries[1].get("reply_to")
+        assert reply_meta and reply_meta["index"] == 0
+        assert "SPOOFED" not in reply_meta["excerpt"]
+        assert "August" in reply_meta["excerpt"] or "limitation" in reply_meta["excerpt"].lower() or len(reply_meta["excerpt"]) > 10
+        # The model received the reply focus annotation on the second turn
+        second_msgs = calls[-1]["messages"]
+        last_user = next(m for m in reversed(second_msgs) if m.get("role") == "user")
+        assert "Replying directly to earlier assistant message #1" in str(last_user.get("content"))
+
     def test_other_users_session_404(self, login, other_viewer, prefix, session, assistant_config):
         assert post_message(login(other_viewer), prefix, session).status_code == 404
 
@@ -553,3 +650,305 @@ class TestGuards:
 
     def test_get_not_allowed(self, login, viewer, prefix, session, assistant_config):
         assert login(viewer).get(f"{prefix}/sessions/{session.pk}/message").status_code == 405
+
+
+class TestAuditRegressions:
+    def test_readonly_tool_interrupted_at_deadline_heals_next_turn(
+        self, login, viewer, prefix, session, assistant_config, fake_llm, settings, monkeypatch, report_row
+    ):
+        from threading import Event
+        from types import SimpleNamespace
+        from django.db import connections
+        from apps.assistant import tools, views
+
+        settings.ASSISTANT_TURN_DEADLINE_S = 1
+        clock = [100.0]
+        monkeypatch.setattr(views, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+        entered, release, finished = Event(), Event(), Event()
+        orig_execute = tools.AssistantToolbox.execute
+
+        def slow_first_call(self, name, args):
+            if name == "list_reports":
+                clock[0] += 2
+                entered.set()
+                try:
+                    assert release.wait(10)
+                    return "slow"
+                finally:
+                    connections.close_all()
+                    finished.set()
+            return orig_execute(self, name, args)
+
+        monkeypatch.setattr(tools.AssistantToolbox, "execute", slow_first_call)
+        fake_llm(
+            FakeResponse([ToolUseBlock("tu_ro", "list_reports", {})], stop_reason="tool_use"),
+            FakeResponse([TextBlock("Draft"), ToolUseBlock("fin", "submit_answer", {"mode": "help"})], "tool_use"),
+        )
+        client = login(viewer)
+        try:
+            first_events = frames(post_message(client, prefix, session))
+            assert entered.is_set()
+        finally:
+            release.set()
+            assert finished.wait(10)
+        assert dict(first_events)["error"]["code"] == "deadline"
+
+        monkeypatch.setattr(tools.AssistantToolbox, "execute", orig_execute)
+        follow = post_message(client, prefix, session, text="Try again")
+        assert follow.status_code == 200
+        follow_events = frames(follow)
+        assert any(name == "done" for name, _ in follow_events)
+
+    def test_multitool_batch_cancel_after_first_tool_heals_unanswered_call(
+        self, login, viewer, prefix, session, assistant_config, fake_llm, settings, monkeypatch, report_row
+    ):
+        from threading import Event
+        from types import SimpleNamespace
+        from django.db import connections
+        from apps.assistant import tools, views
+
+        settings.ASSISTANT_TURN_DEADLINE_S = 1
+        clock = [100.0]
+        monkeypatch.setattr(views, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+        release, finished = Event(), Event()
+        orig_execute = tools.AssistantToolbox.execute
+        count = [0]
+
+        def slow_second(self, name, args):
+            count[0] += 1
+            if name == "list_reports" and count[0] == 2:
+                clock[0] += 2
+                try:
+                    assert release.wait(10)
+                    return "late"
+                finally:
+                    connections.close_all()
+                    finished.set()
+            return orig_execute(self, name, args)
+
+        monkeypatch.setattr(tools.AssistantToolbox, "execute", slow_second)
+        fake_llm(
+            FakeResponse([
+                ToolUseBlock("tu_1", "list_reports", {}),
+                ToolUseBlock("tu_2", "list_reports", {}),
+            ], stop_reason="tool_use"),
+            FakeResponse([ToolUseBlock("fin", "submit_answer", {"mode": "help"})], "tool_use"),
+        )
+        client = login(viewer)
+        try:
+            events = frames(post_message(client, prefix, session))
+        finally:
+            release.set()
+            assert finished.wait(10)
+        assert dict(events)["error"]["code"] == "deadline"
+        session.refresh_from_db()
+        assert any(e.get("tool_use_id") == "tu_1" for e in session.transcript)
+
+        monkeypatch.setattr(tools.AssistantToolbox, "execute", orig_execute)
+        follow = post_message(client, prefix, session, text="Continue")
+        assert follow.status_code == 200
+        follow_events = frames(follow)
+        assert any(name == "done" for name, _ in follow_events)
+
+    def test_turns_release_removes_claim_and_provider_reservations(self, session):
+        from apps.assistant import storage, turns
+        from apps.assistant.models import ChatStorageReservation
+
+        turns.claim(session, 30)
+        storage.reserve(session, key=f"provider:{session._turn_token}:0", binding=["p", 0], ordinary=32768)
+        assert ChatStorageReservation.objects.filter(session_id=session.pk).count() >= 2
+        turns.release(session)
+        assert ChatStorageReservation.objects.filter(session_id=session.pk).count() == 0
+
+    def test_session_message_header_and_size_guards_before_get_session(self, login, viewer, prefix, assistant_config):
+        client = login(viewer)
+        for bad_len in ("abc", "-1"):
+            resp = client.post(
+                f"{prefix}/sessions/999999/message",
+                data=json.dumps({"message": "hi"}),
+                content_type="application/json",
+                CONTENT_LENGTH=bad_len,
+            )
+            assert resp.status_code == 400
+        oversized = json.dumps({"message": "x" * 70000})
+        resp = client.post(
+            f"{prefix}/sessions/999999/message",
+            data=oversized,
+            content_type="application/json",
+        )
+        assert resp.status_code == 413
+        assert resp.json()["code"] == "chat_payload_too_large"
+
+    def test_claim_proposal_expired_leaves_no_reservation(self, viewer, org, studio_tree, report_row):
+        from datetime import timedelta
+        from django.utils import timezone
+        from apps.assistant import views
+        from apps.assistant.models import ChatStorageReservation, ProposedAction
+
+        s = AssistantSession.objects.create(user=viewer, org=org, studio=studio_tree)
+        proposal = ProposedAction.objects.create(
+            session=s, org=org, studio=studio_tree, user=viewer,
+            tool="run_report", summary="Run", arguments={"slug": report_row.slug},
+            required_role="developer", expires_at=timezone.now() - timedelta(seconds=10),
+        )
+        before = list(ChatStorageReservation.objects.filter(session_id=s.pk).values_list("key", flat=True))
+        assert views._claim_proposal(proposal) is False
+        after = list(ChatStorageReservation.objects.filter(session_id=s.pk).values_list("key", flat=True))
+        assert after == before
+
+    def test_stale_turn_error_emits_turn_cancelled_sse(
+        self, login, viewer, prefix, session, assistant_config, fake_llm, monkeypatch
+    ):
+        from apps.assistant import turns
+
+        fake_llm(FakeResponse([TextBlock("hi")]))
+        orig_boundary = turns.boundary
+        calls = [0]
+
+        def go_stale(toolbox):
+            calls[0] += 1
+            if calls[0] >= 2:
+                raise turns.StaleTurnError(turns.STALE)
+            return orig_boundary(toolbox)
+
+        monkeypatch.setattr(llm, "boundary" if hasattr(llm, "boundary") else "stream_turn", go_stale) if False else None
+        monkeypatch.setattr(turns, "boundary", go_stale)
+        events = frames(post_message(login(viewer), prefix, session))
+        assert dict(events)["error"]["code"] == "turn_cancelled"
+
+    def test_suppressed_review_text_does_not_mask_quota_error(self, monkeypatch, studio_tree):
+        from dataclasses import replace
+        from apps.assistant.tools import AssistantToolbox
+        from apps.assistant.tests.test_provider_errors import CONFIG, sdk_error
+
+        def adapter(*args, **kwargs):
+            yield {"type": "text_delta", "text": "Unapproved draft prose"}
+            raise sdk_error({"code": "insufficient_quota", "type": "insufficient_quota"})
+
+        monkeypatch.setattr(llm, "_adapter", lambda provider: adapter)
+        monkeypatch.setattr(llm.time, "sleep", lambda s: None)
+        state = {"transcript": []}
+        events = list(llm.stream_turn(
+            CONFIG, state, "What were sales?",
+            toolbox=AssistantToolbox(studio_tree), system_blocks=[],
+        ))
+        assert events[-1]["code"] == "provider"
+        assert events[-1]["detail"].startswith("quota:")
+
+    def test_unadmitted_protected_tool_before_admission_recovers_on_next_turn(
+        self, login, make_user, grant_studio, org, studio_tree, prefix, assistant_config, fake_llm
+    ):
+        import uuid
+        from apps.assistant.models import SourceReadGrant
+        from apps.core import roles
+        from apps.datasources.models import DataSource
+
+        dev = make_user("dev-metering@demo.example", org=org)
+        grant_studio(dev, studio_tree, roles.DEVELOPER)
+        source = DataSource.objects.create(
+            studio=studio_tree, name="wh", type="postgres",
+            config={"host": "synthetic.invalid"}, credentials={"user": "u", "password": "p"},
+        )
+        grant = SourceReadGrant.objects.create(
+            studio=studio_tree, datasource=source, enabled=True, relations=["analytics.sales"],
+        )
+        grant.users.add(dev)
+        ws_session = AssistantSession.objects.create(
+            user=dev, org=org, studio=studio_tree, purpose="workspace",
+            state={
+                "transcript": [
+                    {"role": "user", "content": "query it"},
+                    {
+                        "role": "assistant",
+                        "content": [{
+                            "type": "tool_use",
+                            "id": "tu_unadmitted",
+                            "name": "query_source",
+                            "input": {"grant_id": str(grant.pk), "sql": "SELECT 1"},
+                        }],
+                        "_response_identity": "resp_unadmitted",
+                        "_generation": str(uuid.uuid4()),
+                    },
+                ],
+                "_continuation_error": True,
+            },
+        )
+        fake_llm(FakeResponse([ToolUseBlock("finish", "submit_answer", {"mode": "limitation"})], "tool_use"))
+        c = login(dev)
+        resp = c.post(
+            f"{prefix}/sessions/{ws_session.pk}/message?purpose=workspace",
+            data=json.dumps({"message": "try again"}),
+            content_type="application/json",
+        )
+        assert resp.status_code == 200
+        events = frames(resp)
+        assert any(name == "done" for name, _ in events)
+        ws_session.refresh_from_db()
+        assert not ws_session.state.get("_continuation_error")
+
+    def test_failed_proposal_approve_after_claim_does_not_brick_chat(
+        self, login, make_user, grant_studio, org, studio_tree, prefix, report_row, make_assistant_config, fake_llm, monkeypatch
+    ):
+        from datetime import timedelta
+        from django.db import DatabaseError
+        from django.utils import timezone
+        from apps.assistant import actions
+        from apps.assistant.models import ProposedAction
+        from apps.core import roles
+
+        make_assistant_config(org, actions_enabled=True)
+        dev = make_user("dev-proposal@demo.example", org=org)
+        grant_studio(dev, studio_tree, roles.DEVELOPER)
+        dev_session = AssistantSession.objects.create(user=dev, org=org, studio=studio_tree, purpose="portal")
+        proposal = ProposedAction.objects.create(
+            session=dev_session,
+            org=org,
+            studio=studio_tree,
+            user=dev,
+            tool="run_report",
+            status=ProposedAction.PROPOSED,
+            required_role=roles.DEVELOPER,
+            arguments={"slug": report_row.slug},
+            expires_at=timezone.now() + timedelta(minutes=10),
+        )
+        monkeypatch.setattr(actions, "execute", lambda *a, **kw: (_ for _ in ()).throw(DatabaseError("boom")))
+        c = login(dev)
+        approve_resp = c.post(
+            f"{prefix}/proposals/{proposal.pk}/approve?purpose=portal",
+            data=json.dumps({}),
+            content_type="application/json",
+        )
+        assert approve_resp.status_code == 200
+        assert approve_resp.json()["status"] == ProposedAction.FAILED
+        proposal.refresh_from_db()
+        assert proposal.status == ProposedAction.FAILED
+
+        fake_llm(FakeResponse([ToolUseBlock("finish", "submit_answer", {"mode": "limitation"})], "tool_use"))
+        msg_resp = c.post(
+            f"{prefix}/sessions/{dev_session.pk}/message?purpose=portal",
+            data=json.dumps({"message": "continue after failure"}),
+            content_type="application/json",
+        )
+        assert msg_resp.status_code == 200
+        assert any(name == "done" for name, _ in frames(msg_resp))
+
+        # When a proposal legitimately remains APPROVED, session_message reports action_unconfirmed.
+        ProposedAction.objects.create(
+            session=dev_session,
+            org=org,
+            studio=studio_tree,
+            user=dev,
+            tool="run_report",
+            status=ProposedAction.APPROVED,
+            required_role=roles.DEVELOPER,
+            arguments={"slug": report_row.slug},
+            expires_at=timezone.now() + timedelta(minutes=10),
+        )
+        blocked_resp = c.post(
+            f"{prefix}/sessions/{dev_session.pk}/message?purpose=portal",
+            data=json.dumps({"message": "blocked by approved proposal"}),
+            content_type="application/json",
+        )
+        assert blocked_resp.status_code == 409
+        assert blocked_resp.json()["code"] == "action_unconfirmed"
+

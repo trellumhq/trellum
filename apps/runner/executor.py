@@ -526,6 +526,35 @@ class Executor:
         lands the run in ``error`` and releases the slot — a bad report
         must never jam the queue.
         """
+        from apps.reports.quarantine import admission_lock, deny, check_directory, QuarantineBusy
+        from django.core.exceptions import PermissionDenied
+        try:
+            with transaction.atomic():
+                admission_lock(run.studio_id)
+                from apps.reports.models import Report
+                current_report = Report.objects.select_for_update().select_related('studio__org').get(pk=run.report_id)
+                current_run = Run.objects.select_for_update().filter(pk=run.pk,
+                    status__in=(Run.QUEUED, Run.STARTING), stop_requested=False).first()
+                if current_run is None or current_run.studio_id != current_report.studio_id:
+                    return False
+                run = current_run
+                run.report = current_report
+                run.studio = current_report.studio
+                deny(run.studio, run.slug, run.report.slug, (run.report.config or {}).get("slug"))
+                check_directory(run.studio, run.studio.reports_dir / run.slug)
+                if run.status == Run.QUEUED:
+                    run.status = Run.STARTING
+                    run.save(update_fields=['status'])
+        except QuarantineBusy:
+            # No setup has happened. A sync may have acquired the exclusive
+            # safety lock after claim committed; put our untouched claim back
+            # in the queue rather than stranding it in starting.
+            Run.objects.filter(pk=run.pk, status=Run.STARTING, worker_id=run.worker_id).update(
+                status=Run.QUEUED, worker_id='')
+            return False
+        except PermissionDenied:
+            self._record_start_failure(run, "Source destination quarantined.", cause="source_quarantined")
+            return False
         studio = run.studio
         slug = run.slug
         report_dir = studio.reports_dir / slug

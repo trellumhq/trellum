@@ -5,7 +5,7 @@ import json
 import pytest
 
 from apps.assistant import answer_review as review
-from apps.assistant import llm, source_queries
+from apps.assistant import llm, source_queries, turns
 from apps.assistant.models import AssistantSession
 from apps.assistant.tests.test_answer_review import (
     rendered,
@@ -46,8 +46,14 @@ def test_real_report_executor_reconciles_before_answer(kind, canonical, built, s
         args = submission(entry)
         args["claims"][0].update(expected=expected, column=column, scope="complete_total")
         return submit_response(args)
-    events, state, _, _ = run(monkeypatch, [[response([tool(args, name=name, id="real-read")])], final],
-                              state=session.state, box=box)
+    assert turns.claim(session, 60)
+    box.checkpoint = lambda: turns.checkpoint(session)
+    try:
+        events, state, _, _ = run(monkeypatch, [[response([tool(args, name=name, id="real-read")])], final],
+                                  state=session.state, box=box)
+        turns.checkpoint(session, release=True)
+    finally:
+        turns.release(session)
     assert f'{column}: {expected}' in rendered(events), state["transcript"]
     assert state["_answer_review"]["status"] == "accepted"
     assert state["_metric_reports"] == ["player-overview"]
@@ -198,3 +204,43 @@ def test_report_evidence_preserves_float_precision(built, studio_tree, viewer): 
     box = AssistantToolbox(studio_tree, actor=viewer)
     box.execute("query_report_data", {"slug": "player-overview", "dataset_id": "revenue_daily"})
     assert box.provenance["rows"][0][-1] == value
+
+
+def test_system_prompt_requires_written_chat_reply_for_private_work(studio_tree, org_admin, assistant_config, monkeypatch):
+    from apps.assistant.system_prompt import build_system_prompt
+    from apps.orgs.models import OrgAssistantConfig
+
+    OrgAssistantConfig.objects.filter(pk=assistant_config.pk).update(actions_enabled=True)
+    session = AssistantSession.objects.create(studio=studio_tree, org=studio_tree.org, user=org_admin, purpose="workspace")
+    box = AssistantToolbox(studio_tree, actor=org_admin, session=session, role="org_admin", may_write=True)
+
+    monkeypatch.setattr("apps.assistant.private_runtime.get_runtime", lambda: object())
+    active_prompt = build_system_prompt(box)[0]["text"]
+    assert "Always finish every turn with a direct written reply in chat via submit_answer" in active_prompt
+    assert "creating or updating an analysis or report never replaces replying in chat" in active_prompt
+
+    monkeypatch.setattr("apps.assistant.private_runtime.get_runtime", lambda: None)
+    inactive_prompt = build_system_prompt(box)[0]["text"]
+    assert "Always finish the turn with a direct written reply in chat via submit_answer" in inactive_prompt
+
+
+def test_stream_turn_clears_stale_accepted_review_without_visible_reply(monkeypatch):
+    from apps.assistant.tests.test_answer_review import Box
+
+    state = {
+        "transcript": [
+            {"role": "user", "content": "Check refunds"},
+            {"role": "tool", "tool_use_id": "run-1", "name": "run_private_source", "result": "ok", "is_error": False},
+        ],
+        "_answer_review": {"start": 0, "attempts": 0, "question": "q", "status": "accepted"},
+    }
+    events, final_state, calls, _ = run(
+        monkeypatch,
+        [lambda s: submit_response({"mode": "help", "text": "Refunds check summary posted in chat."})],
+        state=state,
+        message=None,
+        box=Box(),
+    )
+    assert len(calls) == 1
+    assert "Refunds check summary posted in chat." in rendered(events)
+    assert final_state["_answer_review"]["status"] == "accepted"

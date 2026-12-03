@@ -261,14 +261,14 @@ def test_console_mounts_shared_shell_and_transitions_to_focus(open_report):
     assert len(shell_requests) == 1
     page.locator('[data-console-shell][data-console-ready="true"]').wait_for(state="attached")
     assert shell.get_attribute("data-console-theme") == "dark"
-    assert page.locator("body").evaluate("el => getComputedStyle(el).paddingLeft") == "240px"
+    assert page.locator("body").evaluate("el => getComputedStyle(el).paddingLeft") == "280px"
     assert not page.locator("#reportContent").get_attribute("inert")
     filter_bar = page.locator(".fw-filter-bar")
     expected_top = page.locator(".fw-header").bounding_box()["height"] + page.locator(
         "#fwReportMetadata"
     ).bounding_box()["height"] + 56
     assert abs(float(filter_bar.evaluate("el => getComputedStyle(el).top")[:-2]) - expected_top) < 1
-    assert filter_bar.bounding_box()["x"] >= 240
+    assert filter_bar.bounding_box()["x"] >= 280
     assert filter_bar.bounding_box()["x"] + filter_bar.bounding_box()["width"] <= 1280
 
     page.locator("[data-console-collapse]").click()

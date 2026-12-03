@@ -90,7 +90,9 @@ class TestListGetDelete:
         assert not AssistantSession.objects.filter(pk=session.pk).exists()
         entry = AuditLog.objects.get(action="assistant.session.delete")
         assert entry.actor == viewer
-        assert entry.metadata["title"] == "Payer churn"
+        assert entry.target_id == str(session.pk)
+        assert entry.metadata["message_count"] == 0
+        assert "title" not in entry.metadata
 
     def test_unknown_id_404(self, login, viewer, prefix):
         assert login(viewer).get(f"{prefix}/sessions/424242").status_code == 404

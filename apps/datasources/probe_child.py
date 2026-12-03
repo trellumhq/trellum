@@ -16,12 +16,18 @@ RESULT_DETAIL_MAX = 2000
 
 
 def _probe(kind: str, info: dict) -> tuple[bool, str]:
+    if kind == "http_api":
+        from trellum.data.assistant_http_api import probe_api_source
+
+        return probe_api_source(info)
     if kind == "google_sheets":
         from trellum.data.query import read_source
 
+        if not info.get("credentials_json"):
+            return False, "Google Sheets connection tests require inline service-account credentials JSON."
         df = read_source(
             "google_sheets", info["path"],
-            credentials_path=info.get("credentials_path"),
+            credentials_path=None,
             credentials_json=info.get("credentials_json"),
         )
         return True, f"Opened the spreadsheet ({len(df):,} rows in the first sheet)."

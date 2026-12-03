@@ -6,6 +6,26 @@
   var version = 0, controller = null, button = form.querySelector('[data-alert-preview]');
   var priorFocus = null, priorPosition = null;
   var interaction = 0, interactionAtStart = 0, previewRunning = false;
+  var hasPreview = !result.hidden && result.childElementCount > 0;
+  var nativeDisabledButtons = [];
+
+  function syncScheduleFields() {
+    var trigger = (form.querySelector('input[name="trigger"]:checked') || {}).value;
+    var freqEl = form.querySelector('[name="freq"]');
+    var freq = freqEl ? freqEl.value : '';
+    form.querySelectorAll('[data-schedule]').forEach(function (el) {
+      var on = trigger === 'schedule';
+      if (el.hasAttribute('data-freq')) on = on && el.getAttribute('data-freq') === freq;
+      if (el.hasAttribute('data-not-hourly')) on = on && freq !== 'hourly';
+      if (el.hasAttribute('data-hourly')) on = on && freq === 'hourly';
+      el.hidden = !on;
+      el.querySelectorAll('input,select').forEach(function (field) { field.disabled = !on; });
+    });
+  }
+  form.addEventListener('change', syncScheduleFields);
+  form.addEventListener('reset', function () { setTimeout(syncScheduleFields, 0); });
+  form.addEventListener('settings:saved', syncScheduleFields);
+  syncScheduleFields();
 
   var timezone = form.querySelector('#id_timezone');
   if (timezone && form.hasAttribute('data-browser-timezone-default')) {
@@ -47,6 +67,14 @@
   function clearErrors() {
     form.querySelectorAll('[data-alert-error]').forEach(function (node) { node.remove(); });
     form.querySelectorAll('[data-alert-invalid]').forEach(function (field) {
+      if (field.dataset.alertErrorId) {
+        var ids = (field.getAttribute('aria-describedby') || '').split(/\s+/).filter(function (id) {
+          return id && id !== field.dataset.alertErrorId;
+        });
+        if (ids.length) field.setAttribute('aria-describedby', ids.join(' '));
+        else field.removeAttribute('aria-describedby');
+        delete field.dataset.alertErrorId;
+      }
       field.removeAttribute('aria-invalid');
       delete field.dataset.alertInvalid;
     });
@@ -59,6 +87,8 @@
     priorFocus = null;
     priorPosition = null;
     button.disabled = false;
+    button.classList.remove('loading');
+    button.setAttribute('aria-busy', 'false');
     result.setAttribute('aria-busy', 'false');
     if (clearResult) {
       result.hidden = true;
@@ -78,21 +108,33 @@
     node.textContent = text;
   }
   function invalidate() {
-    cancelPending('Draft changed. Test it again to see current results.', true);
+    var hadPreview = previewRunning || hasPreview;
+    hasPreview = false;
+    cancelPending(hadPreview ? 'Draft changed. Test it again to see current results.' : '', true);
     clearErrors();
   }
   function showErrors(errors) {
-    Object.keys(errors || {}).forEach(function (name) {
+    Object.keys(errors || {}).forEach(function (name, idx) {
       var fields = Array.prototype.filter.call(form.elements, function (field) { return field.name === name; });
       var message = document.createElement('span');
       message.setAttribute('data-alert-error', '');
       message.className = 'settings-form-error';
+      message.id = (form.getAttribute('id') || 'alertForm') + '-preview-error-' + idx;
       message.textContent = [].concat(errors[name]).join(' ');
       if (fields.length) {
-        var field = fields[fields.length - 1];
-        field.setAttribute('aria-invalid', 'true');
-        field.dataset.alertInvalid = '1';
-        (field.closest('.ui-field') || field).insertAdjacentElement('beforeend', message);
+        var last = fields[fields.length - 1];
+        var recipientPicker = last.closest('[data-recipient-picker]');
+        var picker = recipientPicker && recipientPicker.querySelector('.recipient-picker');
+        var choicePicker = last.closest('.ui-choice-picker');
+        if (picker) picker.insertAdjacentElement('afterend', message);
+        else if (choicePicker) choicePicker.insertAdjacentElement('afterend', message);
+        else (last.closest('.ui-field') || last).insertAdjacentElement('beforeend', message);
+        fields.forEach(function (field) {
+          field.setAttribute('aria-invalid', 'true');
+          field.dataset.alertInvalid = '1';
+          field.dataset.alertErrorId = message.id;
+          field.setAttribute('aria-describedby', ((field.getAttribute('aria-describedby') || '') + ' ' + message.id).trim());
+        });
       } else if (name === '__all__') {
         result.replaceChildren();
         result.appendChild(message);
@@ -145,11 +187,35 @@
     result.hidden = false;
     status(data.message || 'Draft tested.');
   }
+  function restoreNativeSubmit() {
+    delete form.dataset.submitting;
+    form.removeAttribute('aria-busy');
+    nativeDisabledButtons.forEach(function (entry) { entry.field.disabled = entry.disabled; });
+    nativeDisabledButtons = [];
+  }
   form.addEventListener('input', invalidate);
   form.addEventListener('change', function () { if (previewRunning || !priorPosition) invalidate(); });
   form.addEventListener('submit', function (event) {
     if (event.submitter !== button) {
-      cancelPending('Preview result discarded because saving started.', true);
+      if (!form.hasAttribute('data-settings-save')) {
+        if (form.dataset.submitting === '1') {
+          event.preventDefault();
+          return;
+        }
+        form.dataset.submitting = '1';
+        form.setAttribute('aria-busy', 'true');
+        nativeDisabledButtons = Array.prototype.filter.call(form.elements, function (field) {
+          return field.type === 'submit' || (field.tagName === 'BUTTON' && !field.type);
+        }).map(function (field) {
+          var entry = { field: field, disabled: field.disabled };
+          field.disabled = true;
+          return entry;
+        });
+        setTimeout(function () { if (event.defaultPrevented) restoreNativeSubmit(); }, 0);
+      }
+      var hadPreview = previewRunning || hasPreview;
+      hasPreview = false;
+      cancelPending(hadPreview ? 'Preview result discarded because saving started.' : '', true);
       clearErrors();
       return;
     }
@@ -161,10 +227,18 @@
     }
     var requestVersion = ++version;
     var active = new AbortController();
+    var timedOut = false;
+    var deadline = setTimeout(function () {
+      timedOut = true;
+      active.abort();
+    }, 30000);
     controller = active;
     previewRunning = true;
+    hasPreview = true;
     interactionAtStart = interaction;
     button.disabled = true;
+    button.classList.add('loading');
+    button.setAttribute('aria-busy', 'true');
     result.hidden = true;
     result.setAttribute('aria-busy', 'true');
     clearErrors();
@@ -177,22 +251,34 @@
     }).then(function (response) {
       return response.json().then(function (data) {
         if (requestVersion !== version || controller !== active) return;
+        if (!data || typeof data !== 'object' || Array.isArray(data)) {
+          throw new Error('Could not test this draft.');
+        }
         if (!response.ok || data.ok !== true) {
           var errors = data.errors || {};
           showErrors(errors);
           throw new Error(data.message || 'Could not test this draft.');
         }
         if (requestVersion === version && controller === active) show(data);
+      }, function () {
+        throw new Error('Could not test this draft. Please try again.');
       });
     }).catch(function (error) {
-      if (requestVersion === version && controller === active && error.name !== 'AbortError') {
-        status(error instanceof TypeError ? 'Connection interrupted. Your draft is still here; test again when connected.' : error.message);
+      if (requestVersion === version && controller === active) {
+        if (timedOut) {
+          status('Preview timed out. Your draft is still here; try testing again.');
+        } else if (error.name !== 'AbortError') {
+          status(error instanceof TypeError ? 'Connection interrupted. Your draft is still here; test again when connected.' : error.message);
+        }
       }
     }).finally(function () {
+      clearTimeout(deadline);
       if (controller === active) {
         controller = null;
         previewRunning = false;
         button.disabled = false;
+        button.classList.remove('loading');
+        button.setAttribute('aria-busy', 'false');
         result.setAttribute('aria-busy', 'false');
         var focusLost = document.activeElement === document.body || document.activeElement === button;
         if (interaction === interactionAtStart) {
@@ -207,4 +293,19 @@
       }
     });
   });
+  function abortOnLeave() {
+    if (controller) {
+      version++;
+      controller.abort();
+      controller = null;
+      previewRunning = false;
+      button.disabled = false;
+      button.classList.remove('loading');
+      button.setAttribute('aria-busy', 'false');
+      result.setAttribute('aria-busy', 'false');
+    }
+  }
+  window.addEventListener('pageshow', function (ev) { if (ev.persisted) restoreNativeSubmit(); });
+  window.addEventListener('pagehide', abortOnLeave);
+  document.addEventListener('console:native-start', abortOnLeave);
 })();

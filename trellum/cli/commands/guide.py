@@ -19,6 +19,7 @@ _GUIDE_MAX_CHARS = 24_000
 
 BUNDLES = {
     "all": list(agentdoc.TOPICS),
+    "skills": ["analyst", "design"],
     "report": ["queries", "format", "generator", "ai", "header", "filters", "metrics",
                "validation"],
     "charts": ["components", "format", "filters", "rawhtml"],

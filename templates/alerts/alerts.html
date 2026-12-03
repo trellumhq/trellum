@@ -43,7 +43,7 @@
       <form class="inline" method="post" action="{{ prefix }}/{{ rule.pk }}/toggle">{% csrf_token %}
         <button class="ui-btn ghost" type="submit">{% if rule.enabled %}Disable{% else %}Enable{% endif %}</button></form>
       <form class="inline" method="post" action="{{ prefix }}/{{ rule.pk }}/delete"
-            onsubmit="return confirm('Delete “{{ rule.name|escapejs }}” and its run log?')">{% csrf_token %}
+            data-confirm="Delete “{{ rule.name }}” and its run log?">{% csrf_token %}
         <button class="ui-btn danger" type="submit">Delete</button></form>
       {% endif %}
     </td>

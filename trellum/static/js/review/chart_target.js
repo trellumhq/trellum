@@ -60,15 +60,33 @@
         var chart = drag.chart;
         var rect = drag.canvas.getBoundingClientRect();
         var scales = chart.scales || {};
-        var xs = scales.x || scales.x1;
+        var horizontal = !!(chart.options && chart.options.indexAxis === 'y');
+        var xs = horizontal ? (scales.y || scales.y1 || scales.x || scales.x1) : (scales.x || scales.x1);
         var labels = chart.data.labels || [];
         if (!xs || typeof xs.getValueForPixel !== 'function' || !labels.length) return null;
-        var pxA = Math.min(drag.x0, upEvent.clientX) - rect.left;
-        var pxB = Math.max(drag.x0, upEvent.clientX) - rect.left;
+        var pxA, pxB;
+        if (horizontal) {
+            pxA = Math.min(drag.y0, upEvent.clientY) - rect.top;
+            pxB = Math.max(drag.y0, upEvent.clientY) - rect.top;
+            if (typeof xs.top === 'number' && typeof xs.bottom === 'number') {
+                if (pxB < xs.top || pxA > xs.bottom) return null;
+                pxA = Math.max(xs.top, Math.min(xs.bottom, pxA));
+                pxB = Math.max(xs.top, Math.min(xs.bottom, pxB));
+            }
+        } else {
+            pxA = Math.min(drag.x0, upEvent.clientX) - rect.left;
+            pxB = Math.max(drag.x0, upEvent.clientX) - rect.left;
+            if (typeof xs.left === 'number' && typeof xs.right === 'number') {
+                if (pxB < xs.left || pxA > xs.right) return null;
+                pxA = Math.max(xs.left, Math.min(xs.right, pxA));
+                pxB = Math.max(xs.left, Math.min(xs.right, pxB));
+            }
+        }
         var vA = xs.getValueForPixel(pxA), vB = xs.getValueForPixel(pxB);
         if (typeof vA !== 'number' || typeof vB !== 'number') return null;
-        var iA = Math.max(0, Math.round(vA));
-        var iB = Math.min(labels.length - 1, Math.round(vB));
+        var lo = Math.min(vA, vB), hi = Math.max(vA, vB);
+        var iA = Math.max(0, Math.round(lo));
+        var iB = Math.min(labels.length - 1, Math.round(hi));
         if (iB < iA) return null;
         var series = [];
         (chart.data.datasets || []).forEach(function (ds, di) {
@@ -99,6 +117,12 @@
     document.addEventListener('mousemove', function (e) {
         if (state.drag) {
             var d = state.drag;
+            if ((e.buttons & 1) === 0) {
+                state.drag = null;
+                lasso.style.display = 'none';
+                if (d.active) state.suppressClick = false;
+                return;
+            }
             if (!d.active && Math.abs(e.clientX - d.x0) + Math.abs(e.clientY - d.y0) >= 8) {
                 d.active = true;
                 lasso.style.display = 'block';
@@ -123,10 +147,8 @@
         hl.style.left = (r.left - 3) + 'px';
         hl.style.width = (r.w + 6) + 'px';
         hl.style.height = (r.h + 6) + 'px';
-        var hint = chartOf(e.target)
-            ? '<span class="fwrv-mono"> · Alt-click: data point · drag: range</span>' : '';
-        hlLbl.innerHTML = esc(t.kind) + (t.title ? ' · ' + esc(t.title) : '') +
-            '<span class="fwrv-mono">' + esc(t.selector) + '</span>' + hint;
+        hlLbl.textContent = '';
+        hlLbl.style.display = 'none';
     });
 
     document.addEventListener('mousedown', function (e) {
@@ -141,6 +163,13 @@
         state.drag = { chart: chart, canvas: e.target, x0: e.clientX, y0: e.clientY, active: false };
     }, true);
 
+    window.addEventListener('blur', function () {
+        if (!state.drag) return;
+        state.drag = null;
+        state.suppressClick = false;
+        lasso.style.display = 'none';
+    });
+
     document.addEventListener('mouseup', function (e) {
         var d = state.drag;
         if (!d) return;
@@ -151,7 +180,7 @@
         e.stopPropagation();
         state.suppressClick = true;                // swallow the click that trails a drag
         var range = pickRange(d, e);
-        var t = state.target || identify(d.canvas);
+        var t = identify(d.canvas) || state.target;
         if (t) showPop(t, e.clientX, e.clientY, range || undefined);
     }, true);
 
@@ -162,17 +191,9 @@
         e.preventDefault();
         e.stopPropagation();
         if (state.suppressClick) { state.suppressClick = false; return; }
-        if (WORKSPACE) {
-            var clicked = e.target.closest && e.target.closest(SNAP);
-            state.target = clicked ? identify(clicked) : null;
-        }
-        if (!state.target) {
-            // Touch devices never hover, so the tap itself must resolve
-            // the target the way mousemove would have.
-            var snap = e.target.closest && e.target.closest(SNAP);
-            state.target = snap ? identify(snap) : null;
-        }
-        if (!state.target) return;
+        var snap = e.target.closest && e.target.closest(SNAP);
+        state.target = snap ? identify(snap) : null;
+        if (!state.target) { hidePop(); return; }
         var chart = chartOf(e.target);
         if (chart) {
             // Alt-click: nearest point, always. Plain click: capture the

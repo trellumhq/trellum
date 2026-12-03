@@ -87,7 +87,7 @@ class AlertRuleForm(forms.ModelForm):
         self.fields["notification_policy"].initial = (self.instance.notification_policy or AlertRule.POLICY_REPEAT)
         if not self.is_bound:
             self.initial["notification_policy"] = self.instance.notification_policy or AlertRule.POLICY_REPEAT
-        reports = Report.objects.filter(studio=studio, present_in_scan=True, kind=Report.KIND_REPORT)
+        reports = Report.objects.filter(studio=studio, present_in_scan=True, kind=Report.KIND_REPORT, native_artifact__isnull=True)
         if actor is not None:
             from apps.core.report_access import visible_reports
 

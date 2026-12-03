@@ -22,25 +22,74 @@ class TransportError(Exception):
         super().__init__(message)
 
 
+_QUOTA_CODES = frozenset({
+    "insufficient_quota", "credit_balance_exhausted",
+    "organization_spend_limit_exceeded", "project_spend_limit_exceeded",
+    "organization_usage_limit_exceeded",
+})
+
+
+def _openai_quota_error(error):
+    # Inspect only the SDK's unwrapped structured fields, never provider prose.
+    # Other SDKs and arbitrary gateway envelopes retain their existing behavior.
+    from openai import APIError, APIStatusError
+
+    if not isinstance(error, (APIStatusError, APIError)) or not isinstance(error.body, dict):
+        return False
+    code, kind = error.body.get("code"), error.body.get("type")
+    if type(code) is str and len(code) <= 80 and code in _QUOTA_CODES:
+        return True
+    # Legacy responses may supply only a type. An unknown/malformed code is
+    # deliberately not overridden by a broader type.
+    return code is None and type(kind) is str and kind == "insufficient_quota"
+
+
+_STREAM_SERVER_CODES = frozenset({
+    "server_error", "internal_error", "service_unavailable", "engine_overloaded",
+    "model_error", "server_is_overloaded", "api_error",
+})
+_STREAM_RATE_LIMIT_CODES = frozenset({
+    "rate_limit_exceeded", "rate_limit_error", "too_many_requests", "slow_down",
+})
+_CONNECTION_ERROR_NAMES = frozenset({
+    "APIConnectionError", "APITimeoutError", "TimeoutError", "ConnectionError",
+    "RemoteProtocolError", "ReadError", "ReadTimeout", "WriteError",
+    "ConnectError", "ConnectTimeout", "PoolTimeout", "CloseError",
+})
+
+
 def normalize_error(error):
     if isinstance(error, TransportError):
         return error
     names = {cls.__name__ for cls in type(error).__mro__}
-    status = getattr(error, "status_code", None) or getattr(error, "code", None)
+    raw_status = getattr(error, "status_code", None)
+    if raw_status is None:
+        cand = getattr(error, "code", None)
+        if isinstance(cand, int) or (isinstance(cand, str) and cand.isdigit()):
+            raw_status = cand
+    status = raw_status
     response = getattr(error, "response", None)
     if status is None and isinstance(response, dict):
         status = response.get("ResponseMetadata", {}).get("HTTPStatusCode")
     overload_names = {"overload", "overloaded", "overloaderror", "overloadederror",
                       "overloadexception", "overloadedexception", "overloaded_error"}
     overload = any(name.lower() in overload_names for name in names)
-    # Some SDKs expose HTTP 529 only in a body or service error code.
+    stream_server = False
+    stream_rate_limit = False
+    # Some SDKs expose HTTP 529 or mid-stream SSE errors only in a body or service error code.
     for body in (getattr(error, "body", None), getattr(error, "details", None), response):
         if not isinstance(body, dict):
             continue
         detail = body.get("error", body.get("Error", body))
         if isinstance(detail, dict):
-            overload = overload or any(str(detail.get(key, "")).lower() in overload_names
-                                       for key in ("type", "code", "Code"))
+            vals = [
+                detail[key].lower()
+                for key in ("type", "code", "Code")
+                if isinstance(detail.get(key), str) and len(detail[key]) <= 80
+            ]
+            overload = overload or any(v in overload_names for v in vals)
+            stream_server = stream_server or any(v in _STREAM_SERVER_CODES for v in vals)
+            stream_rate_limit = stream_rate_limit or any(v in _STREAM_RATE_LIMIT_CODES for v in vals)
             if status is None:
                 status = next((detail[key] for key in ("status_code", "status", "code", "Code")
                                if str(detail.get(key, "")).isdigit()), None)
@@ -51,10 +100,19 @@ def normalize_error(error):
     if status in (400, 404, 422):
         return TransportError("unsupported", "The endpoint or model does not support this request.")
     if status == 429 or "RateLimitError" in names:
+        if _openai_quota_error(error):
+            return TransportError("quota", "The provider account has reached a credit, spend, or usage limit.")
         return TransportError("rate_limit", "The provider is rate limiting requests.")
-    if overload or isinstance(status, int) and 500 <= status < 600:
+    if overload or (isinstance(status, int) and 500 <= status < 600):
         return TransportError("server", "The provider is temporarily unavailable.")
-    if names & {"APIConnectionError", "APITimeoutError", "TimeoutError", "ConnectionError"}:
+    if status is None or status == 200:
+        if _openai_quota_error(error):
+            return TransportError("quota", "The provider account has reached a credit, spend, or usage limit.")
+        if stream_rate_limit:
+            return TransportError("rate_limit", "The provider is rate limiting requests.")
+        if stream_server:
+            return TransportError("server", "The provider is temporarily unavailable.")
+    if names & _CONNECTION_ERROR_NAMES:
         return TransportError("connection", "Could not reach the model provider.")
     return TransportError("protocol", "The provider returned an invalid response.")
 
@@ -90,9 +148,11 @@ def _usage(raw, *, openai=False):
 
 
 def _tool_input(raw):
+    from .storage import serialized, FRAME_BYTES
+    serialized(raw, maximum=FRAME_BYTES)
     try:
         args = json.loads(raw)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, RecursionError):
         return raw  # shared validation rejects it after booking the response usage
     return args
 
@@ -109,10 +169,25 @@ def _completion_text(parts, usage):
     return "".join(parts)
 
 
+def event_size(value, remaining):
+    """Bound each decoded provider event before allocating its JSON encoding."""
+    from .storage import serialized, StorageError
+    try:
+        return len(serialized(event_payload(value, maximum=remaining), maximum=remaining))
+    except StorageError:
+        raise TransportError('protocol', 'The provider response exceeds its byte or structural limit.') from None
+
+
 def stream_openai(config, messages, system_blocks, schemas, *, max_tokens,
                   force_tool=None, timeout=None, purpose="chat"):
-    from . import llm
+    from . import llm, storage
 
+    if config.provider == "openai" and getattr(config, "openai_api", "chat_completions") == "responses":
+        from .openai_responses import stream_responses
+        yield from stream_responses(config, messages, system_blocks, schemas,
+                                   max_tokens=max_tokens, force_tool=force_tool,
+                                   timeout=timeout, purpose=purpose)
+        return
     sdk = llm._openai_client(config, timeout=timeout) if config.provider == "azure" else llm._openai_client(config)
     with closing_client(sdk) as client:
         converted = llm._transcript_to_openai_messages(
@@ -135,13 +210,21 @@ def stream_openai(config, messages, system_blocks, schemas, *, max_tokens,
             kwargs["timeout"] = timeout
         if config.provider == "deepseek" and purpose == "alert":
             kwargs["extra_body"] = {"thinking": {"type": "disabled"}}
+        storage.serialized(kwargs, maximum=storage.INPUT_BYTES)
         text, reasoning, calls, usage, stop = "", {}, {}, None, None
         details = {}
+        response_id = None
         completions = client.chat.completions
         if hasattr(completions, "create"):
             stream = completions.create(stream=True, **kwargs)
+            streamed = 0
             try:
                 for chunk in stream:
+                    # Charge streamed wire metadata too, not only visible text.
+                    streamed += event_size(chunk, storage.FRAME_BYTES - streamed)
+                    if streamed > storage.FRAME_BYTES:
+                        raise TransportError('protocol', 'The provider response exceeds its byte limit.')
+                    response_id = _value(chunk, "id") or response_id
                     yield {"type": "keepalive"}
                     if _value(chunk, "usage") is not None:
                         usage = _value(chunk, "usage")
@@ -177,6 +260,8 @@ def stream_openai(config, messages, system_blocks, schemas, *, max_tokens,
                         index = _value(tc, "index")
                         if not isinstance(index, int) or isinstance(index, bool) or index < 0:
                             raise TransportError("protocol", "The provider omitted a tool call index.")
+                        if len(calls) >= 128 and index not in calls:
+                            raise TransportError('protocol', 'The provider returned too many tool calls.')
                         call = calls.setdefault(index, {"id": "", "name": "", "arguments": ""})
                         call["id"] += _value(tc, "id", "") or ""
                         function = _value(tc, "function")
@@ -187,12 +272,27 @@ def stream_openai(config, messages, system_blocks, schemas, *, max_tokens,
                     stream.close()
         else:
             # Preserve the public client seam used by existing installations/tests.
+            streamed = 0
+            raw_chunks = False
             with completions.stream(**kwargs) as stream:
                 for event in stream:
+                    if event.type == 'chunk':
+                        raw_chunks = True
+                        streamed += event_size(event.chunk, storage.FRAME_BYTES - streamed)
+                    elif not raw_chunks:
+                        # Some compatibility clients expose only deltas. The
+                        # SDK also attaches accumulated snapshots to events;
+                        # those are bounded once below, not charged repeatedly.
+                        payload = ({'type': event.type, 'delta': event.delta}
+                                   if event.type == 'content.delta' else event)
+                        streamed += event_size(payload, storage.FRAME_BYTES - streamed)
                     yield {"type": "keepalive"}
                     if event.type == "content.delta" and event.delta:
+                        event_size(event.delta, storage.FRAME_BYTES)
                         yield {"type": "text_delta", "text": event.delta}
                 response = stream.get_final_completion()
+                event_size(response, storage.FRAME_BYTES)
+            response_id = _value(response, "id")
             usage = response.usage
             choice = response.choices[0]
             text, stop = choice.message.content or "", choice.finish_reason
@@ -207,13 +307,13 @@ def stream_openai(config, messages, system_blocks, schemas, *, max_tokens,
                        "input": _tool_input(call["arguments"])} for _, call in sorted(calls.items()))
         if details:
             reasoning["reasoning_details"] = list(details.values())
-        yield {"type": "response", "blocks": blocks, "stop_reason": stop,
+        yield {"type": "response", "response_id": response_id, "blocks": blocks, "stop_reason": stop,
                "usage": _usage(usage, openai=True),
                "provider_data": reasoning or None}
 
 def stream_anthropic(config, messages, system_blocks, schemas, *, max_tokens,
                      force_tool=None, timeout=None, purpose="chat"):
-    from . import llm
+    from . import llm, storage
 
     with closing_client(llm._anthropic_client(config)) as client:
         converted = llm._transcript_to_api_messages(messages)
@@ -239,20 +339,40 @@ def stream_anthropic(config, messages, system_blocks, schemas, *, max_tokens,
                 kwargs["tool_choice"] = {"type": "tool", "name": force_tool}
         if timeout is not None:
             kwargs["timeout"] = timeout
+        storage.serialized(kwargs, maximum=storage.INPUT_BYTES)
+        streamed = 0
         with client.messages.stream(**kwargs) as stream:
             if hasattr(stream, "__iter__"):
                 for event in stream:
+                    kind = _value(event, "type")
+                    # SDK helper events carry accumulated snapshots of already-charged deltas;
+                    # the final message is bounded once after the stream finishes.
+                    if kind in ("text", "input_json", "citation", "thinking", "signature"):
+                        continue
+                    if kind == "content_block_stop":
+                        payload = {"type": "content_block_stop", "index": _value(event, "index")}
+                    elif kind == "message_stop":
+                        payload = {"type": "message_stop"}
+                    else:
+                        payload = event
+                    streamed += event_size(payload, storage.FRAME_BYTES - streamed)
+                    if streamed > storage.FRAME_BYTES:
+                        raise TransportError('protocol', 'The provider response exceeds its byte limit.')
                     yield {"type": "keepalive"}
-                    if _value(event, "type") == "content_block_delta":
+                    if kind == "content_block_delta":
                         delta = _value(event, "delta")
                         if _value(delta, "type") == "text_delta" and _value(delta, "text"):
                             yield {"type": "text_delta", "text": _value(delta, "text")}
             else:
                 for text in stream.text_stream:
+                    streamed += event_size(text, storage.FRAME_BYTES - streamed)
+                    if streamed > storage.FRAME_BYTES:
+                        raise TransportError('protocol', 'The provider response exceeds its byte limit.')
                     yield {"type": "keepalive"}
                     if text:
                         yield {"type": "text_delta", "text": text}
             response = stream.get_final_message()
+            event_size(response, storage.FRAME_BYTES)
         visible, native = [], []
         has_private = False
         for block in response.content:
@@ -266,7 +386,7 @@ def stream_anthropic(config, messages, system_blocks, schemas, *, max_tokens,
                 safe = llm._block_to_dict(block)
                 visible.append(safe)
                 native.append(safe)
-        yield {"type": "response", "blocks": visible, "stop_reason": response.stop_reason,
+        yield {"type": "response", "response_id": _value(response, "id"), "blocks": visible, "stop_reason": response.stop_reason,
                "usage": _usage(response.usage), "provider_data": {"blocks": native} if has_private else None}
 
 
@@ -356,3 +476,55 @@ def complete_request(config, *, system, user, max_tokens, response_format=None,
         raise cloud._failure(error) from None
     finally:
         cloud._close(client)
+
+
+def event_payload(value, depth=0, budget=None, maximum=None):
+    """Normalize decoded SDK fields under node and preliminary byte budgets.
+
+    Read model fields directly: model_dump() recursively copies a whole event
+    before our guards can run. Exact escaping is checked by serialized() after
+    this walk; strings remain references and binary expansion is preflighted.
+    """
+    import base64
+    from enum import Enum
+    from .storage import FRAME_BYTES
+    if isinstance(value, Enum):
+        value = value.value
+    budget = [65536, FRAME_BYTES if maximum is None else maximum] if budget is None else budget
+    budget[0] -= 1
+    if depth > 32 or budget[0] < 0 or budget[1] < 0:
+        raise TransportError('protocol', 'The provider event exceeds its structural limit.')
+    if isinstance(value, bytes):
+        budget[1] -= 4 * ((len(value) + 2) // 3) + 2
+        if budget[1] < 0:
+            raise TransportError('protocol', 'The provider response exceeds its byte or structural limit.')
+        return base64.b64encode(value).decode('ascii')
+    if type(value) is str:
+        budget[1] -= len(value) + 2
+        if budget[1] < 0:
+            raise TransportError('protocol', 'The provider response exceeds its byte or structural limit.')
+        return value
+    if type(value) in (int, float, bool, type(None)):
+        return value
+    extra = None
+    if not isinstance(value, (dict, list, tuple)):
+        try:
+            extra = getattr(value, '__pydantic_extra__', None)
+            value = vars(value)
+        except TypeError:
+            raise TransportError('protocol', 'The provider returned an invalid event.') from None
+    length = len(value) + (len(extra) if isinstance(extra, dict) else 0)
+    if length > budget[0] or length > budget[1]:
+        raise TransportError('protocol', 'The provider event exceeds its structural limit.')
+    budget[1] -= 2 + max(0, length - 1)
+    if isinstance(value, dict):
+        from itertools import chain
+        result = {}
+        for key, item in chain(value.items(), extra.items() if isinstance(extra, dict) else ()):
+            if type(key) is not str or key in result:
+                raise TransportError('protocol', 'The provider returned invalid event keys.')
+            budget[1] -= 1  # Colon.
+            key = event_payload(key, depth + 1, budget)
+            result[key] = event_payload(item, depth + 1, budget)
+        return result
+    return [event_payload(v, depth + 1, budget) for v in value]

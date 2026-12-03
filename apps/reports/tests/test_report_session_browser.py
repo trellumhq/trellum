@@ -421,3 +421,14 @@ def test_developer_manages_share_while_sharing_is_disabled(open_page):
     page.get_by_text("Revoked").first.wait_for()
     assert site.revokes == ["/api/share_links/7/revoke"]
     assert errors == []
+
+
+def test_developer_sends_no_access_management_request(open_page):
+    page, site, errors = open_page(REPORT_URL, developer=True)
+    access_requests = []
+    page.on("request", lambda req: access_requests.append(req.url) if req.url.endswith("/access") else None)
+    page.goto(REPORT_URL, wait_until="load")
+    site.wait_for_refreshes(2)
+    assert access_requests == []
+    assert page.locator('[data-item-id="access"]').count() == 0
+    assert errors == []

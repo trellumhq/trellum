@@ -32,12 +32,22 @@ from __future__ import annotations
 from django.db import transaction
 from django.utils import timezone
 
-from apps.accounts.models import Invitation, RecoveryCode, TotpDevice, UserSession
-from apps.assistant.models import AssistantSession, LlmUsage
+from apps.accounts.models import ApiKey, Invitation, RecoveryCode, TotpDevice, UserSession
+from apps.alerts.models import AlertRule
+from apps.assistant.models import (
+    AssistantSession,
+    LlmUsage,
+    OrgSourcePolicy,
+    PrivateWork,
+    SourceAccessRequest,
+    SourceQuery,
+    SourceReadGrant,
+)
 from apps.core.audit import audit
 from apps.core.models import AuditLog
 from apps.datasources.models import DataSource
 from apps.reports.models import (
+    BrokenReportReceipt,
     EmailSchedule,
     ReportFavorite,
     ReportViewEvent,
@@ -106,9 +116,13 @@ def footprint(user, org, *, full: bool = False) -> dict[str, object]:
     # where that was, which is why this is one line and not a second bucket.
     invitations = Invitation.objects.filter(email__iexact=user.email)
     preferences = StudioPreference.objects.filter(user=user)
+    api_keys = ApiKey.objects.filter(user=user)
+    broken_receipts = BrokenReportReceipt.objects.filter(user=user)
     if not full:
         invitations = invitations.filter(org=org)
         preferences = preferences.filter(studio__org=org)
+        api_keys = api_keys.filter(org=org)
+        broken_receipts = broken_receipts.filter(report__studio__org=org)
     return {
         "Organization membership": OrgMembership.objects.filter(user=user, org=org),
         "Studio roles": StudioMembership.objects.filter(user=user, studio__org=org),
@@ -116,11 +130,17 @@ def footprint(user, org, *, full: bool = False) -> dict[str, object]:
         "Permission group memberships": PermissionGroupMembership.objects.filter(
             user=user, group__org=org
         ),
+        "API keys": api_keys,
         "Favourite reports": ReportFavorite.objects.filter(
             user=user, report__studio__org=org
         ),
+        "Broken report notice receipts": broken_receipts,
+        "Private assistant work (with source revisions)": PrivateWork.objects.filter(user=user, org=org),
         "Assistant conversations (with their transcripts)": AssistantSession.objects.filter(
             user=user, org=org
+        ),
+        "Data source access requests": SourceAccessRequest.objects.filter(
+            requester=user, org=org
         ),
         "Pending invitations to this address": invitations,
     }
@@ -147,14 +167,89 @@ def _subscriptions(user, org):
     return EmailSchedule.objects.filter(recipients=user, report__studio__org=org)
 
 
+def _alert_subscriptions(user, org):
+    """Alert rules this person is an individually-named recipient of."""
+    return AlertRule.objects.filter(recipients=user, studio__org=org)
+
+
+def _source_access_grants(user, org):
+    """Studio AI source grants naming this person directly."""
+    return SourceReadGrant.objects.filter(users=user, studio__org=org)
+
+
+def _org_source_policies(user, org):
+    """Organization AI source policies naming this person directly."""
+    return OrgSourcePolicy.objects.filter(users=user, org=org)
+
+
 _SUBSCRIPTIONS_LABEL = (
     "Report delivery subscriptions (the schedules keep running for everyone "
     "else on them)"
+)
+_ALERT_SUBSCRIPTIONS_LABEL = (
+    "Alert rule subscriptions (the rules keep running for everyone else on them)"
+)
+_SOURCE_ACCESS_LABEL = (
+    "AI data source read memberships (policies stay in place for everyone else)"
 )
 
 
 def _rows(pairs) -> list[dict]:
     return [{"label": label, "count": count} for label, count in pairs]
+
+
+def _footprint_count(qs):
+    if qs.model is PrivateWork:
+        from django.db.models import Q
+        from apps.assistant.models import (
+            AgentRun, AnalysisCandidate, DocumentPreviewPreparation, NativeReplacementOperation,
+            NativeSourceImport, PreparedDocumentPreview, PreparedPreview, PreviewPreparation,
+            PrivateRunContinuation, PublicationIntent, PublicationOperation, PublicationPlan,
+            RegenerationPreparation, RemoteVerification, ReviewPreparation, RevisionCapture,
+            SourceDisclosureConfirmation, SourceReview, WorkQueryRecipe, WorkRevision,
+        )
+        from apps.assistant.disclosure_models import PublicationDisclosureIntent
+        from apps.assistant.native_activation_models import NativeActivationOperation, PrivatePublicationOutput
+        # The private-work bucket is deliberately deleted as one lineage.
+        # Include its cascades in the erasure preview without loading content.
+        total = qs.count() + RegenerationPreparation.objects.filter(
+            Q(candidate__run__work__in=qs) | Q(source_import__work__in=qs)
+        ).count()
+        for model, path in (
+            (WorkRevision, "work__in"),
+            (WorkQueryRecipe, "work__in"),
+            (AgentRun, "work__in"),
+            (AnalysisCandidate, "run__work__in"),
+            (PreviewPreparation, "candidate__run__work__in"),
+            (PreparedPreview, "candidate__run__work__in"),
+            (PrivateRunContinuation, "run__work__in"),
+            (SourceReview, "work__in"),
+            (SourceDisclosureConfirmation, "review__work__in"),
+            (RemoteVerification, "work__in"),
+            (ReviewPreparation, "work__in"),
+            (PublicationIntent, "review__work__in"),
+            (PublicationPlan, "intent__review__work__in"),
+            (PublicationOperation, "work__in"),
+            (PrivatePublicationOutput, "review__work__in"),
+            (NativeActivationOperation, "output__review__work__in"),
+            (NativeSourceImport, "work__in"),
+            (NativeReplacementOperation, "review__work__in"),
+            (PublicationDisclosureIntent, "review__work__in"),
+            (RevisionCapture, "revision__work__in"),
+            (DocumentPreviewPreparation, "revision__work__in"),
+            (PreparedDocumentPreview, "revision__work__in"),
+        ):
+            total += model.objects.filter(**{path: qs}).count()
+        return total
+    if qs.model is AssistantSession:
+        from apps.assistant.models import (
+            NativeSourceImport, PrivateInvocation, ProposedAction, WorkspaceCapture,
+        )
+        total = qs.count() + NativeSourceImport.objects.filter(session__in=qs, work__isnull=True).count()
+        for model in (ProposedAction, SourceQuery, PrivateInvocation, WorkspaceCapture):
+            total += model.objects.filter(session__in=qs).count()
+        return total
+    return qs.count()
 
 
 def preview(user, org) -> dict:
@@ -163,8 +258,12 @@ def preview(user, org) -> dict:
     full = others == 0
 
     deleted = _rows(
-        [(label, qs.count()) for label, qs in footprint(user, org, full=full).items()]
-        + [(_SUBSCRIPTIONS_LABEL, _subscriptions(user, org).count())]
+        [(label, _footprint_count(qs)) for label, qs in footprint(user, org, full=full).items()]
+        + [
+            (_SUBSCRIPTIONS_LABEL, _subscriptions(user, org).count()),
+            (_ALERT_SUBSCRIPTIONS_LABEL, _alert_subscriptions(user, org).count()),
+            (_SOURCE_ACCESS_LABEL, _source_access_grants(user, org).count() + _org_source_policies(user, org).count()),
+        ]
     )
     if full:
         deleted += _rows(
@@ -194,6 +293,8 @@ def preview(user, org) -> dict:
     kept = _rows([
         ("Report delivery schedules they set up",
          EmailSchedule.objects.filter(created_by=user, report__studio__org=org).count()),
+        ("Alert rules they created",
+         AlertRule.objects.filter(created_by=user, studio__org=org).count()),
         ("Permission groups they created",
          PermissionGroup.objects.filter(created_by=user, org=org).count()),
     ])
@@ -329,17 +430,41 @@ def _export_access(user, org) -> dict:
 
 def _export_conversation(session, actor):
     from django.core.exceptions import PermissionDenied
-    from apps.assistant.source_tools import check_history
+    from apps.assistant.authoring_tools import AUTHORING_NAMES
+    from apps.assistant.source_tools import SOURCE_NAMES, check_history
 
-    source_history = bool((session.state or {}).get("_metric_reports") or (session.state or {}).get("_source_policies") or (session.state or {}).get("_source_pending"))
-    source_history = source_history or any(e.get("name") in {"list_data_sources", "describe_source", "query_source"}
-                                           or (e.get("provenance") or {}).get("kind") in {"source_query", "metric_query"}
-                                           for e in session.transcript)
+    state = session.state or {}
+    sensitive_state_keys = (
+        "_metric_reports", "_source_policies", "_source_pending",
+        "_private_results", "_private_run_pending", "_private_run_continuing",
+        "_attached_context", "_turn_context_refs",
+    )
+    sensitive_tools = SOURCE_NAMES | AUTHORING_NAMES | {"find_context", "read_context"}
+    sensitive_provenance = {"source_query", "metric_query", "analysis_result", "private_result"}
+
+    def _sensitive_entry(entry):
+        if (entry.get("name") in sensitive_tools
+                or (entry.get("provenance") or {}).get("kind") in sensitive_provenance
+                or entry.get("source_access_card") or entry.get("private_result")):
+            return True
+        content = entry.get("content")
+        return isinstance(content, list) and any(
+            isinstance(block, dict) and block.get("name") in sensitive_tools for block in content
+        )
+
+    source_history = (
+        session.purpose == "workspace"
+        or bool(session.authoring_context)
+        or getattr(session, "_has_private_work", False)
+        or getattr(session, "_has_source_query", False)
+        or any(state.get(key) for key in sensitive_state_keys)
+        or any(_sensitive_entry(e) for e in session.transcript)
+    )
     withheld = False
     if source_history:
         # An admin exporting another person's account does not acquire that
         # person's source-data access or private conversation authority.
-        withheld = actor is None or actor.pk != session.user_id
+        withheld = actor is None or actor.pk != session.user_id or session.studio is None
         if not withheld:
             try:
                 check_history(session, actor=actor, studio=session.studio)
@@ -352,6 +477,11 @@ def _export_conversation(session, actor):
 
 
 def _export_activity(user, org, *, actor=None) -> dict:
+    from django.db.models import Exists, OuterRef
+    sessions = AssistantSession.objects.filter(user=user, org=org).select_related("studio__org").annotate(
+        _has_private_work=Exists(PrivateWork.objects.filter(session_id=OuterRef("pk"))),
+        _has_source_query=Exists(SourceQuery.objects.filter(session_id=OuterRef("pk"))),
+    )
     return {
         "favourite_reports": [
             {
@@ -365,7 +495,7 @@ def _export_activity(user, org, *, actor=None) -> dict:
         ],
         "assistant_conversations": [
             _export_conversation(s, actor)
-            for s in AssistantSession.objects.filter(user=user, org=org).select_related("studio__org")
+            for s in sessions
         ],
         "llm_spend": [
             {"month": u.month.isoformat(), "cost_usd": str(u.cost_usd)}
@@ -414,6 +544,39 @@ def _export_activity(user, org, *, actor=None) -> dict:
             }
             for s in _subscriptions(user, org).select_related("report__studio")
         ],
+        "alert_subscriptions": [
+            {
+                "studio": a.studio.slug,
+                "report": a.report.slug,
+                "rule": a.name,
+                "trigger": a.trigger,
+                "enabled": a.enabled,
+            }
+            for a in _alert_subscriptions(user, org).select_related("studio", "report")
+        ],
+        "api_keys": [
+            {
+                "name": k.name,
+                "scopes": k.scopes,
+                "created_at": _dt(k.created_at),
+                "last_used_at": _dt(k.last_used_at),
+                "expires_at": _dt(k.expires_at),
+                "revoked_at": _dt(k.revoked_at),
+            }
+            for k in ApiKey.objects.filter(user=user, org=org)
+        ],
+        "source_access_requests": [
+            {
+                "studio": r.studio.slug,
+                "datasource": r.datasource.name,
+                "status": r.status,
+                "reason": r.reason,
+                "decision_note": r.decision_note,
+                "created_at": _dt(r.created_at),
+                "decided_at": _dt(r.decided_at),
+            }
+            for r in SourceAccessRequest.objects.filter(requester=user, org=org).select_related("studio", "datasource")
+        ],
         "audit_trail": [
             {
                 "at": _dt(row.created_at),
@@ -441,6 +604,13 @@ def _audit_about(user, org):
 
 # ── Erasure (Art. 17) ────────────────────────────────────────────────────────
 
+def _remove_m2m(rows, attr, user) -> int:
+    items = list(rows)
+    for row in items:
+        getattr(row, attr).remove(user)
+    return len(items)
+
+
 def _unsubscribe(user, org) -> int:
     """Drop the person from delivery schedules without touching the schedules.
 
@@ -448,10 +618,20 @@ def _unsubscribe(user, org) -> int:
     people too; removing the m2m link is the erasure, deleting the row would
     be someone else's outage.
     """
-    schedules = list(_subscriptions(user, org))
-    for schedule in schedules:
-        schedule.recipients.remove(user)
-    return len(schedules)
+    return _remove_m2m(_subscriptions(user, org), "recipients", user)
+
+
+def _unsubscribe_alerts(user, org) -> int:
+    """Drop the person from alert rule recipients without touching the rules."""
+    return _remove_m2m(_alert_subscriptions(user, org), "recipients", user)
+
+
+def _revoke_source_access(user, org) -> int:
+    """Remove the person from studio and org AI source grants without deleting shared policies."""
+    return (
+        _remove_m2m(_source_access_grants(user, org), "users", user)
+        + _remove_m2m(_org_source_policies(user, org), "users", user)
+    )
 
 
 def _scrub_audit_metadata(user) -> int:
@@ -515,12 +695,18 @@ def erase(request, user, org) -> dict:
     pseudonymous handle the tombstone leaves behind. Recording the address
     "for the record" would undo the erasure in the record.
     """
+    # Serialize erasure from its first mutation, before collecting source
+    # cascades. No concurrent work admission may recreate private content.
+    from apps.assistant.work import lock_scope
+    lock_scope()
     full = other_org_count(user, org) == 0
 
     removed = {
         label: qs.delete()[0] for label, qs in footprint(user, org, full=full).items()
     }
     removed["Report delivery subscriptions"] = _unsubscribe(user, org)
+    removed["Alert rule subscriptions"] = _unsubscribe_alerts(user, org)
+    removed["AI data source read memberships"] = _revoke_source_access(user, org)
 
     scrubbed = 0
     if full:

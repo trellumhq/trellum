@@ -71,9 +71,10 @@ def declared(studio_tree):
 
 
 @pytest.fixture
-def make_session(org, studio_tree):
+def make_session(org, studio_tree, client):
+    client.defaults["HTTP_X_TRELLUM_CHAT_PURPOSE"] = "portal"
     def _make(user):
-        return AssistantSession.objects.create(user=user, org=org, studio=studio_tree)
+        return AssistantSession.objects.create(user=user, org=org, studio=studio_tree, purpose="portal")
 
     return _make
 
@@ -125,8 +126,11 @@ class TestCatalogue:
         for schema in TOOL_SCHEMAS:
             assert isinstance(schema["mutates"], bool)
             assert schema["role"] in (roles.VIEWER, roles.DEVELOPER, roles.ADMIN, "org_admin")
-        assert [s["name"] for s in TOOL_SCHEMAS if not s["mutates"]] == DEVELOPER_READ_TOOLS + ["list_data_sources", "describe_source", "query_source"] + METRIC_READ_TOOLS
-        assert {s["name"] for s in TOOL_SCHEMAS if s["mutates"]} == {
+        from apps.assistant.authoring_tools import AUTHORING_SCHEMAS
+        private_reads = [s["name"] for s in AUTHORING_SCHEMAS if not s["mutates"]]
+        assert [s["name"] for s in TOOL_SCHEMAS if not s["mutates"]] == DEVELOPER_READ_TOOLS + ["list_data_sources", "describe_source", "query_source", "fetch_api_source", "read_tabular_source", "suggest_source_access_request"] + METRIC_READ_TOOLS + private_reads + ["find_context", "read_context"]
+        from apps.assistant.authoring_tools import PRIVATE_WRITES
+        assert {s["name"] for s in TOOL_SCHEMAS if s["mutates"]} == PRIVATE_WRITES | {
             "configure_data_source", "test_data_source", "run_report", "publish_repo_changes",
             "create_alert", "update_alert",
         }
@@ -140,19 +144,19 @@ class TestCatalogue:
         assert "run_report" in names and "test_data_source" in names and "publish_repo_changes" in names
         assert "configure_data_source" not in names
 
-    def test_report_bound_developer_only_sees_the_bound_report_action(
+    def test_report_questions_do_not_offer_actions_even_to_developers(
         self, developer, org, studio_tree, report_row
     ):
         session = AssistantSession.objects.create(
             user=developer, org=org, studio=studio_tree,
-            scope=AssistantSession.SCOPE_REPORT, report=report_row,
+            scope=AssistantSession.SCOPE_REPORT, report=report_row, purpose="report_qa",
         )
         box = AssistantToolbox(
-            studio_tree, role=roles.DEVELOPER, may_write=True, session=session,
+            studio_tree, actor=developer, role=roles.DEVELOPER, may_write=True, session=session,
             scope=AssistantSession.SCOPE_REPORT, report=report_row,
         )
         names = [schema["name"] for schema in box.schemas]
-        assert [name for name in names if name not in READ_TOOLS + METRIC_READ_TOOLS] == ["run_report"]
+        assert not {schema["name"] for schema in TOOL_SCHEMAS if schema["mutates"]} & set(names)
         assert box.execute("check_repo_changes", {}).startswith("Error")
 
     def test_actions_off_hides_every_write_tool_from_everyone(self, studio_tree):
@@ -166,7 +170,7 @@ class TestCatalogue:
 
     def test_execute_rechecks_the_role(self, studio_tree, developer, make_session, declared):
         box = AssistantToolbox(
-            studio_tree, role=roles.DEVELOPER, may_write=True, session=make_session(developer)
+            studio_tree, actor=developer, role=roles.DEVELOPER, may_write=True, session=make_session(developer)
         )
         result = box.execute("configure_data_source", {"name": "warehouse"})
         assert result.startswith("Error")
@@ -175,7 +179,7 @@ class TestCatalogue:
 
     def test_execute_refuses_with_actions_off(self, studio_tree, studio_admin, make_session, declared):
         box = AssistantToolbox(
-            studio_tree, role=roles.ADMIN, may_write=False, session=make_session(studio_admin)
+            studio_tree, actor=studio_admin, role=roles.ADMIN, may_write=False, session=make_session(studio_admin)
         )
         assert box.execute("configure_data_source", {"name": "warehouse"}).startswith("Error")
         assert not ProposedAction.objects.exists()
@@ -205,9 +209,9 @@ class TestCatalogue:
         assert "not available" in box.execute("run_report", {"slug": report_row.slug})
         assert not ProposedAction.objects.exists()
 
-    def test_org_level_credentials_need_an_org_admin(self, studio_tree, studio_admin, make_session, declared):
+    def test_org_level_credentials_need_an_org_admin(self, studio_tree, studio_admin, make_session, declared, actions_on):
         box = AssistantToolbox(
-            studio_tree, role=roles.ADMIN, may_write=True, session=make_session(studio_admin)
+            studio_tree, actor=studio_admin, role=roles.ADMIN, may_write=True, session=make_session(studio_admin)
         )
         result = box.execute("configure_data_source", {"name": "warehouse", "org_level": True})
         assert result.startswith("Error") and "organization admin" in result
@@ -416,7 +420,8 @@ class TestApprove:
         resp = approve(login(studio_admin), prefix, proposal, user="u", password="p")
         assert resp.status_code == 200
         assert resp.json()["status"] == "failed"
-        assert "connection test failed: timeout" in resp.json()["result"]
+        assert "Credentials saved; connection test failed." in resp.json()["result"]
+        assert "timeout" not in resp.json()["result"]
         proposal.refresh_from_db()
         assert proposal.status == "failed"
         assert DataSource.objects.get(name="warehouse").credentials == {"user": "u", "password": "p"}
@@ -479,13 +484,15 @@ class TestApprove:
     ):
         session = AssistantSession.objects.create(
             user=developer, org=org, studio=studio_tree,
-            scope=AssistantSession.SCOPE_REPORT, report=report_row,
+            scope=AssistantSession.SCOPE_REPORT, report=report_row, purpose="report_qa",
         )
         proposal = make_proposal(
             developer, session=session, tool="publish_repo_changes",
             required_role=roles.DEVELOPER,
         )
-        assert approve(login(developer), prefix, proposal).status_code == 403
+        client = login(developer)
+        client.defaults["HTTP_X_TRELLUM_CHAT_PURPOSE"] = "report_qa"
+        assert approve(client, prefix, proposal).status_code == 403
 
     def test_run_report_approve_enqueues_a_build(
         self, login, developer, prefix, actions_on, fake_llm, make_session, report_row
@@ -547,7 +554,7 @@ class TestApprove:
         proposal = ProposedAction.objects.get()
         resp = approve(client, prefix, proposal)
         assert resp.json()["status"] == "executed"
-        assert resp.json()["result"] == "Connection OK: Connected to db"
+        assert resp.json()["result"] == "Connection OK."
         row = AuditLog.objects.get(action="datasource.test")
         assert row.metadata["proposal_id"] == proposal.pk and row.metadata["ok"] is True
 

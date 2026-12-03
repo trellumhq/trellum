@@ -1969,3 +1969,29 @@ class TestPublishedFilesRestoration:
         result = _sync(studio_repo)
         assert not result["ok"] and not result["restored"] and not result["had_changes"]
         assert "declared file unavailable" in _fresh_repo(studio_repo).last_error
+
+
+@pytest.mark.heavy
+def test_context_only_publish_and_deletion_preserve_imported_notes(studio_repo, upstream, tmp_path):
+    from trellum.repository_context import load, materialize
+    seed = tmp_path / 'seed'
+    (seed / 'context').mkdir(parents=True)
+    (seed / 'context/seed.md').write_text('Seed knowledge')
+    studio_repo.studio.ensure_dirs()
+    materialize(seed, studio_repo.studio.project_root, owner='import')
+    sync = StudioGitSync(_fresh_repo(studio_repo))
+    first = sync.sync()
+    assert not first.get('error'), first
+    upstream['write_file']('context/warehouse.md', b'Shared warehouse knowledge')
+    upstream['push']('Add shared note')
+    sync = StudioGitSync(_fresh_repo(studio_repo))
+    changed = sync.sync()
+    assert not changed.get('error'), changed
+    snapshot = load(studio_repo.studio.project_root)
+    assert set(snapshot['files']) == {'context/seed.md', 'context/warehouse.md'}
+    assert snapshot['files']['context/warehouse.md']['revision'] == _fresh_repo(studio_repo).last_synced_sha
+    (upstream['work'] / 'context/warehouse.md').unlink()
+    upstream['push']('Remove shared note')
+    deleted = StudioGitSync(_fresh_repo(studio_repo)).sync()
+    assert not deleted.get('error'), deleted
+    assert set(load(studio_repo.studio.project_root)['files']) == {'context/seed.md'}

@@ -585,7 +585,8 @@ class TestDataSourceScreen:
         )
         page = html(f"{prefix}/settings/datasources")
         assert f'id="test-result-{ds.pk}"' in page
-        assert f"testSource({ds.pk}, 'warehouse', this)" in page
+        assert 'data-ds-test-name="warehouse"' in page
+        assert '/static/datasource-editor.js' in page
         assert 'id="ds-form"' not in page
         create = html(f"{prefix}/settings/datasources/new")
         assert 'data-f="host"' in create and 'id="ds-form"' in create

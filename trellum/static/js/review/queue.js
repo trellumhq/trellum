@@ -46,7 +46,7 @@
             var dataLine = it.data ? '<div style="font-size:10.5px;color:var(--text-muted,#8a8aa8);margin-top:2px">' +
                 dataChipHtml(it.data).replace(/<span class="fwrv-k">/, '<b style="color:var(--bg-header,#0d9488)">').replace('</span>', '</b> ') +
                 '</div>' : '';
-            d.innerHTML = '<div class="fwrv-top"><span class="fwrv-n">' + it.n + '</span>' +
+            d.innerHTML = '<div class="fwrv-top"><span class="fwrv-n">' + esc(it.n) + '</span>' +
                 '<span class="fwrv-who">' + who +
                 ' <span style="font-family:Menlo,Consolas,monospace;font-size:10px;color:var(--text-muted,#8a8aa8)">' + esc(it.selector) + '</span>' + dataLine + '</span>' +
                 '<button type="button" class="fwrv-x" title="Remove">&times;</button></div>';

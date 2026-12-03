@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Review chat deletion · Trellum{% endblock %}
+{% block content %}
+<div class="ui-form-rail"><header class="page-head"><h1>Review chat deletion</h1><p>{{ chat.owned_title|default:"Untitled chat" }}</p></header>
+<section class="ui-form-section"><p>Delete this private chat, its transcript and drafts. This cannot be undone. Published repository files, studio reports, audit and spend records are preserved.</p>
+<p>Last activity: {{ chat.updated_at|date:"Y-m-d H:i" }}.</p>
+{% if chat.active %}<p role="status">An operation is active or its outcome is unconfirmed. Deleting this chat requests cancellation where supported. A repository publication already sent may still complete.</p>{% endif %}
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+{% if review %}<form class="chat-delete-confirmation" method="post">{% csrf_token %}<input type="hidden" name="review" value="{{ review }}">
+{% if chat.kept %}<label class="ui-check-row"><input type="checkbox" name="discard_kept" value="discard" required> Discard all kept work and every saved private version in this chat.</label>{% endif %}
+<label class="ui-check-row"><input type="checkbox" name="confirm" value="delete" required> I reviewed this chat and want to delete it permanently.</label>
+<button class="ui-btn danger" type="submit">Delete chat</button><a class="ui-btn ghost" data-console-nav href="{% url 'org-my-chats' request.org.slug %}">Cancel</a></form>
+{% else %}<a class="ui-btn ghost" data-console-nav href="{% url 'org-my-chats' request.org.slug %}">Back to my chats</a>{% endif %}</section></div>
+{% endblock %}

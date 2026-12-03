@@ -34,9 +34,11 @@ GRANTS = ['analytics.sales', 'analytics.users', '"Mixed"."Order"']
     'SELECT sum(amount) OVER (PARTITION BY id ORDER BY d ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM analytics.sales',
     'SELECT row_number() OVER (ORDER BY id), lag(amount) OVER (ORDER BY id) FROM analytics.sales',
     'SELECT sum(amount) FILTER (WHERE amount > 0) FROM analytics.sales',
+    'SELECT count(*) FILTER (WHERE amount IS DISTINCT FROM 0), count(*) FILTER (WHERE amount IS NOT DISTINCT FROM 0) FROM analytics.sales',
     'SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY amount) FROM analytics.sales',
     'SELECT CASE WHEN id>0 THEN coalesce(amount,0) ELSE null END / nullif(id,0) FROM analytics.sales',
     "SELECT extract(year FROM d), d::date, current_date - INTERVAL '1 day' FROM analytics.sales",
+    "SELECT (d AT TIME ZONE 'UTC')::date FROM analytics.sales",
     'SELECT lower(name), upper(name), length(name), substring(name,1,2) FROM analytics.users',
     'SELECT "ID" FROM "Mixed"."Order"',
     "SELECT 'DELETE; pg_sleep(1)' AS message /* drop table */ FROM analytics.sales;",
@@ -144,12 +146,12 @@ def test_connection_policy(monkeypatch):
         _connection_options(info, 2)
 
 
-@pytest.mark.parametrize('bounds', [{'max_rows': 0}, {'max_rows': True}, {'max_rows': 1001},
-    {'max_bytes': 1}, {'max_bytes': 1048577}, {'timeout_seconds': float('nan')},
+@pytest.mark.parametrize('bounds', [{'max_rows': 0}, {'max_rows': True}, {'max_rows': 10001},
+    {'max_bytes': 1}, {'max_bytes': 4 * 1024 * 1024 + 1}, {'timeout_seconds': float('nan')},
     {'timeout_seconds': 0}, {'timeout_seconds': 61}])
 def test_invalid_bounds_fail_before_connect(bounds):
-    with pytest.raises(QueryRejected):
-        execute_query({}, 'SELECT 1', GRANTS, **bounds)
+    with pytest.raises(QueryRejected, match='Execution bounds'):
+        execute_query(dict(host='localhost', database='synthetic', user='reader', password='mock'), 'SELECT 1', GRANTS, **bounds)
 
 
 def test_driver_errors_are_safe(monkeypatch):
@@ -195,3 +197,43 @@ def test_cancellation_before_execute_does_not_start_work():
         operation.assert_not_awaited()
         conn.cancel_safe.assert_not_awaited()
     asyncio.run(check())
+
+
+def test_date_bin_to_char_allowed_and_empty_select_rejected():
+    sql = "SELECT date_bin('1 day', ts, TIMESTAMPTZ '2026-01-01'), to_char(ts, 'YYYY-MM') FROM analytics.sales"
+    normalized = validate_query(sql, ["analytics.sales"])
+    assert "DATE_BIN" in normalized and "TO_CHAR" in normalized
+    with pytest.raises(QueryRejected):
+        validate_query("SELECT FROM analytics.sales", ["analytics.sales"])
+
+
+def test_wildcard_mode_allows_schema_qualified_reads_and_blocks_catalogs_and_dml():
+    from trellum.data.assistant_query import _wildcard_metadata_query
+
+    valid_queries = [
+        "SELECT * FROM analytics.sales",
+        "SELECT s.id, u.name FROM analytics.sales s JOIN finance.orders u ON s.id = u.id",
+        "WITH t AS (SELECT id FROM public.orders) SELECT count(*) FROM t",
+        "SELECT 1",
+    ]
+    for query in valid_queries:
+        normalized = validate_query(query, ["*"])
+        assert normalized
+
+    many_tables = " UNION ALL ".join(f"SELECT 1 FROM s.t{i}" for i in range(101))
+    bad_queries = [
+        "SELECT * FROM sales",
+        "SELECT * FROM pg_catalog.pg_class",
+        "SELECT * FROM pg_temp.tmp_tbl",
+        "SELECT * FROM information_schema.tables",
+        "DELETE FROM analytics.sales",
+        "WITH RECURSIVE x AS (SELECT 1 UNION ALL SELECT 1 FROM x) SELECT * FROM x",
+        many_tables,
+    ]
+    for query in bad_queries:
+        with pytest.raises(QueryRejected):
+            validate_query(query, ["*"])
+
+    meta_sql = _wildcard_metadata_query()
+    assert '"information_schema"."columns"' in meta_sql
+    assert "pg_catalog.has_table_privilege" in meta_sql

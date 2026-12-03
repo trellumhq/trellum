@@ -213,6 +213,8 @@ def attach_grant(response, request, studio, slug: str) -> None:
     A no-op unless this posture mints grants — ``edge-external`` relies on the
     customer's own layer and must not set a portal cookie the edge ignores.
     """
+    from apps.reports.quarantine import deny
+    deny(studio, slug)
     if not signs_grants():
         return
     ttl = settings.TRELLUM_CDN_COOKIE_TTL_SECONDS

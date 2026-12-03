@@ -129,6 +129,8 @@ class DataTable(Component):
             f'<button class="fw-csv-btn" data-csv-target="{cid}" '
             f'title="Download CSV">{_DOWNLOAD_SVG}</button>'
         )
+        if ctx.plain_text:
+            dl_btn = ""
         show_search = self.searchable if self.searchable is not None else len(self.df) > 20
         show_cols = self.columns or list(self.df.columns)
         if self._comparison is not None and self.columns is not None:
@@ -177,6 +179,8 @@ class DataTable(Component):
                 cfg["comparison"] = self._comparison
             elif self.live_context and not self.static:
                 cfg["live_context"] = True
+            if ctx.plain_text:
+                cfg["downloadable"] = False
             ctx.register(cid, cfg)
             return (
                 f'<div class="fw-table-header fw-data-table-header">{search_html}{_row_limit_control(row_limit, cid)}{dl_btn}</div>'
@@ -185,6 +189,8 @@ class DataTable(Component):
 
         reg = self._static_config(show_cols, numeric_cols, column_formats,
                                   show_search, row_limit, totals, drill_down, shading)
+        if ctx.plain_text:
+            reg["downloadable"] = False
 
         table_html = (
             f'<div class="fw-table-header fw-data-table-header">{search_html}{_row_limit_control(row_limit, cid)}{dl_btn}</div>'

@@ -18,6 +18,7 @@ from apps.datasources.models import (
     REQUIRED_FIELDS,
     DataSource,
     RepoDataSource,
+    credential_binding_mismatch,
     missing_required,
     sources_for_studio,
 )
@@ -144,14 +145,20 @@ def effective_fields(declaration, binding) -> dict:
     source's ``path``, which follows the binding when the portal holds the
     upload."""
     if declaration is None:
-        return binding.all_fields()
+        fields = binding.all_fields()
+        fields.pop("credential_binding", None)
+        return fields
     if binding is None:
-        return dict(declaration.config or {})
+        fields = dict(declaration.config or {})
+        fields.pop("credential_binding", None)
+        return fields
     fields = {**(binding.config or {}), **(declaration.config or {}), **(binding.credentials or {})}
-    # This framework lifecycle option is operator-owned: keep a portal
-    # override (including False) ahead of the repository declaration.
-    if "new_connection_per_query" in (binding.config or {}):
-        fields["new_connection_per_query"] = binding.config["new_connection_per_query"]
+    fields.pop("credential_binding", None)
+    # Operator-owned options: keep a portal override (including False / [])
+    # ahead of the repository declaration.
+    for opt in ("new_connection_per_query", "allow_post", "allowed_post_paths"):
+        if opt in (binding.config or {}):
+            fields[opt] = binding.config[opt]
     if declaration.type in INLINE_TYPES and (
         (binding.config or {}).get("path")
         or ((binding.config or {}).get("upload") and "path" in binding.config)
@@ -241,6 +248,10 @@ def _state(name, declaration, binding, used_by) -> SourceState:
             st.state, st.detail = SourceState.NEEDS_UPLOAD, "no file uploaded yet"
         else:
             st.state, st.detail = SourceState.NEEDS_CREDENTIALS, "missing: " + ", ".join(st.missing)
+        return st
+    mismatch = credential_binding_mismatch(declaration, binding)
+    if mismatch:
+        st.state, st.detail = SourceState.NEEDS_CREDENTIALS, mismatch
         return st
     if binding.last_check_ok is None:
         st.state = SourceState.CONNECTED

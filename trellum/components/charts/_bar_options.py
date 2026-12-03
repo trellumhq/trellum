@@ -18,9 +18,9 @@ def apply_static_top_n(chart, df: pd.DataFrame, cols: List[str]) -> pd.DataFrame
     sums the remaining rows into a single ``Other (k items)`` bar.
     """
     sort_col = cols[0]
-    agg = df.groupby(chart.x, observed=True, dropna=False)[cols].sum().reset_index()
+    agg = df.groupby(chart.x, observed=True, dropna=False, sort=False)[cols].sum(min_count=1).reset_index()
     ascending = chart.sort == "asc"
-    agg = agg.sort_values(sort_col, ascending=ascending)
+    agg = agg.sort_values(sort_col, ascending=ascending, na_position="last")
     n = int(chart.top_n)
     head = agg.head(n).copy()
     tail = agg.iloc[n:]
@@ -28,7 +28,7 @@ def apply_static_top_n(chart, df: pd.DataFrame, cols: List[str]) -> pd.DataFrame
         return head
     other = {chart.x: f"Other ({len(tail)} items)"}
     for c in cols:
-        other[c] = tail[c].sum() if c in tail.columns else 0
+        other[c] = tail[c].sum(min_count=1) if c in tail.columns else None
     return pd.concat([head, pd.DataFrame([other])], ignore_index=True)
 
 

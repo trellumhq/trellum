@@ -1,7 +1,7 @@
 .tl-console-report-host {
     position: fixed;
     z-index: 40;
-    inset: 56px var(--assistant-w, 0px) 0 240px;
+    inset: 56px var(--assistant-w, 0px) 0 var(--tl-console-width, 280px);
     overflow: hidden;
     background: var(--bg, #f6f7fb);
 }
@@ -17,7 +17,8 @@
     width: 100%;
     height: 100%;
     border: 0;
-    background: #fff;
+    background: var(--bg, #111315);
+    color-scheme: inherit;
 }
 
 .tl-console-report-status {

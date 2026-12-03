@@ -216,19 +216,19 @@
 
         _buildColumnarIndexes: function(col) {
             if (!col._colMap) {
-                var cm = {};
+                var cm = Object.create(null);
                 for (var c = 0; c < col._cols.length; c++) cm[col._cols[c]] = c;
                 col._colMap = cm;
             }
             var colMap = col._colMap;
-            var indexes = {};
+            var indexes = Object.create(null);
             var dict = col._dict || {};
             var data = col._data;
             for (var colName in dict) {
                 var ci = colMap[colName];
                 if (ci === undefined) continue;
                 var vocab = dict[colName];
-                var map = {};
+                var map = Object.create(null);
                 for (var v = 0; v < vocab.length; v++) map[String(vocab[v])] = [];
                 for (var ri = 0; ri < data.length; ri++) {
                     map[String(vocab[data[ri][ci]])].push(ri);
@@ -332,7 +332,7 @@
 
         _setColumnarDataset: function(dsId, col) {
             var _tFe = performance.now();
-            var colMap = {};
+            var colMap = Object.create(null);
             for (var c = 0; c < col._cols.length; c++) colMap[col._cols[c]] = c;
             col._colMap = colMap;
             delete col._indexes;

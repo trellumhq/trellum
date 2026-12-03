@@ -188,3 +188,26 @@ Only the hops your proxy appended are trusted. Anything a client puts at the
 front of that header is ignored, because it is client-supplied: trusting it
 blindly would let anyone write any address into your audit trail, which is worse
 than a consistently wrong one. Left at `0`, the connection address is used.
+
+Assistant retention records its own `cleanup_assistant` OpsState: page counters,
+resume cursor, sweep start, last completed pass and failures/deferred work. A
+successful cleanup of another target does not reset this record. Doctor flags
+assistant failures, deferrals, stale progress or an overdue completed pass.
+Inspect active/uncertain work through its existing recovery controls; age
+cleanup does not prove a process stopped. Oversized legacy graphs require a
+separate bounded erasure/maintenance procedure and remain intact in this sweep.
+Dry runs do not write health heartbeats, audit records or cursor progress.
+
+Assistant inactivity maintenance records its own `cleanup_assistant` progress,
+completion cursor, deferrals and safe failure code. A successful cleanup of
+another target does not establish assistant health. An inherited off policy can
+still have finite organization overrides; those require current cleanup health.
+The coordinator continues one bounded page per tick, rotating activation, impact
+and sweep work at a 30-second interval. PostgreSQL connection-scoped advisory
+locking serializes manual/nightly and coordinator cursor writers and releases
+on connection loss. Impact pages use a ten-second recoverable lease; replaying
+a page only repeats metadata reads, not deletions. Preparation expires after
+24 hours. Non-pending impact metadata is removed in bounded batches after a
+30-day expiry grace. No provider, filesystem or process-stop probe runs inside
+age cleanup. Inspect deferred uncertain/oversized work rather than releasing
+its reservations through maintenance.

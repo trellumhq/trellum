@@ -32,11 +32,16 @@ scripts/
 
 
 # Inside the framework, exclude only what is unambiguously dead
-# weight. trellum/demo/ matters most: it carries a ~16 MB fixture database
-# that has no business in a portal image. trellum/testing/ deliberately
+# weight. The demo package is needed to build the matching standalone wheel;
+# its warehouse is generated, not shipped. trellum/testing/ deliberately
 # stays -- `trellum.run --test` imports it, and the day someone wires a
 # test-mode run into the portal a missing package is a baffling failure.
-trellum/demo/
+trellum/demo/**/*.sqlite*
+trellum/demo/**/*.db
+trellum/demo/**/*.db-*
+trellum/demo/**/*.duckdb*
+trellum/demo/output/
+trellum/demo/trellum/
 trellum/.venv/
 # Wheel build output. `python -m build` leaves 8 MB of it beside the source,
 # and without this it lands in every image -- it is the same code twice.

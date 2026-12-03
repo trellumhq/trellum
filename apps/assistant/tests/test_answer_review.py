@@ -158,9 +158,13 @@ def test_draft_does_not_escape_progress_boundaries(monkeypatch, ending):
             yield response([{"type": "text", "text": draft}, tool({}, name="query_source")])
     box = Box(pending=ending == "pending")
     if ending == "pending":
-        box.session = SimpleNamespace(pk=1, state={})
+        box.session = SimpleNamespace(pk=1, state={}, _turn_token=None)
         box.studio = SimpleNamespace(org=SimpleNamespace(slug="demo"), slug="demo")
         monkeypatch.setattr("apps.assistant.source_tools.check_history", lambda *a, **k: None)
+        # This unit test replaces the source executor and persistence boundary;
+        # the real claimed-session pause/resume path is in test_answer_delivery.
+        monkeypatch.setattr("apps.assistant.storage.reserve", lambda *a, **k: None)
+        monkeypatch.setattr("apps.assistant.storage.tool_admission", lambda *a, **k: None)
     events, state, _, _ = run(monkeypatch, [interrupted], box=box, max_turns=1)
     assert draft not in json.dumps(events) + json.dumps(state["transcript"])
     if ending == "pending":
@@ -444,7 +448,7 @@ def test_submission_collection_bounds(bound):
         args["checks"]["assumptions"]["note"] = "x" * 501
     else:
         ref = {key: args["claims"][0][key] for key in ("tool_result_id", "evidence_hash")}
-        args["checks"]["assumptions"]["evidence"] = [ref] * 9
+        args["checks"]["assumptions"]["evidence"] = [ref] * 33
     assert review.submit(args, state_for(entry), Box())[0] is None
 
 
@@ -467,3 +471,130 @@ def test_followup_can_reference_evidence_when_submission_call_id_is_reused(monke
     _, state, _, _ = run(monkeypatch, [submit_response(submission(entry))], state=state)
     events, state, _, _ = run(monkeypatch, [submit_response(submission(entry))], state=state, message="Explain that value again")
     assert rendered(events) and state["_answer_review"]["status"] == "accepted"
+
+
+def test_evidence_catalog_keeps_single_oversized_entry():
+    oversized = evidence(rows=[["x" * 2000] for _ in range(30)])
+    state = state_for(oversized)
+    catalog = review.evidence_catalog(state["transcript"])
+    assert len(catalog) == 1
+    assert catalog[0]["tool_result_id"] == oversized["tool_use_id"]
+
+
+def test_submit_answer_compiles_inline_charts_and_followup_reuse(monkeypatch):
+    entry = evidence(
+        columns=["region", "channel", "orders", "returns"],
+        rows=[["East", "Direct", 900, 12], ["North", "Organic", 750, 8], ["South", "Direct", 420, 5]],
+    )
+    args = submission(entry)
+    ref = {k: args["claims"][0][k] for k in ("tool_result_id", "evidence_hash")}
+    args["claims"][0].update(column="orders", expected=900)
+    args["charts"] = [
+        {
+            "type": "bar",
+            "title": "Orders by region",
+            "x": "region",
+            "y": ["orders", "returns"],
+            "y_labels": ["Orders", "Returns"],
+            "horizontal": True,
+            "sort": "desc",
+            **ref,
+        },
+        {
+            "type": "doughnut",
+            "title": "Orders share",
+            "label": "region",
+            "value": "orders",
+            "center_label": "Orders",
+            **ref,
+        },
+    ]
+    state = state_for(entry)
+    events, state, _, _ = run(monkeypatch, [submit_response(args)], state=state)
+    done = next(ev for ev in events if ev.get("type") == "done")
+    assert len(done["charts"]) == 2
+    assert done["charts"][0]["kind"] == "bar"
+    assert done["charts"][0]["horizontal"] is True
+    assert done["charts"][0]["labels"] == ["East", "North", "South"]
+    assert done["charts"][0]["datasets"][0]["data"] == [900, 750, 420]
+    assert done["charts"][1]["kind"] == "doughnut"
+    assert sum(done["charts"][1]["data"]) == 2070
+
+    # Follow-up turn reuses earlier turn's evidence without re-querying DB.
+    follow_args = submission(entry)
+    follow_args["claims"][0].update(column="orders", expected=900)
+    follow_args["charts"] = [
+        {
+            "type": "stacked_bar",
+            "title": "Channel mix by region",
+            "x": "region",
+            "stack_by": "channel",
+            "value": "orders",
+            **ref,
+        }
+    ]
+    follow_events, state, _, _ = run(
+        monkeypatch, [submit_response(follow_args)], state=state, message="Show that as a stacked bar"
+    )
+    follow_done = next(ev for ev in follow_events if ev.get("type") == "done")
+    assert len(follow_done["charts"]) == 1
+    assert follow_done["charts"][0]["kind"] == "stacked_bar"
+    assert follow_done["charts"][0]["normalizeToggle"] is True
+
+
+def test_inline_chart_validation_and_server_reply_to_resolution():
+    entry = evidence(columns=["region", "orders"], rows=[["East", 900], ["North", 750]])
+    args = submission(entry)
+    args["claims"][0].update(column="orders", expected=900)
+    ref = {k: args["claims"][0][k] for k in ("tool_result_id", "evidence_hash")}
+
+    # Rejected in non-analysis mode.
+    assert review.submit(
+        {"mode": "help", "text": "No charts here.", "charts": [{"type": "bar", "title": "Orders", "x": "region", "y": ["orders"], **ref}]},
+        state_for(entry),
+        Box(),
+    )[0] is None
+
+    # Rejected for literal digits in chart title or unknown column.
+    bad_title = copy.deepcopy(args)
+    bad_title["charts"] = [{"type": "bar", "title": "Top 5 regions", "x": "region", "y": ["orders"], **ref}]
+    assert review.submit(bad_title, state_for(entry), Box())[0] is None
+
+    bad_col = copy.deepcopy(args)
+    bad_col["charts"] = [{"type": "bar", "title": "Orders by region", "x": "missing", "y": ["orders"], **ref}]
+    assert review.submit(bad_col, state_for(entry), Box())[0] is None
+
+    too_many = copy.deepcopy(args)
+    too_many["charts"] = [
+        {"type": "bar", "title": "One", "x": "region", "y": ["orders"], **ref},
+        {"type": "bar", "title": "Two", "x": "region", "y": ["orders"], **ref},
+        {"type": "bar", "title": "Three", "x": "region", "y": ["orders"], **ref},
+    ]
+    assert review.submit(too_many, state_for(entry), Box())[0] is None
+
+    # _resolve_reply_to computes chart/point excerpts purely server-side.
+    from apps.assistant.views import _resolve_reply_to
+
+    state = state_for(entry)
+    good = copy.deepcopy(args)
+    good["charts"] = [{"type": "bar", "title": "Orders by region", "x": "region", "y": ["orders"], **ref}]
+    text, feedback = review.submit(good, state, Box())
+    assert feedback is None
+    review.deliver(state, text)
+    fake_session = SimpleNamespace(visible_transcript=review.visible_transcript(state["transcript"]))
+
+    resolved_pt = _resolve_reply_to(
+        {"index": 0, "chart_index": 0, "point_index": 1, "series_index": 0, "excerpt": "FORGED CLIENT TEXT"},
+        fake_session,
+    )
+    assert resolved_pt == {
+        "index": 0,
+        "chart_index": 0,
+        "point_index": 1,
+        "series_index": 0,
+        "excerpt": 'Chart "Orders by region" · North: 750',
+    }
+    resolved_whole = _resolve_reply_to({"index": 0, "chart_index": 0}, fake_session)
+    assert resolved_whole == {"index": 0, "chart_index": 0, "excerpt": 'Chart "Orders by region" (bar)'}
+    assert _resolve_reply_to({"index": 0, "chart_index": 5}, fake_session) is None
+    assert _resolve_reply_to({"index": 0, "chart_index": 0, "point_index": 99}, fake_session) is None

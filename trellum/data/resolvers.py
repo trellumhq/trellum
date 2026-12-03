@@ -114,6 +114,10 @@ _ENV_SUFFIXES: dict[str, str] = {
     # File sources, and the plain-HTTP transport flag
     "PATH": "path", "SECURE": "secure",
     "NEW_CONNECTION_PER_QUERY": "new_connection_per_query",
+    # Read-only HTTP API sources
+    "BASE_URL": "base_url", "AUTH_MODE": "auth_mode",
+    "AUTH_PARAM": "auth_param", "ALLOW_POST": "allow_post",
+    "ALLOWED_POST_PATHS": "allowed_post_paths",
     # SSH tunnel to any host/port source (trellum.data.ssh_tunnel)
     "SSH_HOST": "ssh_host", "SSH_PORT": "ssh_port", "SSH_USER": "ssh_user",
     "SSH_KEY_PATH": "ssh_key_path", "SSH_PRIVATE_KEY": "ssh_private_key",
@@ -193,6 +197,11 @@ class LocalEnvResolver:
 
         if "secure" in result:
             result["secure"] = _truthy(result["secure"])
+        if "allow_post" in result:
+            result["allow_post"] = _truthy(result["allow_post"])
+        if "allowed_post_paths" in result and isinstance(result["allowed_post_paths"], str):
+            from trellum.data.assistant_http_api import parse_post_paths
+            result["allowed_post_paths"] = parse_post_paths(result["allowed_post_paths"])
         if "new_connection_per_query" in result:
             result["new_connection_per_query"] = parse_new_connection_per_query(result["new_connection_per_query"])
         for key in ("port", "ssh_port"):

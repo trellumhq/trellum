@@ -382,6 +382,39 @@ class TestStatusAndLogs:
         assert resp.status_code == 200
         assert resp.json()["lines"] == 500
 
+    def test_system_log_respects_lines_limit_and_avoids_n_plus_one(
+        self, login, developer, prefix, studio, report_row, make_user
+    ):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        from apps.runner.models import Run
+
+        def add_runs(start, count):
+            for i in range(start, start + count):
+                requester = make_user(f"syslog-u{i}@demo.example", org=studio.org)
+                Run.objects.create(
+                    report=report_row,
+                    studio=studio,
+                    slug=report_row.slug,
+                    status=Run.SUCCESS,
+                    requested_by=requester,
+                )
+
+        client = login(developer)
+        add_runs(0, 2)
+        with CaptureQueriesContext(connection) as small_ctx:
+            small_resp = client.get(f"{prefix}/api/system/log?lines=10")
+        add_runs(2, 8)
+        with CaptureQueriesContext(connection) as large_ctx:
+            large_resp = client.get(f"{prefix}/api/system/log?lines=3")
+
+        assert small_resp.status_code == 200 and large_resp.status_code == 200
+        assert len(small_resp.json()["log"].splitlines()) == 2
+        body = large_resp.json()
+        assert body["lines"] == 3
+        assert len(body["log"].splitlines()) == 3
+        assert len(large_ctx) == len(small_ctx), (len(small_ctx), len(large_ctx))
+
     def test_live_log_empty_when_idle(self, login, developer, prefix, report_row):
         body = login(developer).get(f"{prefix}/api/reports/player-overview/log/live").json()
         assert body == {"slug": "player-overview", "stdout_tail": ""}

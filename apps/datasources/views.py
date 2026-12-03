@@ -11,6 +11,7 @@ from urllib.parse import quote
 from django import forms
 from django.contrib import messages
 from django.db import transaction
+from django.db.models import Count, Q
 from django.db.models.functions import Collate
 from django.http import FileResponse, Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -35,9 +36,13 @@ from apps.datasources.models import (
     SCALAR_TYPES,
     CREDENTIAL_KEYS,
     INLINE_TYPES,
+    SSH_FIELDS,
     TYPE_FIELDS,
     DataSource,
     RepoDataSource,
+    credential_binding_for,
+    credential_binding_mismatch,
+    has_http_api_credentials,
     sources_for_studio,
 )
 from apps.datasources.status import (
@@ -417,7 +422,7 @@ def _discard_orphan(before, ds: DataSource | None) -> None:
         pass
 
 
-def _file_urls(ds: DataSource, info: dict, can_manage: bool, studio=None) -> dict:
+def _file_urls(ds: DataSource, info: dict, can_manage: bool, studio=None, org=None) -> dict:
     """Per-row upload/download endpoints.
 
     The two halves resolve differently on purpose. WRITING a shared file always
@@ -426,18 +431,26 @@ def _file_urls(ds: DataSource, info: dict, can_manage: bool, studio=None) -> dic
     developer may download every source their reports already read, without
     being an org admin.
     """
-    org_slug = ds.owner_org.slug
+    want_upload = bool(can_manage and info["upload"])
+    want_download = info.get("status") == "available"
+    if not want_upload and not want_download:
+        return {"upload_url": "", "download_url": ""}
+    org_slug = org.slug if org is not None else (studio.org.slug if studio is not None else ds.owner_org.slug)
+    studio_slug = (
+        studio.slug if (studio is not None and ds.studio_id == studio.pk)
+        else (ds.studio.slug if ds.studio_id else "")
+    )
     write_base = (
         f"/orgs/{org_slug}/settings/datasources/{ds.name}" if ds.org_id
-        else f"/s/{org_slug}/{ds.studio.slug}/api/datasources/{ds.name}"
+        else f"/s/{org_slug}/{studio_slug}/api/datasources/{ds.name}"
     )
     read_base = (
         f"/s/{org_slug}/{studio.slug}/api/datasources/{ds.name}" if studio is not None
         else write_base
     )
     return {
-        "upload_url": f"{write_base}/upload" if (can_manage and info["upload"]) else "",
-        "download_url": f"{read_base}/download" if info.get("status") == "available" else "",
+        "upload_url": f"{write_base}/upload" if want_upload else "",
+        "download_url": f"{read_base}/download" if want_download else "",
     }
 
 
@@ -529,7 +542,10 @@ def credential_fields(decl) -> list[str]:
 
 def persist_credentials(
     request, decl, secrets: dict, *, org_level: bool,
-    new_connection_per_query: bool | None = None, **audit_meta,
+    new_connection_per_query: bool | None = None,
+    allow_post: bool | None = None,
+    allowed_post_paths: list[str] | None = None,
+    **audit_meta,
 ) -> DataSource:
     """Persist credentials without connecting; blank values keep stored secrets."""
     studio, name = request.studio, decl.name
@@ -543,28 +559,45 @@ def persist_credentials(
             # A new studio row shadows the organization's: start from what the
             # studio has been connecting with, so a blank field keeps it.
             shared = DataSource.objects.filter(org=request.org, name=name).first()
+            inherited_cfg = {
+                k: shared.config[k]
+                for k in ("new_connection_per_query", "allow_post", "allowed_post_paths")
+                if shared and k in (shared.config or {})
+            }
             ds = DataSource(
                 studio=studio, name=name,
                 credentials=dict(shared.credentials or {}) if shared else None,
-                config=(
-                    {"new_connection_per_query": shared.config["new_connection_per_query"]}
-                    if shared and "new_connection_per_query" in (shared.config or {})
-                    else None
-                ),
+                config=inherited_cfg or None,
             )
     ds.type = decl.type
     config = dict(ds.config or {})
-    if "new_connection_per_query" in TYPE_FIELDS.get(decl.type, []):
-        if new_connection_per_query is not None:
-            config["new_connection_per_query"] = new_connection_per_query
+    relevant = TYPE_FIELDS.get(decl.type, [])
+    for opt, val in (("new_connection_per_query", new_connection_per_query), ("allow_post", allow_post)):
+        if opt in relevant:
+            if val is not None:
+                config[opt] = val
+        else:
+            config.pop(opt, None)
+    if "allowed_post_paths" in relevant:
+        if allowed_post_paths is not None:
+            config["allowed_post_paths"] = list(allowed_post_paths)
     else:
-        config.pop("new_connection_per_query", None)
-    ds.config = config
+        config.pop("allowed_post_paths", None)
     stored = dict(ds.credentials or {})
     for key in _credential_keys(decl.type):
         value = str(secrets.get(key) or "").strip()
         if value:
             stored[key] = value  # blank = keep current
+    if decl.type == "http_api":
+        if has_http_api_credentials(stored):
+            binding_snap = credential_binding_for({**config, **(decl.config or {}), **stored})
+            if binding_snap is not None:
+                config["credential_binding"] = binding_snap
+        else:
+            config.pop("credential_binding", None)
+    else:
+        config.pop("credential_binding", None)
+    ds.config = config
     ds.credentials = stored or None
     ds.updated_by = request.user
     ds.last_check_at = ds.last_check_ok = None
@@ -576,12 +609,18 @@ def persist_credentials(
 
 def save_credentials(
     request, decl, secrets: dict, *, org_level: bool,
-    new_connection_per_query: bool | None = None, **audit_meta,
+    new_connection_per_query: bool | None = None,
+    allow_post: bool | None = None,
+    allowed_post_paths: list[str] | None = None,
+    **audit_meta,
 ) -> tuple[bool, str]:
     """Keep the assistant and native form's synchronous save-and-test contract."""
     ds = persist_credentials(
         request, decl, secrets, org_level=org_level,
-        new_connection_per_query=new_connection_per_query, **audit_meta,
+        new_connection_per_query=new_connection_per_query,
+        allow_post=allow_post,
+        allowed_post_paths=allowed_post_paths,
+        **audit_meta,
     )
     name, studio = decl.name, request.studio
     ds._check_studio = studio
@@ -604,7 +643,7 @@ def _row(request, st: SourceState, *, studio) -> dict:
     info = _source_info(ds, st) if ds is not None else {"upload": False, "status": ""}
     urls = {"upload_url": "", "download_url": ""}
     if ds is not None:
-        urls = _file_urls(ds, info, can_manage, studio=studio)
+        urls = _file_urls(ds, info, can_manage, studio=studio, org=request.org)
     elif studio is not None and st.type in INLINE_TYPES and (st.declaration.config or {}).get("upload"):
         # No binding yet: the studio route creates it on the first upload.
         urls["upload_url"] = f"/s/{request.org.slug}/{studio.slug}/api/datasources/{st.name}/upload"
@@ -668,6 +707,29 @@ def _configure(request, name: str):
             messages.success(request, f"Credentials for “{name}” removed.")
         return redirect(request.path)
 
+    relevant_fields = TYPE_FIELDS.get(decl.type, [])
+    post_toggle = (
+        request.POST.get("allow_post") in {"true", "on"}
+        if ("allow_post" in request.POST and "allow_post" in relevant_fields)
+        else None
+    )
+    post_paths = None
+    if "allowed_post_paths" in request.POST and "allowed_post_paths" in relevant_fields:
+        from trellum.data.assistant_http_api import ApiRequestRejected, parse_post_paths, validate_post_paths
+
+        raw_paths = request.POST.get("allowed_post_paths")
+        parsed_paths = parse_post_paths(raw_paths)
+        if post_toggle or parsed_paths:
+            try:
+                post_paths = validate_post_paths(raw_paths if post_toggle else parsed_paths)
+            except ApiRequestRejected as exc:
+                if is_settings_request(request):
+                    return settings_error(request, str(exc))
+                messages.error(request, str(exc))
+                return redirect(request.path)
+        else:
+            post_paths = []
+
     if is_settings_request(request):
         ds = persist_credentials(
             request, decl, {k: request.POST.get(k) for k in _credential_keys(decl.type)},
@@ -676,9 +738,11 @@ def _configure(request, name: str):
                 request.POST.get("new_connection_per_query") in {"true", "on"}
                 if (
                     "new_connection_per_query" in request.POST
-                    and "new_connection_per_query" in TYPE_FIELDS.get(decl.type, [])
+                    and "new_connection_per_query" in relevant_fields
                 ) else None
             ),
+            allow_post=post_toggle,
+            allowed_post_paths=post_paths,
         )
         return _saved_response(request, ds, request.studio, configured=True)
     ok, text = save_credentials(
@@ -688,9 +752,11 @@ def _configure(request, name: str):
             request.POST.get("new_connection_per_query") in {"true", "on"}
             if (
                 "new_connection_per_query" in request.POST
-                and "new_connection_per_query" in TYPE_FIELDS.get(decl.type, [])
+                and "new_connection_per_query" in relevant_fields
             ) else None
         ),
+        allow_post=post_toggle,
+        allowed_post_paths=post_paths,
     )
     (messages.success if ok else messages.error)(request, text)
     return redirect(request.path)
@@ -735,6 +801,234 @@ def _saved_response(request, ds, studio=None, *, configured=False, redirect_to=N
         editor_revision=(draft_revision(_editor_state(request, ds.name, studio)) if configured else check_revision(ds, test_studio)),
         org_revision=(draft_revision(_editor_state(request, ds.name, studio, org_target=True)) if configured else ""),
     )
+
+
+def _source_supports_ai(st_type: str, fields: dict) -> bool:
+    from apps.assistant.source_models import SUPPORTED_ASSISTANT_TYPES
+
+    if st_type not in SUPPORTED_ASSISTANT_TYPES:
+        return False
+    if st_type == "postgres" and any(fields.get(k) for k in SSH_FIELDS):
+        return False
+    return True
+
+
+def _principal_counts_label(user_count: int, group_count: int) -> str:
+    """Format concise human counts for AI source access summary rows."""
+    p = "person" if user_count == 1 else "people"
+    g = "group" if group_count == 1 else "groups"
+    return f"{user_count} {p}, {group_count} {g}"
+
+
+def _ai_access_summaries(request, rows, *, studio) -> list[dict]:
+    """Attach batched AI access status to table rows and return up to 25 pending requests."""
+    from apps.assistant.models import OrgSourcePolicy, SourceAccessRequest, SourceReadGrant
+    from apps.orgs.models import PermissionGroupMembership
+
+    ds_ids = [r["ds"].pk for r in rows if r["ds"] is not None]
+    org_ds_ids = [r["ds"].pk for r in rows if r["ds"] is not None and r["ds"].studio_id is None]
+
+    org_policies = {}
+    if org_ds_ids:
+        for p in OrgSourcePolicy.objects.filter(org=request.org, datasource_id__in=org_ds_ids).annotate(
+            user_count=Count("users", distinct=True),
+            group_count=Count("groups", distinct=True),
+        ):
+            org_policies[p.datasource_id] = p
+
+    studio_grants = {}
+    studio_grant_counts = {}
+    if ds_ids:
+        if studio is not None:
+            for g in SourceReadGrant.objects.filter(studio=studio, datasource_id__in=ds_ids).annotate(
+                user_count=Count("users", distinct=True),
+                group_count=Count("groups", distinct=True),
+            ):
+                studio_grants[g.datasource_id] = g
+        else:
+            for ds_id, cnt in (
+                SourceReadGrant.objects.filter(datasource_id__in=ds_ids, enabled=True)
+                .values_list("datasource_id")
+                .annotate(c=Count("pk"))
+            ):
+                studio_grant_counts[ds_id] = cnt
+
+    pending_counts = {}
+    if ds_ids:
+        pending_filter = Q(org=request.org) if studio is None else Q(studio=studio)
+        pending_counts = dict(
+            SourceAccessRequest.objects.filter(pending_filter, datasource_id__in=ds_ids, status=SourceAccessRequest.PENDING)
+            .values_list("datasource_id")
+            .annotate(c=Count("pk"))
+        )
+
+    for r in rows:
+        ds = r["ds"]
+        fields = effective_fields(r["state"].declaration, ds)
+        supported = ds is not None and _source_supports_ai(r["state"].type, fields)
+        r["ai_supported"] = supported
+        r["ai_pending"] = pending_counts.get(ds.pk, 0) if ds is not None else 0
+        r["ai_hidden"] = bool(ds is not None and ds.ai_discoverable is False)
+        has_existing_ai = bool(
+            ds is not None
+            and (
+                (studio is None and ds.pk in org_policies)
+                or (studio is not None and ds.pk in studio_grants)
+                or r["ai_pending"]
+            )
+        )
+        if not supported and not has_existing_ai:
+            r.update(ai_badge="", ai_label="—", ai_detail="", ai_url="")
+            continue
+        if studio is None:
+            r["ai_url"] = f"/orgs/{request.org.slug}/settings/datasources/{quote(ds.name, safe='')}/edit#ai-access"
+            p = org_policies.get(ds.pk)
+            if p and p.enabled:
+                sc = studio_grant_counts.get(ds.pk, 0)
+                detail = _principal_counts_label(p.user_count, p.group_count)
+                if sc:
+                    detail += f" · {sc} studio{'s' if sc != 1 else ''}"
+                if not supported:
+                    r.update(ai_badge="warn", ai_label="Unsupported", ai_detail=detail)
+                else:
+                    r.update(ai_badge="ok", ai_label="Approved", ai_detail=detail)
+            else:
+                r.update(ai_badge="", ai_label="Not approved" if supported else "Unsupported", ai_detail="")
+        else:
+            if ds.studio_id == studio.pk:
+                r["ai_url"] = f"/s/{request.org.slug}/{studio.slug}/settings/datasources/{quote(ds.name, safe='')}/edit#ai-access"
+            else:
+                r["ai_url"] = f"/s/{request.org.slug}/{studio.slug}/settings/assistant-sources?source={ds.pk}"
+            g = studio_grants.get(ds.pk)
+            p = org_policies.get(ds.pk) if ds.studio_id is None else None
+            if not supported:
+                r.update(
+                    ai_badge="warn" if (g and g.enabled) else "",
+                    ai_label="Unsupported",
+                    ai_detail=_principal_counts_label(g.user_count, g.group_count) if (g and g.enabled) else "",
+                )
+            elif ds.studio_id is None and (p is None or not p.enabled):
+                r.update(
+                    ai_badge="warn" if (g and g.enabled) else "",
+                    ai_label="Org approval required",
+                    ai_detail="Needs Org Admin approval",
+                )
+            elif g and g.enabled:
+                r.update(
+                    ai_badge="ok",
+                    ai_label="Enabled",
+                    ai_detail=_principal_counts_label(g.user_count, g.group_count),
+                )
+            else:
+                r.update(
+                    ai_badge="",
+                    ai_label="Not enabled",
+                    ai_detail="Authorized by org ceiling" if (p and p.enabled) else "",
+                )
+
+    pending_qs = (
+        SourceAccessRequest.objects.filter(
+            org=request.org,
+            datasource__org=request.org,
+            datasource__studio__isnull=True,
+            status=SourceAccessRequest.PENDING,
+        )
+        if studio is None
+        else SourceAccessRequest.objects.filter(studio=studio, status=SourceAccessRequest.PENDING)
+    )
+    pending_rows = list(pending_qs.select_related("datasource", "requester", "studio").order_by("created_at")[:25])
+    if not pending_rows:
+        return []
+
+    req_org_ids = [req.datasource_id for req in pending_rows if req.datasource.studio_id is None]
+    req_user_ids = [req.requester_id for req in pending_rows]
+
+    req_policies = {i: org_policies[i] for i in req_org_ids if i in org_policies}
+    missing_req_org_ids = [i for i in req_org_ids if i not in req_policies]
+    if missing_req_org_ids:
+        for p in OrgSourcePolicy.objects.filter(org=request.org, datasource_id__in=missing_req_org_ids).annotate(
+            user_count=Count("users", distinct=True),
+            group_count=Count("groups", distinct=True),
+        ):
+            req_policies[p.datasource_id] = p
+    missing_studio_ids = [
+        req.datasource_id for req in pending_rows
+        if studio is not None and req.datasource_id not in studio_grants
+    ]
+    if missing_studio_ids and studio is not None:
+        for g in SourceReadGrant.objects.filter(studio=studio, datasource_id__in=missing_studio_ids).annotate(
+            user_count=Count("users", distinct=True),
+            group_count=Count("groups", distinct=True),
+        ):
+            studio_grants[g.datasource_id] = g
+    policy_user_pairs = set(
+        OrgSourcePolicy.users.through.objects.filter(
+            orgsourcepolicy__datasource_id__in=req_org_ids, user_id__in=req_user_ids
+        ).values_list("orgsourcepolicy__datasource_id", "user_id")
+    ) if req_org_ids else set()
+    user_group_map: dict[int, set[int]] = {}
+    for uid, gid in PermissionGroupMembership.objects.filter(
+        group__org=request.org, user_id__in=req_user_ids
+    ).values_list("user_id", "group_id"):
+        user_group_map.setdefault(uid, set()).add(gid)
+    policy_group_pairs = set(
+        OrgSourcePolicy.groups.through.objects.filter(
+            orgsourcepolicy__datasource_id__in=req_org_ids
+        ).values_list("orgsourcepolicy__datasource_id", "permissiongroup_id")
+    ) if req_org_ids else set()
+
+    out = []
+    for req in pending_rows:
+        ds = req.datasource
+        configure_url = (
+            f"/orgs/{request.org.slug}/settings/datasources/{quote(ds.name, safe='')}/edit?approve_request={req.pk}#ai-access"
+            if (ds.studio_id is None and request.org_roles.is_org_admin)
+            else f"/s/{request.org.slug}/{req.studio.slug}/settings/datasources/{quote(ds.name, safe='')}/edit?approve_request={req.pk}#ai-access"
+        )
+        decide_url = (
+            f"/orgs/{request.org.slug}/settings/datasources/access-requests/{req.pk}/decide"
+            if studio is None
+            else f"/s/{request.org.slug}/{studio.slug}/settings/assistant-sources/access-requests/{req.pk}/decide"
+        )
+        can_quick_approve = False
+        blocked_reason = ""
+        if studio is None:
+            pol = req_policies.get(ds.pk)
+            if pol is not None and not pol.enabled and (pol.user_count or pol.group_count):
+                blocked_reason = "Disabled org policy has existing people or groups; review and re-enable below."
+                configure_url = f"/orgs/{request.org.slug}/settings/datasources/{quote(ds.name, safe='')}/edit?approve_request={req.pk}#ai-access"
+            else:
+                can_quick_approve = True
+        else:
+            if ds.studio_id is None:
+                pol = req_policies.get(ds.pk)
+                pol_groups = {gid for d_id, gid in policy_group_pairs if d_id == ds.pk}
+                covered = bool(
+                    pol is not None
+                    and pol.enabled
+                    and ((ds.pk, req.requester_id) in policy_user_pairs or (user_group_map.get(req.requester_id, set()) & pol_groups))
+                )
+                if covered:
+                    can_quick_approve = True
+                else:
+                    blocked_reason = "Requires Org Admin approval"
+                    configure_url = f"/orgs/{request.org.slug}/settings/datasources/{quote(ds.name, safe='')}/edit?approve_request={req.pk}#ai-access" if request.org_roles.is_org_admin else ""
+            else:
+                can_quick_approve = True
+            if can_quick_approve:
+                grant = studio_grants.get(ds.pk)
+                if grant is not None and not grant.enabled and (grant.user_count or grant.group_count):
+                    can_quick_approve = False
+                    blocked_reason = "Disabled grant has existing people or groups; review and re-enable before approving."
+                    configure_url = f"/s/{request.org.slug}/{req.studio.slug}/settings/datasources/{quote(ds.name, safe='')}/edit?approve_request={req.pk}#ai-access"
+        out.append({
+            "req": req,
+            "decide_url": decide_url,
+            "configure_url": configure_url,
+            "can_quick_approve": can_quick_approve,
+            "blocked_reason": blocked_reason,
+        })
+    return out
 
 
 @require_studio_role(roles.ADMIN)
@@ -812,6 +1106,7 @@ def settings_page(request, org_slug, studio_slug):  # noqa: ARG001
     names = list(page.object_list)
     by_name = catalog.states_for(request.studio, names)
     rows = [_row(request, by_name[n], studio=request.studio) for n in names]
+    pending_access_requests = _ai_access_summaries(request, rows, studio=request.studio)
     total = page.paginator.count
     unknown_names = catalog.unknown_names(request.studio)
     unknown_more = len(unknown_names) > catalog.UNKNOWN_PAGE
@@ -825,6 +1120,7 @@ def settings_page(request, org_slug, studio_slug):  # noqa: ARG001
             "org": request.org,
             "studio": request.studio,
             "rows": rows,
+            "pending_access_requests": pending_access_requests,
             "unknown": unknown,
             "unknown_more": unknown_more,
             "banner": catalog.banner(request.studio),
@@ -895,6 +1191,7 @@ def org_settings_page(request, org_slug):  # noqa: ARG001
         row = _row(request, _state(ds.name, decl, ds, []), studio=None)
         row["declared_by"] = declared_by
         rows.append(row)
+    pending_access_requests = _ai_access_summaries(request, rows, studio=None)
     total = page.paginator.count
 
     return render(
@@ -904,6 +1201,7 @@ def org_settings_page(request, org_slug):  # noqa: ARG001
             "org": request.org,
             "studio": None,
             "rows": rows,
+            "pending_access_requests": pending_access_requests,
             "form": form,
             "editing": editing,
             "type_fields": TYPE_FIELDS,
@@ -982,7 +1280,8 @@ _EDITOR_FIELD_GROUPS = (
         "host", "port", "database", "path", "upload", "mode", "project", "account",
         "warehouse", "schema", "catalog", "http_path", "secure",
         "new_connection_per_query", "tenant_id", "client_id", "site_url",
-        "credentials_path",
+        "credentials_path", "base_url", "auth_mode", "auth_param", "allow_post",
+        "allowed_post_paths",
     )),
     ("Credentials", (
         "user", "password", "credentials_json", "access_token", "client_secret",
@@ -994,7 +1293,7 @@ _EDITOR_FIELD_GROUPS = (
 )
 _WIDE_EDITOR_FIELDS = {
     "value", "description", "path", "credentials_json", "http_path", "site_url",
-    "ssh_private_key", "ssh_host_key",
+    "base_url", "allowed_post_paths", "ssh_private_key", "ssh_host_key",
 }
 _SECRET_EDITOR_FIELDS = {
     "password", "client_secret", "credentials_json", "access_token",
@@ -1026,7 +1325,7 @@ def _editor_field_groups(form):
     return groups
 
 
-def _editor(request, name, studio=None):
+def _editor(request, name, studio=None, *, ai_access_form_override=None):
     org_page = studio is None
     state = _editor_state(request, name, studio)
     scalar = state.type in SCALAR_TYPES
@@ -1035,8 +1334,15 @@ def _editor(request, name, studio=None):
         if not request.org_roles.is_org_admin:
             raise Http404
         return redirect(_editor_url(request, name, org_page=True))
-    form_kwargs = dict(allow_secret_reference=request.org_roles.is_org_admin, instance=state.binding, studio=studio, org=request.org,
-                       fixed_scope="org" if org_page else "studio")
+    form_kwargs = dict(
+        allow_secret_reference=request.org_roles.is_org_admin,
+        instance=state.binding,
+        studio=studio,
+        org=request.org,
+        fixed_scope="org" if org_page else "studio",
+        declared_type=state.type if credentials_only else None,
+        declared_config=(state.declaration.config or {}) if (credentials_only and state.declaration) else None,
+    )
     scalar_initial = {"name": name, "type": state.type, **{k: v for k, v in (state.declaration.config or {}).items() if k not in {"value", "secret_reference"}}} if scalar and state.declaration else {}
     if scalar and state.declared and (
         state.type == "secret" or scalar_initial.get("secret")
@@ -1045,7 +1351,11 @@ def _editor(request, name, studio=None):
         # A declaration may strengthen protection, but cannot silently remove
         # the saved binding's classification during an ordinary editor save.
         scalar_initial["secret"] = True
-    form = DataSourceForm(request.POST if request.method == "POST" else None, initial=scalar_initial, **form_kwargs)
+    form = DataSourceForm(
+        request.POST if (request.method == "POST" and ai_access_form_override is None) else None,
+        initial=scalar_initial,
+        **form_kwargs,
+    )
     if scalar and state.declared:
         form.initial.update(scalar_initial)
         for key in ("name", "type"):
@@ -1057,12 +1367,31 @@ def _editor(request, name, studio=None):
             form.fields["value"].widget = (SecretTextarea(attrs={"rows": 5}) if state.type in {"text", "json"}
                                             else forms.PasswordInput(render_value=False))
     if credentials_only:
-        # The declaration owns identity/config; only these fields may change.
-        keys = credential_fields(state.declaration)
-        keys += ["new_connection_per_query"] if "new_connection_per_query" in TYPE_FIELDS.get(state.type, []) else []
-        form.fields = {k: form.fields[k] for k in keys}
-        form.initial["new_connection_per_query"] = effective_fields(state.declaration, state.binding).get("new_connection_per_query", False)
-    if request.method == "POST":
+        # The declaration owns identity/config; only credentials + operator overrides may change.
+        eff = effective_fields(state.declaration, state.binding)
+        keys = list(credential_fields(state.declaration))
+        if state.type == "http_api":
+            eff_mode = str(eff.get("auth_mode") or "none").strip().lower() or "none"
+            if eff_mode == "none":
+                keys = [k for k in keys if k not in ("access_token", "user", "password")]
+            elif eff_mode in ("bearer", "header", "query_param"):
+                keys = [k for k in keys if k not in ("user", "password")]
+            elif eff_mode == "basic":
+                keys = [k for k in keys if k != "access_token"]
+        for opt in ("new_connection_per_query", "allow_post", "allowed_post_paths"):
+            if opt in TYPE_FIELDS.get(state.type, []):
+                keys.append(opt)
+        form.fields = {k: form.fields[k] for k in keys if k in form.fields}
+        if "new_connection_per_query" in form.fields:
+            form.initial["new_connection_per_query"] = eff.get("new_connection_per_query", False)
+        if "allow_post" in form.fields:
+            form.initial["allow_post"] = eff.get("allow_post", False)
+        if "allowed_post_paths" in form.fields:
+            raw_paths = eff.get("allowed_post_paths") or []
+            form.initial["allowed_post_paths"] = (
+                "\n".join(str(p) for p in raw_paths) if isinstance(raw_paths, (list, tuple)) else str(raw_paths)
+            )
+    if request.method == "POST" and ai_access_form_override is None:
         if request.POST.get("action") not in {"save", "test_draft", "remove_credentials"}:
             return settings_error(request, "Unknown data source action.")
         if request.POST.get("action") == "remove_credentials" and not credentials_only:
@@ -1086,8 +1415,17 @@ def _editor(request, name, studio=None):
                     if form.cleaned_data.get(key):
                         candidate.credentials[key] = form.cleaned_data[key]
                 candidate.config = dict(candidate.config or {})
-                if "new_connection_per_query" in form.cleaned_data:
-                    candidate.config["new_connection_per_query"] = form.cleaned_data["new_connection_per_query"]
+                for opt in ("new_connection_per_query", "allow_post", "allowed_post_paths"):
+                    if opt in form.cleaned_data:
+                        candidate.config[opt] = form.cleaned_data[opt]
+                if state.type == "http_api":
+                    if has_http_api_credentials(candidate.credentials):
+                        decl_cfg = (state.declaration.config or {}) if state.declaration else {}
+                        snap = credential_binding_for({**candidate.config, **decl_cfg, **candidate.credentials})
+                        if snap is not None:
+                            candidate.config["credential_binding"] = snap
+                    else:
+                        candidate.config.pop("credential_binding", None)
             else:
                 candidate = form.candidate()
             if request.POST.get("action") == "test_draft":
@@ -1101,8 +1439,13 @@ def _editor(request, name, studio=None):
                                      "draft": True}, status=409 if stale else 200)
             if credentials_only:
                 ds = persist_credentials(
-                    request, state.declaration, form.cleaned_data, org_level=org_target,
+                    request,
+                    state.declaration,
+                    form.cleaned_data,
+                    org_level=org_target,
                     new_connection_per_query=form.cleaned_data.get("new_connection_per_query"),
+                    allow_post=form.cleaned_data.get("allow_post") if "allow_post" in form.fields else None,
+                    allowed_post_paths=form.cleaned_data.get("allowed_post_paths") if "allowed_post_paths" in form.fields else None,
                 )
             else:
                 owned = _owned_file(state.binding)
@@ -1122,6 +1465,99 @@ def _editor(request, name, studio=None):
     test_studio = None if state.binding and state.binding.org_id else studio
     test_base = (f"/orgs/{request.org.slug}/settings/datasources" if state.binding and state.binding.org_id
                  else f"/s/{request.org.slug}/{studio.slug}/api/datasources" if studio else "")
+    ai_access_form = None
+    ai_access_action = ""
+    ai_pending_requests = []
+    ai_org_ceiling = None
+    eff_state_fields = effective_fields(state.declaration, state.binding)
+    binding_mismatch = credential_binding_mismatch(state.declaration, state.binding)
+    if state.binding is not None:
+        from apps.assistant.models import OrgSourcePolicy, SourceAccessRequest, SourceReadGrant
+        from apps.assistant.source_grant_forms import OrgSourcePolicyForm, SourceGrantForm
+
+        ai_supported = _source_supports_ai(state.type, eff_state_fields)
+        if org_page:
+            ai_org_ceiling = OrgSourcePolicy.objects.filter(datasource=state.binding, org=request.org).first()
+            pending_qs = SourceAccessRequest.objects.filter(org=request.org, datasource=state.binding, status=SourceAccessRequest.PENDING)
+            has_ai_record = ai_supported or ai_org_ceiling is not None or pending_qs.exists()
+        elif state.binding.studio_id == studio.pk:
+            studio_grant = SourceReadGrant.objects.filter(studio=studio, datasource=state.binding).first()
+            pending_qs = SourceAccessRequest.objects.filter(studio=studio, datasource=state.binding, status=SourceAccessRequest.PENDING)
+            has_ai_record = ai_supported or studio_grant is not None or pending_qs.exists()
+        else:
+            studio_grant = None
+            pending_qs = SourceAccessRequest.objects.none()
+            has_ai_record = False
+
+        if has_ai_record:
+            raw_req_id = request.GET.get("approve_request")
+            approve_req = None
+            if raw_req_id:
+                try:
+                    req_uuid = uuid.UUID(str(raw_req_id))
+                except (ValueError, TypeError):
+                    req_uuid = None
+                if req_uuid is not None:
+                    req_filter = Q(pk=req_uuid, datasource=state.binding, status=SourceAccessRequest.PENDING)
+                    req_filter &= Q(org=request.org) if org_page else Q(studio=studio)
+                    approve_req = SourceAccessRequest.objects.filter(req_filter).select_related("requester", "studio").first()
+
+            if org_page:
+                if ai_access_form_override is not None:
+                    ai_access_form = ai_access_form_override
+                else:
+                    ai_access_form = OrgSourcePolicyForm(
+                        org=request.org,
+                        datasource=state.binding,
+                        policy=ai_org_ceiling,
+                        base_url=f"/orgs/{request.org.slug}/settings/datasources/principals",
+                        approve_request=approve_req,
+                        auto_id="id_ai_%s",
+                    )
+                _prepare_form_errors(ai_access_form)
+                ai_access_action = f"/orgs/{request.org.slug}/settings/datasources/{quote(name, safe='')}/access"
+                soc3_blocked = bool(
+                    ai_org_ceiling is not None
+                    and not ai_org_ceiling.enabled
+                    and (ai_org_ceiling.users.exists() or ai_org_ceiling.groups.exists())
+                )
+                ai_pending_requests = [
+                    {
+                        "req": req,
+                        "decide_url": f"/orgs/{request.org.slug}/settings/datasources/access-requests/{req.pk}/decide",
+                        "configure_url": f"?approve_request={req.pk}#ai-access",
+                        "can_quick_approve": not soc3_blocked,
+                        "blocked_reason": "Disabled org policy has existing people or groups; review and save changes below." if soc3_blocked else "",
+                    }
+                    for req in pending_qs.select_related("requester", "studio").order_by("created_at")[:25]
+                ]
+            elif state.binding.studio_id == studio.pk:
+                ai_access_form = SourceGrantForm(
+                    studio=studio,
+                    grant=studio_grant,
+                    base_url=f"/s/{request.org.slug}/{studio.slug}/settings/assistant-sources",
+                    approve_request=approve_req,
+                    initial={"datasource": state.binding.pk},
+                    auto_id="id_ai_%s",
+                )
+                _prepare_form_errors(ai_access_form)
+                ai_access_action = f"/s/{request.org.slug}/{studio.slug}/settings/assistant-sources"
+                soc3_blocked = bool(
+                    studio_grant is not None
+                    and not studio_grant.enabled
+                    and (studio_grant.users.exists() or studio_grant.groups.exists())
+                )
+                ai_pending_requests = [
+                    {
+                        "req": req,
+                        "decide_url": f"/s/{request.org.slug}/{studio.slug}/settings/assistant-sources/access-requests/{req.pk}/decide",
+                        "configure_url": f"?approve_request={req.pk}#ai-access",
+                        "can_quick_approve": not soc3_blocked,
+                        "blocked_reason": "Disabled grant has existing people or groups; review and save changes below." if soc3_blocked else "",
+                    }
+                    for req in pending_qs.select_related("requester", "studio").order_by("created_at")[:25]
+                ]
+    render_status = 400 if (ai_access_form_override is not None and ai_access_form_override.errors) else 200
     return render(request, "datasources/edit.html", {
         "org": request.org, "studio": studio, "org_page": org_page, "state": state,
         "form": form, "credentials_only": credentials_only, "scalar": scalar,
@@ -1129,8 +1565,15 @@ def _editor(request, name, studio=None):
         "wide_fields": _WIDE_EDITOR_FIELDS,
         "secret_fields": _SECRET_EDITOR_FIELDS,
         "can_org": credentials_only and request.org_roles.is_org_admin,
-        "facts": [(k.replace("_", " ").title(), v) for k, v in effective_fields(state.declaration, state.binding).items()
-                  if k not in CREDENTIAL_KEYS],
+        "facts": [
+            (
+                k.replace("_", " ").title(),
+                ", ".join(str(x) for x in v) if isinstance(v, (list, tuple)) else v,
+            )
+            for k, v in eff_state_fields.items()
+            if k not in CREDENTIAL_KEYS and k != "credential_binding"
+        ],
+        "credential_binding_mismatch": binding_mismatch,
         "badge": badge, "label": label, "detail": _status_detail(state),
         "revision": draft_revision(state),
         "saved_revision": check_revision(state.binding, test_studio) if state.binding else "",
@@ -1138,7 +1581,11 @@ def _editor(request, name, studio=None):
         "org_revision": draft_revision(_editor_state(request, name, studio, org_target=True)) if credentials_only else "",
         "list_url": request.path.rsplit("/", 2)[0], "type_fields": TYPE_FIELDS,
         "max_upload_bytes": instance_config.max_upload_bytes(),
-    })
+        "ai_access_form": ai_access_form,
+        "ai_access_action": ai_access_action,
+        "ai_pending_requests": ai_pending_requests,
+        "ai_org_ceiling": ai_org_ceiling,
+    }, status=render_status)
 
 
 @require_studio_role(roles.ADMIN)

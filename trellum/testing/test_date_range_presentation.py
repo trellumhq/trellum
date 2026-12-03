@@ -181,7 +181,7 @@ def _check_floating(page, report_url, phone=False):
     hourly = _bar(page, 'hourly')
     trigger = hourly.locator('.fw-date-trigger')
     initial_height = trigger.bounding_box()['height']
-    assert initial_height == 31  # Measured on the unchanged dependency baseline.
+    assert initial_height == 34  # Aligned with .fw-filter-bar .ss-main (min-height: 34px).
     trigger.click()
     _assert_fits(page)
     popover = hourly.locator('.fw-date-popover')

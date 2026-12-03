@@ -68,8 +68,8 @@
             }
             position.textContent = 'Slide ' + (index + 1) + ' of ' + slides.length;
             previous.disabled = index === 0; next.disabled = index === slides.length - 1;
-            if (write && window.location.hash !== '#' + slides[index].id) {
-                history.pushState(history.state, '', '#' + slides[index].id);
+            if (write && window.location.origin !== 'null' && window.location.hash !== '#' + slides[index].id) {
+                try { history.pushState(history.state, '', '#' + slides[index].id); } catch (error) {}
             }
             if (focus) {
                 slides[index].querySelector('h2').focus({preventScroll: presenting || paged});
@@ -78,15 +78,28 @@
         }
         links.forEach(function (link) {
             link.addEventListener('click', function (event) {
-                if (!(paged || presenting) || event.defaultPrevented || event.button !== 0 ||
+                if (event.defaultPrevented || event.button !== 0 ||
                         event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-                event.preventDefault();
-                show(links.indexOf(link), true, true);
+                if (paged || presenting) {
+                    event.preventDefault();
+                    show(links.indexOf(link), true, true);
+                    return;
+                }
+                if (window.parent !== window && window.location.origin === 'null') {
+                    event.preventDefault();
+                    var targetIdx = links.indexOf(link);
+                    if (targetIdx >= 0 && slides[targetIdx]) {
+                        slides[targetIdx].scrollIntoView({block: 'start', behavior: 'instant'});
+                        slides[targetIdx].querySelector('h2').focus({preventScroll: true});
+                    }
+                }
             });
         });
+        var prePresentPaged = false;
         function enter(event) {
             if (presenting) return;
             opener = event.currentTarget;
+            prePresentPaged = paged;
             presenting = true; nativeEntered = false;
             if (slideView) paged = true;
             document.body.classList.add('fw-presenting');
@@ -107,6 +120,7 @@
         function leave() {
             if (!presenting) return;
             presenting = false;
+            if (slideView) paged = prePresentPaged;
             document.body.classList.remove('fw-presenting');
             deck.removeAttribute('role'); deck.removeAttribute('aria-modal'); deck.removeAttribute('aria-label');
             present.hidden = false; exit.hidden = true; notice.textContent = '';
@@ -122,6 +136,9 @@
                 nativeEntered = true;
                 if (!presenting && document.exitFullscreen) document.exitFullscreen().catch(function () {});
             } else if (nativeEntered && presenting) leave();
+        });
+        document.addEventListener('trellum:exit-presentation', function () {
+            if (presenting) leave();
         });
         window.addEventListener('hashchange', fromLocation);
         window.addEventListener('popstate', fromLocation);
@@ -151,9 +168,12 @@
                 var focusable = Array.from(deck.querySelectorAll('button:not(:disabled),a[href],input:not(:disabled),select:not(:disabled),textarea:not(:disabled),[tabindex="0"],[contenteditable]:not([contenteditable="false"])'))
                     .filter(function (el) { return el.getClientRects().length > 0; });
                 var first = focusable[0], last = focusable[focusable.length - 1];
-                if (event.shiftKey && (document.activeElement === first || document.activeElement.tagName === 'H2')) {
+                if (!first) { event.preventDefault(); return; }
+                var slideFocusables = slides[index] ? Array.from(slides[index].querySelectorAll('button:not(:disabled),a[href],input:not(:disabled),select:not(:disabled),textarea:not(:disabled),[tabindex="0"],[contenteditable]:not([contenteditable="false"])'))
+                    .filter(function (el) { return el.getClientRects().length > 0; }) : [];
+                if (event.shiftKey && (document.activeElement === first || document.activeElement.tagName === 'H2' || !deck.contains(document.activeElement))) {
                     event.preventDefault(); last.focus();
-                } else if (!event.shiftKey && document.activeElement === last) {
+                } else if (!event.shiftKey && (document.activeElement === last || !deck.contains(document.activeElement) || (document.activeElement.tagName === 'H2' && !slideFocusables.length))) {
                     event.preventDefault(); first.focus();
                 }
             }

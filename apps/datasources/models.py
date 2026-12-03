@@ -50,6 +50,11 @@ ENV_SUFFIXES = {
     "ssh_password": "SSH_PASSWORD",
     "ssh_host_key": "SSH_HOST_KEY",
     "new_connection_per_query": "NEW_CONNECTION_PER_QUERY",
+    "base_url": "BASE_URL",
+    "auth_mode": "AUTH_MODE",
+    "auth_param": "AUTH_PARAM",
+    "allow_post": "ALLOW_POST",
+    "allowed_post_paths": "ALLOWED_POST_PATHS",
 }
 
 
@@ -64,6 +69,7 @@ CONFIG_KEYS = {
     "tenant_id", "client_id", "site_url", "credentials_path",
     "ssh_host", "ssh_port", "ssh_user", "ssh_host_key",
     "new_connection_per_query",
+    "base_url", "auth_mode", "auth_param", "allow_post", "allowed_post_paths",
 }
 CREDENTIAL_KEYS = {
     "value",
@@ -98,6 +104,7 @@ REQUIRED_FIELDS = {
     "duckdb": ["path"],
     "file": ["path"],
     "image": ["path"],
+    "http_api": ["base_url"],
 }
 
 #: ALL fields that are relevant per type — the settings form shows exactly
@@ -133,6 +140,7 @@ TYPE_FIELDS = {
     "file": ["path", "upload", "mode"],
     "image": ["path", "upload"],
     "onedrive": ["tenant_id", "client_id", "client_secret", "site_url", "path"],
+    "http_api": ["base_url", "auth_mode", "auth_param", "allow_post", "allowed_post_paths", "access_token", "user", "password"],
 }
 
 TYPE_FIELDS.update({kind: ["value", "secret", "secret_reference"] for kind in SCALAR_TYPES})
@@ -156,7 +164,7 @@ GIT_MANAGED_PREFIX = "reports/"
 ORG_ALLOWED_TYPES = (
     "postgres", "mysql", "vertica", "clickhouse", "sqlserver", "redshift",
     "trino", "databricks", "snowflake", "bigquery", "google_sheets",
-    "onedrive", "sqlite", "duckdb", "file", "image", *SCALAR_TYPES,
+    "onedrive", "sqlite", "duckdb", "file", "image", "http_api", *SCALAR_TYPES,
 )
 
 
@@ -167,6 +175,80 @@ def missing_required(type_: str, fields: dict) -> list[str]:
         for key in REQUIRED_FIELDS.get(type_, [])
         if not str(fields.get(key) or "").strip()
     ]
+
+
+def http_api_origin(base_url: str) -> str:
+    """Canonical ``scheme://host:port`` origin for HTTP API credential binding."""
+    from urllib.parse import urlsplit
+
+    raw = str(base_url or "").strip()
+    if not raw:
+        return ""
+    parsed = urlsplit(raw)
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in ("http", "https") or not parsed.hostname:
+        return ""
+    try:
+        port = parsed.port or (443 if scheme == "https" else 80)
+    except ValueError:
+        return ""
+    host = parsed.hostname.lower()
+    if ":" in host:
+        host = f"[{host}]"
+    return f"{scheme}://{host}:{port}"
+
+
+def has_http_api_credentials(credentials: dict | None) -> bool:
+    """True when any HTTP API credential field holds a non-empty secret/user."""
+    creds = credentials or {}
+    return any(str(creds.get(k) or "") != "" for k in ("access_token", "user", "password"))
+
+
+def credential_binding_for(fields: dict) -> dict | None:
+    """Origin + auth_mode snapshot that stored HTTP API credentials are bound to."""
+    if not has_http_api_credentials(fields):
+        return None
+    return {
+        "origin": http_api_origin(str(fields.get("base_url") or "")),
+        "auth_mode": str(fields.get("auth_mode") or "none").strip().lower() or "none",
+    }
+
+
+def credential_binding_mismatch(declaration, binding) -> str | None:
+    """Fail-closed check that stored HTTP API credentials match the effective endpoint.
+
+    When a repository declaration overrides ``base_url`` or ``auth_mode`` (or
+    a portal source changes them without re-saving credentials), stored bearer
+    tokens or Basic passwords must not be silently forwarded to a different
+    origin or auth header.
+    """
+    if binding is None or getattr(binding, "type", None) != "http_api":
+        return None
+    creds = getattr(binding, "credentials", None) or {}
+    if not has_http_api_credentials(creds):
+        return None
+    b_cfg = getattr(binding, "config", None) or {}
+    d_cfg = getattr(declaration, "config", None) or {} if declaration is not None else {}
+    eff_base_url = str(d_cfg.get("base_url") or b_cfg.get("base_url") or "")
+    eff_mode = str(d_cfg.get("auth_mode") or b_cfg.get("auth_mode") or "none").strip().lower() or "none"
+    eff_origin = http_api_origin(eff_base_url)
+    bound = b_cfg.get("credential_binding")
+    if not isinstance(bound, dict):
+        if declaration is not None:
+            return (
+                "Repository declaration defines or overrides this HTTP API source, "
+                "but stored credentials have not been confirmed against the effective endpoint and auth mode. "
+                "Re-save credentials in Data Sources to confirm."
+            )
+        return None
+    bound_origin = http_api_origin(str(bound.get("origin") or ""))
+    bound_mode = str(bound.get("auth_mode") or "").strip().lower()
+    if not eff_origin or bound_origin != eff_origin or bound_mode != eff_mode:
+        return (
+            "HTTP API base URL or auth mode changed since credentials were saved. "
+            "Re-save credentials in Data Sources before testing or running this source."
+        )
+    return None
 
 
 class DataSource(models.Model):
@@ -187,6 +269,7 @@ class DataSource(models.Model):
         ("file", "Data file (CSV/Excel)"),
         ("image", "Image (logo, background, asset)"),
         ("onedrive", "OneDrive / SharePoint"),
+        ("http_api", "HTTP API (read-only)"),
     ]
 
     # Exactly one of (studio, org) is set. Studio sources belong to one
@@ -217,6 +300,11 @@ class DataSource(models.Model):
     #: Set on rows that predate declaration sync; cleared by the studio's first
     #: sync so an undeclared row reads as "not in repo" only once that is known.
     awaiting_first_sync = models.BooleanField(default=False)
+    ai_discoverable = models.BooleanField(
+        null=True,
+        blank=True,
+        help_text="When false, unauthorized users and AI chat are not told this source exists.",
+    )
 
     class Meta:
         constraints = [
@@ -240,6 +328,10 @@ class DataSource(models.Model):
     def owner_org(self):
         return self.org if self.org_id else self.studio.org
 
+    @property
+    def is_ai_discoverable(self) -> bool:
+        return self.ai_discoverable is not False
+
     def __str__(self) -> str:
         owner = self.studio if self.studio_id else self.org
         return f"{owner}/{self.name} ({self.type})"
@@ -257,10 +349,33 @@ class DataSource(models.Model):
     def scrub(self, text: str) -> str:
         """``text`` with every stored secret replaced -- for driver errors,
         which may echo their connection arguments. The user name stays."""
-        for key, secret in (self.credentials or {}).items():
-            if key != "user" and secret:
-                text = text.replace(str(secret), "***")
-        return text
+        import base64
+        import json
+
+        from trellum.data.assistant_http_api import expand_secret_variants, scrub_with_variants
+
+        raw_vals: list[object] = []
+        creds = self.credentials or {}
+        for key, secret in creds.items():
+            if key == "user" or secret is None or secret == "":
+                continue
+            raw_vals.append(secret)
+            if key == "credentials_json":
+                try:
+                    parsed = json.loads(str(secret))
+                    if isinstance(parsed, dict):
+                        for k in ("private_key", "private_key_id", "client_secret"):
+                            v = parsed.get(k)
+                            if v is not None and v != "":
+                                raw_vals.append(v)
+                except ValueError:
+                    pass
+        user = str(creds.get("user") or "")
+        password = str(creds.get("password") or "")
+        if password:
+            raw_vals.append(base64.b64encode(f"{user}:{password}".encode("utf-8")).decode("ascii"))
+        variants = expand_secret_variants(raw_vals, min_len=1)
+        return scrub_with_variants(text, variants, replacement="***")
 
     @property
     def is_configured(self) -> bool:

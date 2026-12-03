@@ -246,7 +246,7 @@
     function mark(title, url) {
         document.title = title + ' — trellum';
         if (window.TrellumConsoleShell) window.TrellumConsoleShell.setPageTitle(title);
-        document.querySelectorAll('.tl-console-nav-link').forEach(function (link) {
+        document.querySelectorAll('.tl-console-nav-section .tl-console-nav-link').forEach(function (link) {
             var path = new URL(link.href).pathname;
             var active = path === url.pathname || (/\/metrics\/?$/.test(path) && /\/metrics\/comparison\/?$/.test(url.pathname));
             link.classList.toggle('active', active);
@@ -289,14 +289,19 @@
     }
     function navigate(url, options) {
         options = options || {};
+        if (!options.pop && !pending && url.href === here) {
+            var close = document.querySelector('[data-console-close]');
+            if (close) close.click();
+            return;
+        }
         if (!options.guarded && !leave()) return;
         if (window.TrellumConsoleShell.cancelNavigation) window.TrellumConsoleShell.cancelNavigation();
         if (!options.pop) savePosition();
         if (request) request.abort();
         if (feedback) feedback.dispose();
         var id = ++generation; request = new AbortController();
-        unmount(); pending = true; here = url.href;
-        if (!options.pop) { ++index; history.pushState(entry([0, 0]), '', url.href); }
+        var oldTitle = (document.querySelector('[data-console-page-title]') || {}).textContent || document.title.replace(/\s+—\s+trellum$/, '') || 'Metrics';
+        unmount(); pending = true;
         mark('Metrics', url);
         var flightFeedback = feedback = window.TrellumNavigationFeedback.start({ root: main, label: 'Metrics', signal: request.signal });
         var timeout = setTimeout(function () { if (id === generation) request.abort(); }, 30000);
@@ -310,6 +315,9 @@
             if (new URL(data.url, location.origin).href !== url.href || typeof data.html !== 'string') throw new Error('Invalid fragment');
             await flightFeedback.beforeCommit();
             if (id !== generation) return;
+            here = url.href;
+            if (!options.pop) { ++index; history.pushState(entry([0, 0]), '', url.href); }
+            else if (typeof options.index === 'number') { index = options.index; }
             main.replaceChildren(clean(data.html)); mark(data.title, url);
             mount();
             return ready.then(async function () {
@@ -329,12 +337,24 @@
             if (id !== generation) return;
             flightFeedback.dispose(); feedback = null;
             pending = false;
+            mark(oldTitle, new URL(here));
+            if (options.pop && typeof options.index === 'number' && index !== options.index) {
+                restoring = true;
+                history.go(index - options.index);
+            }
             // The retained page can be used again after a failed read.
             mount();
             var waiting = main.querySelector('.tl-console-navigation-status'); if (waiting) waiting.remove();
-            main.insertAdjacentHTML('beforeend', '<p role="alert">This page could not load. Open it directly to retry or sign in again.</p>');
+            var oldErr = main.querySelector('[data-metrics-navigation-error]'); if (oldErr) oldErr.remove();
+            var errBox = document.createElement('div');
+            errBox.dataset.metricsNavigationError = '';
+            var errMsg = document.createElement('p');
+            errMsg.setAttribute('role', 'alert');
+            errMsg.textContent = 'This page could not load. Open it directly to retry or sign in again.';
             var link = document.createElement('a'); link.href = url.href; link.dataset.consoleNative = '1';
-            link.textContent = 'Open page directly'; main.append(link);
+            link.textContent = 'Open page directly';
+            errBox.append(errMsg, link);
+            main.append(errBox);
         }).finally(function () { clearTimeout(timeout); });
     }
 
@@ -353,8 +373,7 @@
         var url = new URL(saved.url);
         if (!inPair(url)) { location.reload(); return; }
         if (!leave()) { restoring = true; history.go(index - saved.index); return; }
-        index = saved.index;
-        navigate(url, { pop: true, guarded: true, position: saved.position });
+        navigate(url, { pop: true, guarded: true, index: saved.index, position: saved.position });
     });
     document.addEventListener('console:native-start', function () {
         ++generation; if (request) request.abort(); if (feedback) feedback.dispose(); unmount();

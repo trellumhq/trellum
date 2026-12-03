@@ -19,8 +19,10 @@
    Report documents may load the shared shell stylesheet, whose `.tl-console-*`
    variables are locally scoped and never inherit the report palette. */
 :where(html[data-theme="light"]) body.mgmt, body.mgmt {
+    -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; text-rendering: optimizeLegibility;
+    --body-weight: 400;
     --bg: #F6F7F8; --bg-card: #ffffff; --bg-hover: #EEF1F3;
-    --text: #172126; --text2: #475569; --text3: #64748b;
+    --text: #172126; --text2: #475569; --text3: #5b6778;
     --accent: #0F766E; --accent-soft: rgba(15,118,110,0.10); --accent-ink: #0F766E; --on-accent: #ffffff;
     --primary: #0F766E; --primary-hover: #115E59;
     --green: #15803d; --red: #b91c1c; --blue: #1d4ed8; --warn: #92400e;
@@ -32,8 +34,9 @@
     --scope-studio: #7468d2; --scope-studio-soft: rgba(116,104,210,0.10);
 }
 :where(html[data-theme="dark"]) body.mgmt {
+    --body-weight: 500;
     --bg: #111315; --bg-card: #181B1F; --bg-hover: #23272D;
-    --text: #F3F4F6; --text2: #A7ADB8; --text3: #8f96a3;
+    --text: #F0F2F5; --text2: #A7ADB8; --text3: #8f96a3;
     --accent: #0F766E; --accent-soft: rgba(45,212,191,0.12); --accent-ink: #2DD4BF; --on-accent: #ffffff;
     --primary: #0F766E; --primary-hover: #115E59;
     --green: #00c48c; --red: #F87171; --blue: #4C8BF5; --warn: #fbbf24;
@@ -44,6 +47,18 @@
     --scope-org: #2DD4BF; --scope-org-soft: rgba(45,212,191,0.12);
     --scope-studio: #9D8FF2; --scope-studio-soft: rgba(157,143,242,0.12);
 }
+:where(html[data-theme="dark"]) body.mgmt :is(small, .muted, .subtitle) { font-weight: 400; }
+:where(html[data-theme="dark"]) body.mgmt :is(strong, b, th) { font-weight: 700; }
+html[data-theme="light"] {
+    color-scheme: light;
+    background: #F6F7F8;
+    scrollbar-color: #CBD5E1 transparent;
+}
+html[data-theme="dark"] {
+    color-scheme: dark;
+    background: #111315;
+    scrollbar-color: #30363D transparent;
+}
 
 /* ── Non-color tokens ────────────────────────────────────────────────────── */
 :root {
@@ -53,11 +68,13 @@
        the defaults every other surface inherits. */
     --scope-org: #0D9488; --scope-org-soft: rgba(13,148,136,0.10);
     --scope-studio: #7C6FE0; --scope-studio-soft: rgba(124,111,224,0.10);
-    --font: 'Inter', -apple-system, 'Segoe UI', sans-serif;
+    --font: 'DM Sans', 'Inter', -apple-system, 'Segoe UI', sans-serif;
     --mono: 'SF Mono', 'Cascadia Code', 'Consolas', monospace;
     --fs-xs: 12px; --fs-sm: 12px; --fs-md: 13px; --fs-base: 14px;
     --fs-lg: 16px; --fs-xl: 24px;
     --r-sm: 8px; --r-md: 8px; --r-lg: 10px;
+    --r-result: 12px; --r-overlay: 16px;
+    --shadow-overlay: 0 8px 24px rgba(0,0,0,.18);
     --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px; --sp-6: 32px;
     --speed: 0.15s;
     --z-nav: 50; --z-menu: 60; --z-toast: 100; --z-overlay: 200; --z-drawer: 201;
@@ -364,7 +381,7 @@ body.mgmt main .shell-menu form.inline > select { flex: 1 1 0; }
 /* The cross-layer jump reads in the TARGET layer's color. */
 .settings-side-foot .foot-scope-org { color: var(--scope-org); font-weight: 600; }
 .scope-chip {
-    display: inline-block; width: fit-content;
+    display: inline-block; width: fit-content; white-space: nowrap;
     font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase;
     letter-spacing: 0.06em; padding: 2px 8px; border-radius: var(--r-sm);
 }
@@ -434,9 +451,9 @@ body.mgmt main .shell-menu form.inline > select { flex: 1 1 0; }
    that stay inside the portal.) */
 
 /* ── Base ────────────────────────────────────────────────────────────────── */
-.ui body, body.ui {
+.ui body, body.ui, body.mgmt {
     margin: 0;
-    font: var(--fs-base)/1.5 var(--font);
+    font: var(--body-weight, 400) var(--fs-base)/1.5 var(--font);
     background: var(--bg);
     color: var(--text);
 }
@@ -511,6 +528,8 @@ body.mgmt main th,
     .page-head, .page-head-row { margin-bottom: 12px; }
     .page-head-row { align-items: flex-start; gap: 8px; }
     .page-head-row > .spacer { display: none; }
+    .page-kicker { display: flex; flex-wrap: wrap; align-items: center; column-gap: 6px; }
+    .page-kicker a { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; }
     .page-sub { margin-bottom: 10px; }
     .scope-banner { padding: 6px 10px; font-size: var(--fs-sm); }
     .scope-banner-text { overflow-wrap: anywhere; }
@@ -1010,11 +1029,11 @@ details.ui-panel[open] > summary { margin-bottom: 12px; }
 .ui-panel.flush { padding: 0; }
 .ui-card {
     background: var(--bg-card); border: 1px solid var(--border);
-    border-radius: var(--r-lg); padding: 16px; box-shadow: var(--shadow);
+    border-radius: var(--r-lg); padding: 16px; box-shadow: none;
     transition: box-shadow var(--speed), transform var(--speed);
 }
 a.ui-card { display: block; color: inherit; text-decoration: none; }
-.ui-card.interactive:hover { box-shadow: var(--shadow-hover); transform: translateY(-2px); }
+.ui-card.interactive:hover { border-color: var(--accent); }
 
 /* ── Stat tiles (overview KPI row) ─────────────────────────────────────────
    Promoted verbatim from the page-local copies pasted into Experiments and
@@ -1149,16 +1168,22 @@ a.ui-card { display: block; color: inherit; text-decoration: none; }
 /* Keep the file and its two frequent actions together; secondary actions
    use a top-layer popover so table scrolling cannot clip them. */
 .ds-table { table-layout: fixed; }
-.ds-table th:first-child { width: 29%; }
-.ds-table th:nth-child(2) { width: 100px; }
-.ds-table th:nth-child(3) { width: 110px; }
-.ds-table th:nth-child(5) { width: 85px; }
-.ds-table th:last-child { width: 120px; }
+.ds-table th:first-child { width: 24%; }
+.ds-table th:nth-child(2) { width: 122px; }
+.ds-table th:nth-child(3) { width: 112px; }
+.ds-table th:nth-child(5) { width: 132px; }
+.ds-table th:nth-child(6) { width: 175px; }
+.ds-table th:last-child { width: 104px; }
 .ds-table td.ds-actions { white-space: normal; }
 .ds-actions > .ui-btn + .ui-btn { margin-top: 6px; }
 .ds-table td { overflow-wrap: anywhere; }
 .ds-table .ui-chip, .ds-table .ui-badge { max-width: 100%; white-space: normal; }
 .ds-table [data-ds-detail] { display: block; margin-top: 4px; }
+.ds-ai-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.ds-ai-detail { display: block; margin-top: 4px; font-size: var(--fs-sm); }
+#ds-editor-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 12px; }
+#ds-editor-status [data-ds-result]:empty { display: none; }
+#ds-editor-status [data-ds-result] { flex-basis: 100%; }
 .ds-file { margin-top: 10px; }
 .ds-file [data-ds-filename] { display: block; overflow-wrap: anywhere; }
 .ds-file-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
@@ -1203,9 +1228,18 @@ body.mgmt .ds-action-menu form.inline { display: block; }
    loads this same stylesheet and styles its own chrome in portal.css.
    ========================================================================= */
 * { box-sizing: border-box; }
-/* Always reserve the scrollbar on BOTH surfaces so the centred rails
-   (.shell-inner, main) don't shift sideways between short and long pages. */
-html { overflow-y: scroll; }
+/* Scroll only when content overflows, with one consistent thin themed scrollbar
+   across catalog, management, workspace, and report views. */
+html { overflow-y: auto; scrollbar-width: thin; scrollbar-gutter: stable; }
+html::-webkit-scrollbar { width: 8px; height: 8px; }
+html::-webkit-scrollbar-track { background: transparent; }
+html::-webkit-scrollbar-thumb {
+    background: #CBD5E1; border-radius: 999px;
+    border: 2px solid transparent; background-clip: content-box;
+}
+html::-webkit-scrollbar-thumb:hover { background: #94A3B8; background-clip: content-box; }
+html[data-theme="dark"]::-webkit-scrollbar-thumb { background: #30363D; background-clip: content-box; }
+html[data-theme="dark"]::-webkit-scrollbar-thumb:hover { background: #4B5563; background-clip: content-box; }
 
 body.mgmt {
     margin: 0;
@@ -1396,6 +1430,12 @@ code.copy {
 .impersonation-banner button {
     background: #fff; color: #000; border-color: #fff; padding: 4px 10px;
 }
+[data-theme="dark"] .impersonation-banner {
+    color: #111827;
+}
+[data-theme="dark"] .impersonation-banner button {
+    background: #111827; color: #fff; border-color: #111827;
+}
 
 @media (max-width: 768px) {
     :root { --page-gutter: 16px; }
@@ -1403,6 +1443,8 @@ code.copy {
     .panel { overflow-x: auto; }
     .impersonation-banner { padding: 8px 12px; }
 }
+
+.generated-retention-settings summary { cursor: pointer; padding-block: 8px; }
 
 @media (max-width: 767px) {
     /* The record-card table is already width-contained; the surrounding
@@ -1417,6 +1459,9 @@ code.copy {
     body.mgmt main select:not([hidden]) { min-height: 44px; }
     body.mgmt main input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
     body.mgmt main textarea { min-height: 44px; }
+    body.mgmt .chat-delete-confirmation .ui-check-row,
+    body.mgmt .chat-retention-confirmation .ui-check-row { min-height: 44px; }
+    .generated-retention-settings summary { min-height: 44px; padding-block: 12px; box-sizing: border-box; }
 }
 
 .settings-form-status{display:inline-block;margin-left:10px;font-size:.875rem}.settings-form-error{display:block;color:var(--danger,#b42318);font-size:.875rem;margin-top:4px}form[data-settings-state="error"] .settings-form-status{color:var(--danger,#b42318)}
@@ -1435,3 +1480,11 @@ body.mgmt .invitation-resend .settings-form-status { display: block; margin: 8px
 .auth-brand-mark g { stroke: var(--text2); }
 .auth-brand-mark circle { fill: var(--accent-ink); }
 .auth-brand-mark .studio { fill: var(--scope-studio); }
+
+/* Frozen report host uses the package-owned opaque frame. */
+.assistant-native-frame { background: var(--bg); }
+.assistant-native-frame iframe { display: block; width: 100%; height: 75vh; min-height: 420px; border: 0; background: var(--bg); color-scheme: inherit; }
+.assistant-native-frame[data-native-fit] iframe { min-height: 0; }
+html:has([data-native-report]) { overflow-y: auto; }
+[data-native-licence] { margin-top: 16px; }
+[data-native-licence] pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow: auto; }

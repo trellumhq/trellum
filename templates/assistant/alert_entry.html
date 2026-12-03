@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}Open alert chat · Trellum{% endblock %}
+{% block content %}
+<div class="ui-form-rail"><header class="page-head"><h1>Open alert chat</h1><p>{{ run.title|default:run.rule.name }}</p></header>
+<section class="ui-form-section"><p>Open your private report conversation for this alert. Repeated visits reuse the same conversation.</p>
+{% if limit %}<p role="alert">{{ limit.error }}</p><a class="ui-btn ghost" href="{{ limit.manage_url }}" data-console-nav>Manage my chats</a>{% endif %}
+<form method="post">{% csrf_token %}<button class="ui-btn primary" type="submit">Open alert chat</button></form></section></div>
+{% endblock %}

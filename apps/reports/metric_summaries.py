@@ -51,7 +51,7 @@ def _revisions(studio):
 
 
 def _reports(studio):
-    return regular_reports(Report.objects.filter(studio=studio, present_in_scan=True, kind=Report.KIND_REPORT,
+    return regular_reports(Report.objects.filter(studio=studio, present_in_scan=True, kind=Report.KIND_REPORT, native_artifact__isnull=True,
                                  data_expired_at__isnull=True))
 
 

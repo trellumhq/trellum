@@ -14,10 +14,11 @@ directory trees under the data volume.
 from __future__ import annotations
 
 from pathlib import Path
+import uuid
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.core.validators import RegexValidator, URLValidator
+from django.core.validators import MaxValueValidator, MinValueValidator, RegexValidator, URLValidator
 from django.db import models
 
 from apps.core import roles
@@ -87,6 +88,18 @@ class Organization(ImmutableSlugMixin):
     #: never chose. Resolve them through apps.core.retention.built_window /
     #: upload_window, never by reading these directly -- built_days is capped
     #: by the instance ceiling and 0 does not mean the same thing on both.
+    # NULL inherits the default stored-chat count, independently of AI setup.
+    chat_limit = models.PositiveIntegerField(null=True, blank=True, validators=[
+        MinValueValidator(1), MaxValueValidator(10000),
+    ])
+    inactive_chat_days = models.IntegerField(null=True, blank=True, validators=[MinValueValidator(0), MaxValueValidator(36500)])
+    chat_retention_version = models.BigIntegerField(null=True, blank=True, validators=[MinValueValidator(0)])
+    chat_retention_due_at = models.DateTimeField(null=True, blank=True)
+    pending_chat_retention = models.JSONField(null=True, blank=True)
+    generated_retention_version = models.BigIntegerField(null=True, blank=True)
+    generated_retention_activation = models.JSONField(null=True, blank=True)
+    pending_generated_retention = models.JSONField(null=True, blank=True)
+    generated_retention_due_at = models.DateTimeField(null=True, blank=True)
     retention_built_days = models.PositiveSmallIntegerField(null=True, blank=True)
     retention_abandoned_upload_days = models.PositiveSmallIntegerField(null=True, blank=True)
     #: Whether members may authenticate with personal API keys
@@ -101,6 +114,15 @@ class Organization(ImmutableSlugMixin):
 
     def __str__(self) -> str:
         return self.slug
+
+    class Meta:
+        indexes = [models.Index(fields=['id'], name='org_generated_active_idx', condition=models.Q(generated_retention_activation__isnull=False)),
+            models.Index(fields=['generated_retention_due_at', 'id'], name='org_generated_due_idx'),
+            models.Index(fields=['chat_retention_due_at', 'id'], name='org_chat_retention_due_idx'),
+            models.Index(fields=['inactive_chat_days'], name='org_chat_retention_finite_idx',
+                condition=models.Q(inactive_chat_days__isnull=False) & ~models.Q(inactive_chat_days=0))]
+        constraints = [models.CheckConstraint(condition=models.Q(chat_limit__isnull=True) |
+            models.Q(chat_limit__gte=1, chat_limit__lte=10000), name='org_chat_limit_range')]
 
     # ── Disk layout ──────────────────────────────────────────────────────
     # Studios own ``<DATA_DIR>/studios/<org>/<studio>/``; an organization owns
@@ -482,6 +504,11 @@ class OrgAssistantConfig(models.Model):
     org = models.OneToOneField(Organization, on_delete=models.CASCADE, related_name="assistant_config")
     enabled = models.BooleanField(default=False)
     provider = models.CharField(max_length=32, choices=PROVIDERS, default="anthropic")
+    # NULL also preserves inserts from the previous release after schema expansion.
+    openai_api = models.CharField(max_length=24, choices=[
+        ("chat_completions", "Chat Completions (existing integrations)"),
+        ("responses", "Responses (direct OpenAI)"),
+    ], blank=True, null=True)
     api_key = EncryptedTextField(blank=True, default="")
     model = models.CharField(max_length=2048, blank=True)
     base_url = models.URLField(
@@ -525,3 +552,32 @@ class OrgAssistantConfig(models.Model):
 
     def __str__(self) -> str:
         return f"assistant({self.org.slug}, enabled={self.enabled})"
+
+
+class GeneratedRetentionImpact(models.Model):
+    """Content-free bounded generated-data policy preparation; not chat inactivity."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    org = models.ForeignKey(Organization, on_delete=models.CASCADE)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    proposed_days = models.IntegerField(null=True)
+    policy_version = models.PositiveBigIntegerField()
+    old_days = models.IntegerField()
+    operator_days = models.IntegerField()
+    old_activation = models.JSONField(null=True)
+    created_at = models.DateTimeField()
+    expires_at = models.DateTimeField(db_index=True)
+    effective_at = models.DateTimeField()
+    cutoff = models.DateTimeField()
+    old_chosen = models.IntegerField(null=True)
+    after_id = models.CharField(max_length=64, blank=True, default='')
+    phase = models.PositiveSmallIntegerField(default=0)
+    state = models.CharField(max_length=16, default='accepted', db_index=True)
+    examined = models.PositiveIntegerField(default=0)
+    elapsed_ms = models.PositiveIntegerField(default=0)
+    summary = models.JSONField(default=dict)
+    lease_until = models.DateTimeField(null=True)
+    partial = models.BooleanField(default=False)
+
+    class Meta:
+        indexes = [models.Index(fields=['org', 'expires_at'], name='org_generated_impact_ttl_idx'),
+            models.Index(fields=['state', 'created_at', 'id'], name='org_generated_impact_queue_idx')]

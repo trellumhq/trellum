@@ -465,3 +465,20 @@ def test_preview_requires_csrf_and_role_access(login, owner, rule, prefix, make_
     viewer = make_user("preview-viewer@demo.example", org=rule.org)
     grant_studio(viewer, rule.studio, roles.VIEWER)
     assert login(viewer).post(f"{prefix}/new", {**_form(rule), "action": "preview"}).status_code == 403
+
+
+def test_alert_rule_clean_checks_report_in_one_query(rule):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    candidate = AlertRule(
+        org=rule.org,
+        studio=rule.studio,
+        report=rule.report,
+        name="Query bound check",
+        trigger=AlertRule.TRIGGER_AFTER_BUILD,
+    )
+    with CaptureQueriesContext(connection) as ctx:
+        candidate.clean()
+    # One query for Studio(org), one combined query for Report(studio_id, kind, native_artifact).
+    assert len(ctx) == 2, [q["sql"] for q in ctx]

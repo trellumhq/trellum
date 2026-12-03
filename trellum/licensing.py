@@ -54,6 +54,28 @@ def inject_source_notice(document: str) -> str:
     return document[:index] + notice + document[index:] if index >= 0 else document + notice
 
 
+def embedded_source_notice_html() -> str:
+    """Carry the runtime notice and licence without fetching a companion file.
+
+    The source destination is installed-package/operator metadata, never report
+    input. It opens a separate context with no referrer; restricted hosts can
+    prevent that navigation by withholding the iframe's allow-popups token.
+    """
+    url = html.escape(source_url(), quote=True)
+    release = html.escape(__version__.removeprefix("v"))
+    licence = html.escape(Path(__file__).with_name("LICENSE").read_text(encoding="utf-8"))
+    return (
+        '<footer class="trellum-source" style="margin:2rem 1rem 1rem;'
+        'font-size:.75rem;text-align:center">'
+        f'Trellum runtime {release} is {LICENSE_ID} · '
+        f'<a href="{url}" target="_blank" rel="noopener noreferrer">Source</a> · '
+        '<details style="display:inline-block;text-align:left">'
+        '<summary>License</summary>'
+        '<pre style="white-space:pre-wrap;max-height:20rem;overflow:auto">'
+        f'{licence}</pre></details></footer>'
+    )
+
+
 def write_output_license(output_dir: str | Path) -> Path:
     target = Path(output_dir) / OUTPUT_LICENSE
     target.write_bytes(Path(__file__).with_name("LICENSE").read_bytes())

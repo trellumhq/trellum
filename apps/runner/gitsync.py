@@ -52,6 +52,7 @@ from pathlib import Path
 
 import yaml
 
+from apps.reports.quarantine import serialized_sync
 from apps.runner.safe_copy import reject_symlinks, safe_copyfile, safe_copytree
 from apps.runner.studio_files import (
     _checked_path, _checkout_head, _safe_slug, check_studio_files,
@@ -242,6 +243,7 @@ class StudioGitSync:
             return 1, "", self._scrub(str(exc))
 
     # ── clone / fetch ────────────────────────────────────────────────────
+    @serialized_sync
     def ensure_clone(self) -> None:
         """Clone on first run: partial + sparse, only the reports dir is
         materialized. The checkout is a cache for publish(); nothing here
@@ -431,6 +433,14 @@ class StudioGitSync:
                     statuses[slug] = status[0]
                 else:
                     statuses.setdefault(slug, "M")
+        # A boolean diff detects note-only changes without collecting an
+        # unbounded list of context paths into the pending summary.
+        rc, _, err = self._run_git("diff", "--quiet", base, to_sha,
+                                   "--", self._root_file_relpath("context"))
+        if rc not in (0, 1):
+            raise RuntimeError(f"context diff failed: {err}")
+        if rc == 1:
+            root_files.append("context")
         reports = {
             "added": sorted(s for s, st in statuses.items() if st == "A"),
             "modified": sorted(s for s, st in statuses.items() if st == "M"),
@@ -489,6 +499,7 @@ class StudioGitSync:
         )
 
     # ── publish ──────────────────────────────────────────────────────────
+    @serialized_sync
     def _copy_reports(self, only_slugs: set[str] | None = None) -> None:
         src_reports = os.path.join(self.cache_dir, self.repo.path)
         dst_reports = str(self.studio.reports_dir)
@@ -520,6 +531,8 @@ class StudioGitSync:
         # set as falsy and fell through to a full re-copy of every report,
         # which is exactly wrong for an events-only change.
         slugs = os.listdir(src_reports) if only_slugs is None else only_slugs
+        from apps.reports.quarantine import check_directory, held_destinations, check_repository_source
+        held = held_destinations(self.studio)
         inputs = []
         for slug in slugs:
             if not _safe_slug(slug):
@@ -529,6 +542,8 @@ class StudioGitSync:
                 _checked_path(dst, directory=True)
             src = Path(src_reports) / slug
             if src.is_dir():
+                check_repository_source(self.studio, posixpath.join(self.repo.path, slug), self.repo.path, held=held, recursive=True)
+                check_directory(self.studio, src, held=held)
                 reject_symlinks(src, root=Path(self.cache_dir))
                 inputs.append((src, Path(dst_reports) / slug))
         # Reject every changed report before replacing any last-good copy.
@@ -543,6 +558,7 @@ class StudioGitSync:
                 shutil.rmtree(dst)  # deleted in git
                 logger.info(f"{self.studio}: removed deleted report {slug}")
 
+    @serialized_sync
     def _copy_root_files(self) -> None:
         """Mirror the project-root build files (events.yaml, metrics.yaml)
         from the checkout to project_root, each if present.
@@ -560,10 +576,14 @@ class StudioGitSync:
         and must never see a half-written one.
         """
         _ensure_directory(self.studio.project_root)
+        from apps.reports.quarantine import check_repository_source, held_destinations
+        held = held_destinations(self.studio)
         for name in self._root_synced_files():
-            src = Path(self.cache_dir) / self._root_file_relpath(name)
+            source = self._root_file_relpath(name)
+            src = Path(self.cache_dir) / source
             if not src.is_file():
                 continue
+            check_repository_source(self.studio, source, self.repo.path, held=held)
             dst = Path(self.studio.project_root) / name
             dst.parent.mkdir(parents=True, exist_ok=True)
             tmp = dst.with_name(dst.name + f".tmp{os.getpid()}")
@@ -647,8 +667,10 @@ class StudioGitSync:
         """
         root = Path(self.studio.project_root).resolve()
         first = dst.relative_to(root).parts[0].rstrip(". ").casefold()
-        return first in {"reports", "output", "data-sources", *self._root_synced_files()}
+        return first in {"reports", "output", "data-sources", "context",
+                         ".repository-context.json", ".repository-context.lock", ".repository-context.tmp", *self._root_synced_files()}
 
+    @serialized_sync
     def _ship_file(self, row, rev: str, uploads: tuple, remaining: int | None) -> tuple:
         """Deliver one declared source's committed file. Returns
         ``(shipped relpath, error, bytes read from git)``; ``("", "", 0)`` when
@@ -675,6 +697,13 @@ class StudioGitSync:
             return "", "", 0
         if not safe_project_relpath(rel):
             return "", f"declared path is not inside the project directory: {rel!r}", 0
+        from apps.reports.quarantine import check_repository_source
+        from django.core.exceptions import PermissionDenied
+        source = self._root_file_relpath(rel)
+        try:
+            check_repository_source(self.studio, source, self.repo.path)
+        except PermissionDenied:
+            return "", "declared source is quarantined", 0
         dst = self._project_path(rel)
         if dst is None:
             return "", f"declared path is not inside the project directory: {rel!r}", 0
@@ -687,7 +716,6 @@ class StudioGitSync:
         if remaining is not None and remaining <= 0:
             return "", f"not read: this publish reached its data-file budget ({rel})", 0
 
-        source = self._root_file_relpath(rel)
         mode, size, err = self._tree_entry(rev, source)
         if err:
             return "", err, 0
@@ -945,6 +973,7 @@ class StudioGitSync:
             row.save()
             raise
 
+    @serialized_sync
     def publish(self, pending: dict) -> tuple[list[str], bool]:
         """Bring the project dir up to ``pending["to"]``: check the commit
         out, validate every report.yaml in the checkout, and only then copy.
@@ -985,11 +1014,25 @@ class StudioGitSync:
             rc, _, err = self._run_git("checkout", "--force", "--detach", to_sha)
             if rc != 0:
                 raise RuntimeError(f"checkout failed: {err}")
+            # Reject held identities/aliases before validation or downstream
+            # materialization. _copy_reports independently gates direct calls.
+            from apps.reports.quarantine import held_destinations, check_directory, check_repository_source
+            held = held_destinations(self.studio)
+            if held:
+                root = Path(self.cache_dir) / self.repo.path
+                slugs = os.listdir(root) if root.is_dir() and (initial or pending.get('full_listing')) else added | modified
+                for slug in slugs:
+                    directory = root / slug
+                    if directory.is_dir():
+                        check_repository_source(self.studio, posixpath.join(self.repo.path, slug), self.repo.path, held=held, recursive=True)
+                        check_directory(self.studio, directory, held=held)
             # Validate before anything reaches the project dir.
             try:
                 scan_report_configs(os.path.join(self.cache_dir, self.repo.path))
             except Exception as exc:  # noqa: BLE001 - any broken report.yaml blocks the publish
                 raise RuntimeError(f"report.yaml invalid: {self._yaml_problem(exc)}") from exc
+            from apps.runner.repository_context import materialize_git
+            materialize_git(self, to_sha)
         except Exception as exc:  # noqa: BLE001
             message = self._scrub(str(exc))[:2000]
             logger.error(f"{self.studio}: publish of {to_sha[:10]} failed: {message}")
@@ -1184,7 +1227,7 @@ class StudioGitSync:
         from apps.runner.services import enqueue
 
         qs = Report.objects.filter(
-            studio=self.studio, present_in_scan=True, disabled=False, slug__in=changed_slugs
+            studio=self.studio, present_in_scan=True, disabled=False, slug__in=changed_slugs, native_artifact__isnull=True
         )
         n = 0
         for report in qs.select_related("studio", "studio__org"):

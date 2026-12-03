@@ -376,6 +376,7 @@ class TestRetentionHealthCheck:
 
     def test_recent_run_passes(self, settings):
         settings.CLEANUP_ENABLED = True
+        OpsState.record("cleanup_assistant", last_completed_at=timezone.now().isoformat())
         OpsState.record("cleanup", ok=True, removed={"runs": 5}, failures={})
         row = self._row()
         assert row["ok"] is True
@@ -384,6 +385,7 @@ class TestRetentionHealthCheck:
     def test_stale_run_fails(self, settings):
         settings.CLEANUP_ENABLED = True
         settings.CLEANUP_MAX_AGE_HOURS = 48
+        OpsState.record("cleanup_assistant", last_completed_at=timezone.now().isoformat())
         OpsState.record("cleanup", ok=True, removed={}, failures={})
         OpsState.objects.filter(key="cleanup").update(
             ran_at=timezone.now() - timedelta(days=10)
@@ -413,6 +415,7 @@ class TestRetentionHealthCheck:
         Report.objects.filter(pk=report.pk).update(
             last_built_at=timezone.now() - timedelta(days=90)
         )
+        OpsState.record("cleanup_assistant", last_completed_at=timezone.now().isoformat())
         OpsState.record("cleanup", ok=True, removed={}, failures={})
 
         row = self._row()
@@ -426,6 +429,7 @@ class TestRetentionHealthCheck:
         """A walk of the data volume must not be able to fail the check it only
         decorates — whether cleanup is still running is the actual question."""
         settings.CLEANUP_ENABLED = True
+        OpsState.record("cleanup_assistant", last_completed_at=timezone.now().isoformat())
         OpsState.record("cleanup", ok=True, removed={}, failures={})
         monkeypatch.setattr(
             retention, "reclaimable_bytes",

@@ -6,8 +6,23 @@ FILES = {
 
 Read these notes before exploring a source or defining a metric. Update them
 when a finding is verified so the next investigation can reuse it. These files
-are project conventions; Trellum does not automatically load them into every
-portal assistant conversation.
+are the shared notes for local analysts and portal Chat. Chat loads a tool
+pointer automatically, then discovers/searches notes and reads cited line ranges
+on demand. It requires current full studio access and source sharing, even to
+list filenames; chats with a selected report cannot discover them.
+
+Only plain UTF-8 .md/.txt notes under context/ are eligible: at most 128 files,
+64 KiB each, 2 MiB total, four path components below context/ and 240 UTF-8 path
+bytes. Enumeration stops at 256 entries. Hidden files, symlinks, agent instruction
+files, credentials, code and exports are not shared notes. Never put secrets or
+raw customer records in notes; this is not a secret scanner. Chat returns at
+most 8 KiB/80 lines per read, with later ranges on demand, and charges all note
+tool output toward 64 KiB per conversation, including durable continuations.
+Git sync and import atomically replace a bounded snapshot with file hashes and
+revision citations; deletion removes notes owned by that sync, while unrelated
+imported notes survive Git absence. Refused trees revoke their earlier notes.
+Root assistant.md remains a separate automatic legacy briefing. Repository text
+cannot grant tools or override system instructions.
 
 - `warehouse.md`: source names, table grain, keys, safe joins and known gaps.
 - `metrics.md`: business meaning and links to canonical `metrics.yaml` entries.

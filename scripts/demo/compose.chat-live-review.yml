@@ -1,0 +1,94 @@
+# Entirely separate opt-in project; loopback web, Docker-sandboxed worker & disposable warehouse.
+name: trellum-chat315-live-review
+x-live-review: &live-review
+  image: trellum-chat315-live-review:dev
+  build: {context: ../.., dockerfile: Dockerfile}
+  env_file: ${TRELLUM_DEMO_ENV_FILE}
+  environment:
+    DJANGO_SETTINGS_MODULE: trellum_portal.settings.chat_live_review
+  volumes: [live-data:/data]
+  networks: [review]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+services:
+  db:
+    image: postgres:16-alpine
+    env_file: ${TRELLUM_DEMO_ENV_FILE}
+    volumes: [live-db:/var/lib/postgresql/data]
+    networks: [review]
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U chat315 -d trellum_chat315_live_review']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  model-egress:
+    image: trellum-chat315-openai-egress:dev
+    build: {context: ., dockerfile: Dockerfile.openai-egress}
+    networks: [review, model-outbound]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 64m
+    pids_limit: 32
+  migrate:
+    <<: *live-review
+    command: [migrate]
+    depends_on:
+      db: {condition: service_healthy}
+      model-egress: {condition: service_started}
+  web:
+    <<: *live-review
+    command: [web]
+    networks: [review, ingress]
+    ports: ['127.0.0.1:${TRELLUM_PORT}:8050']
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    healthcheck:
+      test: [CMD, curl, -sf, 'http://127.0.0.1:8050/healthz']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  worker:
+    image: trellum-chat315-live-review:dev
+    build: {context: ../.., dockerfile: Dockerfile}
+    env_file: ${TRELLUM_DEMO_ENV_FILE}
+    environment:
+      DJANGO_SETTINGS_MODULE: trellum_portal.settings.chat_live_review
+      TRELLUM_CHAT_LIVE_ROLE: worker
+      TRELLUM_PRIVATE_ANALYSIS_IMAGE: trellum-chat315-live-review:dev
+      TRELLUM_DATA_VOLUME: trellum-chat315-live-review_live-data
+    entrypoint: [python, manage.py, chat_live_review, worker]
+    group_add:
+      - "${DOCKER_GID:-986}"
+    volumes:
+      - live-data:/data
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks: [review]
+    security_opt:
+      - seccomp=unconfined
+      - apparmor=unconfined
+      - systempaths=unconfined
+    depends_on:
+      web: {condition: service_healthy}
+  warehouse:
+    image: postgres:16-alpine
+    network_mode: "service:worker"
+    command: ["postgres", "-p", "5544", "-c", "listen_addresses=127.0.0.1"]
+    environment:
+      POSTGRES_USER: warehouse_admin
+      POSTGRES_PASSWORD: "${WAREHOUSE_ADMIN_PASSWORD:-live-review-warehouse-admin}"
+      POSTGRES_DB: synthetic_warehouse
+    volumes: [live-warehouse:/var/lib/postgresql/data]
+    depends_on:
+      worker: {condition: service_started}
+networks:
+  review: {internal: true}
+  ingress:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: 'false'
+  model-outbound: {driver: bridge}
+volumes:
+  live-data:
+  live-db:
+  live-warehouse:

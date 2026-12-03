@@ -10,10 +10,10 @@
       out = document.getElementById('assistant-test-result'),
       revision = Number(form.dataset.configRevision), saved = !testButton.disabled,
       generation = 0, pending = null,
-      previousProvider = provider.value, endpointDrafts = {}, modelDrafts = {},
+      previousProvider = provider.value, openaiApiDraft = form.elements.openai_api.value, endpointDrafts = {}, modelDrafts = {},
       savedConnection = JSON.parse(document.getElementById('assistant-saved-connection').textContent),
       credentialNames = ['api_key', 'access_key_id', 'secret_access_key', 'session_token', 'client_secret', 'service_account'],
-      identityNames = ['provider', 'auth_mode', 'base_url', 'region', 'tenant_id', 'client_id', 'project', 'location'].concat(credentialNames);
+      identityNames = ['provider', 'openai_api', 'auth_mode', 'base_url', 'region', 'tenant_id', 'client_id', 'project', 'location'].concat(credentialNames);
   model.setAttribute('list', 'assistant-model-list');
 
   function fields() {
@@ -34,6 +34,7 @@
     model.placeholder = preset.default_model || (provider.value === 'azure' ? 'Deployment name' : 'Model ID');
     var hint = document.getElementById('gateway-hint');
     hint.textContent = provider.value === 'azure' ? 'Use your HTTPS Azure resource endpoint and enter the deployment name as the model.'
+      : provider.value === 'openai' && form.elements.openai_api.value === 'responses' ? 'Direct OpenAI Responses with streaming text and function tools. Test the selected model; discovery does not establish compatibility.'
       : preset.protocol === 'openai' ? 'The endpoint must support OpenAI Chat Completions, streaming, and tools. Gateways own their routing and fallbacks.'
       : preset.protocol === 'anthropic' ? 'The endpoint must implement Anthropic Messages, streaming, and tools.' : '';
     var vendor = /^claude-/i.test(model.value) ? 'anthropic' : /^(gpt-|o1|o3|o4)/i.test(model.value) ? 'openai' : '',
@@ -46,7 +47,7 @@
         : provider.value === 'azure' && auth.value === 'client_secret' ? ['tenant_id', 'client_id'] : [];
     names.forEach(function (name) { cloud[name] = form.elements[name].value.trim(); });
     var endpoint = (form.elements.base_url.value.trim() || presets[provider.value].base_url).replace(/\/+$/, '');
-    return savedConnection.provider === provider.value && savedConnection.auth_mode === auth.value && savedConnection.base_url === endpoint
+    return (savedConnection.openai_api || 'chat_completions') === form.elements.openai_api.value && savedConnection.provider === provider.value && savedConnection.auth_mode === auth.value && savedConnection.base_url === endpoint
       && names.every(function (name) { return cloud[name] === savedConnection.cloud_config[name]; })
       && !credentialNames.some(function (name) { return form.elements[name].value !== ''; });
   }
@@ -60,7 +61,7 @@
     if (pending) pending.abort();
     pending = null;
     out.hidden = true;
-    modelStatus.textContent = 'Discovery uses saved credentials. You can always enter a model ID or Azure deployment manually.';
+    modelStatus.textContent = 'Discovery lists accessible IDs, not compatibility. Test the selected model and API with your saved connection.';
     if (clearModels === true) document.getElementById('assistant-model-list').replaceChildren();
     sync();
   }
@@ -76,7 +77,7 @@
     out.classList.toggle('success', result.ok === true);
     out.classList.toggle('error', result.ok === false);
     out.querySelector('.ui-flash-mark').textContent = result.ok === true ? '✓' : result.ok === false ? '×' : '';
-    document.getElementById('assistant-test-message').textContent = result.message || '';
+    document.getElementById('assistant-test-message').textContent = (result.protocol === 'responses' ? 'OpenAI Responses · ' : result.protocol === 'openai' ? 'Chat Completions · ' : '') + (result.message || '');
     document.getElementById('assistant-test-latency').textContent = result.latency_ms == null ? '' : result.latency_ms + ' ms';
     var hints = (result.hints || []).slice();
     if (result.assistant_available === false && result.assistant_reason) hints.push(result.assistant_reason);
@@ -142,6 +143,8 @@
       form.elements.base_url.value = endpointDrafts[provider.value] || '';
       model.value = modelDrafts[provider.value] || '';
       credentialNames.forEach(function (name) { form.elements[name].value = ''; });
+      if (previousProvider === 'openai') openaiApiDraft = form.elements.openai_api.value;
+      form.elements.openai_api.value = provider.value === 'openai' ? openaiApiDraft : 'chat_completions';
       previousProvider = provider.value;
     }
     fields(); invalidate(identityNames.indexOf(event.target.name) !== -1);

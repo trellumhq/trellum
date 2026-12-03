@@ -107,7 +107,7 @@ def test_effective_sources_and_reports_are_listed_in_full(login, org_admin, org,
     assert "member-choices" not in html
     # Choosing a member applies at once: no Preview, Search or Go button and no pager.
     form = html.split('id="effectiveMember"', 1)[1].split("</form>", 1)[0]
-    assert 'onchange="this.form.submit()"' in form and "<button" not in form
+    assert 'data-group-effective-member' in form and 'onchange=' not in form and "<button" not in form
     tab = html.split("<h2>Effective access</h2>", 1)[1].split("<script", 1)[0]
     for text in ("Search", "Previous", "Next", "ui-pager"):
         assert text not in tab, text

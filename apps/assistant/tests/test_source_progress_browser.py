@@ -33,11 +33,11 @@ def mount(browser, *, history=False, malicious=False):
     posts, polls, cancellations = [], [], []
     pending = {"id": JOB, "status_url": STATUS if not malicious else "https://evil.invalid/steal"}
     # Accelerate only the job polling/backoff; leave UI/deadline timers intact.
-    page.add_init_script("""const timer = window.setTimeout; window.setTimeout = (fn, ms, ...args) => timer(fn, ms >= 1000 && ms <= 10000 ? 30 : ms, ...args);""")
+    page.add_init_script("""const timer = window.setTimeout; window.setTimeout = (fn, ms, ...args) => timer(fn, ms >= 1000 && ms <= 10000 && !String(fn).includes('abort') ? 30 : ms, ...args);""")
     if history:
         page.add_init_script("localStorage.setItem('trellum-assistant-sessions', '{}')")
     def respond(route):
-        path = route.request.url.removeprefix("http://reports.test")
+        path = route.request.url.removeprefix("http://reports.test").split("?", 1)[0]
         if path == "/api/assistant/widget.js":
             route.fulfill(body=_widget_bundle(), content_type="text/javascript; charset=utf-8")
         elif "/available" in path:
@@ -75,6 +75,7 @@ def mount(browser, *, history=False, malicious=False):
     page.route("**/*", respond)
     page.goto(BASE + "/reports")
     page.locator("#assistantAsk").click()
+    expect(page.locator("#assistantSend")).to_be_enabled()
     return page, posts, polls, cancellations
 
 
@@ -84,13 +85,17 @@ def test_pending_success_resumes_once_with_structured_escaped_evidence(source_br
         page.locator("#assistantInput").fill("Totals?")
         page.locator("#assistantSend").click()
         expect(page.locator(".assistant-msg.assistant")).to_contain_text("42 sales")
-        assert posts == [{"message": "Totals?", "page": {"path": "/s/demo/casino/reports", "title": ""}}, {"resume_source_query": JOB}]
+        assert posts == [{"message": "Totals?", "page": {"path": "/s/demo/casino/reports", "title": ""}, "purpose": "portal", "context_refs": []}, {"resume_source_query": JOB, "purpose": "portal"}]
         assert len(polls) == 2
         assert page.locator(".assistant-msg.user").count() == 1
         assert page.locator(".assistant-source-evidence").count() == 1
         assert page.locator(".assistant-source-evidence img").count() == 0
         assert page.evaluate("window.pwned || 0") == 0
         expect(page.locator(".assistant-source-evidence")).to_contain_text("Truncated result")
+        expect(page.locator(".assistant-source-table")).to_be_hidden()
+        page.locator(".assistant-turn-work-summary").click()
+        page.locator(".assistant-source-summary").click()
+        expect(page.locator(".assistant-source-table")).to_be_visible()
         expect(page.locator(".assistant-source-table td").first).to_have_text("42")
         expect(page.locator("#assistantSend")).to_have_text("Send")
         artifacts = Path("/tmp/trellum-source-ui-review"); artifacts.mkdir(exist_ok=True)
@@ -178,7 +183,7 @@ def test_history_pending_resumes_without_a_new_user_bubble(source_browser):
         page.locator('#assistantHistory').click()
         page.get_by_role('menuitem').first.click()
         expect(page.locator('.assistant-msg.assistant').last).to_contain_text('42 sales')
-        assert posts == [{'resume_source_query': JOB}]
+        assert posts == [{'resume_source_query': JOB, 'purpose': 'portal'}]
         assert page.locator('.assistant-msg.user').count() == 1
         assert page.locator('.assistant-source-evidence').count() == 1
     finally:
@@ -288,5 +293,163 @@ def test_approved_metric_card_uses_tool_values_and_shows_definition_context(sour
         page.set_viewport_size({'width': 390, 'height': 844})
         page.screenshot(path=str(artifacts / 'metric-evidence-mobile.png'))
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    finally:
+        page.close()
+
+
+def test_repeated_guidance_tool_chips_collapse_in_turn(source_browser):
+    page, _, _, _ = mount(source_browser)
+    page.route('**/message', lambda route: route.fulfill(content_type='text/event-stream', body=stream(
+        {"type": "tool_use", "id": "g1", "name": "private_source_guidance"},
+        {"type": "tool_result", "id": "g1", "name": "private_source_guidance", "is_error": False},
+        {"type": "tool_use", "id": "g2", "name": "private_source_guidance"},
+        {"type": "tool_result", "id": "g2", "name": "private_source_guidance", "is_error": False},
+        {"type": "tool_use", "id": "q1", "name": "query_source"},
+        {"type": "tool_result", "id": "q1", "name": "query_source", "is_error": False},
+        {"type": "tool_use", "id": "g3", "name": "private_source_guidance"},
+        {"type": "tool_result", "id": "g3", "name": "private_source_guidance", "is_error": False},
+        {"type": "text_delta", "text": "Draft ready."},
+        {"type": "done"},
+        {"type": "turn_end"},
+    )))
+    try:
+        page.locator('#assistantInput').fill('Build a report')
+        page.locator('#assistantSend').click()
+        expect(page.locator('.assistant-msg.assistant')).to_contain_text('Draft ready.')
+        guidance_chips = page.locator('.assistant-tool[data-tool="private_source_guidance"]')
+        assert guidance_chips.count() == 1
+        expect(guidance_chips.first).to_have_class('assistant-tool done')
+        expect(guidance_chips.first).to_have_text('Reading report guidance')
+    finally:
+        page.close()
+
+
+def test_multiple_exploratory_queries_group_into_one_compact_disclosure(source_browser):
+    page, _, _, _ = mount(source_browser)
+    q1 = dict(kind="source_query", query_id="q-1", source_name="commerce_warehouse",
+              columns=["total"], rows=[[42]], rows_returned=1, truncated=False, query="SELECT 42 AS total")
+    q2 = dict(kind="source_query", query_id="q-2", source_name="commerce_warehouse",
+              columns=["refunds"], rows=[[10], [20]], rows_returned=2, truncated=False, query="SELECT 10 AS refunds")
+    page.route('**/message', lambda route: route.fulfill(content_type='text/event-stream', body=stream(
+        {"type": "source_evidence", "evidence": q1},
+        {"type": "source_evidence", "evidence": q2},
+        {"type": "text_delta", "text": "Assistant analysis (model assessment; referenced values rendered from evidence):\n\nNet total is 42.\n\nInterpretation (model assessment): Check net total.\n\nBusiness analysis (model assessments; unknown items remain exploratory):\n- reconciliation (assessed): Checked."},
+        {"type": "done"},
+        {"type": "turn_end"},
+    )))
+    try:
+        page.locator('#assistantInput').fill('Check totals')
+        page.locator('#assistantSend').click()
+        turn_work = page.locator('.assistant-turn-work')
+        expect(turn_work).to_be_visible()
+        assert not turn_work.evaluate('el => el.open')
+        expect(turn_work.locator('.assistant-turn-work-meta')).to_contain_text('2 queries')
+        turn_work.locator('.assistant-turn-work-summary').click()
+        group = page.locator('.assistant-source-group')
+        expect(group).to_be_visible()
+        expect(group.locator('.assistant-source-group-summary')).to_contain_text('commerce_warehouse · 2 queries')
+        expect(group.locator('.assistant-source-evidence-exploratory')).to_have_count(2)
+        group.locator('.assistant-source-group-summary').click()
+        expect(group).to_contain_text('1 row returned')
+        expect(group).to_contain_text('2 rows returned')
+        details = page.locator('.assistant-msg.assistant .assistant-review-details')
+        expect(details).to_be_visible()
+        assert not details.evaluate('el => el.open')
+        expect(page.locator('.assistant-msg.assistant')).to_contain_text('Net total is 42.')
+        # Expanding a disclosure near the bottom of #assistantMessages scrolls its content into view.
+        page.evaluate("""() => {
+            const box = document.getElementById('assistantMessages');
+            box.style.height = '180px';
+            box.style.overflowY = 'auto';
+            box.scrollTop = box.scrollHeight;
+        }""")
+        before = page.evaluate("document.getElementById('assistantMessages').scrollTop")
+        details.locator('.assistant-review-summary').click()
+        page.wait_for_function(
+            "prev => document.getElementById('assistantMessages').scrollTop > prev",
+            arg=before,
+            timeout=3000,
+        )
+    finally:
+        page.close()
+
+
+def test_clarification_prompt_dock_supports_options_and_custom_answer(source_browser):
+    page, _, _, _ = mount(source_browser)
+    sent_messages = []
+
+    def handle_message(route):
+        payload = json.loads(route.request.post_data or '{}')
+        sent_messages.append(payload.get('message', ''))
+        if len(sent_messages) == 1:
+            route.fulfill(content_type='text/event-stream', body=stream(
+                {"type": "text_delta", "text": "Clarification (assistant-authored):\n\nWhich source and period should I use?"},
+                {
+                    "type": "done",
+                    "stop_reason": "stop",
+                    "clarification": {
+                        "fields": ["source", "period"],
+                        "questions": [
+                            {
+                                "id": "source",
+                                "header": "Data source",
+                                "question": "Which data source should I use?",
+                                "options": [
+                                    {"label": "Commerce warehouse", "description": "Orders and refunds"},
+                                    {"label": "Synthetic demo sales"},
+                                ],
+                            },
+                            {
+                                "id": "period",
+                                "header": "Period",
+                                "question": "Which reporting period should it cover?",
+                                "options": [
+                                    {"label": "Recent rolling month"},
+                                    {"label": "Month to date"},
+                                ],
+                            },
+                        ],
+                    },
+                },
+                {"type": "turn_end"},
+            ))
+        else:
+            route.fulfill(content_type='text/event-stream', body=stream(
+                {"type": "text_delta", "text": "Got it, building your report now."},
+                {"type": "done", "stop_reason": "stop"},
+                {"type": "turn_end"},
+            ))
+
+    page.route('**/message', handle_message)
+    try:
+        page.locator('#assistantInput').fill('Build a revenue report')
+        page.locator('#assistantSend').click()
+        dock = page.locator('#assistantClarify')
+        expect(dock).to_be_visible()
+        # The clarification tab attaches to the composer without overlapping the latest message.
+        geom = page.evaluate("""() => {
+            const box = document.getElementById('assistantMessages').getBoundingClientRect();
+            const msg = document.querySelector('.assistant-msg.assistant').getBoundingClientRect();
+            const dockEl = document.getElementById('assistantClarify');
+            const inpEl = document.querySelector('.assistant-input-row');
+            return {
+                msgTop: msg.top, boxTop: box.top, boxBottom: box.bottom,
+                dockBottom: dockEl.offsetTop + dockEl.offsetHeight, inpTop: inpEl.offsetTop,
+            };
+        }""")
+        assert geom['msgTop'] >= geom['boxTop'] - 2 and geom['msgTop'] < geom['boxBottom']
+        assert abs(geom['dockBottom'] - geom['inpTop']) <= 1
+        # Iconized copy/pin buttons render SVG icons with accessible labels.
+        expect(page.locator('.assistant-actions .assistant-copy svg')).to_have_count(1)
+        expect(page.locator('.assistant-actions .assistant-pin svg')).to_have_count(1)
+        # Pick option A on question 1 -> advances to question 2; type custom answer on question 2 -> Send.
+        dock.locator('.assistant-clarify-opt').first.click()
+        expect(dock).to_contain_text('Which reporting period should it cover?')
+        dock.locator('.assistant-clarify-input').fill('Last 14 complete days')
+        dock.locator('.assistant-clarify-send').click()
+        expect(dock).to_be_hidden()
+        expect(page.locator('.assistant-msg.assistant').last).to_contain_text('Got it, building your report now.')
+        assert 'Data source: Commerce warehouse' in sent_messages[1]
+        assert 'Period: Last 14 complete days' in sent_messages[1]
     finally:
         page.close()

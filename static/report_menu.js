@@ -77,7 +77,53 @@
         + '.rmw-item:focus-visible{outline:2px solid var(--focus,var(--accent,#4e79a7));outline-offset:-2px}'
         // prefers-reduced-motion: the state still changes (open/closed),
         // just instantly -- only the transition itself is removed.
-        + '@media(prefers-reduced-motion:reduce){.rmw-dropdown{transition:none}}';
+        + '@media(prefers-reduced-motion:reduce){.rmw-dropdown{transition:none}}'
+        + '.rmw-cap-dialog{width:min(480px,calc(100vw - 32px));margin:auto;padding:0;border:1px solid var(--border,var(--border-color,#30363d));border-radius:12px;background:var(--bg-card,#181b1f);color:var(--text,var(--text-main,#f0f2f5));font:400 13.5px/1.45 "DM Sans","Inter",-apple-system,"Segoe UI",sans-serif;box-shadow:0 18px 48px rgba(0,0,0,0.36);overflow:hidden}'
+        + '.rmw-cap-dialog::backdrop{background:rgba(0,0,0,0.52)}'
+        + '.rmw-cap-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 16px;border-bottom:1px solid var(--border,var(--border-color,#30363d))}'
+        + '.rmw-cap-head h3{margin:0;font-size:15px;font-weight:600;line-height:1.3}'
+        + '.rmw-cap-close{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--text2,var(--text-muted,#8f96a3));cursor:pointer;font-size:18px;line-height:1}'
+        + '.rmw-cap-close:hover{background:var(--bg-hover,rgba(127,127,127,0.14));color:var(--text,var(--text-main,#f0f2f5))}'
+        + '.rmw-cap-body{padding:14px 16px;display:grid;gap:12px}'
+        + '.rmw-cap-preview{display:flex;align-items:center;gap:10px;padding:8px;border:1px solid var(--border,var(--border-color,#30363d));border-radius:8px;background:var(--bg-main,var(--bg,rgba(127,127,127,0.06)))}'
+        + '.rmw-cap-thumb{flex:none;width:72px;height:48px;object-fit:cover;border-radius:5px;border:1px solid var(--border,var(--border-color,#30363d));background:#111315}'
+        + '.rmw-cap-meta{min-width:0;display:grid;gap:2px}'
+        + '.rmw-cap-meta strong{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'
+        + '.rmw-cap-meta span{font-size:12px;opacity:.75;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'
+        + '.rmw-cap-field{display:grid;gap:5px}'
+        + '.rmw-cap-field label{font-size:12px;font-weight:600;opacity:.85}'
+        + '.rmw-cap-field select{width:100%;height:34px;padding:0 10px;border-radius:7px;border:1px solid var(--border,var(--border-color,#30363d));background:var(--bg-main,var(--bg,#111315));color:inherit;font:inherit;font-size:13px}'
+        + '.rmw-cap-field select option,.rmw-cap-field select optgroup{background:var(--bg-card,#181b1f);color:var(--text,var(--text-main,#f0f2f5))}'
+        + '.rmw-cap-field select:focus-visible{outline:2px solid #0f766e;outline-offset:1px}'
+        + '.rmw-cap-field textarea{width:100%;min-height:68px;max-height:140px;resize:vertical;padding:8px 10px;border-radius:7px;border:1px solid var(--border,var(--border-color,#30363d));background:var(--bg-main,var(--bg,#111315));color:inherit;font:inherit;font-size:13px;line-height:1.4;box-sizing:border-box}'
+        + '.rmw-cap-field textarea::placeholder{opacity:.6}'
+        + '.rmw-cap-field textarea:focus-visible{outline:2px solid #0f766e;outline-offset:1px}'
+        + '.rmw-cap-hint{font-size:12px;opacity:.75;line-height:1.35;margin-top:2px}'
+        + '.rmw-cap-status{margin:0;font-size:12.5px;color:var(--red,var(--accent-red,#dc2626))}'
+        + '.rmw-cap-status[hidden]{display:none}'
+        + '.rmw-cap-foot{display:flex;align-items:center;gap:8px;padding:12px 16px;border-top:1px solid var(--border,var(--border-color,#30363d));background:var(--bg-main,rgba(127,127,127,0.04))}'
+        + '.rmw-cap-btn{display:inline-flex;align-items:center;justify-content:center;gap:5px;height:32px;padding:0 12px;border-radius:7px;font:500 12.5px/1 inherit;cursor:pointer;white-space:nowrap;border:1px solid transparent;transition:background .12s,border-color .12s,color .12s}'
+        + '.rmw-cap-btn:disabled{opacity:.55;cursor:default}'
+        + '.rmw-cap-btn-ghost{margin-right:auto;padding:0 8px;background:transparent;color:var(--text2,var(--text-muted,#8f96a3))}'
+        + '.rmw-cap-btn-ghost:hover:not(:disabled){background:var(--bg-hover,rgba(127,127,127,0.12));color:inherit}'
+        + '.rmw-cap-btn-secondary{border-color:var(--border,var(--border-color,#30363d));background:transparent;color:inherit}'
+        + '.rmw-cap-btn-secondary:hover:not(:disabled){background:var(--bg-hover,rgba(127,127,127,0.12))}'
+        + '.rmw-cap-btn-primary{border-color:#0f766e;background:#0f766e;color:#fff;font-weight:600}'
+        + '.rmw-cap-btn-primary:hover:not(:disabled){background:#115e59;border-color:#115e59}'
+        + '.rmw-cap-toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);z-index:9260;display:flex;flex-wrap:wrap;align-items:center;gap:8px;max-width:min(620px,calc(100vw - 24px));padding:9px 12px;border-radius:10px;border:1px solid var(--border,var(--border-color,#30363d));background:var(--bg-card,#181b1f);color:var(--text,var(--text-main,#f0f2f5));font:500 13px/1.35 "DM Sans","Inter",-apple-system,"Segoe UI",sans-serif;box-shadow:0 12px 32px rgba(0,0,0,0.34)}'
+        + '.rmw-cap-toast-msg{margin-right:4px}'
+        + '.rmw-cap-toast-btn{display:inline-flex;align-items:center;justify-content:center;height:28px;padding:0 10px;border-radius:6px;border:1px solid var(--border,var(--border-color,#30363d));background:transparent;color:inherit;font:500 12px/1 inherit;cursor:pointer;white-space:nowrap}'
+        + '.rmw-cap-toast-btn:hover{background:var(--bg-hover,rgba(127,127,127,0.14))}'
+        + '.rmw-cap-toast-link{display:inline-flex;align-items:center;justify-content:center;height:28px;padding:0 10px;border-radius:6px;border:1px solid #0f766e;background:#0f766e;color:#fff;font:600 12px/1 inherit;text-decoration:none;white-space:nowrap}'
+        + '.rmw-cap-toast-link:hover{background:#115e59;border-color:#115e59;color:#fff;text-decoration:none}'
+        + '.rmw-cap-toast-close{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--text2,var(--text-muted,#8f96a3));cursor:pointer;font-size:16px;line-height:1}'
+        + '.rmw-cap-toast-close:hover{background:var(--bg-hover,rgba(127,127,127,0.14));color:inherit}'
+        + '.rmw-pick-bar{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);z-index:9250;display:flex;align-items:center;gap:10px;max-width:min(540px,calc(100vw - 24px));padding:8px 12px;border-radius:10px;border:1px solid var(--border,var(--border-color,#30363d));background:var(--bg-card,#181b1f);color:var(--text,var(--text-main,#f0f2f5));font:500 13px/1.35 "DM Sans","Inter",-apple-system,"Segoe UI",sans-serif;box-shadow:0 12px 32px rgba(0,0,0,0.34)}'
+        + '.rmw-pick-cancel{flex:none;display:inline-flex;align-items:center;justify-content:center;height:28px;padding:0 10px;border-radius:6px;border:1px solid var(--border,var(--border-color,#30363d));background:transparent;color:inherit;font:inherit;font-size:12px;font-weight:500;cursor:pointer}'
+        + '.rmw-pick-cancel:hover{background:var(--bg-hover,rgba(127,127,127,0.14))}'
+        + '.rmw-pick-target{outline:2.5px solid #0f766e !important;outline-offset:3px;border-radius:8px;cursor:pointer !important;transition:outline-color .12s ease}'
+        + '.rmw-pick-target:hover,.rmw-pick-target:focus-visible{outline-color:#2dd4bf !important}'
+        + '@media(max-width:767px){.rmw-cap-foot{flex-wrap:wrap;justify-content:flex-end}.rmw-cap-btn{height:auto;min-height:44px}.rmw-cap-btn-ghost{margin-right:0;flex:1 1 100%;justify-content:flex-start}.rmw-cap-field select{height:auto;min-height:44px;font-size:16px}.rmw-cap-field textarea{font-size:16px}.rmw-cap-toast-btn,.rmw-cap-toast-link{height:auto;min-height:44px}.rmw-cap-close,.rmw-cap-toast-close{width:44px;height:44px}.rmw-pick-cancel{height:auto;min-height:44px}}';
 
     // Belt-and-suspenders against the button ever painting as a bare native
     // <button> -- see static/report_delivery.js's identical constant for
@@ -136,11 +182,18 @@
     // ── mount (lazy: only once something is actually registered) ───────────
     var mounted = false;
     var menuOpenState = false;
+    var cancelActivePick = null;
 
     function ensureButton() {
         if (mounted) return;
         var right = document.querySelector('.fw-header-right');
-        if (!right) return;  // not yet in the DOM -- a later register() can retry
+        if (!right) {
+            var header = document.querySelector('.fw-header');
+            if (!header) return;  // not yet in the DOM -- a later register() can retry
+            right = document.createElement('div');
+            right.className = 'fw-header-right';
+            header.appendChild(right);
+        }
         mounted = true;
         injectStyle();
 
@@ -177,6 +230,7 @@
         mobile.addEventListener('change', function () {
             var id = mobile.value;
             mobile.value = '';
+            if (id !== 'capture-analysis' && typeof cancelActivePick === 'function') cancelActivePick();
             if (id.indexOf('theme:') === 0) {
                 var theme = document.getElementById('fwThemeSelect');
                 if (theme) { theme.value = id.slice(6); theme.dispatchEvent(new Event('change', {bubbles:true})); }
@@ -238,6 +292,7 @@
                 var id = e.currentTarget.getAttribute('data-item-id');
                 var idx = findIndex(id);
                 closeMenu();
+                if (id !== 'capture-analysis' && typeof cancelActivePick === 'function') cancelActivePick();
                 if (idx >= 0 && typeof ITEMS[idx].onSelect === 'function') ITEMS[idx].onSelect();
             });
         }
@@ -273,7 +328,7 @@
         var btn = document.getElementById('fwOptionsBtn');
         if (btn) {
             btn.setAttribute('aria-expanded', 'false');
-            btn.focus();
+            try { btn.focus({preventScroll: true}); } catch (e) { btn.focus(); }
         }
     }
 
@@ -302,23 +357,632 @@
         var match = window.location.pathname.match(/^\/s\/([a-z0-9-]+)\/([a-z0-9-]+)\/r\/([A-Za-z0-9_-]+)\//);
         if (!match) match = window.location.pathname.match(/^\/content\/([a-z0-9-]+)\/([a-z0-9-]+)\/([A-Za-z0-9_-]+)\/builds\//);
         if (!match) return;
-        var accessUrl = '/s/' + match[1] + '/' + match[2] + '/r/' + match[3] + '/access';
-        fetch(accessUrl, {credentials: 'same-origin', headers: {Accept: 'application/json'}})
-            .then(function (response) { return response.ok && !response.redirected ? response.json() : null; })
-            .then(function (data) {
-                if (!data || !data.can_manage) return;
-                window.__reportMenu.register({
-                    id: 'access', order: 45, label: 'Access',
-                    icon: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2.5l6 2.5v4.5c0 3.5-2.5 6.5-6 8-3.5-1.5-6-4.5-6-8V5z"/><path d="M7 10l2 2 4-4"/></svg>',
-                    onSelect: function () {
-                        var destination = window;
-                        try {
-                            if (window.parent !== window && window.parent.TrellumConsoleReportHost) destination = window.parent;
-                        } catch (error) {}
-                        destination.location.assign(accessUrl);
-                    }
+        var orgSlug = match[1], studioSlug = match[2], reportSlug = match[3];
+        var accessUrl = '/s/' + orgSlug + '/' + studioSlug + '/r/' + reportSlug + '/access';
+        function checkAccessMenu() {
+            fetch(accessUrl, {credentials: 'same-origin', headers: {Accept: 'application/json'}})
+                .then(function (response) { return response.ok && !response.redirected ? response.json() : null; })
+                .then(function (data) {
+                    if (!data || !data.can_manage) return;
+                    window.__reportMenu.register({
+                        id: 'access', order: 45, label: 'Access',
+                        icon: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2.5l6 2.5v4.5c0 3.5-2.5 6.5-6 8-3.5-1.5-6-4.5-6-8V5z"/><path d="M7 10l2 2 4-4"/></svg>',
+                        onSelect: function () {
+                            var destination = window;
+                            try {
+                                if (window.parent !== window && window.parent.TrellumConsoleReportHost) destination = window.parent;
+                            } catch (error) {}
+                            destination.location.assign(accessUrl);
+                        }
+                    });
+                }).catch(function () {});
+        }
+        var access = window.__trellumReportAccess;
+        if (access && typeof access === 'object' && 'admin' in access) {
+            if (access.admin === true) checkAccessMenu();
+        } else {
+            var hostedParentShell = null;
+            try {
+                if (window.parent !== window && window.parent.TrellumConsoleReportHost) {
+                    hostedParentShell = window.parent.document.querySelector('[data-console-shell]');
+                }
+            } catch (error) {}
+            if (hostedParentShell) {
+                if (hostedParentShell.querySelector('[data-console-nav-group="studio-settings"]')) checkAccessMenu();
+            } else if (!/[?&]display=console(?:&|$)/.test(window.location.search)) {
+                var localShell = document.querySelector('[data-console-shell]');
+                if (!localShell || localShell.querySelector('[data-console-nav-group="studio-settings"]')) checkAccessMenu();
+            } else {
+                window._tlCheckAccessMenu = checkAccessMenu;
+            }
+        }
+
+        function readCsrf() {
+            var m = ('; ' + document.cookie).split('; csrftoken=');
+            return m.length === 2 ? decodeURIComponent(m.pop().split(';').shift()) : '';
+        }
+        function makeUuid() {
+            if (window.crypto && typeof window.crypto.randomUUID === 'function') return window.crypto.randomUUID();
+            return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
+                var r = Math.random() * 16 | 0;
+                return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
+            });
+        }
+        var apiPrefix = '/s/' + orgSlug + '/' + studioSlug + '/api/assistant';
+        fetch(apiPrefix + '/available?purpose=workspace', {
+            credentials: 'same-origin',
+            cache: 'no-store',
+            headers: {Accept: 'application/json'}
+        }).then(function (r) {
+            return r.ok && !r.redirected ? r.json() : null;
+        }).then(function (avail) {
+            var contentKind = document.body.getAttribute('data-content-kind')
+                || document.documentElement.getAttribute('data-content-kind');
+            if (!avail || !avail.can_author_workspace || contentKind === 'analysis') return;
+            var storageKey = 'trellum:capture-target:' + orgSlug + '/' + studioSlug;
+            function workspaceHeaders(withJson) {
+                var h = {
+                    Accept: 'application/json',
+                    'X-CSRFToken': readCsrf(),
+                    'X-Trellum-Chat-Purpose': 'workspace'
+                };
+                if (withJson) h['Content-Type'] = 'application/json';
+                if (avail.actor_id) h['X-Trellum-Chat-Actor'] = String(avail.actor_id);
+                return h;
+            }
+            var activeToast = null;
+            var activeCaptureCleanup = null;
+            var fallbackPicker = null;
+            function chatUrlFor(sessId) {
+                return '/s/' + orgSlug + '/' + studioSlug + '/chat?conversation=' + encodeURIComponent(sessId) + '&intent=analysis';
+            }
+            function navigateToChat(sessId) {
+                var url = chatUrlFor(sessId);
+                var dest = window;
+                try {
+                    if (window.parent !== window && window.parent.TrellumConsoleReportHost) dest = window.parent;
+                } catch (e) {}
+                dest.location.assign(url);
+            }
+            function dismissCaptureToast() {
+                if (!activeToast) return;
+                document.removeEventListener('keydown', onToastKey, true);
+                activeToast.remove();
+                activeToast = null;
+            }
+            function onToastKey(ev) {
+                if (ev.key === 'Escape') dismissCaptureToast();
+            }
+            function triggerCapturePicker() {
+                dismissCaptureToast();
+                if (window.fw && typeof window.fw.captureForAnalysis === 'function') {
+                    window.fw.captureForAnalysis();
+                } else if (typeof fallbackPicker === 'function') {
+                    fallbackPicker();
+                }
+            }
+            function showCaptureToast(sessId, compTitle, destLabel) {
+                dismissCaptureToast();
+                var toast = document.createElement('div');
+                toast.className = 'rmw-cap-toast';
+                toast.setAttribute('role', 'status');
+                var msg = document.createElement('span');
+                msg.className = 'rmw-cap-toast-msg';
+                msg.textContent = (compTitle || 'Chart') + ' added to ' + (destLabel || 'analysis chat');
+                var again = document.createElement('button');
+                again.type = 'button';
+                again.className = 'rmw-cap-toast-btn';
+                again.textContent = 'Capture another';
+                again.addEventListener('click', function () {
+                    triggerCapturePicker();
                 });
-            }).catch(function () {});
+                var openLink = document.createElement('a');
+                openLink.className = 'rmw-cap-toast-link';
+                openLink.href = chatUrlFor(sessId);
+                openLink.textContent = 'Open chat';
+                openLink.addEventListener('click', function (ev) {
+                    if (ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+                    ev.preventDefault();
+                    navigateToChat(sessId);
+                });
+                var closeToast = document.createElement('button');
+                closeToast.type = 'button';
+                closeToast.className = 'rmw-cap-toast-close';
+                closeToast.setAttribute('aria-label', 'Dismiss notification');
+                closeToast.textContent = '×';
+                closeToast.addEventListener('click', dismissCaptureToast);
+                toast.append(msg, again, openLink, closeToast);
+                document.body.appendChild(toast);
+                activeToast = toast;
+                document.addEventListener('keydown', onToastKey, true);
+            }
+
+            window._fwAnalysisHostDeliver = function (payload, filename, fallbackDownload) {
+                dismissCaptureToast();
+                if (typeof activeCaptureCleanup === 'function') activeCaptureCleanup(false);
+                return new Promise(function (resolve) {
+                    var prevFocus = document.activeElement;
+                    var dialog = document.createElement('dialog');
+                    dialog.className = 'fw-analysis-capture-ui rmw-cap-dialog';
+                    dialog.setAttribute('aria-labelledby', 'fw-host-capture-title');
+                    var src = (payload && payload.source) || {};
+                    var head = document.createElement('div');
+                    head.className = 'rmw-cap-head';
+                    var h = document.createElement('h3');
+                    h.id = 'fw-host-capture-title';
+                    h.textContent = 'Send chart to analysis';
+                    var closeBtn = document.createElement('button');
+                    closeBtn.type = 'button';
+                    closeBtn.className = 'rmw-cap-close';
+                    closeBtn.setAttribute('aria-label', 'Close');
+                    closeBtn.textContent = '×';
+                    head.append(h, closeBtn);
+
+                    var body = document.createElement('div');
+                    body.className = 'rmw-cap-body';
+
+                    var preview = document.createElement('div');
+                    preview.className = 'rmw-cap-preview';
+                    var b64 = payload && payload.image && payload.image.data_base64;
+                    if (b64) {
+                        var thumb = document.createElement('img');
+                        thumb.className = 'rmw-cap-thumb';
+                        thumb.src = 'data:image/png;base64,' + b64;
+                        thumb.alt = src.component_title || 'Chart capture';
+                        preview.appendChild(thumb);
+                    }
+                    var meta = document.createElement('div');
+                    meta.className = 'rmw-cap-meta';
+                    var compTitle = document.createElement('strong');
+                    compTitle.textContent = src.component_title || src.component_id || 'Chart capture';
+                    var filterKeys = (src.filters && typeof src.filters === 'object' && !Array.isArray(src.filters))
+                        ? Object.keys(src.filters).filter(function (k) {
+                            var v = src.filters[k];
+                            return v != null && (typeof v !== 'object' || Object.keys(v).length > 0);
+                        }) : [];
+                    var sub = document.createElement('span');
+                    sub.textContent = (src.report_name || reportSlug)
+                        + (filterKeys.length ? ' · ' + filterKeys.length + (filterKeys.length === 1 ? ' active filter' : ' active filters') : '');
+                    meta.append(compTitle, sub);
+                    preview.appendChild(meta);
+
+                    var field = document.createElement('div');
+                    field.className = 'rmw-cap-field';
+                    var destLabel = document.createElement('label');
+                    destLabel.setAttribute('for', 'rmwCapDest');
+                    destLabel.textContent = 'Destination chat';
+                    var destSelect = document.createElement('select');
+                    destSelect.id = 'rmwCapDest';
+                    var newOpt = document.createElement('option');
+                    newOpt.value = '__new__';
+                    newOpt.textContent = 'New analysis chat';
+                    newOpt.dataset.chatName = 'new analysis chat';
+                    destSelect.appendChild(newOpt);
+                    var destHint = document.createElement('span');
+                    destHint.className = 'rmw-cap-hint';
+                    destHint.id = 'rmwCapHint';
+                    field.append(destLabel, destSelect, destHint);
+
+                    var noteField = document.createElement('div');
+                    noteField.className = 'rmw-cap-field';
+                    var noteLabel = document.createElement('label');
+                    noteLabel.setAttribute('for', 'rmwCapNote');
+                    noteLabel.innerHTML = 'Context for chat <span style="font-weight:400;opacity:.7">(optional)</span>';
+                    var noteInput = document.createElement('textarea');
+                    noteInput.id = 'rmwCapNote';
+                    noteInput.rows = 3;
+                    noteInput.maxLength = 1000;
+                    noteInput.placeholder = 'What should the analysis highlight about this chart?';
+                    noteField.append(noteLabel, noteInput);
+
+                    var statusEl = document.createElement('p');
+                    statusEl.className = 'rmw-cap-status';
+                    statusEl.setAttribute('role', 'status');
+                    statusEl.hidden = true;
+
+                    body.append(preview, field, noteField, statusEl);
+
+                    var foot = document.createElement('div');
+                    foot.className = 'rmw-cap-foot';
+                    var dlBtn = document.createElement('button');
+                    dlBtn.type = 'button';
+                    dlBtn.className = 'rmw-cap-btn rmw-cap-btn-ghost';
+                    dlBtn.textContent = 'Download .json';
+                    var cancelBtn = document.createElement('button');
+                    cancelBtn.type = 'button';
+                    cancelBtn.className = 'rmw-cap-btn rmw-cap-btn-secondary';
+                    cancelBtn.textContent = 'Cancel';
+                    var addBtn = document.createElement('button');
+                    addBtn.type = 'button';
+                    addBtn.id = 'rmwCapAdd';
+                    addBtn.className = 'rmw-cap-btn rmw-cap-btn-secondary';
+                    addBtn.textContent = 'Add to chat';
+                    var sendBtn = document.createElement('button');
+                    sendBtn.type = 'button';
+                    sendBtn.id = 'rmwCapSend';
+                    sendBtn.className = 'rmw-cap-btn rmw-cap-btn-primary';
+                    sendBtn.textContent = 'Add & open chat';
+                    foot.append(dlBtn, cancelBtn, addBtn, sendBtn);
+
+                    var settled = false, sessAbort = new AbortController(), submitAbort = null;
+                    function cleanup(result) {
+                        if (settled) return;
+                        settled = true;
+                        sessAbort.abort();
+                        if (submitAbort) { submitAbort.abort(); submitAbort = null; }
+                        if (activeCaptureCleanup === cleanup) activeCaptureCleanup = null;
+                        try { if (dialog.open) dialog.close(); } catch (e) {}
+                        dialog.remove();
+                        if (prevFocus && prevFocus.isConnected && typeof prevFocus.focus === 'function') {
+                            try { prevFocus.focus({preventScroll: true}); } catch (e) { prevFocus.focus(); }
+                        }
+                        resolve(result);
+                    }
+                    activeCaptureCleanup = cleanup;
+                    dialog.addEventListener('cancel', function (ev) { ev.preventDefault(); cleanup(false); });
+                    closeBtn.addEventListener('click', function () { cleanup(false); });
+                    cancelBtn.addEventListener('click', function () { cleanup(false); });
+                    dlBtn.addEventListener('click', function () {
+                        cleanup(true);
+                        if (typeof fallbackDownload === 'function') fallbackDownload();
+                    });
+
+                    function sessionDisplayName(s) {
+                        var raw = (s && typeof s.title === 'string') ? s.title.trim() : '';
+                        if (!raw || raw === 'New conversation') return 'Untitled analysis chat #' + s.id;
+                        return raw;
+                    }
+                    function formatSessionLabel(s, isSaved) {
+                        var label = sessionDisplayName(s);
+                        if (typeof s.updated_at === 'number' && isFinite(s.updated_at)) {
+                            try {
+                                label += ' · ' + new Date(s.updated_at * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                            } catch (e) {}
+                        }
+                        if (isSaved) label += ' (last used)';
+                        return label;
+                    }
+                    var savedId = '';
+                    try { savedId = sessionStorage.getItem(storageKey) || ''; } catch (e) {}
+                    var userChangedDest = false;
+                    var loadingSaved = !!savedId;
+                    var submitting = false;
+                    function syncActionButtons() {
+                        var disableSubmit = submitting || loadingSaved;
+                        sendBtn.disabled = disableSubmit;
+                        addBtn.disabled = disableSubmit;
+                        dlBtn.disabled = submitting;
+                        destSelect.disabled = submitting;
+                        noteInput.disabled = submitting;
+                    }
+                    function updateDestHint() {
+                        if (loadingSaved) {
+                            destHint.textContent = 'Loading your recent chats…';
+                            return;
+                        }
+                        if (destSelect.value === '__new__') {
+                            destHint.textContent = 'Creates a new private chat in AI workspace with this chart attached.';
+                            return;
+                        }
+                        var opt = destSelect.options[destSelect.selectedIndex];
+                        var name = (opt && opt.dataset.chatName) || (opt && opt.textContent) || 'selected chat';
+                        destHint.textContent = 'Attaches this chart to "' + name + '" without sending a message yet.';
+                    }
+                    updateDestHint();
+                    syncActionButtons();
+                    destSelect.addEventListener('change', function () {
+                        userChangedDest = true;
+                        updateDestHint();
+                    });
+
+                    var sessTimer = setTimeout(function () { sessAbort.abort(); }, 15000);
+                    fetch(apiPrefix + '/sessions?purpose=workspace', {
+                        credentials: 'same-origin',
+                        cache: 'no-store',
+                        signal: sessAbort.signal,
+                        headers: workspaceHeaders(false)
+                    }).then(function (r) {
+                        return r.ok && !r.redirected ? r.json().catch(function () { return null; }) : null;
+                    }).then(function (data) {
+                        clearTimeout(sessTimer);
+                        loadingSaved = false;
+                        if (settled || !dialog.isConnected) return;
+                        var list = data && Array.isArray(data.sessions) ? data.sessions : [];
+                        if (list.length) {
+                            var group = document.createElement('optgroup');
+                            group.label = 'Existing chats';
+                            var foundSaved = false;
+                            list.forEach(function (s) {
+                                if (!s || s.id == null) return;
+                                var opt = document.createElement('option');
+                                opt.value = String(s.id);
+                                var isSaved = !!savedId && opt.value === savedId;
+                                opt.dataset.chatName = sessionDisplayName(s);
+                                opt.textContent = formatSessionLabel(s, isSaved);
+                                if (isSaved) foundSaved = true;
+                                group.appendChild(opt);
+                            });
+                            if (group.children.length) {
+                                destSelect.appendChild(group);
+                                if (foundSaved && !userChangedDest) destSelect.value = savedId;
+                            }
+                            if (savedId && !foundSaved) {
+                                try { sessionStorage.removeItem(storageKey); } catch (e) {}
+                            }
+                        } else if (savedId && data) {
+                            try { sessionStorage.removeItem(storageKey); } catch (e) {}
+                        }
+                        syncActionButtons();
+                        updateDestHint();
+                    }).catch(function () {
+                        clearTimeout(sessTimer);
+                        loadingSaved = false;
+                        if (settled || !dialog.isConnected) return;
+                        syncActionButtons();
+                        updateDestHint();
+                    });
+
+                    function setBusy(busy, activeMode) {
+                        submitting = busy;
+                        syncActionButtons();
+                        addBtn.textContent = (busy && activeMode === 'stay') ? 'Adding…' : 'Add to chat';
+                        sendBtn.textContent = (busy && activeMode === 'open') ? 'Opening…' : 'Add & open chat';
+                    }
+                    function submitCapture(openAfter) {
+                        if (settled || submitting) return;
+                        if (!b64 || b64.length > 1400000 || Math.ceil(b64.length * 3 / 4) > 1048576) {
+                            statusEl.textContent = 'Chart image exceeds the 1 MiB capture upload limit.';
+                            statusEl.hidden = false;
+                            return;
+                        }
+                        setBusy(true, openAfter ? 'open' : 'stay');
+                        statusEl.hidden = true;
+                        statusEl.textContent = '';
+                        if (submitAbort) submitAbort.abort();
+                        var ctrl = submitAbort = new AbortController();
+                        var submitTimer = setTimeout(function () { ctrl.abort(); }, 20000);
+                        var chosen = destSelect.value || '__new__';
+                        var selOpt = destSelect.options[destSelect.selectedIndex];
+                        var destName = chosen === '__new__'
+                            ? 'new analysis chat'
+                            : '"' + ((selOpt && selOpt.dataset.chatName) || (selOpt && selOpt.textContent) || 'analysis chat') + '"';
+                        var cleanNote = (noteInput.value || '').trim().slice(0, 1000);
+                        var sessPromise = chosen !== '__new__'
+                            ? Promise.resolve({id: chosen})
+                            : fetch(apiPrefix + '/sessions', {
+                                method: 'POST',
+                                credentials: 'same-origin',
+                                signal: ctrl.signal,
+                                headers: workspaceHeaders(true),
+                                body: JSON.stringify({purpose: 'workspace', scope: 'full'})
+                            }).then(function (r) {
+                                return r.json().catch(function () { return {}; }).then(function (j) {
+                                    if (!r.ok) throw new Error((j && j.error) || 'Could not start AI workspace session.');
+                                    return j;
+                                });
+                            });
+                        sessPromise.then(function (sess) {
+                            if (settled || ctrl.signal.aborted || !dialog.isConnected) return null;
+                            var capBody = {
+                                operation_uuid: makeUuid(),
+                                origin: 'live_report',
+                                note: cleanNote,
+                                payload: {
+                                    report_slug: reportSlug,
+                                    source_url: src.url || '',
+                                    component_id: src.component_id || '',
+                                    component_title: src.component_title || '',
+                                    png_base64: b64 || '',
+                                    filters: (src.filters && typeof src.filters === 'object' && !Array.isArray(src.filters)) ? src.filters : {},
+                                    captured_at: src.captured_at || new Date().toISOString()
+                                }
+                            };
+                            return fetch(apiPrefix + '/sessions/' + encodeURIComponent(sess.id) + '/captures', {
+                                method: 'POST',
+                                credentials: 'same-origin',
+                                signal: ctrl.signal,
+                                headers: workspaceHeaders(true),
+                                body: JSON.stringify(capBody)
+                            }).then(function (cr) {
+                                return cr.json().catch(function () { return {}; }).then(function (cj) {
+                                    if (!cr.ok) throw new Error((cj && cj.error) || 'Capture upload failed.');
+                                    return {sess: sess, capture: cj};
+                                });
+                            });
+                        }).then(function (res) {
+                            clearTimeout(submitTimer);
+                            if (submitAbort === ctrl) submitAbort = null;
+                            if (!res || settled || ctrl.signal.aborted || !dialog.isConnected) return;
+                            try { sessionStorage.setItem(storageKey, String(res.sess.id)); } catch (e) {}
+                            cleanup(true);
+                            if (openAfter) {
+                                navigateToChat(res.sess.id);
+                            } else {
+                                showCaptureToast(res.sess.id, src.component_title || src.component_id || 'Chart', destName);
+                            }
+                        }).catch(function (err) {
+                            clearTimeout(submitTimer);
+                            if (submitAbort === ctrl) submitAbort = null;
+                            if (settled || !dialog.isConnected) return;
+                            setBusy(false, '');
+                            statusEl.textContent = (err && err.name === 'AbortError')
+                                ? 'Request timed out. Your workspace was not changed.'
+                                : (err && err.message) || 'Could not send capture to AI workspace.';
+                            statusEl.hidden = false;
+                        });
+                    }
+                    addBtn.addEventListener('click', function () { submitCapture(false); });
+                    sendBtn.addEventListener('click', function () { submitCapture(true); });
+                    noteInput.addEventListener('keydown', function (ev) {
+                        if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey) && !sendBtn.disabled) {
+                            ev.preventDefault();
+                            submitCapture(true);
+                        }
+                    });
+                    dialog.append(head, body, foot);
+                    document.body.appendChild(dialog);
+                    dialog.showModal();
+                    noteInput.focus();
+                });
+            };
+
+            if (!(window.fw && typeof window.fw.captureForAnalysis === 'function')) {
+                var activePick = null;
+                function finishPick(skipFocus) {
+                    if (!activePick) return;
+                    var prev = activePick.prev;
+                    document.removeEventListener('click', onPickClick, true);
+                    document.removeEventListener('keydown', onPickKey, true);
+                    activePick.targets.forEach(function (entry) {
+                        entry.el.classList.remove('rmw-pick-target');
+                        if (entry.tab === null) entry.el.removeAttribute('tabindex');
+                        else entry.el.setAttribute('tabindex', entry.tab);
+                    });
+                    if (activePick.bar) activePick.bar.remove();
+                    activePick = null;
+                    if (!skipFocus && prev && prev.isConnected && typeof prev.focus === 'function') {
+                        try { prev.focus({preventScroll: true}); } catch (e) { prev.focus(); }
+                    }
+                }
+                cancelActivePick = function () { finishPick(true); };
+                window.addEventListener('pagehide', function () { finishPick(true); });
+                function resolveChartTarget(el) {
+                    var canvas = el.tagName === 'CANVAS'
+                        ? el
+                        : (Array.prototype.filter.call(el.querySelectorAll('canvas'), function (pc) {
+                            return pc.width > 0 && pc.height > 0 && pc.getClientRects().length > 0;
+                        })[0] || el.querySelector('canvas'));
+                    if (!canvas || !canvas.width || !canvas.height) return null;
+                    if (canvas.width > 4096 || canvas.height > 4096 || (canvas.width * canvas.height) > 8000000) return null;
+                    var panel = canvas.closest('.fw-panel');
+                    var titleEl = (panel && panel.querySelector('.fw-chart-title, .fw-panel-title, h3, h2'))
+                        || (canvas.closest('.fw-section') && canvas.closest('.fw-section').querySelector('h2'));
+                    var compTitle = (titleEl && titleEl.textContent.trim()) || 'Chart';
+                    var h1 = document.querySelector('.fw-header h1');
+                    var rptName = (h1 && h1.textContent.trim()) || reportSlug;
+                    var out = document.createElement('canvas');
+                    out.width = canvas.width;
+                    out.height = canvas.height;
+                    var ctx = out.getContext('2d');
+                    if (!ctx) return null;
+                    var bgEl = panel || document.body;
+                    var bg = getComputedStyle(bgEl).backgroundColor;
+                    if (!bg || bg === 'rgba(0, 0, 0, 0)' || bg === 'transparent') {
+                        bg = getComputedStyle(document.body).backgroundColor;
+                    }
+                    ctx.fillStyle = (bg && bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent') ? bg : '#161b22';
+                    ctx.fillRect(0, 0, out.width, out.height);
+                    ctx.drawImage(canvas, 0, 0);
+                    var b64 = (out.toDataURL('image/png').split(',')[1]) || '';
+                    if (!b64 || b64.length > 1400000 || Math.ceil(b64.length * 3 / 4) > 1048576) return null;
+                    var filters = {};
+                    if (window.fw && window.fw.filterEngine && typeof window.fw.filterEngine.getDatasetIds === 'function') {
+                        window.fw.filterEngine.getDatasetIds().forEach(function (dsId) {
+                            var st = window.fw.filterEngine.getFilterState(dsId);
+                            if (st && typeof st === 'object' && Object.keys(st).length) filters[dsId] = st;
+                        });
+                    } else if (window._fwFilterEngine && window._fwFilterEngine._state && typeof window._fwFilterEngine._state === 'object') {
+                        filters = window._fwFilterEngine._state;
+                    }
+                    var payload = {
+                        format: 'trellum-analysis-capture',
+                        version: 1,
+                        image: {mime_type: 'image/png', data_base64: b64},
+                        source: {
+                            report_slug: reportSlug,
+                            report_name: rptName,
+                            url: window.location.origin + window.location.pathname,
+                            component_id: canvas.id || el.id || 'chart',
+                            component_title: compTitle,
+                            captured_at: new Date().toISOString(),
+                            source_built_at: null,
+                            filters: filters
+                        }
+                    };
+                    var fname = (reportSlug || 'report') + '-' + (payload.source.component_id || 'chart') + '.trellum-capture.json';
+                    return {payload: payload, filename: fname};
+                }
+                function triggerPick(targetEl) {
+                    var result = resolveChartTarget(targetEl);
+                    finishPick(false);
+                    if (!result || !result.payload.image.data_base64) return;
+                    window._fwAnalysisHostDeliver(result.payload, result.filename, function () {
+                        var blob = new Blob([JSON.stringify(result.payload)], {type: 'application/json'});
+                        var a = document.createElement('a');
+                        a.download = result.filename;
+                        a.href = URL.createObjectURL(blob);
+                        a.click();
+                        setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+                    });
+                }
+                function onPickClick(ev) {
+                    var target = ev.target && ev.target.closest && ev.target.closest('.rmw-pick-target');
+                    if (!target) return;
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    triggerPick(target);
+                }
+                function onPickKey(ev) {
+                    if (ev.key === 'Escape') {
+                        ev.preventDefault();
+                        ev.stopPropagation();
+                        finishPick(false);
+                        return;
+                    }
+                    if ((ev.key === 'Enter' || ev.key === ' ') && document.activeElement && document.activeElement.classList.contains('rmw-pick-target')) {
+                        ev.preventDefault();
+                        ev.stopPropagation();
+                        triggerPick(document.activeElement);
+                    }
+                }
+                function startFallbackPick() {
+                    dismissCaptureToast();
+                    if (activePick) finishPick(true);
+                    var canvases = Array.prototype.slice.call(document.querySelectorAll('canvas')).filter(function (c) {
+                        return c.width > 0 && c.height > 0 && c.getClientRects().length > 0;
+                    });
+                    if (!canvases.length) return;
+                    var seen = [];
+                    var targets = [];
+                    canvases.forEach(function (c) {
+                        var panel = c.closest('.fw-panel');
+                        var panelCanvases = panel ? Array.prototype.filter.call(panel.querySelectorAll('canvas'), function (pc) {
+                            return pc.width > 0 && pc.height > 0 && pc.getClientRects().length > 0;
+                        }) : [];
+                        var box = (panel && panelCanvases.length === 1)
+                            ? panel
+                            : (c.closest('.fw-chart-container') || panel || c);
+                        if (seen.indexOf(box) >= 0) return;
+                        seen.push(box);
+                        targets.push({el: box, tab: box.getAttribute('tabindex')});
+                        box.setAttribute('tabindex', '0');
+                        box.classList.add('rmw-pick-target');
+                    });
+                    var bar = document.createElement('div');
+                    bar.className = 'rmw-pick-bar';
+                    bar.setAttribute('role', 'status');
+                    var msg = document.createElement('span');
+                    msg.textContent = 'Select a highlighted chart to capture for analysis';
+                    var cancel = document.createElement('button');
+                    cancel.type = 'button';
+                    cancel.className = 'rmw-pick-cancel';
+                    cancel.textContent = 'Cancel';
+                    cancel.addEventListener('click', function () { finishPick(false); });
+                    bar.append(msg, cancel);
+                    document.body.appendChild(bar);
+                    activePick = {targets: targets, bar: bar, prev: document.activeElement};
+                    document.addEventListener('click', onPickClick, true);
+                    document.addEventListener('keydown', onPickKey, true);
+                    try { cancel.focus({preventScroll: true}); } catch (e) { cancel.focus(); }
+                }
+                fallbackPicker = startFallbackPick;
+                window.__reportMenu.register({
+                    id: 'capture-analysis', order: 25, label: 'Capture for analysis',
+                    icon: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="14" height="12" rx="2"/><circle cx="7" cy="8" r="1.2"/><path d="M4 14l3.5-3.5 3 3 2.5-2.5L16 13"/><path d="M10 2v4m-2-2h4"/></svg>',
+                    onSelect: triggerCapturePicker
+                });
+            }
+        }).catch(function () {});
     })();
 
     // ── native Export forwarding ─────────────────────────────────────────
@@ -372,7 +1036,11 @@
             window.__reportMenu.register({
                 id: 'capture-analysis', order: 25, label: 'Capture for analysis',
                 icon: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="14" height="12" rx="2"/><circle cx="7" cy="8" r="1.2"/><path d="M4 14l3.5-3.5 3 3 2.5-2.5L16 13"/><path d="M10 2v4m-2-2h4"/></svg>',
-                onSelect: function () { window.fw.captureForAnalysis(); }
+                onSelect: function () {
+                    var tc = document.querySelector('.rmw-cap-toast .rmw-cap-toast-close');
+                    if (tc) tc.click();
+                    window.fw.captureForAnalysis();
+                }
             });
         }
     })();
@@ -442,12 +1110,12 @@
         window.parent.postMessage(message, window.location.origin);
     }
 
-    function postHostState() {
+    function postHostState(push) {
         var current = new URL(window.location.href);
         current.searchParams.delete('_console_host');
         current.searchParams.delete('_console_host_token');
         current.searchParams.set('display', 'console');
-        postHost('trellum:report-state', { search: current.search, hash: current.hash });
+        postHost('trellum:report-state', { search: current.search, hash: current.hash, push: !!push });
     }
 
     var CSS = ''
@@ -470,7 +1138,7 @@
         + 'body.tl-report-console-mounted .tl-console-backdrop{z-index:9161}'
         + 'body.tl-report-console-mounted .tl-console-sidebar{z-index:9162}'
         + 'body.tl-report-console-mounted #assistantPanel{z-index:9200}'
-        + '@media(min-width:1024px){body.tl-report-console-pending,body.tl-report-console-mounted{padding-left:240px}'
+        + '@media(min-width:1024px){body.tl-report-console-pending,body.tl-report-console-mounted{padding-left:var(--tl-console-width,280px)}'
         + 'body.tl-report-console-pending.tl-console-collapsed,'
         + 'body.tl-report-console-mounted.tl-console-collapsed{padding-left:64px}}'
         + '@media(max-width:767px){body.tl-report-console-mounted.tl-console-title-known .fw-header-left{display:none}'
@@ -702,6 +1370,10 @@
                             window.TrellumConsoleShell.prepare(shell);
                         }
                         document.body.appendChild(shell);
+                        if (typeof window._tlCheckAccessMenu === 'function'
+                                && shell.querySelector('[data-console-nav-group="studio-settings"]')) {
+                            window._tlCheckAccessMenu();
+                        }
                         var pageTitle = shell.querySelector('[data-console-page-title]');
                         if (pageTitle && pageTitle.textContent.trim()) {
                             document.body.classList.add('tl-console-title-known');
@@ -795,12 +1467,29 @@
         window.history.replaceState = function () {
             replaceState.apply(window.history, arguments);
             if (updateMonitorHref) updateMonitorHref();
-            postHostState();
+            postHostState(false);
+        };
+        window.history.pushState = function (stateObj, title, nextUrl) {
+            replaceState.call(window.history, stateObj, title, nextUrl);
+            if (updateMonitorHref) updateMonitorHref();
+            postHostState(true);
         };
         function syncHostedLocation() {
             if (updateMonitorHref) updateMonitorHref();
-            postHostState();
+            postHostState(false);
         }
+        window.addEventListener('message', function (event) {
+            if (event.source !== window.parent || event.origin !== window.location.origin || !event.data) return;
+            if (event.data.type === 'trellum:exit-presentation') {
+                document.dispatchEvent(new CustomEvent('trellum:exit-presentation'));
+            } else if (event.data.type === 'trellum:sync-hash') {
+                var h = typeof event.data.hash === 'string' ? event.data.hash : '';
+                if (window.location.hash !== h) {
+                    replaceState.call(window.history, window.history.state, '', window.location.pathname + window.location.search + h);
+                    window.dispatchEvent(new HashChangeEvent('hashchange'));
+                }
+            }
+        });
         window.addEventListener('popstate', syncHostedLocation);
         window.addEventListener('hashchange', syncHostedLocation);
         window.addEventListener('pageshow', function () {
@@ -841,11 +1530,12 @@
                 postHost('trellum:report-close');
                 return;
             }
-            if (target.pathname.indexOf(studioRoot + 'r/') === 0 && /\.html?$/i.test(target.pathname)) {
+            if (target.pathname.indexOf(studioRoot + 'r/') === 0 && (/\.html?$/i.test(target.pathname) || /\/r\/[^/]+\/$/.test(target.pathname))) {
                 event.preventDefault();
                 event.stopImmediatePropagation();
+                var openPath = /\.html?$/i.test(target.pathname) ? target.pathname : (target.pathname + 'index.html');
                 postHost('trellum:report-open', {
-                    url: target.pathname + target.search + target.hash,
+                    url: openPath + target.search + target.hash,
                     title: link.textContent.trim()
                 });
                 return;

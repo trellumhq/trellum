@@ -6,6 +6,7 @@ import logging
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import get_user_model
+from django.core.exceptions import PermissionDenied
 from django.core.cache import cache
 from django.db import models, transaction
 from django.http import Http404, JsonResponse
@@ -514,25 +515,7 @@ def _parse_retention_days(raw: str) -> tuple[bool, int | None]:
 
 @require_org_role(roles.ORG_ADMIN)
 def retention_settings(request, org_slug):  # noqa: ARG001
-    """Org settings -> Data retention (internal planning ticket #110): the two per-org windows,
-    what is about to expire under them, and a dry-run preview of tonight's
-    sweep.
-
-    Both fields accept blank (inherit the instance default) or a whole
-    number of days. Built data additionally has a ceiling
-    (``settings.RETENTION["built_data_days"]``) an organization may only
-    tighten, never loosen -- ``apps.core.retention.built_window`` enforces
-    that regardless of what reaches it, but this view refuses an over-ceiling
-    submission itself, so the admin is told which number actually won rather
-    than having it silently clamped underneath them.
-
-    Submitting 0 for the built window is not "keep forever" -- see
-    ``built_window``'s own zero-trap note -- so it is normalized to blank
-    here rather than stored literally: the two already behave identically to
-    the resolver, and leaving a literal 0 in the column would read as
-    "disabled" to the next admin who opens this page. The upload window has
-    no ceiling, so its 0 really does mean forever, and is stored as typed.
-    """
+    """Separate upload saves from explicit, delayed generated-data policy changes."""
     from apps.core import retention
     from apps.core.models import OpsState
 
@@ -540,69 +523,34 @@ def retention_settings(request, org_slug):  # noqa: ARG001
     ceiling = settings.RETENTION["built_data_days"]
 
     if request.method == "POST":
-        built_ok, built_value = _parse_retention_days(
-            request.POST.get("retention_built_days", "")
-        )
-        upload_ok, upload_value = _parse_retention_days(
-            request.POST.get("retention_abandoned_upload_days", "")
-        )
-        if not built_ok or not upload_ok:
-            if is_settings_request(request):
-                return settings_error(request, errors={name: ["Enter a whole number of days, or leave blank."] for name, valid in [("retention_built_days", built_ok), ("retention_abandoned_upload_days", upload_ok)] if not valid})
-            messages.error(
-                request,
-                "Enter a whole number of days for each window, or leave it "
-                "blank to use the default.",
-            )
-            return redirect(request.path)
+        # Upload saves never carry authority to activate or shorten generated
+        # data expiry, including legacy clients posting both original fields.
+        if 'retention_built_days' in request.POST:
+            return settings_error(request, 'Use the generated-data policy preparation and confirmation below. Upload settings were not changed.')
+        valid, value = _parse_retention_days(request.POST.get('retention_abandoned_upload_days', ''))
+        if not valid:
+            return settings_error(request, errors={'retention_abandoned_upload_days': ['Enter a whole number of days, or leave blank.']})
+        Organization.objects.filter(pk=org.pk).update(retention_abandoned_upload_days=value)
+        audit(request, 'org.retention_set', target=org, retention_abandoned_upload_days=value)
+        return settings_success(request, 'Abandoned-upload policy saved.',
+            values={'retention_abandoned_upload_days': value}, refresh=['retention-upload', 'retention-expiring'])
 
-        if ceiling and built_value and built_value > ceiling:
-            if is_settings_request(request):
-                return settings_error(request, errors={"retention_built_days": [f"Enter {ceiling} days or fewer, or leave blank."]})
-            messages.error(
-                request,
-                f"Built data cannot be kept longer than {ceiling} days on "
-                f"this instance. Enter {ceiling} or fewer, or leave it blank "
-                f"to use that default.",
-            )
-            return redirect(request.path)
-
-        if built_value == 0 and ceiling:
-            built_value = None
-            if not is_settings_request(request):
-                messages.info(
-                    request,
-                    f"0 means the {ceiling}-day instance default, not “keep "
-                    f"forever” — saved as “use the default.”",
-                )
-
-        org.retention_built_days = built_value
-        org.retention_abandoned_upload_days = upload_value
-        org.save(update_fields=["retention_built_days", "retention_abandoned_upload_days"])
-        audit(
-            request, "org.retention_set", target=org,
-            retention_built_days=built_value,
-            retention_abandoned_upload_days=upload_value,
-        )
-        if is_settings_request(request):
-            return settings_success(request, "Data retention settings saved.",
-                values={"retention_built_days": built_value, "retention_abandoned_upload_days": upload_value},
-                refresh=["retention-built", "retention-upload", "retention-expiring", "retention-preview"])
-        messages.success(request, "Data retention settings saved.")
-        return redirect(request.path)
-
+    from . import generated_retention as generated_policy
+    from django.urls import reverse
+    preparation = generated_policy.current_preparation(org, request.user)
     cleanup_state = OpsState.objects.filter(key="cleanup").first()
     context = {
         "org": org,
         "ceiling": ceiling,
         "built_days": org.retention_built_days,
+        "generated_version": generated_policy.version(org),
+        "generated_active": generated_policy.active_revision(org),
+        "generated_status_url": reverse('org-generated-retention-status', args=[org.slug, preparation]) if preparation else '',
+        "generated_offer": min(7, ceiling) if ceiling else 7,
+        "cleanup_enabled": settings.CLEANUP_ENABLED,
         "upload_days": org.retention_abandoned_upload_days,
-        # None and a stored 0 resolve identically for the built window in
-        # every ceiling state (built_window's own "not chosen" check treats
-        # them the same) -- so both display as "inherited" here too. Saving
-        # already normalizes a submitted 0 to None (the zero trap below),
-        # but a row written before this page existed could still hold a
-        # literal 0, and it must never be shown as "chosen."
+        # Legacy display context: blank and zero both inherit a positive
+        # ceiling. Explicit zero is preserved by the policy service.
         "built_inherited": not org.retention_built_days,
         "upload_inherited": org.retention_abandoned_upload_days is None,
         "resolved_built": retention.built_window(org),
@@ -969,7 +917,8 @@ def _assistant_saved_connection(cfg):
         return None
     from apps.assistant.provider_registry import effective_base_url
     return {"provider": cfg.provider, "base_url": effective_base_url(cfg.provider, cfg.base_url),
-            "auth_mode": cfg.effective_auth_mode, "cloud_config": cfg.cloud_config or {}, "model": cfg.model}
+            "auth_mode": cfg.effective_auth_mode, "cloud_config": cfg.cloud_config or {}, "model": cfg.model,
+            "openai_api": cfg.openai_api or "chat_completions"}
 
 
 def _assistant_check_updates(cfg):
@@ -993,12 +942,51 @@ def _assistant_pricing_state(config):
 @require_org_role(roles.ORG_ADMIN)
 def assistant_settings(request, org_slug):  # noqa: ARG001
     """Bring-your-own-key configuration shared by chat and alert evaluations."""
-    from .forms import AssistantConfigForm
+    from .forms import AssistantConfigForm, ChatStorageForm, ChatRetentionForm
+    from . import chat_retention
+    from django.core.exceptions import ValidationError
+    from django.urls import reverse
+    try:
+        retention_effective = chat_retention.effective_days(request.org)
+        retention_error = ""
+    except ValidationError:
+        retention_effective = None
+        retention_error = "Inactivity policy is invalid. Automatic chat cleanup is paused until the operator corrects it."
     from .models import OrgAssistantConfig
     from apps.assistant.provider_registry import PROVIDERS
+    retention_preparation = chat_retention.current_preparation(request.org, request.user)
 
+    from apps.assistant.admission import effective_cap
+    storage_form = ChatStorageForm(initial={'chat_limit': effective_cap(request.org),
+        'storage_revision': effective_cap(request.org)})
+    if request.method == 'POST' and request.POST.get('section') == 'storage':
+        storage_form = ChatStorageForm(request.POST)
+        from .models import Organization
+        from apps.core.request_access import request_org_access
+        with transaction.atomic():
+            current = Organization.objects.select_for_update().get(pk=request.org.pk)
+            from copy import copy
+            fresh = copy(request)
+            fresh.user = get_user_model().objects.filter(pk=request.user.pk, is_active=True).first()
+            fresh._bi_request_org_access = {}
+            if fresh.user is None or not request_org_access(fresh, current).is_org_admin:
+                raise PermissionDenied
+            if storage_form.is_valid():
+                if storage_form.cleaned_data['storage_revision'] != effective_cap(current):
+                    storage_form.add_error(None, 'Storage settings changed in another tab. Reopen AI settings before saving.')
+                else:
+                    current.chat_limit = storage_form.cleaned_data['chat_limit']
+                    current.save(update_fields=['chat_limit'])
+                    audit(request, 'assistant.config.update', target=current, section='storage', chat_limit=current.chat_limit)
+                    if is_settings_request(request):
+                        return settings_success(request, 'Chat storage settings saved.',
+                            values={'chat_limit': current.chat_limit, 'storage_revision': current.chat_limit})
+                    messages.success(request, 'Chat storage settings saved.')
+                    return redirect(request.path + '#storage-history')
+            if is_settings_request(request):
+                return settings_error(request, form=storage_form)
     cfg = OrgAssistantConfig.objects.filter(org=request.org).first()
-    if request.method == "POST":
+    if request.method == "POST" and request.POST.get('section') != 'storage':
         form = AssistantConfigForm(request.POST, instance=cfg, org=request.org)
         valid = form.is_valid()
         if valid:
@@ -1092,6 +1080,12 @@ def assistant_settings(request, org_slug):  # noqa: ARG001
             "org": request.org,
             "form": form,
             "cfg": cfg,
+            "storage_form": storage_form,
+            "chat_inactivity_days": retention_effective,
+            "retention_error": retention_error,
+            "retention_status_url": reverse('org-chat-retention-status', args=[org_slug, retention_preparation]) if retention_preparation else '',
+            "retention_form": ChatRetentionForm(initial={'inactive_chat_days': request.org.inactive_chat_days,
+                'retention_version': chat_retention.version(request.org)}),
             "provider_presets": PROVIDERS,
             "check_updates": _assistant_check_updates(cfg),
             "saved_connection": _assistant_saved_connection(cfg),
@@ -1152,7 +1146,7 @@ def assistant_models(request, org_slug):  # noqa: ARG001
                              "models": [], "config_revision": cfg.config_revision or 1})
     stale = not OrgAssistantConfig.objects.filter(pk=cfg.pk, config_revision=cfg.config_revision).exists()
     return JsonResponse({"ok": True, "models": models, "stale": stale, "config_revision": cfg.config_revision or 1,
-                         "message": "Azure catalogs contain model IDs; enter your deployment name manually." if cfg.provider == "azure" else "Available models loaded. Select or enter a model ID."})
+                         "message": "Azure catalogs contain model IDs; enter your deployment name manually." if cfg.provider == "azure" else "Accessible model IDs loaded (up to 500). Catalog access does not establish streaming/tool compatibility. Test the selected model and API."})
 
 
 # ── Invitations ─────────────────────────────────────────────────────────────

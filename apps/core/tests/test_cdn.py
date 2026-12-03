@@ -151,24 +151,19 @@ class TestPathsAndScope:
         thing that prevents it."""
         assert cdn.grant_scope(studio, "sales") == "/content/demo/casino/sales/"
 
-    def test_attach_grant_scopes_the_cookie(self, edge_signed, rf):
+    def test_attach_grant_scopes_the_cookie(self, edge_signed, rf, studio):
         from django.http import HttpResponse
 
         request = rf.get("/", secure=True)
 
-        class _S:
-            class org:
-                slug = "demo"
-            slug = "casino"
-
         resp = HttpResponse()
-        cdn.attach_grant(resp, request, _S, "sales")
+        cdn.attach_grant(resp, request, studio, "sales")
         morsel = resp.cookies[cdn.GRANT_COOKIE]
         assert morsel["path"] == "/content/demo/casino/sales"
         assert morsel["max-age"] == 600
         assert morsel["httponly"]
 
-    def test_attach_grant_is_a_noop_in_external_mode(self, settings, rf):
+    def test_attach_grant_is_a_noop_in_external_mode(self, settings, rf, studio):
         settings.TRELLUM_STORAGE_BACKEND = "s3"
         settings.TRELLUM_REPORTS_BUCKET = "test-bucket"
         settings.TRELLUM_REPORT_ACCESS_MODEL = "edge-external"
@@ -176,13 +171,8 @@ class TestPathsAndScope:
         cdn._reset_key_cache()
         from django.http import HttpResponse
 
-        class _S:
-            class org:
-                slug = "demo"
-            slug = "casino"
-
         resp = HttpResponse()
-        cdn.attach_grant(resp, rf.get("/"), _S, "sales")
+        cdn.attach_grant(resp, rf.get("/"), studio, "sales")
         assert cdn.GRANT_COOKIE not in resp.cookies
 
 

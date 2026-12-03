@@ -155,7 +155,7 @@ def test_prompt_supplies_fresh_authorized_inventory_without_model_discovery(sour
     inventory = json.loads(fresh.split('<data source="authorized-query-sources">\n')[1].split('\n</data>')[0])
     assert inventory['sources'] == [{'source_id': source_context[3].pk,
                                     'name': 'warehouse', 'type': 'postgres',
-                                    'relations': ['analytics.sales']}]
+                                    'description': ''}]
     assert 'synthetic.invalid' not in fresh and 'test-only' not in fresh
     box.session.save()
     source_context[3].users.clear()
@@ -185,16 +185,83 @@ def test_prompt_inventory_does_not_widen_authority(source_context, member, denia
     from apps.assistant.system_prompt import build_system_prompt
 
     box = toolbox(source_context)
+    ds = source_context[3].datasource
     if denial == 'no_grant':
         source_context[3].users.clear()
+        fresh = build_system_prompt(box)[1]['text']
+        assert '"sources": []' in fresh
+        assert '"restricted_sources":' in fresh and '"name": "warehouse"' in fresh
+        assert 'analytics.sales' not in fresh
+        assert not box.session.state.get('_source_policies')
+        ds.ai_discoverable = False
+        ds.save(update_fields=['ai_discoverable'])
     elif denial == 'other_actor':
         box.actor = member
+        ds.ai_discoverable = False
+        ds.save(update_fields=['ai_discoverable'])
     else:
         box.scope = 'report'
     fresh = build_system_prompt(box)[1]['text']
     assert 'analytics.sales' not in fresh
     assert '"name": "warehouse"' not in fresh
     assert not box.session.state.get('_source_policies')
+
+
+def test_tool_error_routing_and_post_paths_and_large_grant_discovery(source_context):
+    from apps.assistant.models import SourceReadGrant
+    from apps.datasources.models import DataSource
+
+    studio, user, session, pg_grant = source_context
+    box = AssistantToolbox(studio, actor=user, session=session, role="org_admin")
+
+    # 1. Wrong tool on PG source surfaces specific QueryAdmissionError rather than PG SQL error
+    bad_api_call = source_tools.execute(
+        box, "fetch_api_source", {"source_id": pg_grant.pk, "path": "/v1/items"}
+    )
+    assert "PostgreSQL sources require describe_source or query_source." in bad_api_call
+
+    # 2. HTTP API list_data_sources includes allowed_post_paths when allow_post is True
+    api_ds = DataSource.objects.create(
+        studio=studio,
+        name="post_api",
+        type="http_api",
+        config={
+            "base_url": "https://api.example.com",
+            "auth_mode": "none",
+            "allow_post": True,
+            "allowed_post_paths": ["/v1/search"],
+        },
+    )
+    api_grant = SourceReadGrant.objects.create(studio=studio, datasource=api_ds, enabled=True, relations=["/v1/"])
+    api_grant.users.add(user)
+    listed = json.loads(source_tools.execute(box, "list_data_sources", {}))
+    post_entry = next(item for item in listed["sources"] if item["name"] == "post_api")
+    assert post_entry["allow_post"] is True
+    assert post_entry["allowed_post_paths"] == ["/v1/search"]
+
+    # 3. With >25 active grants, an authorized source after the 25th never leaks into restricted_sources
+    for idx in range(26):
+        extra_ds = DataSource.objects.create(
+            studio=studio,
+            name=f"z_pg_{idx:02d}",
+            type="postgres",
+            config={"host": "db.internal", "database": "app"},
+            credentials={"user": "ro", "password": "pw"},
+        )
+        g = SourceReadGrant.objects.create(studio=studio, datasource=extra_ds, enabled=True, relations=["*"])
+        g.users.add(user)
+    restricted_only_ds = DataSource.objects.create(
+        studio=studio,
+        name="z_restricted_extra",
+        type="postgres",
+        config={"host": "db2.internal", "database": "app"},
+        credentials={"user": "ro", "password": "pw"},
+    )
+    listed_many = json.loads(source_tools.execute(box, "list_data_sources", {}))
+    assert listed_many["truncated"] is True
+    restricted_names = {item["name"] for item in listed_many["restricted_sources"]}
+    assert "z_pg_25" not in restricted_names
+    assert restricted_only_ds.name in restricted_names
 
 
 def test_prompt_inventory_escapes_untrusted_source_delimiters(source_context):

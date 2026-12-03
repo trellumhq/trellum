@@ -1,6 +1,8 @@
 (function () {
 var activeSignal;
-function listen(target, event, callback) { target.addEventListener(event, callback, {signal: activeSignal}); }
+function listen(target, event, callback, capture) {
+    target.addEventListener(event, callback, capture ? {capture: true, signal: activeSignal} : {signal: activeSignal});
+}
 /* Metrics catalog: find a metric, click it, see it (internal planning ticket #114).
  *
  * Two things, both belonging to one page and neither big enough for a file of
@@ -41,7 +43,7 @@ function mountOverlay(root, signal) {
     function esc(s) {
         var d = document.createElement('div');
         d.textContent = s == null ? '' : s;
-        return d.innerHTML;
+        return d.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     }
 
     function chartHtml(row) {
@@ -232,6 +234,14 @@ function mountOverlay(root, signal) {
             frameReader = new AbortController();
             try {
                 var doc = frame.contentDocument;
+                if (doc) {
+                    doc.addEventListener('keydown', function (ev) {
+                        if (ev.key === 'Escape' && !modal.hidden) {
+                            ev.preventDefault();
+                            close();
+                        }
+                    }, {signal: frameReader.signal});
+                }
                 var connected = false;
                 function connect() {
                 if (connected || failed || activeFrame !== frame || modal.hidden || frame.contentDocument !== doc) return;
@@ -288,6 +298,40 @@ function mountOverlay(root, signal) {
         if (row && row === openRow && !modal.hidden && row.dataset.chartState !== drawnState) draw(row);
     });
 
+    var inerted = [];
+
+    function setBackgroundInert(on) {
+        if (on) {
+            if (inerted.length) return;
+            var targets = [];
+            var shell = document.querySelector('[data-console-shell]');
+            if (shell) targets.push(shell);
+            var mainEl = modal.closest('main');
+            if (mainEl) {
+                Array.prototype.forEach.call(mainEl.children, function (child) {
+                    if (child !== modal && child !== overlay) targets.push(child);
+                });
+            }
+            var footer = document.querySelector('body > footer');
+            if (footer) targets.push(footer);
+            targets.forEach(function (el) {
+                if (!el.hasAttribute('inert')) {
+                    el.setAttribute('inert', '');
+                    inerted.push(el);
+                }
+            });
+        } else {
+            inerted.forEach(function (el) { el.removeAttribute('inert'); });
+            inerted = [];
+        }
+    }
+
+    function modalFocusables() {
+        return Array.prototype.filter.call(modal.querySelectorAll(
+            'a[href]:not([hidden]), button:not([disabled]):not([hidden]), input:not([disabled]):not([hidden]), select:not([disabled]):not([hidden]), textarea:not([disabled]):not([hidden]), iframe:not([hidden]), [tabindex]:not([tabindex="-1"]):not([hidden])'
+        ), function (el) { return el.getClientRects().length > 0; });
+    }
+
     function open(row, trigger) {
         lastTrigger = trigger;
         openRow = row;
@@ -297,6 +341,7 @@ function mountOverlay(root, signal) {
 
         overlay.hidden = false;
         modal.hidden = false;
+        setBackgroundInert(true);
         lockScroll(true);
         closeBtn.focus();
     }
@@ -306,6 +351,7 @@ function mountOverlay(root, signal) {
         openRow = null;
         modal.hidden = true;
         overlay.hidden = true;
+        setBackgroundInert(false);
         lockScroll(false);
         body.innerHTML = '';   // stop the iframe loading/animating behind a closed dialog
         if (lastTrigger) lastTrigger.focus({preventScroll: true});
@@ -326,8 +372,29 @@ function mountOverlay(root, signal) {
     listen(closeBtn, 'click', close);
     listen(overlay, 'click', close);
     listen(document, 'keydown', function (ev) {
-        if (ev.key === 'Escape' && !modal.hidden) close();
-    });
+        if (modal.hidden) return;
+        if (ev.key === 'Escape') {
+            ev.preventDefault();
+            ev.stopPropagation();
+            close();
+            return;
+        }
+        if (ev.key === 'Tab') {
+            var items = modalFocusables();
+            if (!items.length) { ev.preventDefault(); return; }
+            var first = items[0], last = items[items.length - 1];
+            if (!modal.contains(document.activeElement)) {
+                ev.preventDefault();
+                (ev.shiftKey ? last : first).focus();
+            } else if (ev.shiftKey && document.activeElement === first) {
+                ev.preventDefault();
+                last.focus();
+            } else if (!ev.shiftKey && document.activeElement === last) {
+                ev.preventDefault();
+                first.focus();
+            }
+        }
+    }, true);
     return function () { lastTrigger = null; close(); };
 }
 

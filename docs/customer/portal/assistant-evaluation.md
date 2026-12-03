@@ -134,3 +134,163 @@ revocation, report visibility, provider behavior, live PostgreSQL execution,
 resource bounds/cancellation, UI presentation and free-text factual claims need
 their separate integration/manual checks. No PostgreSQL connector certification
 or live security claim follows from SQLite fixture calculations.
+
+## Opt-in synthetic provider qualification
+
+`apps/assistant/tests/test_cloud_live.py` accepts several explicitly selected
+models or deployments for the same provider/authentication pair. This is a small
+synthetic compatibility journey, separate from the calculation corpus above.
+It does not discover models, filter the model selector, change provider settings,
+or establish support for an untested endpoint or model version.
+
+Validate the harness offline, with live opt-ins unset:
+
+```sh
+unset ASSISTANT_RUN_LIVE_TESTS ASSISTANT_LIVE_TEST_CONFIG_FILE PYTEST_PLUGINS
+python scripts/test.py local apps/assistant/tests/test_qualification_harness.py \
+  apps/assistant/tests/test_cloud_live.py --workers 1 \
+  --junitxml /tmp/assistant-qualification-offline.xml
+```
+
+Use the portal's test environment and a disposable PostgreSQL test database.
+The fake-provider passes are labeled `synthetic_test`: they validate the test
+infrastructure and production answer gate, not actual model behavior. Live cases
+skip as **unverified** without explicit opt-in. Import and collection, even with
+opt-in set, do not open the configuration, construct provider clients, acquire
+cloud credentials or make requests. Only executing an opted-in fixture loads it.
+
+A future live run requires explicit credentials and a separately reviewed spend
+envelope for the chosen models, endpoints, input pricing and output pricing.
+No live model qualification results are supplied by this increment. After that
+review, keep the JSON outside the repository, restrict its filesystem permissions,
+and supply its path explicitly. For example, two models on one provider:
+
+```json
+{
+  "connections": [
+    {"name": "model-a", "provider": "openai", "auth_mode": "api_key",
+     "model": "EXPLICIT-MODEL-A", "api_key": "EXPLICIT-KEY"},
+    {"name": "model-b", "provider": "openai", "auth_mode": "api_key",
+     "model": "EXPLICIT-MODEL-B", "api_key": "EXPLICIT-KEY"}
+  ],
+  "workload_identity_orgs": {}
+}
+```
+
+The live command, **only after that separate authorization**, is:
+
+```sh
+ASSISTANT_RUN_LIVE_TESTS=1 \
+ASSISTANT_LIVE_TEST_CONFIG_FILE=/private/assistant-qualification.json \
+python scripts/test.py local apps/assistant/tests/test_cloud_live.py --workers 1 \
+  --junitxml /private/assistant-qualification.xml
+```
+
+The file accepts only `connections` and optional `workload_identity_orgs`.
+Connection fields are `name`, `provider`, `auth_mode`, `model`, `base_url`,
+`api_key`, `org_id`, `cloud_config` and `cloud_credentials`. Authentication modes
+are those in the provider registry. Names must be unique lowercase identifiers
+starting with a letter, using letters, digits, underscores or hyphens, at most
+40 characters. Named cases require explicit model/deployment IDs (at most 256
+ASCII identifier characters, including `_. / : @ + -` without spaces).
+Multiple entries for a provider/auth pair must all be named. A single legacy
+unnamed connection per pair remains accepted and can use its provider preset's
+default model. Exact duplicate targets, including the same cloud configuration,
+are rejected even when names or credentials differ. Repeated campaigns must be
+separately authorized; there is no automatic replay.
+
+For gateways, `auth_mode: "none"` requires an explicit `base_url`.
+`custom`, `litellm` and `azure` always require a URL. URLs cannot contain userinfo,
+query strings or fragments. Bedrock uses `cloud_config.region` and
+`cloud_credentials.access_key_id`, `secret_access_key` and optional `session_token`.
+Vertex uses `cloud_config.project`/`location` and a service-account object in
+`cloud_credentials.service_account`. Azure client-secret authentication uses
+`cloud_config.tenant_id`/`client_id` and `cloud_credentials.client_secret`.
+Workload identity requires the connection's explicit `org_id` in
+`workload_identity_orgs[provider]`; for example `{"azure": ["synthetic-probe"]}`.
+Only the selected opted-in case can acquire these credentials. Do not use
+customer data or a customer database for these tests.
+
+### What is exercised
+
+Each selected case calls the existing `llm.check_connection` once, followed by
+three questions through the real `llm.stream_turn`, `AssistantToolbox` report
+reads, session turn claims and checkpoints, and `answer_review.submit_answer`:
+
+1. A greeting/help question requiring reviewed delivery.
+2. A sum over a synthetic published report's three revenue cells (100, 50, 200),
+   requiring an analytical answer reconciled to the actual report tool result.
+3. A follow-up requiring the same total and the previous accepted evidence
+   reference, with conversation history preserved.
+
+Only report discovery, report details and published-data query tools are exposed.
+The ordinary actor, studio, report and answer authorization checks remain active.
+The fixture has isolated synthetic organization/studio/user/session records and
+published output under pytest's temporary data directory. It connects no real
+data source, executes no arbitrary report/private code, and exposes no write tool.
+The live path does not manufacture provider answers or structured submissions.
+The expected total is used only to judge the actual delivered evidence and value.
+Answer wording may vary; the complete reviewed answer must reach the stream.
+
+Connectivity/streaming, forced synthetic alert-tool behavior, probe metering,
+Chat answer workflow and whole-journey metering have separate outcomes. The alert
+probe does not evaluate an actual alert rule or send a notification. Ordinary
+prose drafts cannot complete the Chat journey. Review exhaustion, missing delivery,
+wrong evidence, lost follow-up references and runtime failures fail the workflow.
+Clarification or limitation is an unnecessary abstention on these known-answer
+questions. This is a strict fixture contract; passing it does not certify general
+question interpretation or business judgments.
+
+JUnit's `qualification` property records only classifications, the requested
+provider/auth/model and tested wire protocol, a SHA-256 of endpoint/cloud target identity,
+synthetic source identity and artifact hashes, finite limits, call/response counts,
+review attempts, elapsed time and observed usage. Numeric `case-01` through
+`case-08` node IDs map to file order; names, credentials, URLs, provider exception
+messages, drafts and transcripts are not copied into reports. Keep the explicit
+config privately to resolve the target hash. Absent usage is `unknown`, with
+`observed_totals: null` if no usage was supplied. Partial usage totals describe
+only observed responses and never imply a complete zero-cost run. Provider cost
+is not estimated (`cost_usd: null`). The normalized runtime does not supply a
+server-resolved model version (`resolved_model: null`); a requested alias does
+not establish that version's identity. Provider/auth configuration-selection tests indicate selection
+only; their pass is not a capability measurement. Missing pairs and empty slots
+remain explicitly unverified.
+
+### Finite limits and their scope
+
+The entire file is validated before any case activates: at most eight connections,
+64 KiB UTF-8 JSON, no duplicate JSON keys, depth at most eight, at most 64 members
+per object/list and 16,384 characters per string. Unknown fields, malformed cases,
+duplicate names/targets and unauthorized workload selections fail with fixed,
+non-echoing errors. Regular files only; reads stop at 64 KiB plus one byte.
+
+Per model, the shared admission wrapper permits at most 21 adapter invocations,
+including connection probes and existing runtime retry attempts. Each Chat question
+permits six model/tool rounds; review retains its real three-rejection limit.
+Every invocation requests at most 2,048 output tokens: at most 43,008 requested
+output tokens per model, or 344,064 across eight cases. These ceilings do not
+predict billed spend. Input tokens are not measured in advance: messages, system
+blocks and schemas together are capped at 128 KiB serialized JSON before each
+adapter call. Normalized stream events are capped at 256 KiB in aggregate,
+8,192 events and eight final content blocks per call. These are checks at the
+adapter boundary; they do not cap an SDK's internal wire buffering before it
+produces a normalized event. Providers must honor the supplied token ceiling.
+
+The cooperative deadline is 120 seconds per model, with 30 seconds per probe or
+Chat question. Each admitted adapter call receives an SDK timeout no greater than
+15 seconds and the remaining deadline. Existing OpenAI/Anthropic SDK clients
+disable SDK retries; Bedrock uses bounded connect/read timeouts without SDK
+retries, Vertex uses its HTTP timeout and one attempt, and cloud identity calls
+use the existing timeout controls. The harness adds no retries; production
+`stream_turn` retains its existing bounded rate-limit/server retry behavior, all
+counting against the same 21-call cap. No harness write or failed journey is
+replayed.
+
+These are cooperative admission/event checks and SDK network-operation timeouts,
+not hard process deadlines. An SDK read timeout may apply per read rather than
+to a complete streaming response; credential discovery or an unresponsive SDK
+can delay control returning. The runtime's tool-thread deadline does not kill a
+running thread. This harness does not provide hard termination of SDK work,
+credential acquisition or tool threads, and elapsed time can exceed its deadline
+before control returns. A live spend review must account for these limitations;
+this command is not a campaign service or a production-readiness gate.

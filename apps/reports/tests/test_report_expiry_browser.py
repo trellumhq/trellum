@@ -293,7 +293,7 @@ def test_hidden_selection_survives_cancel_and_resets_on_mounted_navigation(
         page.goto(live_server.url + base + '/analyses')
         expect(page.locator('tr[data-slug="analysis"]')).to_be_visible()
         expect(page.get_by_role('switch', name=LABEL)).to_have_count(0)
-        page.locator(f'.tl-console-nav-link[href="{base}/"]').click()
+        page.get_by_role('link', name='Reports', exact=True).click()
         expect(page.locator('tr[data-slug="ordinary"]')).to_be_visible()
         toggle = page.get_by_role('switch', name=LABEL)
         expect(toggle).not_to_be_checked()

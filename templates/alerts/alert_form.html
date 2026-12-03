@@ -132,23 +132,4 @@
   {% endif %}
 </section>
 <script src="{% static 'alert-editor.js' %}"></script>
-<script>
-(function () {
-  var form = document.getElementById('alertForm');
-  function sync() {
-    var trigger = (form.querySelector('input[name="trigger"]:checked') || {}).value;
-    var freq = form.querySelector('[name="freq"]').value;
-    form.querySelectorAll('[data-schedule]').forEach(function (el) {
-      var on = trigger === 'schedule';
-      if (el.hasAttribute('data-freq')) on = on && el.getAttribute('data-freq') === freq;
-      if (el.hasAttribute('data-not-hourly')) on = on && freq !== 'hourly';
-      if (el.hasAttribute('data-hourly')) on = on && freq === 'hourly';
-      el.hidden = !on;
-      el.querySelectorAll('input,select').forEach(function (field) { field.disabled = !on; });
-    });
-  }
-  form.addEventListener('change', sync);
-  sync();
-})();
-</script>
 {% endblock %}
