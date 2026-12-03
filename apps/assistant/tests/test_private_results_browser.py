@@ -218,6 +218,8 @@ def test_report_resume_durable_prep_two_named_native_tabs(journey, fast_renderer
     expect(page.locator('#privateReportTabs')).to_contain_text('Regional report')
     expect(page.locator('#privateReportTabs')).to_contain_text('Channel report')
     page.locator('#privateWorkList .assistant-work-open').filter(has_text='Channel report').click()
+    expect(page.locator('#privateReportFrame iframe[title*="Channel report"]')).to_be_visible(timeout=15000)
+    expect(page.locator('#privateReportFrame iframe')).to_have_count(1, timeout=15000)
     expect(native.locator('.fw-kpi-value')).to_have_text('100')
     page.locator('#privateReportKeep').click()
     expect(page.locator('#privateReportKeep')).to_have_text('Kept this version')

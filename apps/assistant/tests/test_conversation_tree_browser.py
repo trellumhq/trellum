@@ -92,8 +92,12 @@ def test_tree_two_reports_overlay_queue_keep_and_back(workspace_browser, fast_re
     page.locator('#privateReportKeep').click()
     expect(page.locator('#privateReportKeep')).to_have_text('Kept this version')
     choose(page, two)
+    expect(page.locator('#privateReportFrame iframe[title*="Synthetic audience preview"]')).to_be_visible(timeout=15000)
+    expect(page.locator('#privateReportFrame iframe')).to_have_count(1, timeout=15000)
     expect(native.locator('.fw-kpi-value')).to_have_text('1.0k')
     page.go_back()
+    expect(page.locator('#privateReportFrame iframe[title*="Synthetic revenue preview"]')).to_be_visible(timeout=15000)
+    expect(page.locator('#privateReportFrame iframe')).to_have_count(1, timeout=15000)
     expect(native.locator('.fw-kpi-value')).to_have_text('100')
     expect(native.locator('.fw-table-search')).to_have_value('alpha')
     page.reload()
@@ -236,6 +240,8 @@ def test_late_selection_context_cannot_change_another_report_draft(workspace_bro
     assert held
     page.locator('#assistantInput').fill('Draft for the next report')
     choose(page, two)
+    expect(page.locator('#privateReportFrame iframe[title*="Synthetic audience preview"]')).to_be_visible(timeout=15000)
+    expect(page.locator('#privateReportFrame iframe')).to_have_count(1, timeout=15000)
     expect(page.frame_locator('#privateReportFrame iframe').locator('.fw-kpi-value')).to_have_text('1.0k')
     held.pop().fulfill(json={'results': [{'kind': 'work', 'id': 'signed-old-work', 'work_id': str(one[0].pk),
                                         'revision': str(one[1].pk), 'label': 'Old report'}]})
