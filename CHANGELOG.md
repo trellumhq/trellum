@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.12.0] — 2026-12-03
+
 ### Added
 
 - Add **Data Source AI Governance**, organization-level AI access ceilings, Permission Groups visibility, and safe AI discovery & access requests:
@@ -17,22 +19,121 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Add native **Trellum Analysis** (`kind: analysis`, `article` and `presentation` formats) authoring, evidence capture, isolated previewing, and Git + native portal publication directly in the Portal AI Workspace: support **Analyses → Create analysis**, live-report **Options → Capture for analysis** with destination chat selection, optional **Context for chat** notes, **Add to chat** (stay on report with quick **Capture another** / **Open chat** toast) and **Add & open chat** actions, private report draft **Use as analysis evidence** with optional context note, analysis preview **Select** + **Queue** element feedback, and `.trellum-capture.json` **Attach evidence** uploads; display attached evidence thumbnails and context notes on composer chips; render `analysis_document` drafts in isolation inside the bounded `trellum.preview.worker` sandbox with canonicalized PNG evidence and `analysis-script-hashes.json`; show attached evidence and provenance in the **Publish analysis** drawer with studio default analysis audience; commit `evidence/<stem>.png` + `<stem>.json` sidecars via Git publication; and deliver published `Report.KIND_ANALYSIS` pages with permanent source quarantine and admin **Access** links.
 - Add verified inline charts (`bar`, `line`, `area`, `stacked_bar`, and `doughnut`) to AI assistant chat replies, built via `trellum.preview.build_inline_chart` from Trellum framework chart components and rendered lazily with vendored Chart.js (`/_vendor/chart.umd.min.js`) without blocking text-only chats or touching report chart registries. Users can click bars, points, slices, or card actions to quote exact chart values into the composer reply strip, toggle `stacked_bar` absolute vs percentage scales, expand charts in a modal, inspect the verified data table, download CSV, or launch a full Private Report request from a chart.
 
-### Fixed
+- Add explicit direct OpenAI Responses selection with private stateless
+  continuation, protocol-specific connection checks and model catalog labels.
+  Existing providers retain their protocols. A separate opt-in, loopback-only
+  review profile starts without a key and limits live Chat to authorized reads
+  of fabricated report data; it does not enable generated-code execution.
 
-- Harden portal security, CSP compliance, mobile touch targets, and console navigation flows: escape quotes in `static/metrics_overlay.js` `esc()`, close `#metModal` cleanly on `Escape` (including from inside chart iframes) with a Tab focus trap and background `inert`; replace inline `<script>` / `onsubmit` / `onclick` / `onchange` handlers in `templates/alerts/*`, `templates/portal/index.html`, and `static/portal.js` with CSP-safe external listeners and `data-confirm` confirmations; add a double-submit guard on `/alerts/new`, clear premature `"Draft changed"` banners, and sanitize non-JSON preview errors in `static/alert-editor.js`; keep URL, history, and sidebar state synchronized on failed or repeated in-place Metrics navigations and preserve the `Portal` area `active` / `aria-current="true"` state across Catalog and Metrics swaps; add `aria-current="page"` on `Manage my chats` in `templates/_org_nav.html`; fix Operations health-strip transitions, focus return from `View log` / `View run log`, live Diagnostics modal refresh after copy/button focus, `CSS.escape` on slug selectors, Escape precedence and drawer focus trapping in `static/portal.js`, `Ctrl+K` suppression and failed-jump-list state in `static/console-shell.js`, and popover focus, ranged-event keyboard `Enter`, and empty list state in `static/annotations_calendar.js`; improve mobile (`<=767px`) font sizes and `>=44px` tap targets on `#listSortSelect`, alert `.page-kicker` breadcrumbs, and `templates/reports/metrics.html`, and raise light-mode `--text3` contrast in `static/ui.css`; eliminate N+1 queries and honor `?lines=` in `api_system_log`, guard missing `reports/` in `import_project`, combine `AlertRule.clean` report checks into one query, and derive `is_native` from `native_bytes` in `apps/reports/registry_rows.py`; fix landing-page CLI commands (`trellum setup project` / `trellum review start`), `preload="none"` / `pendingSeek` chapter seek behavior, `Copy prompt` label restoration in `website/static/site.js`, `--down` argument detection in `scripts/demo/chat-{,live-}review.sh`, and standalone `trellum/docs/analysis-results.md` decoupling.
-- Wrap the inline chart review popover action buttons (`#fwrvPop .fwrv-row`) cleanly and place `Use as analysis evidence` (`#fwrvPopCapture`) on a full-width secondary row inside `trellum/static/css/review.css` so all four buttons stay contained inside the popover bounds.
-- Fix repeat **Capture for analysis** picker state, focus/scroll jump, and overlay positioning on live reports: move the pick prompt and confirmation toast to the bottom of the viewport so they do not cover sticky report filters, highlight the full chart card without focusing or scrolling to the first chart on open (appearing pre-selected), keep pick mode active if re-selected and exit cleanly on menu switches or `pagehide`, wait for recent chats to populate before enabling submit so a pre-selected last-used chat is not raced or overwritten, and guard `trellum/static/js/runtime/export.js` against re-entrant captures or removing an active delivery modal during picker cleanup.
-- Stop presentation slides (`presentation_view: slides`) inside auto-sizing native iframes from creeping wider and jittering between slides (`100svh` ↔ iframe height feedback loop) by passing the parent's true viewport height (`--fw-viewport-height` and `--fw-host-sticky-offset`) from `static/native-report-frame.js` into `static/native-report-layout.js`, scoping `trellum/static/css/components/presentation.css` viewport sizing to `--fw-viewport-height`, and bounding `image-text` evidence image height; also clarify **Destination chat** options (`Untitled analysis chat #<id> · HH:MM (last used)`), live destination hint, and confirmation toast destination labels in `static/report_menu.js`.
-- Render Alerts `"Test now"` and `"Test draft"` animated loading feedback (spinning button state and live Run log status card) via static `static/alert-detail.js` and `static/alert-editor.js` so `script-src 'self'` CSP never blocks feedback.
-- Hide technical hover metadata banners (`#fw_*` IDs, component kinds, and shortcut hints) and inline target-selector chips from the report Select overlay while keeping clean data-point pills and structured context metadata.
-- Keep `%(filter)s` in `apps/runner/stats.py` `Percentile.template` for Django 6.1.3 compatibility so Operations run statistics and per-report run history APIs succeed, guard `apps/assistant/publication_flows.py` `read()` against mid-poll torn reads during publication continuation, and mark `restored = true` in `static/assistant-private-reports.js` `reopen()` so initial `/work` refreshes do not reopen or dismiss explicit user selections.
-- Style the root document surface and `color-scheme` in `trellum/static/css/base.css` so built reports match their active dark/light theme inside the console report host.
-- Unify root scrollbar and theme surface (`overflow-y: auto` with dark/light `color-scheme` and subtle thin thumb, dropping forced `overflow-y: scroll` / `scrollbar-gutter: stable` and `#fff` host iframe flash), eliminate white flash when opening or refreshing native reports by holding previous frame height cleanly and revealing newly mounted frames after initial layout and paint (`opacity: 0` + dark root `srcdoc` surface), and upgrade compact publication progress into an animated multi-step stepper with per-step active/done/error states.
-- Fix preparing or generating a private report preview in the AI assistant workspace scrolling the page down to the bottom instead of starting at the top (clear stale `pageScroll`/`scroll` state on fresh preparation, reset window scroll to `0`, and disable browser scroll-anchoring on the expanding report container while preserving scroll restoration when returning to an already-prepared report from Chat).
-- Fix AI assistant workspace report authoring chat workflow, private preview filter theme, and collapsible sections: increase the overlay height (`460px` wide clearing the report toolbar on desktop and full height on mobile) and add a `Minimize` control (`#privateOverlayClose`), automatically reopen the overlay when returning to a report if it was open before switching or if the conversation is actively working, scroll `#assistantMessages` to the bottom on overlay open and report-to-chat return, refresh open live reports in place when a chat turn produces a newer preparation without closing the authoring chat, align `#chatSelectedTree` and unselected `#privateChatView` flush inside the active sidebar card without a two-stage expansion jump on chat switches, enlarge the sidebar conversation delete trash icon, load vendor `slimselect.css` before `filter_bar.css` in `trellum/preview/render.py` so private preview dropdowns keep the dark theme, and move the `.fw-collapsible-toggle` click handler from `trellum/static/js/data_loader.js` into `trellum/static/js/runtime/ui_handlers.js` with refreshed `trellum/preview/script-hashes.json` so collapsible sections unfold inside native private previews without double-toggling in standard reports.
-- Fix AI assistant workspace card deduplication, background query resumption, scrolling, clarification sizing, and incomplete-turn feedback: include `work` on analysis `private_result` descriptors and backfill matching cards by `candidate` so prior analyses are not duplicated at the bottom of the chat; poll and auto-resume detached `source_wait`/`private_run_wait` turns in the background (even during active resume) while keeping workspace sidebar `Working…` status aligned with active background work so conversations do not show `New reply` prematurely; settle `#assistantMessages` scroll-to-bottom after flex height and live evidence updates; let `#assistantClarify` expand naturally to available height without forcing an inner scrollbar while preserving message and composer visibility; require `submit_answer` to always finish turns with a written reply in chat alongside any analysis or report work; and show an inline notice when an idle chat ends on an unanswered user turn.
-- Fix unavailable conversation escape and deletion flows in AI Workspace: add per-conversation delete controls in `#chatHistoryList`, a `Manage my chats` link in the workspace sidebar, and inline recovery actions (`Delete conversation`, `Start new chat`, and `Manage my chats`) inside `403`/`404` banners; handle `409 kept_work` responses with a direct `Review deletion` link to `/orgs/<org>/my-chats/<id>/delete`; warn before discarding private work that already produced chat outputs; and recover cleanly from post-discard `403` responses without wiping the conversation sidebar.
-- Harden AI assistant turn recovery, live chat switching, UI accessibility, and data-source enforcement across workspace and panel modes: stop/deadline interruptions during read-only tools and multi-tool batches no longer wedge sessions in `chat_recovery_pending`; `turns.release` reclaims `claim:` and `provider:` storage reservations atomically; switching live workspace chats detaches active SSE streams without aborting them, resumes polling across tab hide/show and transient errors, and preserves deep-linked unread status and attached context chips; context picker switches, `Escape` key precedence, composer focus/clipping on desktop and mobile (44px touch targets), and WCAG AA contrast across Light and Dark themes are resolved; analysis tables and findings avoid prototype collisions, sibling reply stealing, and hidden toolbar states; native preview `script-hashes.json` matches rendered scripts; HTTP API validation blocks non-ASCII paths, multicast/NAT64 SSRF addresses, mixed-array crashes, and embedded-credential leakage; `sqlglot` AST checks accept `date_bin`/`to_char` and reject zero-column `SELECT`; and session views enforce bounded body reads, atomic proposal claiming, API-key isolation on `/available` and `/budget`, and `visible_reports` filtering on legacy sessions.
+- Add opt-in qualification of multiple provider/model configurations through
+  the Chat answer workflow, with synthetic report evidence, follow-up checks
+  and separate answer-capability and usage observations.
+
+- Add disconnected input-sealing and read-only observation contracts with
+  bounded manifest and filesystem checks and explicit partial/unknown outcomes.
+  Public entry points refuse operation until trusted lifecycle admission exists;
+  this component does not enable execution or qualify a runtime.
+
+- Add bounded private input staging for the Linux qualification worker, with
+  exact byte and tree verification, exclusive file creation and explicit
+  partial-write and helper-stop uncertainty. Staged inputs require independent
+  read-only sealing and authorization before execution.
+
+- Add a disconnected Linux qualification collector for fixed stopped-output
+  files, with descriptor and mount checks, bounded immutable bytes and explicit
+  uncertain helper cleanup. It does not enable sandbox execution or admit output.
+
+- Add explicit **Make available in portal** for confirmed private Chat
+  publications. Preserve the reviewed audience and publish validated output as
+  a studio-owned report, with private Chat content kept separate. Activation
+  uses the original review window, independently of Git write expiry. Frozen
+  output follows report access and built-data retention; source quarantine and
+  execution restrictions remain in place.
+
+- Add explicit **Publish to repository** after exact-file disclosure confirmation
+  in private Chat. Queue the reviewed files atomically, recheck current browser
+  and source authority in the runner, and recover uncertain outcomes with bounded
+  read-only checks. Verified success shows **In repository · not live**; stopping
+  cannot undo an accepted write and publication never activates a report.
+
+- Add an internal single-attempt GitHub publisher for exact reviewed source,
+  with durable write permits, encrypted plans and read-only outcome recovery.
+  Uncertain writes cannot be replayed, and private erasure preserves permanent
+  outcome records and destination quarantine. Repository writes do not activate
+  reports.
+
+- Bind new private publication reviews to exact validated native output and
+  its installed renderer. Add internal atomic publication admission with
+  permanent destination quarantine and content-free receipts; earlier reviews
+  retain their meaning. Admission alone does not write to Git or activate reports.
+
+- Prepare private publication reviews with automatic background repository
+  checks. Recover the exact operation after interrupted responses or reloads,
+  and invalidate confirmation when its evidence expires or changes. Preparing
+  a review does not publish its source.
+
+- Add bounded read-only GitHub repository verification for new private source
+  reviews. Bind fresh branch and destination evidence to the exact source and
+  repository configuration, with private retention and cancellation. Earlier
+  reviews and consent retain their semantics; verification does not publish source.
+
+- Preserve eligible private report directories during restricted preview builds
+  and bind source review evidence to the executed files. Distinguish selected
+  source from private snapshot inputs; keep evidence encrypted and retain
+  metadata-only Chat history. Preview builds do not publish source.
+
+- Review exact private report files in Chat and explicitly confirm broader
+  repository access as their author. Bind confirmation to the current source,
+  destination and permissions; reconcile interrupted review requests without
+  repeating writes. Confirmation does not publish or activate a report.
+
+- Add encrypted immutable private source reviews and durable destination
+  quarantine across repository ingestion, legacy builds and report delivery.
+  Reviews do not authorize disclosure, Git publication or report activation.
+  Preserve queued build requests during synchronization and keep busy recovery
+  work from interrupting other studios.
+
+- Allow encrypted private analysis source and validated same-chat query selection,
+  with fixed result guidance and cumulative snapshot limits. Keep analysis work
+  outside report navigation; execution requests remain unavailable without admission.
+
+- Add a bounded v1 standalone analysis-data export and validation contract, with
+  an internal authorized reader for quarantined private analysis results.
+
+- Add an offline analysis-runtime qualification CLI with strict operator profiles,
+  an eleven-control evidence inventory and synthetic probe preparation. It cannot
+  launch probes, qualify a runtime or activate execution.
+- Build ordinary report generators into bounded native preview documents through
+  an explicit package command. Private report runs preserve relative helpers and
+  authorization dependencies, validate input layout before claiming execution,
+  and require separate validation and rendering of their output. Execution stays
+  unavailable without verified runtime controls.
+- Package the trusted preview renderer in a fixed read-only installation shared
+  by web and workers, with an operator check for installation identity and actual
+  rendering readiness. Restricted runtime policies report unavailable explicitly.
+- Let the existing chat agent create, read and revise private report source with
+  package guidance, exact revision checks and durable turn identities. Copied
+  report and source permissions remain attached through edits and retention.
+  Saving source does not execute it or publish it to Git.
+- Open private native reports beside Chat with named tabs, version-specific
+  Keep, private work history and mobile Chat/Report navigation. Preparation uses
+  the matching installed package in a restricted process and rechecks source
+  permissions before metadata or content delivery. Draft work stays outside Git.
+- Connect private analysis runs to versioned execution receipts, cleanup after
+  content erasure and encrypted output candidates. Output remains unservable,
+  and execution requires independent runtime and termination verification.
+- Add package-owned native private previews with bounded document validation,
+  embedded assets, linked filters, charts, KPIs and tables. Unsupported executable
+  content fails explicitly; execution and portal serving are separate integrations.
+- Add an optional OpenSandbox adapter with persisted mutation intents, bounded
+  output quarantine and separate conformance and termination evidence contracts.
+  Private analysis execution remains unavailable without verified runtime controls.
+- Add private conversation source storage with encrypted immutable revisions,
+  explicit retention pins, inherited source-policy evidence and bounded quotas.
+- Add internal durable agent-run admission, lease fencing, cancellation and
+  termination-confirmed reservations. No execution backend or run endpoint is enabled.
+- Add a full-page Chat workspace for users with full studio access, with private
+  paginated conversations, deep links and the existing inline answers and source evidence.
 
 ### Changed
 
@@ -328,6 +429,21 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed
 
+- Harden portal security, CSP compliance, mobile touch targets, and console navigation flows: escape quotes in `static/metrics_overlay.js` `esc()`, close `#metModal` cleanly on `Escape` (including from inside chart iframes) with a Tab focus trap and background `inert`; replace inline `<script>` / `onsubmit` / `onclick` / `onchange` handlers in `templates/alerts/*`, `templates/portal/index.html`, and `static/portal.js` with CSP-safe external listeners and `data-confirm` confirmations; add a double-submit guard on `/alerts/new`, clear premature `"Draft changed"` banners, and sanitize non-JSON preview errors in `static/alert-editor.js`; keep URL, history, and sidebar state synchronized on failed or repeated in-place Metrics navigations and preserve the `Portal` area `active` / `aria-current="true"` state across Catalog and Metrics swaps; add `aria-current="page"` on `Manage my chats` in `templates/_org_nav.html`; fix Operations health-strip transitions, focus return from `View log` / `View run log`, live Diagnostics modal refresh after copy/button focus, `CSS.escape` on slug selectors, Escape precedence and drawer focus trapping in `static/portal.js`, `Ctrl+K` suppression and failed-jump-list state in `static/console-shell.js`, and popover focus, ranged-event keyboard `Enter`, and empty list state in `static/annotations_calendar.js`; improve mobile (`<=767px`) font sizes and `>=44px` tap targets on `#listSortSelect`, alert `.page-kicker` breadcrumbs, and `templates/reports/metrics.html`, and raise light-mode `--text3` contrast in `static/ui.css`; eliminate N+1 queries and honor `?lines=` in `api_system_log`, guard missing `reports/` in `import_project`, combine `AlertRule.clean` report checks into one query, and derive `is_native` from `native_bytes` in `apps/reports/registry_rows.py`; fix landing-page CLI commands (`trellum setup project` / `trellum review start`), `preload="none"` / `pendingSeek` chapter seek behavior, `Copy prompt` label restoration in `website/static/site.js`, `--down` argument detection in `scripts/demo/chat-{,live-}review.sh`, and standalone `trellum/docs/analysis-results.md` decoupling.
+- Wrap the inline chart review popover action buttons (`#fwrvPop .fwrv-row`) cleanly and place `Use as analysis evidence` (`#fwrvPopCapture`) on a full-width secondary row inside `trellum/static/css/review.css` so all four buttons stay contained inside the popover bounds.
+- Fix repeat **Capture for analysis** picker state, focus/scroll jump, and overlay positioning on live reports: move the pick prompt and confirmation toast to the bottom of the viewport so they do not cover sticky report filters, highlight the full chart card without focusing or scrolling to the first chart on open (appearing pre-selected), keep pick mode active if re-selected and exit cleanly on menu switches or `pagehide`, wait for recent chats to populate before enabling submit so a pre-selected last-used chat is not raced or overwritten, and guard `trellum/static/js/runtime/export.js` against re-entrant captures or removing an active delivery modal during picker cleanup.
+- Stop presentation slides (`presentation_view: slides`) inside auto-sizing native iframes from creeping wider and jittering between slides (`100svh` ↔ iframe height feedback loop) by passing the parent's true viewport height (`--fw-viewport-height` and `--fw-host-sticky-offset`) from `static/native-report-frame.js` into `static/native-report-layout.js`, scoping `trellum/static/css/components/presentation.css` viewport sizing to `--fw-viewport-height`, and bounding `image-text` evidence image height; also clarify **Destination chat** options (`Untitled analysis chat #<id> · HH:MM (last used)`), live destination hint, and confirmation toast destination labels in `static/report_menu.js`.
+- Render Alerts `"Test now"` and `"Test draft"` animated loading feedback (spinning button state and live Run log status card) via static `static/alert-detail.js` and `static/alert-editor.js` so `script-src 'self'` CSP never blocks feedback.
+- Hide technical hover metadata banners (`#fw_*` IDs, component kinds, and shortcut hints) and inline target-selector chips from the report Select overlay while keeping clean data-point pills and structured context metadata.
+- Keep `%(filter)s` in `apps/runner/stats.py` `Percentile.template` for Django 6.1.3 compatibility so Operations run statistics and per-report run history APIs succeed, guard `apps/assistant/publication_flows.py` `read()` against mid-poll torn reads during publication continuation, and mark `restored = true` in `static/assistant-private-reports.js` `reopen()` so initial `/work` refreshes do not reopen or dismiss explicit user selections.
+- Style the root document surface and `color-scheme` in `trellum/static/css/base.css` so built reports match their active dark/light theme inside the console report host.
+- Unify root scrollbar and theme surface (`overflow-y: auto` with dark/light `color-scheme` and subtle thin thumb, dropping forced `overflow-y: scroll` / `scrollbar-gutter: stable` and `#fff` host iframe flash), eliminate white flash when opening or refreshing native reports by holding previous frame height cleanly and revealing newly mounted frames after initial layout and paint (`opacity: 0` + dark root `srcdoc` surface), and upgrade compact publication progress into an animated multi-step stepper with per-step active/done/error states.
+- Fix preparing or generating a private report preview in the AI assistant workspace scrolling the page down to the bottom instead of starting at the top (clear stale `pageScroll`/`scroll` state on fresh preparation, reset window scroll to `0`, and disable browser scroll-anchoring on the expanding report container while preserving scroll restoration when returning to an already-prepared report from Chat).
+- Fix AI assistant workspace report authoring chat workflow, private preview filter theme, and collapsible sections: increase the overlay height (`460px` wide clearing the report toolbar on desktop and full height on mobile) and add a `Minimize` control (`#privateOverlayClose`), automatically reopen the overlay when returning to a report if it was open before switching or if the conversation is actively working, scroll `#assistantMessages` to the bottom on overlay open and report-to-chat return, refresh open live reports in place when a chat turn produces a newer preparation without closing the authoring chat, align `#chatSelectedTree` and unselected `#privateChatView` flush inside the active sidebar card without a two-stage expansion jump on chat switches, enlarge the sidebar conversation delete trash icon, load vendor `slimselect.css` before `filter_bar.css` in `trellum/preview/render.py` so private preview dropdowns keep the dark theme, and move the `.fw-collapsible-toggle` click handler from `trellum/static/js/data_loader.js` into `trellum/static/js/runtime/ui_handlers.js` with refreshed `trellum/preview/script-hashes.json` so collapsible sections unfold inside native private previews without double-toggling in standard reports.
+- Fix AI assistant workspace card deduplication, background query resumption, scrolling, clarification sizing, and incomplete-turn feedback: include `work` on analysis `private_result` descriptors and backfill matching cards by `candidate` so prior analyses are not duplicated at the bottom of the chat; poll and auto-resume detached `source_wait`/`private_run_wait` turns in the background (even during active resume) while keeping workspace sidebar `Working…` status aligned with active background work so conversations do not show `New reply` prematurely; settle `#assistantMessages` scroll-to-bottom after flex height and live evidence updates; let `#assistantClarify` expand naturally to available height without forcing an inner scrollbar while preserving message and composer visibility; require `submit_answer` to always finish turns with a written reply in chat alongside any analysis or report work; and show an inline notice when an idle chat ends on an unanswered user turn.
+- Fix unavailable conversation escape and deletion flows in AI Workspace: add per-conversation delete controls in `#chatHistoryList`, a `Manage my chats` link in the workspace sidebar, and inline recovery actions (`Delete conversation`, `Start new chat`, and `Manage my chats`) inside `403`/`404` banners; handle `409 kept_work` responses with a direct `Review deletion` link to `/orgs/<org>/my-chats/<id>/delete`; warn before discarding private work that already produced chat outputs; and recover cleanly from post-discard `403` responses without wiping the conversation sidebar.
+- Harden AI assistant turn recovery, live chat switching, UI accessibility, and data-source enforcement across workspace and panel modes: stop/deadline interruptions during read-only tools and multi-tool batches no longer wedge sessions in `chat_recovery_pending`; `turns.release` reclaims `claim:` and `provider:` storage reservations atomically; switching live workspace chats detaches active SSE streams without aborting them, resumes polling across tab hide/show and transient errors, and preserves deep-linked unread status and attached context chips; context picker switches, `Escape` key precedence, composer focus/clipping on desktop and mobile (44px touch targets), and WCAG AA contrast across Light and Dark themes are resolved; analysis tables and findings avoid prototype collisions, sibling reply stealing, and hidden toolbar states; native preview `script-hashes.json` matches rendered scripts; HTTP API validation blocks non-ASCII paths, multicast/NAT64 SSRF addresses, mixed-array crashes, and embedded-credential leakage; `sqlglot` AST checks accept `date_bin`/`to_char` and reject zero-column `SELECT`; and session views enforce bounded body reads, atomic proposal claiming, API-key isolation on `/available` and `/budget`, and `visible_reports` filtering on legacy sessions.
+
 - Align Chat regression fixtures and status checks with storage accounting and
   shared composer feedback; browser captures work without an artifact-path override.
 
@@ -396,126 +512,6 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   with a fixed reason code while retaining the failed state and withholding
   raw process diagnostics.
 
-### Added
-
-- Add explicit direct OpenAI Responses selection with private stateless
-  continuation, protocol-specific connection checks and model catalog labels.
-  Existing providers retain their protocols. A separate opt-in, loopback-only
-  review profile starts without a key and limits live Chat to authorized reads
-  of fabricated report data; it does not enable generated-code execution.
-
-- Add opt-in qualification of multiple provider/model configurations through
-  the Chat answer workflow, with synthetic report evidence, follow-up checks
-  and separate answer-capability and usage observations.
-
-- Add disconnected input-sealing and read-only observation contracts with
-  bounded manifest and filesystem checks and explicit partial/unknown outcomes.
-  Public entry points refuse operation until trusted lifecycle admission exists;
-  this component does not enable execution or qualify a runtime.
-
-- Add bounded private input staging for the Linux qualification worker, with
-  exact byte and tree verification, exclusive file creation and explicit
-  partial-write and helper-stop uncertainty. Staged inputs require independent
-  read-only sealing and authorization before execution.
-
-- Add a disconnected Linux qualification collector for fixed stopped-output
-  files, with descriptor and mount checks, bounded immutable bytes and explicit
-  uncertain helper cleanup. It does not enable sandbox execution or admit output.
-
-- Add explicit **Make available in portal** for confirmed private Chat
-  publications. Preserve the reviewed audience and publish validated output as
-  a studio-owned report, with private Chat content kept separate. Activation
-  uses the original review window, independently of Git write expiry. Frozen
-  output follows report access and built-data retention; source quarantine and
-  execution restrictions remain in place.
-
-- Add explicit **Publish to repository** after exact-file disclosure confirmation
-  in private Chat. Queue the reviewed files atomically, recheck current browser
-  and source authority in the runner, and recover uncertain outcomes with bounded
-  read-only checks. Verified success shows **In repository · not live**; stopping
-  cannot undo an accepted write and publication never activates a report.
-
-- Add an internal single-attempt GitHub publisher for exact reviewed source,
-  with durable write permits, encrypted plans and read-only outcome recovery.
-  Uncertain writes cannot be replayed, and private erasure preserves permanent
-  outcome records and destination quarantine. Repository writes do not activate
-  reports.
-
-- Bind new private publication reviews to exact validated native output and
-  its installed renderer. Add internal atomic publication admission with
-  permanent destination quarantine and content-free receipts; earlier reviews
-  retain their meaning. Admission alone does not write to Git or activate reports.
-
-- Prepare private publication reviews with automatic background repository
-  checks. Recover the exact operation after interrupted responses or reloads,
-  and invalidate confirmation when its evidence expires or changes. Preparing
-  a review does not publish its source.
-
-- Add bounded read-only GitHub repository verification for new private source
-  reviews. Bind fresh branch and destination evidence to the exact source and
-  repository configuration, with private retention and cancellation. Earlier
-  reviews and consent retain their semantics; verification does not publish source.
-
-- Preserve eligible private report directories during restricted preview builds
-  and bind source review evidence to the executed files. Distinguish selected
-  source from private snapshot inputs; keep evidence encrypted and retain
-  metadata-only Chat history. Preview builds do not publish source.
-
-- Review exact private report files in Chat and explicitly confirm broader
-  repository access as their author. Bind confirmation to the current source,
-  destination and permissions; reconcile interrupted review requests without
-  repeating writes. Confirmation does not publish or activate a report.
-
-- Add encrypted immutable private source reviews and durable destination
-  quarantine across repository ingestion, legacy builds and report delivery.
-  Reviews do not authorize disclosure, Git publication or report activation.
-  Preserve queued build requests during synchronization and keep busy recovery
-  work from interrupting other studios.
-
-- Allow encrypted private analysis source and validated same-chat query selection,
-  with fixed result guidance and cumulative snapshot limits. Keep analysis work
-  outside report navigation; execution requests remain unavailable without admission.
-
-- Add a bounded v1 standalone analysis-data export and validation contract, with
-  an internal authorized reader for quarantined private analysis results.
-
-- Add an offline analysis-runtime qualification CLI with strict operator profiles,
-  an eleven-control evidence inventory and synthetic probe preparation. It cannot
-  launch probes, qualify a runtime or activate execution.
-- Build ordinary report generators into bounded native preview documents through
-  an explicit package command. Private report runs preserve relative helpers and
-  authorization dependencies, validate input layout before claiming execution,
-  and require separate validation and rendering of their output. Execution stays
-  unavailable without verified runtime controls.
-- Package the trusted preview renderer in a fixed read-only installation shared
-  by web and workers, with an operator check for installation identity and actual
-  rendering readiness. Restricted runtime policies report unavailable explicitly.
-- Let the existing chat agent create, read and revise private report source with
-  package guidance, exact revision checks and durable turn identities. Copied
-  report and source permissions remain attached through edits and retention.
-  Saving source does not execute it or publish it to Git.
-- Open private native reports beside Chat with named tabs, version-specific
-  Keep, private work history and mobile Chat/Report navigation. Preparation uses
-  the matching installed package in a restricted process and rechecks source
-  permissions before metadata or content delivery. Draft work stays outside Git.
-- Connect private analysis runs to versioned execution receipts, cleanup after
-  content erasure and encrypted output candidates. Output remains unservable,
-  and execution requires independent runtime and termination verification.
-- Add package-owned native private previews with bounded document validation,
-  embedded assets, linked filters, charts, KPIs and tables. Unsupported executable
-  content fails explicitly; execution and portal serving are separate integrations.
-- Add an optional OpenSandbox adapter with persisted mutation intents, bounded
-  output quarantine and separate conformance and termination evidence contracts.
-  Private analysis execution remains unavailable without verified runtime controls.
-- Add private conversation source storage with encrypted immutable revisions,
-  explicit retention pins, inherited source-policy evidence and bounded quotas.
-- Add internal durable agent-run admission, lease fencing, cancellation and
-  termination-confirmed reservations. No execution backend or run endpoint is enabled.
-- Add a full-page Chat workspace for users with full studio access, with private
-  paginated conversations, deep links and the existing inline answers and source evidence.
-
-### Fixed
-
 - Let studio developers upload and replace upload-enabled studio files from
   Operations, matching the existing upload permissions.
 
@@ -524,6 +520,33 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 - Give the login email field explicit mobile email-keyboard hints and disable
   automatic capitalization and spellchecking when entering an address.
+
+### Upgrade notes
+
+- Upgrade the portal and runner images together to `v0.12.0`; standalone
+  framework users install `trellum==0.12.0`.
+- Apply the portal database migrations through the normal portal upgrade
+  workflow (`apps/assistant` `0011`–`0016`, `apps/datasources` `0009`–`0010`,
+  `apps/orgs` `0026`–`0029`, `apps/reports` `0030`–`0033`, `apps/studios` `0014`).
+- Migration `apps/assistant/migrations/0016_source_level_grants.py` fails closed
+  on upgrade by disabling legacy relation-scoped PostgreSQL `SourceReadGrant`
+  and `OrgSourcePolicy` rows whose `relations` list was restricted to specific
+  tables (anything other than empty/null or `["*"]`), so those grants do not
+  silently widen into whole-source access. Review and re-enable affected
+  PostgreSQL sources under **Data sources → AI access** (including organization
+  ceilings where applicable).
+- Existing Chat history needs logical-byte accounting before new content can
+  grow. After migration, run `python manage.py backfill_chat_storage --organization ID`
+  for each organization with saved chats, repeating its bounded pages until
+  `complete` is true. Reads and deliberate erasure stay available. The command
+  retains oversized history and uncertain operations; see
+  [serialized chat capacity](docs/customer/operations/data-retention.md#serialized-chat-capacity)
+  for limits and cases that need operator attention.
+- Existing agent projects can refresh managed instructions and install the
+  bundled `trellum-analyst` and `trellum-design` skills by running
+  `python -m trellum setup project` after upgrading. Rebuild published reports
+  to pick up the updated review overlay, presentation slide viewport sizing,
+  dark/light theme surfaces, and runtime fixes.
 
 ## [0.11.0] — 2026-11-19
 
@@ -619,16 +642,6 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Report AI usage checks use recorded completions, not a guaranteed provider
   spending ceiling. Concurrent requests and provider work with unknown outcomes
   can exceed recorded spend; use provider-side limits for a hard billing cap.
-
-### Upgrade notes
-
-- Existing Chat history needs logical-byte accounting before new content can
-  grow. After migration, run `python manage.py backfill_chat_storage --organization ID`
-  for each organization with saved chats, repeating its bounded pages until
-  `complete` is true. Reads and deliberate erasure stay available. The command
-  retains oversized history and uncertain operations; see
-  [serialized chat capacity](docs/customer/operations/data-retention.md#serialized-chat-capacity)
-  for limits and cases that need operator attention.
 
 ## [0.10.1] — 2026-11-08
 
