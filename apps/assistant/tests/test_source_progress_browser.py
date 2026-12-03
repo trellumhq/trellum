@@ -33,7 +33,7 @@ def mount(browser, *, history=False, malicious=False):
     posts, polls, cancellations = [], [], []
     pending = {"id": JOB, "status_url": STATUS if not malicious else "https://evil.invalid/steal"}
     # Accelerate only the job polling/backoff; leave UI/deadline timers intact.
-    page.add_init_script("""const timer = window.setTimeout; window.setTimeout = (fn, ms, ...args) => timer(fn, ms >= 1000 && ms <= 10000 ? 30 : ms, ...args);""")
+    page.add_init_script("""const timer = window.setTimeout; window.setTimeout = (fn, ms, ...args) => timer(fn, ms >= 1000 && ms <= 10000 && !String(fn).includes('abort') ? 30 : ms, ...args);""")
     if history:
         page.add_init_script("localStorage.setItem('trellum-assistant-sessions', '{}')")
     def respond(route):
@@ -75,6 +75,7 @@ def mount(browser, *, history=False, malicious=False):
     page.route("**/*", respond)
     page.goto(BASE + "/reports")
     page.locator("#assistantAsk").click()
+    expect(page.locator("#assistantSend")).to_be_enabled()
     return page, posts, polls, cancellations
 
 
