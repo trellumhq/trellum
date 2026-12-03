@@ -16,6 +16,15 @@ from apps.orgs.generated_retention_impact import tick
 from apps.orgs.generated_retention import activate
 
 
+def _baseline_ref():
+    for ref in ('main', 'origin/main', 'HEAD'):
+        result = subprocess.run(['git', 'rev-parse', '--verify', f'{ref}^{{commit}}'],
+            capture_output=True, text=True)
+        if result.returncode == 0:
+            return result.stdout.strip()
+    return None
+
+
 def exercise(live_server, login, org_admin, org, monkeypatch, tmp_path, settings, mobile=False):
     monkeypatch.setenv('DJANGO_ALLOW_ASYNC_UNSAFE', 'true')
     monkeypatch.setitem(connection.settings_dict, 'CONN_MAX_AGE', 0)
@@ -28,16 +37,19 @@ def exercise(live_server, login, org_admin, org, monkeypatch, tmp_path, settings
     url = f'/orgs/{org.slug}/settings/retention'
     response = client.get(url)
     # Only public template fixtures are extracted, never another checkout.
-    baseline_dir = artifacts / 'main-template-fixtures'
-    names = subprocess.run(['git', 'ls-tree', '-r', '--name-only', 'main', 'templates/'],
-        check=True, capture_output=True, text=True).stdout.splitlines()
-    for name in names:
-        target = baseline_dir / name.removeprefix('templates/')
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(subprocess.run(['git', 'show', 'main:'+name], check=True, capture_output=True).stdout)
-    engine = Engine(dirs=[str(baseline_dir)], libraries=Engine.get_default().libraries,
-        context_processors=Engine.get_default().context_processors)
-    baseline = engine.get_template('orgs/retention.html').render(RequestContext(response.wsgi_request, response.context[0].flatten()))
+    baseline_ref = _baseline_ref()
+    baseline = None
+    if baseline_ref is not None:
+        baseline_dir = artifacts / 'main-template-fixtures'
+        names = subprocess.run(['git', 'ls-tree', '-r', '--name-only', baseline_ref, 'templates/'],
+            check=True, capture_output=True, text=True).stdout.splitlines()
+        for name in names:
+            target = baseline_dir / name.removeprefix('templates/')
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(subprocess.run(['git', 'show', f'{baseline_ref}:{name}'], check=True, capture_output=True).stdout)
+        engine = Engine(dirs=[str(baseline_dir)], libraries=Engine.get_default().libraries,
+            context_processors=Engine.get_default().context_processors)
+        baseline = engine.get_template('orgs/retention.html').render(RequestContext(response.wsgi_request, response.context[0].flatten()))
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
         context = browser.new_context(viewport={'width':390 if mobile else 1600, 'height':844 if mobile else 900})
@@ -45,25 +57,28 @@ def exercise(live_server, login, org_admin, org, monkeypatch, tmp_path, settings
         page = context.new_page()
         errors = []
         page.on('pageerror', lambda error: errors.append(str(error)))
-        def main_asset(route):
-            from urllib.parse import urlparse
-            path = urlparse(route.request.url).path.removeprefix('/static/')
-            if '..' in path:
-                route.abort()
-                return
-            result = subprocess.run(['git', 'show', 'main:static/'+path], capture_output=True)
-            if result.returncode:
-                route.continue_()
-            else:
-                import mimetypes
-                route.fulfill(status=200, body=result.stdout, content_type=mimetypes.guess_type(path)[0] or 'application/octet-stream')
-        page.route('**/static/**', main_asset)
-        page.route('**'+url, lambda route: route.fulfill(status=200, content_type='text/html', body=baseline))
-        page.goto(live_server.url+url)
-        page.screenshot(path=str(artifacts/f'main-{label}.png'), full_page=False)
-        page.unroute('**'+url)
-        page.unroute('**/static/**')
-        page.reload()
+        if baseline_ref is not None:
+            def main_asset(route):
+                from urllib.parse import urlparse
+                path = urlparse(route.request.url).path.removeprefix('/static/')
+                if '..' in path:
+                    route.abort()
+                    return
+                result = subprocess.run(['git', 'show', f'{baseline_ref}:static/{path}'], capture_output=True)
+                if result.returncode:
+                    route.continue_()
+                else:
+                    import mimetypes
+                    route.fulfill(status=200, body=result.stdout, content_type=mimetypes.guess_type(path)[0] or 'application/octet-stream')
+            page.route('**/static/**', main_asset)
+            page.route('**'+url, lambda route: route.fulfill(status=200, content_type='text/html', body=baseline))
+            page.goto(live_server.url+url)
+            page.screenshot(path=str(artifacts/f'main-{label}.png'), full_page=False)
+            page.unroute('**'+url)
+            page.unroute('**/static/**')
+            page.reload()
+        else:
+            page.goto(live_server.url+url)
         page.screenshot(path=str(artifacts/f'inactive-{label}.png'), full_page=False)
         expect(page.locator('#retention-built')).to_contain_text('inactive')
         page.locator('#retention-upload-days').fill('123')
