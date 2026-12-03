@@ -9,8 +9,19 @@ import orjson
 
 from trellum.assets import load_css, load_js
 from trellum.components import (
-    AreaChart, BarChart, ComboChart, ComparisonTable, DataSource, DataTable,
-    DoughnutChart, Grid, KpiRow, LineChart, Panel, Section, StackedBar,
+    AreaChart,
+    BarChart,
+    ComboChart,
+    ComparisonTable,
+    DataSource,
+    DataTable,
+    DoughnutChart,
+    Grid,
+    KpiRow,
+    LineChart,
+    Panel,
+    Section,
+    StackedBar,
 )
 from trellum.components.base import RenderContext, collect_asset_parts
 from trellum.components.controls import Dropdown, Toggle

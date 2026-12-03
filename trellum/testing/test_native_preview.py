@@ -372,7 +372,12 @@ def test_expanded_reference_and_encoded_payload_limits():
 
 def test_expanded_chart_and_comparison_components_escape_hostile_text():
     from trellum.components import (
-        AreaChart, BarChart, ComboChart, ComparisonTable, DoughnutChart, StackedBar,
+        AreaChart,
+        BarChart,
+        ComboChart,
+        ComparisonTable,
+        DoughnutChart,
+        StackedBar,
     )
     from trellum.preview.worker import prepare
 

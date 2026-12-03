@@ -7,11 +7,11 @@ from __future__ import annotations
 
 import base64
 import binascii
-from datetime import datetime
 import html
 import json
 import re
-from pathlib import Path, PurePosixPath
+from datetime import datetime
+from pathlib import PurePosixPath
 from typing import Any
 from urllib.parse import unquote, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -31,7 +31,7 @@ from trellum.components.base import RenderContext
 from trellum.licensing import embedded_source_notice_html
 from trellum.review.inject import native_overlay_js
 from trellum.themes.dark import DarkTheme
-from trellum.validation.private_preview import fail, _parse
+from trellum.validation.private_preview import _parse, fail
 
 DOCUMENT_KIND = 'analysis_document'
 DOCUMENT_VERSION = 1

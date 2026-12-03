@@ -6,11 +6,11 @@ components cleanly with ``static=True``, and emits compact JSON-only chart specs
 """
 from __future__ import annotations
 
-from datetime import date, datetime
-from decimal import Decimal, InvalidOperation
 import json
 import math
 import re
+from datetime import date, datetime
+from decimal import Decimal, InvalidOperation
 
 import numpy as np
 import pandas as pd

@@ -184,7 +184,9 @@ def test_native_preview_collapsible_section_toggles():
 
 def test_native_preview_nested_identity_and_review_retarget_and_horizontal_range():
     from datetime import date
+
     import pandas as pd
+
     from trellum.components import BarChart, DataSource, Grid, KpiRow, Panel, RenderContext, Section
     from trellum.report import ReportContext
     from trellum.themes import DefaultTheme

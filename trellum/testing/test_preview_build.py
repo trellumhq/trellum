@@ -2,8 +2,9 @@
 import sys
 
 import pytest
+
+from trellum.preview import PreviewError, render_preview, validate_preview
 from trellum.preview.build import build_preview, main
-from trellum.preview import PreviewError, validate_preview, render_preview
 
 
 def fixture(tmp_path, body=None):

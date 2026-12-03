@@ -18,7 +18,9 @@ from trellum import __version__
 from trellum.licensing import LICENSE_ID, source_url
 from trellum.preview import PreviewError, render_preview, validate_preview
 from trellum.preview.analysis_document import (
-    DOCUMENT_KIND, MAX_DOCUMENT_INPUT_BYTES, MAX_DOCUMENT_OUTPUT_BYTES,
+    DOCUMENT_KIND,
+    MAX_DOCUMENT_INPUT_BYTES,
+    MAX_DOCUMENT_OUTPUT_BYTES,
     render_analysis_document,
 )
 from trellum.validation.private_preview import MAX_BYTES, _parse

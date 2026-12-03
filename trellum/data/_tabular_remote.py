@@ -253,7 +253,12 @@ def _acquire_onedrive_site_token(sess, info: dict, deadline: float, cancelled) -
 
 
 def _download_onedrive_redirect(loc: str, *, deadline: float, cancelled) -> bytes:
-    from trellum.data.assistant_http_api import ApiExecutionError, ApiRequestRejected, _resolve_public_ips, _send_https
+    from trellum.data.assistant_http_api import (
+        ApiExecutionError,
+        ApiRequestRejected,
+        _resolve_public_ips,
+        _send_https,
+    )
 
     parsed_loc = urlsplit(loc)
     if parsed_loc.scheme != "https" or not parsed_loc.hostname or parsed_loc.username or parsed_loc.password:

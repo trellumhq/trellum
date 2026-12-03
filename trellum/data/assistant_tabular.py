@@ -12,6 +12,7 @@ import json
 import os
 import time
 
+from trellum.data import _tabular_remote as _remote
 from trellum.data._tabular_common import (  # noqa: F401 -- re-exported symbols
     _AMBIGUOUS_PCT,
     _HOST_RE,
@@ -49,7 +50,6 @@ from trellum.data._tabular_readers import (  # noqa: F401 -- re-exported helpers
     _read_local_file_safe,
     _read_parquet_bytes,
 )
-from trellum.data import _tabular_remote as _remote
 from trellum.data._tabular_remote import (  # noqa: F401 -- re-exported helpers
     _MAX_A1_COL,
     _col_letter,
