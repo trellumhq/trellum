@@ -89,10 +89,25 @@ def test_config_load_without_posix_nonblocking_flag(tmp_path, monkeypatch):
 def test_no_opt_in_and_collection_never_reads_secrets_or_initializes_provider(monkeypatch):
     def forbidden(*a, **kw):
         raise AssertionError("secret read or client initialization")
+    real_stat = Path.stat
+    real_open = Path.open
+
+    def guard_stat(self, *a, **kw):
+        if "/__SECRET__" in str(self):
+            forbidden()
+        return real_stat(self, *a, **kw)
+
+    def guard_open(self, *a, **kw):
+        if "/__SECRET__" in str(self):
+            forbidden()
+        return real_open(self, *a, **kw)
+
     monkeypatch.setenv("ASSISTANT_RUN_LIVE_TESTS", "1")
     monkeypatch.setenv("ASSISTANT_LIVE_TEST_CONFIG_FILE", "/__SECRET__/operator.json")
-    monkeypatch.setattr(Path, "stat", forbidden)
-    monkeypatch.setattr(Path, "open", forbidden)
+    monkeypatch.setattr(cfg, "Path", forbidden)
+    monkeypatch.setattr(cfg, "os", SimpleNamespace(**{**vars(cfg.os), "open": forbidden}))
+    monkeypatch.setattr(Path, "stat", guard_stat)
+    monkeypatch.setattr(Path, "open", guard_open)
     monkeypatch.setattr(llm, "_openai_client", forbidden)
     monkeypatch.setattr(llm, "_anthropic_client", forbidden)
     monkeypatch.setattr(llm, "_adapter", forbidden)
