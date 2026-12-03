@@ -8,7 +8,7 @@ studio the roles are, in increasing order:
 | Role | Can |
 |---|---|
 | `viewer` | Read accessible reports and analyses, use their filters and exports, ask the AI assistant questions, and read shared report deliveries |
-| `developer` | Viewer capabilities plus shared delivery schedule management, Operations, build history and logs, trigger builds, upload data-source files, test connections, fetch and publish from git |
+| `developer` | Viewer capabilities plus shared delivery schedule management, Operations, build history and logs, trigger builds, upload or replace studio data-source files, test connections, fetch and publish from git |
 | `admin` | Everything, including the studio settings pages — repository, data-source credentials — and studio membership |
 
 An organization admin is implicitly an admin of every studio in that
@@ -18,7 +18,10 @@ Operations and its status, history and run-statistics endpoints require a
 developer or administrator. Viewers still see basic report availability and
 freshness in the report catalog, but no operational navigation or controls.
 Developers can manage alert rules and report sharing under the organization's
-policy; data-source credentials and membership remain administrator settings.
+policy; data-source credentials and membership remain administrator settings. Developers upload or
+replace upload-enabled studio files from **Operations → Data Sources → Upload**;
+both actions use the same permission. Viewers cannot upload or replace files.
+Replacing an organization-shared file requires an organization admin.
 
 The AI assistant uses these same roles. Enabling its actions allows proposals;
 it does not promote a viewer or developer. The server checks current access

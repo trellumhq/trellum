@@ -1099,6 +1099,25 @@ a.ui-card { display: block; color: inherit; text-decoration: none; }
 }
 .ui-notice-page.wide { max-width: 860px; margin-top: 8vh; text-align: left; }
 
+.ui-notice-page.ui-access-notice { padding: 32px; }
+.ui-access-icon {
+    display: grid; place-items: center; width: 48px; height: 48px;
+    margin: 0 auto 16px; border: 1px solid var(--border);
+    border-radius: 50%; color: var(--text2);
+}
+.ui-access-label { font-size: 12px; }
+.ui-access-notice h1 { line-height: 1.3; }
+.ui-access-account {
+    border-top: 1px solid var(--border); padding-top: 20px; margin-top: 24px;
+    overflow-wrap: anywhere;
+}
+.ui-access-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 24px; }
+@media (max-width: 767px) {
+    .ui-notice-page.ui-access-notice { margin-top: 24px; padding: 24px 16px; }
+    .ui-access-actions .ui-btn { min-height: 44px; }
+}
+
+
 /* Deliberately theme-independent: terminals are dark (see the same rule for
    .ops-terminal-* in portal.css and "Deliberate exceptions" in
    docs/design-system.md). A build's captured stderr, shown on the "this

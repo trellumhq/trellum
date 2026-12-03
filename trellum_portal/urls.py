@@ -32,6 +32,9 @@ from apps.reports import views as report_views
 from apps.reports.overviews import annotations, experiments
 from apps.reports.vendor import vendor_asset
 from apps.studios import views as studio_views
+
+handler403 = "apps.core.permissions.permission_denied"
+
 # Everything scoped to one studio: mounted at /s/<org_slug>/<studio_slug>/.
 # The JSON endpoints mirror the legacy handlers.py response shapes so the
 # adapted portal.js keeps working.

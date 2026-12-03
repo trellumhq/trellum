@@ -3956,7 +3956,7 @@ function renderDsTable() {
         if (needs && opsHasRole('admin')) {
             html += '<a class="ds-action-btn" data-console-nav href="' + apiUrl('/settings/datasources?configure=' + encodeURIComponent(s.name)) + '#configure">Configure</a>';
         }
-        if (s.upload && opsHasRole('admin') && s.binding_scope !== 'org') {
+        if (s.upload && opsHasRole('developer', 'admin') && s.binding_scope !== 'org') {
             html += '<label class="ds-action-btn" title="Upload new version">'
                 + '<input class="ds-upload-input" type="file" data-ds-upload="' + escAttr(s.name) + '">'
                 + '↑ Upload</label>';

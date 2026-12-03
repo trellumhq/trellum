@@ -516,6 +516,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed
 
+- Let studio developers upload and replace upload-enabled studio files from
+  Operations, matching the existing upload permissions.
+
+- Show permission-denied pages in the console with a clear access explanation,
+  the current account and a return link to reports or studios.
+
 - Give the login email field explicit mobile email-keyboard hints and disable
   automatic capitalization and spellchecking when entering an address.
 

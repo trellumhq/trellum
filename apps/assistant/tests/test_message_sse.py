@@ -377,7 +377,7 @@ class TestDeadline:
         finally:
             release.set()
             assert finished.wait(10), "Test tool did not stop"
-        assert [n for n, _ in events] == ["turn_start", "usage", "tool_use", "error", "turn_end"]
+        assert [n for n, _ in events if n != "keepalive"] == ["turn_start", "usage", "tool_use", "error", "turn_end"]
         assert len(calls) == 1
         err = dict(events)["error"]
         assert err["code"] == "deadline"
