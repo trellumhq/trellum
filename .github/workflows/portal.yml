@@ -141,7 +141,7 @@ jobs:
     name: django unit tests
     runs-on: ubuntu-latest
     # Leave time for setup and reports around the complete ordinary suite.
-    timeout-minutes: 20
+    timeout-minutes: 30
     container:
       # Keep this tag aligned with the Playwright pin in requirements-django.txt.
       image: mcr.microsoft.com/playwright/python:v1.62.0-noble@sha256:51d31fdfacb0cff99a1a724152e34ae408d2bd4e7da310ff157450f49261cc59
