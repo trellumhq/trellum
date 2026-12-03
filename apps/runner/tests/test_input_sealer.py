@@ -501,7 +501,7 @@ def test_internal_close_uncertainty_survives_deadline_cleanup(monkeypatch, bound
                 return fake.fixed_read(path, limit, tick)
             fault_fd = fake.alloc("boot-observation")
             chunks = iter(((c.binding.boot_id + "\n").encode(), b""))
-            monkeypatch.setattr(s.os, "open", lambda path, flags: fault_fd)
+            monkeypatch.setattr(s, "os", SimpleNamespace(**{**vars(os), "open": lambda path, flags: fault_fd}))
             monkeypatch.setattr(s, "_read", lambda fd, n: next(chunks))
             return _REAL["_fixed_read"](path, limit, tick)
         monkeypatch.setattr(s, "_fixed_read", fixed_read)
@@ -893,8 +893,20 @@ def test_fixed_namespace_root_and_owner_measurement(monkeypatch, wrong):
     elif wrong == "owner":
         descriptors[22] = s.NamespaceIdentity(1, 99)
     closed = []
-    monkeypatch.setattr(s.os, "open", lambda path, flags: paths[path])
-    monkeypatch.setattr(s.os, "fstat", lambda fd: SimpleNamespace(st_dev=descriptors[fd].device, st_ino=descriptors[fd].inode))
+    monkeypatch.setattr(
+        s,
+        "os",
+        SimpleNamespace(
+            **{
+                **vars(os),
+                "open": lambda path, flags: paths[path],
+                "fstat": lambda fd: SimpleNamespace(
+                    st_dev=descriptors[fd].device,
+                    st_ino=descriptors[fd].inode,
+                ),
+            }
+        ),
+    )
     monkeypatch.setattr(s.io, "_fs", lambda fd: (s._NSFS, b"12345678"))
     monkeypatch.setattr(s.io, "_identity", lambda fd: identity(99) if wrong == "root" else b.root_view)
     monkeypatch.setattr(s.fcntl, "ioctl", lambda fd, request: 22 if request == 0xb701 else
@@ -913,7 +925,7 @@ def test_fixed_read_caps_before_further_read(monkeypatch, overflow):
     limit = 10
     chunks = iter([b"x" * (limit + int(overflow)), b""])
     sizes, closed = [], []
-    monkeypatch.setattr(s.os, "open", lambda path, flags: 10)
+    monkeypatch.setattr(s, "os", SimpleNamespace(**{**vars(os), "open": lambda path, flags: 10}))
     monkeypatch.setattr(s, "_read", lambda fd, n: sizes.append(n) or next(chunks))
     monkeypatch.setattr(s, "_close", lambda fd: closed.append(fd))
     if overflow:
@@ -973,8 +985,17 @@ def test_mountinfo_rejects_unescaped_controls_and_empty_components(point):
 
 def test_fixed_chmod_and_sync_leaves_use_only_final_modes(monkeypatch):
     calls = []
-    monkeypatch.setattr(s.os, "fchmod", lambda *args: calls.append(("chmod", *args)))
-    monkeypatch.setattr(s.os, "fsync", lambda *args: calls.append(("fsync", *args)))
+    monkeypatch.setattr(
+        s,
+        "os",
+        SimpleNamespace(
+            **{
+                **vars(os),
+                "fchmod": lambda *args: calls.append(("chmod", *args)),
+                "fsync": lambda *args: calls.append(("fsync", *args)),
+            }
+        ),
+    )
     _REAL["_chmod"](20, False)
     _REAL["_chmod"](21, True)
     _REAL["_sync"](20)
