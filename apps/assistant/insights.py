@@ -93,10 +93,9 @@ def _csv_cell(value) -> str:
 
 def parse_days(raw) -> int:
     text = str(raw or "").strip()
-    if text.isascii() and text.isdigit():
-        value = int(text)
-        if value in DAY_CHOICES:
-            return value
+    for days in DAY_CHOICES:
+        if text.lstrip("0") == str(days):
+            return days
     return DEFAULT_DAYS
 
 
