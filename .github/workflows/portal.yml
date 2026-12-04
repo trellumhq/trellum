@@ -464,8 +464,8 @@ jobs:
     runs-on: ubuntu-24.04
     # The previous release's whole portal suite runs serially, because it has
     # to reuse the one database this upgrade migrated (parallel workers would
-    # each build a fresh one). v0.8.0's suite alone takes about 30 minutes.
-    timeout-minutes: 45
+    # each build a fresh one). The serial browser lane can exceed 45 minutes.
+    timeout-minutes: ${{ matrix.lane == 'browser' && 90 || 45 }}
     strategy:
       fail-fast: false
       matrix:
