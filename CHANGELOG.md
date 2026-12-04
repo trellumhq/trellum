@@ -7,6 +7,14 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Pilot organizations can receive a table and optional chart directly from a single report or approved metric query. Chat renders the returned cells and checks the query scope before delivery. In a workspace, authors can turn a report-query table into a private draft, build its preview, and edit that draft in the same conversation.
+
+### Fixed
+
+- Private report workers identify their own build containers during recovery, so installations sharing a Docker host can build reports concurrently.
+
 ## [0.13.0] — 2026-12-04
 
 ### Added

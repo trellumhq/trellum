@@ -104,6 +104,36 @@ The result tables come from executed reads; the model's explanation can still be
 query, filters, dates, metric definition and any truncation before relying on an
 answer. There is no guarantee that every question receives a correct answer.
 
+## Single-query tables in pilot organizations
+
+An operator can enable this path for selected organizations by setting
+`TRELLUM_GROUNDED_CHAT_ORGS` to a comma-separated list of organization IDs.
+The default list is empty. Restart the portal processes after changing the
+setting. New turns use the current selection and resumed turns keep their
+original selection.
+
+For a question that one report or approved metric query can answer, Chat can
+return a table in the same model call that requests the data. The portal checks
+the requested query parameters against the executed scope and renders the
+selected columns from the returned rows. The source and filters appear below
+the result. If an optional chart cannot represent those cells, the table is
+still available. Questions that require several sources or additional
+interpretation can use the full analytical review.
+
+Operators can match the request ID in AI insights to the
+`grounded_chat.provider_call` and `grounded_chat.table_ready` server log
+records. The former reports duration and provider-reported token counts for
+each attempt. The latter records elapsed time just before the server sends
+the accepted table to the browser. Both use metadata only.
+
+In workspace Chat, an authorized author can ask “Turn that into a report”
+after receiving a report-query table. With private builds and previews enabled,
+the result opens as a private draft. A follow-up such as “Add a bar chart” can
+update the same draft. This draft uses the reviewed report snapshot. Changes
+to the source report or its permissions can make the draft unavailable.
+Publishing a report requires an eligible source that can be shared with the
+intended audience.
+
 ## Approved metric calculations
 
 Reports can opt into an **Approved calculation** path by publishing explicit

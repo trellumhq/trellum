@@ -52,6 +52,10 @@ AUTHORING_SCHEMAS = [
     _schema("append_private_source", "Save a complete replacement file set as the next private revision when the user requests an edit. Supply the exact expected latest revision. Omit source_query_ids or capture_ids to inherit from the parent revision; [] selects none. Saving an Analysis document queues an isolated preview automatically.",
             {"work_id": {"type": "string"}, "expected_revision": {"type": "string"}, "files": FILES, "source_query_ids": QUERY_IDS, "capture_ids": CAPTURE_IDS},
             ["work_id", "expected_revision", "files"], write=True),
+    _schema("save_private_table_report", "Save an editable private snapshot report from the latest accepted report-query table, using its verified result ID and hash. Supply work_id and expected_revision to update the same report draft with the accepted table or a freshly re-queried grouping of its source report. Call run_private_source with the returned IDs to build it.",
+            {"tool_result_id": {"type": "string", "maxLength": 200}, "evidence_hash": {"type": "string", "maxLength": 64},
+             "work_id": {"type": "string"}, "expected_revision": {"type": "string"}},
+            ["tool_result_id", "evidence_hash"], write=True),
     _schema("run_private_source", "Request execution of an exact private Python report or analysis.py revision. Never call this for kind: analysis documents (those preview automatically on save). Never claim a result or retry an uncertain execution.",
             {"work_id": {"type": "string"}, "revision_id": {"type": "string"},
              "kind": {"type": "string", "enum": ["analysis", "report"]}},
@@ -82,6 +86,78 @@ def _context(toolbox, *, write=False):
         if rank(actor_studio_access(actor, current).role) < rank(roles.DEVELOPER):
             raise PermissionDenied("Private source writes require developer access.")
     return context
+
+
+def _accepted_result(toolbox, context):
+    from . import answer_review
+    from .source_models import SourceQuery
+
+    state = toolbox.session.state
+    entries = state.get("transcript", [])[-200:]
+    accepted = next((e["_answer_evidence"] for e in reversed(entries)
+                     if e.get("role") == "assistant" and e.get("_answer_evidence")), [])
+    # Retained answers predating the per-message marker can use the completed
+    # review only when its answer was actually delivered.
+    review = state.get("_answer_review") or {}
+    if not accepted and review.get("status") == "accepted" and entries:
+        last = entries[-1]
+        if (last.get("role") == "assistant" and last.get("stop_reason") == "stop"
+                and not last.get("_internal") and len(state["transcript"]) > review.get("start", 0)):
+            accepted = review.get("evidence") or []
+    if not 0 < len(accepted) <= 16 or any(len(r.get("tool_result_id", "")) > 200 for r in accepted):
+        return []
+    catalog = {(r["tool_result_id"], r["evidence_hash"]): r for r in answer_review.evidence_catalog(entries)}
+    refs = [catalog.get((r["tool_result_id"], r["evidence_hash"])) for r in accepted]
+    if not all(refs):
+        return []
+    answer_review.recheck(toolbox, refs)
+    queries = [r["context"]["query_id"] for r in refs if r["context"]["kind"] == "source_query"]
+    if queries:
+        work.provenance_for(queries, **context)
+        live_count = SourceQuery.objects.filter(
+            pk__in=queries, session=context["session"], result_expired_at__isnull=True,
+        ).count()
+        if live_count != len(set(queries)):
+            return []
+    return [
+        {"tool_result_id": r["tool_result_id"], "evidence_hash": r["evidence_hash"],
+         "kind": r["context"]["kind"],
+         **({"source_query_id": r["context"]["query_id"]} if r["context"]["kind"] == "source_query" else {})}
+        for r in refs
+    ]
+
+
+def followup_context(toolbox):
+    """Prompt metadata only. Every write and build still resolves its own authority."""
+    from . import context_refs
+    from .work_models import WorkRevision
+
+    selected = [ref for ref in getattr(toolbox, "context_refs", ()) if ref["kind"] == "work"]
+    context = _context(toolbox, write=True)
+    access.inherited(toolbox)
+    result = {}
+    if selected:
+        # Explicit pins win even if the user attached more than one candidate.
+        drafts = context_refs.resolve(selected, **context)
+        result["selected_drafts"] = [
+            {"work_id": row["work_id"], "revision_id": row["revision"], "kind": row["output_kind"]}
+            for row in drafts
+        ]
+    else:
+        latest = WorkRevision.objects.filter(
+            work__session=context["session"], work__studio=context["studio"],
+            work__org_id=context["studio"].org_id, work__user=context["actor"],
+            source_kind="report",
+        ).order_by("-created_at", "-pk").values("work_id", "pk", "provenance").first()
+        if latest:
+            access.authorize(latest["provenance"], **context)
+            result["most_recent_report_draft"] = {
+                "work_id": str(latest["work_id"]), "revision_id": str(latest["pk"]), "kind": "report",
+            }
+    accepted = _accepted_result(toolbox, context)
+    if accepted:
+        result["last_accepted_result"] = accepted
+    return result
 
 
 def _ordinary(files):
@@ -132,8 +208,13 @@ def mutate(toolbox, name, args):
     if (type(response) is not str or re.fullmatch("[a-f0-9]{64}", response) is None
             or type(call) is not str or not 1 <= len(call) <= 200):
         raise work.WorkError("Private writes require a durable provider response and call identity.")
-    expected = uuid.UUID(args["expected_revision"]) if name == "append_private_source" else None
-    files = _ordinary(args["files"])
+    from . import table_reports
+    if name == table_reports.NAME:
+        files, snapshot = table_reports.prepare(toolbox, args, context)
+        pins = access.merge(pins, [snapshot])
+    else:
+        files = _ordinary(args["files"])
+    expected = uuid.UUID(args["expected_revision"]) if "expected_revision" in args else None
     kind = work.source_kind(files)
     if "capture_ids" in args and kind != "analysis_document":
         raise work.WorkError("capture_ids can only be passed when saving an Analysis document (kind: analysis).")
@@ -242,7 +323,7 @@ def mutate(toolbox, name, args):
 
     from .storage import tool_admission
     tool_admission(toolbox, name, args)
-    if name == "create_private_source":
+    if expected is None:
         source, revision = work.create_work(
             **context, files=files, dependencies=work_pins, source_query_ids=selected, captures=capture_bindings
         )

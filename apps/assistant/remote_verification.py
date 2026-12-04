@@ -40,6 +40,8 @@ def stable_repository(repo):
 def _input(source, revision, paths, slug, ctx):
     current = work._work(source, ctx['studio'], ctx['actor'], ctx['session'])
     rev = work._revision(revision, current)
+    from .table_reports import private_only
+    private_only(rev)
     payload = work.read_revision(current, rev, **ctx)
     if work.WorkRevision.objects.filter(work=current, number__gt=rev.number).exists():
         raise work.WorkError('Select the latest exact source revision.')

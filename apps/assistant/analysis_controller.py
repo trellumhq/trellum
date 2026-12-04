@@ -100,7 +100,14 @@ def _revision_request(fresh, revision, identity, config, query_ids, context):
     from .source_models import SourceQuery
     rows = {str(row.pk): row for row in SourceQuery.objects.filter(
         pk__in=[p['id'] for p in query_pins], studio=current, org_id=current.org_id, user=user, session=conversation)}
+    from . import table_reports
+    table = table_reports.mount(source, pins, conversation)
     total = 0
+    if table is not None:
+        path, data = table
+        total = len(data)
+        require(len(query_pins) < MAX_SNAPSHOTS and total <= MAX_SNAPSHOT_BYTES, Code.LIMIT)
+        files.append(InputFile(path, hashlib.sha256(data).hexdigest(), data))
     for pin in query_pins:
         row = rows.get(pin['id'])
         require(row is not None and row.state == SourceQuery.SUCCEEDED

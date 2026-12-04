@@ -403,6 +403,7 @@ def stream_turn(
     deadline_s: float | None = None,
     force_tool: str | None = None,
     purpose: str = "chat",
+    recorder=None,
 ) -> Generator[dict, None, None]:
     """Run one user turn including internal tool-use iterations.
 
@@ -447,10 +448,10 @@ def stream_turn(
         yield {"type": "error", "code": "new_conversation",
                "message": "This model cannot continue the private provider state. Start a new conversation."}
         return
-    from . import answer_review
+    from django.conf import settings
+    from . import answer_review, grounded_chat
     from .tools import AssistantToolbox
     review_required = purpose == "chat" and force_tool is None and isinstance(toolbox, AssistantToolbox)
-    schemas = [*toolbox.schemas, answer_review.SCHEMA] if review_required else toolbox.schemas
     if user_message is not None:
         entry = {"role": "user", "content": user_message, "ts": time.time()}
         if page_context:
@@ -460,14 +461,23 @@ def stream_turn(
         transcript_of(state).append(entry)
         if review_required:
             answer_review.start(state)
+            if config.org_id and str(config.org_id) in settings.TRELLUM_GROUNDED_CHAT_ORGS:
+                state["_answer_review"]["grounded_chat"] = True
     if review_required and "_answer_review" not in state:
         # Old pending reads have no approval to carry forward.
         answer_review.start(state)
+    grounded = review_required and state["_answer_review"].get("grounded_chat") is True
+    if review_required:
+        toolbox.grounded_chat_enabled = grounded
+    available_tools = toolbox.schemas
+    schemas = [*available_tools, answer_review.SCHEMA] if review_required else available_tools
     checkpoint()
     clock = _Clock(remaining, deadline_s)
     from .transport import TransportError, normalize_error, event_size
     try:
         adapter = _adapter(config.provider)
+        if grounded and recorder is not None:
+            adapter = recorder.trace_provider(adapter)
     except TransportError as error:
         yield _provider_error(error)
         return
@@ -501,7 +511,27 @@ def stream_turn(
                 return
             state["_answer_review"].pop("status", None)
         from .private_results import evidence as private_evidence
-        turn_system = [*system_blocks, answer_review.prompt(state, private_evidence(toolbox))] if review_required else system_blocks
+        turn_system = system_blocks
+        repairing_table = grounded and bool(state["_answer_review"].get("table_rejections"))
+        if repairing_table:
+            schemas = [grounded_chat.repair_schema()]
+            turn_system = [*system_blocks, {"type": "text", "text":
+                "One correction remains. Use submit_answer with the existing result, or explain what is missing."}]
+        elif review_required:
+            extra_evidence = private_evidence(toolbox)
+            has_evidence = grounded and (bool(extra_evidence) or any(
+                e.get("role") == "tool" and isinstance(e.get("provenance"), dict)
+                and e["provenance"].get("status") == "answered"
+                for e in transcript[-200:]
+            ))
+            if grounded:
+                schemas = grounded_chat.schemas(available_tools, has_evidence=has_evidence)
+            if grounded and not has_evidence:
+                turn_system = [*system_blocks, {"type": "text", "text": grounded_chat.INSTRUCTION}]
+            else:
+                turn_system = [*system_blocks, answer_review.prompt(state, extra_evidence)]
+                if grounded:
+                    turn_system.append({"type": "text", "text": grounded_chat.INSTRUCTION})
         messages = _with_page_context([dict(entry) for entry in transcript], transcript)
         for index, metadata in (state.get("_provider", {}).get("messages", {})).items():
             if int(index) < len(messages):
@@ -608,6 +638,8 @@ def stream_turn(
             validation_schemas = [dict(schema, input_schema={"type": "object"})
                                   if review_required and schema["name"] == answer_review.NAME else schema
                                   for schema in schemas]
+            if grounded:
+                validation_schemas = [grounded_chat.validation_schema(s) for s in validation_schemas]
             _validate_response(response, validation_schemas, force_tool)
         except TransportError as error:
             validation_error = error
@@ -650,6 +682,16 @@ def stream_turn(
                "cache_write": (usage or {}).get("cache_creation_input_tokens", 0),
                "cost_delta_usd": cost, "session_cost_usd": state["usage"]["cost_usd"]}
         if validation_error is not None:
+            if repairing_table and (usage is not None or not config.budgeted):
+                text, _ = answer_review.reject(state, "The table repair did not use an available answer tool.",
+                                               session_id=getattr(session, "pk", None), mode="table")
+                answer_review.recheck(toolbox)
+                if clock.remaining() <= 0:
+                    yield clock.expired_event()
+                    return
+                yield answer_review.deliver(state, text)
+                yield answer_review.done_event(state)
+                return
             yield _provider_error(validation_error, config.base_url)
             return
         tools = [block for block in response["blocks"] if block["type"] == "tool_use"]
@@ -683,6 +725,11 @@ def stream_turn(
                         state, "Submit the assessment alone, after tool results are available.",
                         session_id=getattr(session, "pk", None), mode="batched",
                     )
+                elif args.get("mode") == "table" and not grounded:
+                    text, feedback = answer_review.reject(state, "Use an available answer mode.", mode="unavailable")
+                elif repairing_table and args.get("mode") not in grounded_chat.REPAIR_MODES:
+                    text, feedback = answer_review.reject(state, "Use table, clarification or limitation for a table repair.",
+                                                          session_id=getattr(session, "pk", None), mode="table")
                 else:
                     text, feedback = answer_review.submit(args, state, toolbox)
                 transcript.append({"role": "tool", "tool_use_id": block["id"], "name": name,
@@ -711,6 +758,10 @@ def stream_turn(
                 str(getattr(getattr(toolbox, "session", None), "_turn_token", "")),
                 response_identity, block["id"]
             ]).encode()).hexdigest()
+            presentation = None
+            if grounded and name in grounded_chat.QUERIES and "present" in args:
+                args = dict(args)
+                presentation = args.pop("present")
             yield {"type": "tool_use", "id": block["id"], "name": name, "input": args}
             storage.tool_admission(toolbox, name, args)
             result = yield from _run_tool(toolbox, name, args, clock)
@@ -768,9 +819,27 @@ def stream_turn(
                     "id": toolbox.source_pending, "tool_use_id": block["id"],
                     "status_url": status_url(toolbox.studio, toolbox.session, toolbox.source_pending),
                 }
+            direct_text = None
+            if presentation is not None and len(tools) == 1 and not is_error and provenance:
+                # The intent comes from the query request, independently of executor metadata.
+                selection = dict(presentation) if isinstance(presentation, dict) else {}
+                selection.update(mode="table", tool_result_id=block["id"], context=answer_review.query_context(name, args))
+                direct_text, feedback = answer_review.submit(selection, state, toolbox)
+                if feedback:
+                    transcript.append({"role": "user", "content": feedback, "_internal": True})
             checkpoint()
             yield {"type": "tool_result", "id": block["id"], "name": name,
                    "excerpt": _excerpt(result, 400), "is_error": is_error, "provenance": provenance}
+            if direct_text is not None:
+                boundary(toolbox)
+                refs = [answer_review.reference(entry)] if state["_answer_review"]["status"] == "accepted" else ()
+                answer_review.recheck(toolbox, refs)
+                if clock.remaining() <= 0:
+                    yield clock.expired_event()
+                    return
+                yield answer_review.deliver(state, direct_text)
+                yield answer_review.done_event(state)
+                return
             if proposal:
                 yield {"type": "proposal", **proposal}
             if source_access_card:

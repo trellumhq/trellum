@@ -411,7 +411,7 @@ def tool_admission(toolbox, name, args):
     return _tool_admission(toolbox, name, args)
 
 
-_PRIVATE_EFFECT_TOOLS = frozenset({'create_private_source', 'append_private_source', 'run_private_source'})
+_PRIVATE_EFFECT_TOOLS = frozenset({'create_private_source', 'append_private_source', 'run_private_source', 'save_private_table_report'})
 _SOURCE_EFFECT_TOOLS = frozenset({'describe_source', 'query_source', 'fetch_api_source', 'read_tabular_source'})
 _PROPOSAL_TOOLS = frozenset({'configure_data_source', 'test_data_source', 'run_report', 'publish_repo_changes', 'create_alert', 'update_alert'})
 

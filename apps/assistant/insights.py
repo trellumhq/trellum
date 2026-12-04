@@ -139,6 +139,46 @@ class TurnRecorder:
         self.error_code = ""
         self.error_summary = ""
         self._finished = False
+        self._provider_calls = 0
+        self._table_logged = False
+
+    def trace_provider(self, adapter):
+        """One metadata-only record per pilot adapter attempt, including retries."""
+        from .llm import _valid_usage
+
+        def measured(*args, **kwargs):
+            self._provider_calls += 1
+            started = time.monotonic()
+            finished = usage = None
+            try:
+                for event in adapter(*args, **kwargs):
+                    if event.get("type") == "response":
+                        finished = time.monotonic()
+                        usage = _valid_usage(event.get("usage"))
+                    yield event
+            finally:
+                end = finished if finished is not None else time.monotonic()
+                counts = usage or {}
+                logger.info(
+                    "grounded_chat.provider_call call=%d duration_ms=%d outcome=%s "
+                    "input_tokens=%s output_tokens=%s cache_read_tokens=%s cache_write_tokens=%s",
+                    self._provider_calls, max(0, int((end - started) * 1000)),
+                    "response" if finished is not None else "no_final_response",
+                    counts.get("input_tokens", "unknown"), counts.get("output_tokens", "unknown"),
+                    counts.get("cache_read_input_tokens", "unknown"), counts.get("cache_creation_input_tokens", "unknown"),
+                    extra={"request_id": self.request_id},
+                )
+        return measured
+
+    def first_table_ready(self, review, request_started):
+        """Called after final access checks, immediately before flushing table text."""
+        if (self._table_logged or not review.get("grounded_chat") or review.get("status") != "accepted"
+                or review.get("mode") != "table"):
+            return
+        self._table_logged = True
+        logger.info("grounded_chat.table_ready duration_ms=%d provider_calls=%d",
+                    max(0, int((time.monotonic() - request_started) * 1000)), self._provider_calls,
+                    extra={"request_id": self.request_id})
 
     def observe(self, event: dict) -> None:
         kind = event.get("type")

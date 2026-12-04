@@ -100,6 +100,35 @@ CONTEXT_FIELDS = {
     "group_by": {"type": "array", "items": {"type": "string"}},
     "aggregate": {"type": "array", "items": {"type": "object"}},
 }
+_TABLE_SCOPE = {
+    "report_query": ("report", "dataset", "aggregate", "group_by", "filters", "date_range"),
+    "metric_query": ("report", "dataset_id", "metric_id", "breakdown", "filters", "period"),
+}
+_TABLE_CHART = _object({
+    "type": {"type": "string", "enum": ["line", "bar", "area"]},
+    "x": {"type": "string"}, "y": {"type": "array", "items": {"type": "string"}},
+})
+_TABLE_FIELDS = {
+    "tool_result_id": {"type": "string"},
+    "columns": {"type": "array", "items": {"type": "string"}},
+    "context": _object({key: value for key, value in CONTEXT_FIELDS.items()
+                        if key in {"timezone", "unit", "currency"} or any(key in fields for fields in _TABLE_SCOPE.values())}, []),
+    "chart": _TABLE_CHART,
+}
+TABLE_SCHEMA = {
+    "name": NAME,
+    "description": (
+        "Finish a single report or canonical metric query with a table of actual returned cells. "
+        "Use mode table and the latest data query ID from this question. Provide the user's intended "
+        "scope, not an explanation or result values. For query_report_data include report, dataset, "
+        "aggregate, group_by, filters and date_range; use []/{}/null for an explicitly unrestricted "
+        "query. For query_metric include report, dataset_id, metric_id, breakdown, filters, period "
+        "(start, end, bounds). Include intended timezone or unit if requested. Supply columns in display order, including all grouping "
+        "columns and requested measures. Optionally add chart with type, x and y. Submit the tool alone."
+    ),
+    "input_schema": _object({"mode": {"type": "string", "enum": ["table"]}, **_TABLE_FIELDS},
+                            ["mode", "tool_result_id", "context", "columns"]),
+}
 SCHEMA = {
     "name": NAME,
     "description": (
@@ -543,28 +572,31 @@ def prose(text, cells=None, mentioned=None, *, documentation=False, field="text"
     return _PLACEHOLDER.sub(replace, text)
 
 
-def source_summary(context):
+def source_summary(context, *, format_value=escaped):
     kind = context["kind"]
     if kind == "metric_query":
-        title = "Canonical executor calculation: " + escaped(context["metric_id"])
+        title = "Canonical executor calculation: " + format_value(context["metric_id"])
     elif kind == "report_query":
-        title = "Published report: " + escaped(context.get("report_name") or context["report"])
+        title = "Published report: " + format_value(context.get("report_name") or context["report"])
     elif kind == "analysis_result":
         title = "Exploratory code output"
     else:
         title = "Exploratory source query"
         if context.get("source_name"):
-            title += ": " + escaped(context["source_name"])
+            title += ": " + format_value(context["source_name"])
     parts = [title]
     if kind == "metric_query" and context.get("report"):
-        parts.append("report: " + escaped(context["report"]))
+        parts.append("report: " + format_value(context["report"]))
     for key in ("dataset", "dataset_id", "period", "date_range", "filters", "unit", "currency", "timezone",
                 "breakdown", "group_by", "built_at", "executed_at", "generated_at"):
         value = context.get(key)
         if value is not None and value != []:
-            parts.append(key.replace("_", " ") + ": " + escaped(context_text(key, value)))
+            parts.append(key.replace("_", " ") + ": " + format_value(context_text(key, value)))
     if kind == "source_query":
         parts.append("SQL intent, period, filters and units remain unvalidated; see source evidence for details")
+    grouped, filtered = context.get("rows_grouped"), context.get("rows_after")
+    if kind == "report_query" and type(grouped) is int and type(filtered) is int and 0 <= grouped < filtered:
+        parts.append(f"rows omitted because a grouping field was missing: {filtered - grouped}")
     if context["truncated"]:
         parts.append("truncated result; observations cover only returned cells")
     return "; ".join(parts) + "."
@@ -1085,13 +1117,181 @@ def _check_submission(args, state, evidence=()):
     return text, list(used.values()), ({**checks, "_charts": compiled_charts} if compiled_charts else checks)
 
 
+def query_context(name, args):
+    """Describe the submitted query request without consulting its result."""
+    if not isinstance(args, dict) or not all(isinstance(args.get(key), str) and args[key].strip()
+                                             for key in ("slug", "dataset_id")):
+        return None
+    filters = args.get("filters", {})
+    if not isinstance(filters, dict):
+        return None
+    common = {"slug", "dataset_id", "filters", "limit"}
+    if name == "query_metric":
+        if args.keys() - common - {"metric_id", "start", "end", "breakdown"}:
+            return None
+        if not all(isinstance(args.get(k), str) and args[k] for k in ("metric_id", "start", "end")):
+            return None
+        return {"report": args["slug"], "dataset_id": args["dataset_id"], "metric_id": args["metric_id"],
+                "breakdown": args.get("breakdown", []), "filters": filters,
+                "period": {"start": args["start"], "end": args["end"], "bounds": "[start,end)"}}
+    # sort_by is accepted by the report reader but silently ignored for an
+    # unknown column; its execution metadata does not attest to ranking.
+    if name != "query_report_data" or args.keys() - common - {"group_by", "metrics", "date_column", "date_from", "date_to"}:
+        return None
+    if "limit" in args and (type(args["limit"]) is not int or not 1 <= args["limit"] <= 200):
+        return None
+    date_column = args.get("date_column")
+    if not date_column and ("date_from" in args or "date_to" in args):
+        return None
+    metrics = args.get("metrics", [])
+    if not isinstance(metrics, list) or not all(isinstance(m, dict) and isinstance(m.get("column"), str)
+                                               and not m.keys() - {"column", "agg"} for m in metrics):
+        return None
+    if len({m["column"] for m in metrics}) != len(metrics):
+        return None  # The executor aggregates by column and would collapse repeated metrics.
+    return {"report": args["slug"].strip(), "dataset": args["dataset_id"].strip(),
+            "group_by": args.get("group_by", []), "filters": {k: v if isinstance(v, list) else [v]
+                                                               for k, v in filters.items()},
+            "aggregate": [{"column": m["column"], "agg": m.get("agg", "sum")} for m in metrics],
+            "date_range": ({"column": date_column, "from": args.get("date_from"), "to": args.get("date_to")}
+                           if date_column else None)}
+
+
+def _table_submission(args, state):
+    """Render a single question-local query; the model supplies intent, never data."""
+    from .llm import _validate_arguments
+    from .transport import TransportError
+
+    if len(encoded(args).encode()) > MAX_BYTES:
+        raise ValueError("Submission exceeds the byte limit.")
+    schema = TABLE_SCHEMA["input_schema"]
+    # Chart errors are independently recoverable by delivering the table.
+    table_args = {key: value for key, value in args.items() if key != "chart"}
+    try:
+        _validate_arguments(table_args, schema)
+    except TransportError:
+        fields = _schema_error_fields(table_args, schema, _validate_arguments, TransportError)
+        fields.extend(key for key in schema["required"] if key not in table_args and key not in fields)
+        if table_args.keys() - schema["properties"].keys():
+            fields.append("unexpected fields")
+        raise ValueError("Check the table submission fields: " + ", ".join(fields) + ".") from None
+
+    # A gateway may reuse an ID on another call. Bind only the last data
+    # execution for this question, including failures which supersede a read.
+    reads = {"query_source", "fetch_api_source", "read_tabular_source", "private_analysis_table",
+             "query_metric", "query_report_data"}
+    entries = state["transcript"][max(state["_answer_review"]["start"], len(state["transcript"]) - 200):]
+    current_reads = [e for e in entries if e.get("role") == "tool" and e.get("name") in reads]
+    latest = current_reads[-1] if current_reads else {}
+    ref = reference(latest)
+    if (not ref or latest.get("tool_use_id") != args["tool_result_id"]
+            or ref["context"]["kind"] not in _TABLE_SCOPE
+            or sum(e.get("tool_use_id") == args["tool_result_id"] for e in current_reads) != 1):
+        raise ValueError("Use the latest successful, unambiguous report or metric query from this question.")
+
+    prov = latest["provenance"]
+    kind = prov["kind"]
+    required = _TABLE_SCOPE[kind]
+    requested = query_context(latest["name"], latest.get("input"))
+    if requested is None:
+        raise ValueError("This query has inputs outside the compact scope. Run an explicit scoped query or use analysis.")
+    intended = args["context"]
+    problems = []
+    mismatches = [key for key in required if key not in intended or key not in prov
+                  or encoded(intended[key]) != encoded(prov[key]) or encoded(requested[key]) != encoded(prov[key])]
+    optional = {"timezone", "unit", "currency"} if kind == "metric_query" else set()
+    mismatches.extend(key for key in sorted(optional & intended.keys())
+                      if key not in prov or encoded(intended[key]) != encoded(prov[key]))
+    if mismatches:
+        problems.append("Missing or mismatched intended scope: " + ", ".join(mismatches))
+    if set(intended).difference(required, optional):
+        problems.append("Use only scope fields for this query type")
+    columns = args["columns"]
+    if not 1 <= len(columns) <= 16 or len(set(columns)) != len(columns) or not set(columns) <= set(prov["columns"]):
+        problems.append("Select up to sixteen distinct columns from the result")
+    dimensions = prov.get("group_by" if kind == "report_query" else "breakdown", [])
+    if not set(dimensions) <= set(columns):
+        problems.append("Include each grouping column to identify the returned rows")
+    if kind == "metric_query":
+        if "value" not in columns:
+            problems.append("Include the canonical metric value")
+        if prov.get("completeness") != "complete":
+            problems.append("The metric execution lacks complete coverage")
+    elif prov["rows"] and (prov.get("aggregate") or dimensions):
+        measures = [m["column"] for m in prov.get("aggregate", [])] or ["row_count"]
+        if not set(measures) <= set(columns):
+            problems.append("Include each requested aggregate column")
+    if problems:
+        raise ValueError(". ".join(problems) + ".")
+
+    rows = prov["rows"]
+    lines = []
+    if rows:
+        positions = [prov["columns"].index(c) for c in columns]
+        rounded = False
+
+        def table_row(values):
+            return "| " + " | ".join(escaped(v) for v in values) + " |"
+
+        lines.extend([table_row(columns), "| " + " | ".join("---" for _ in columns) + " |"])
+        for row in rows:
+            values = [row[index] for index in positions]
+            if any(isinstance(v, (dict, list)) for v in values):
+                raise ValueError("Select scalar value columns for the table.")
+            for i, value in enumerate(values):
+                if isinstance(value, float) and not value.is_integer():
+                    # Preserve the raw cell in evidence and in private draft inputs.
+                    values[i] = format(value, ".15g")
+                    rounded |= float(values[i]) != value
+            lines.append(table_row(values))
+        if rounded:
+            lines.append("\nLong decimals are rounded for display.")
+    else:
+        lines.append("The query returned no rows for this scope.")
+    if kind == "report_query":
+        aggregates = [escaped(m["agg"] + "(" + m["column"] + ")") for m in prov.get("aggregate", [])]
+        if aggregates:
+            lines.append("\nSnapshot calculation: " + ", ".join(aggregates) + ".")
+        else:
+            lines.append("\nThese values cover the loaded report snapshot.")
+    if prov.get("preview_truncated") and not prov["truncated"]:
+        lines.append("\nOnly the returned preview rows are shown.")
+    lines.append("\n" + source_summary(ref["context"]))
+    charts = []
+    chart = args.get("chart")
+    if chart is not None and rows:
+        from trellum.preview import PreviewError, build_inline_chart
+        try:
+            _validate_arguments(chart, _TABLE_CHART)
+            if chart["x"] not in columns or not chart["y"] or not set(chart["y"]) <= set(columns):
+                raise ValueError("Chart columns must be displayed in the table.")
+            compiled = build_inline_chart({**chart, "title": "Query results"}, prov["columns"], rows,
+                                          currency=prov.get("currency"))
+            compiled["sourceSummary"] = source_summary(ref["context"])
+            # The general chart builder can sum repeated labels and combine a
+            # long tail of bars. This mode promises a chart of the original cells.
+            if len(compiled["labels"]) == len(rows) and len(encoded(compiled).encode()) <= MAX_CHARTS_BYTES:
+                charts.append(compiled)
+        except (TransportError, PreviewError, ValueError, TypeError, OverflowError):
+            pass  # The independently validated table is still deliverable.
+        if not charts:
+            lines.append("\nThe requested chart could not display these cells directly.")
+    text = "\n".join(lines)
+    if len(text.encode()) > MAX_BYTES:
+        raise ValueError("The table exceeds the display budget. Narrow the query or select fewer columns.")
+    return text, [ref], {"_charts": charts}
+
+
 def submit(args, state, toolbox):
     """Return rendered answer or bounded, non-echoing correction feedback."""
     review = state["_answer_review"]
     session_id = getattr(getattr(toolbox, "session", None), "pk", None)
     try:
-        from .private_results import evidence
-        text, refs, checks = _check_submission(args, state, evidence(toolbox))
+        if isinstance(args, dict) and args.get("mode") == "table":
+            text, refs, checks = _table_submission(args, state)
+        else:
+            from .private_results import evidence
+            text, refs, checks = _check_submission(args, state, evidence(toolbox))
     except (ValueError, KeyError, TypeError, OverflowError, RecursionError) as exc:
         # All error text is authored here or in the schema validator, never a
         # source value, draft, tool argument or provider exception.
@@ -1116,6 +1316,9 @@ def submit(args, state, toolbox):
                   interpretation=args.get("interpretation"), intended=args.get("intended", []),
                   deterministic=["evidence_identity", "execution_context", "cell_values", "available_intended_context"] if refs else [],
                   judgment="model_assessed_not_independently_verified")
+    if args["mode"] == "table":
+        review["intended"] = [{**review["evidence"][0], "context": args["context"]}]
+        review["table_columns"] = list(args["columns"])
     return text, None
 
 
@@ -1127,6 +1330,9 @@ def reject(state, reason, *, session_id=None, mode=None):
         review["rejections"].append(str(reason)[:300])
     review["status"] = "correction_required"
     limited = review["attempts"] >= MAX_ATTEMPTS
+    if mode == "table" or review.get("table_rejections"):
+        review["table_rejections"] = review.get("table_rejections", 0) + 1
+        limited = limited or review["table_rejections"] >= 2
     logger.warning(
         "answer_review rejected session=%s mode=%s attempt=%s/%s limited=%s reason=%s",
         session_id, mode, review["attempts"], MAX_ATTEMPTS, limited, reason,
@@ -1141,6 +1347,10 @@ def deliver(state, text):
     entry = {"role": "assistant", "content": [{"type": "text", "text": text}],
              "ts": time.time(), "stop_reason": "stop"}
     review = state.get("_answer_review") or {}
+    if review.get("status") == "accepted" and review.get("evidence"):
+        entry["_answer_evidence"] = review["evidence"]
+        if review.get("mode") == "table":
+            entry["_answer_table_columns"] = review["table_columns"]
     clarify = review.get("clarification")
     if clarify:
         entry["clarification"] = clarify
@@ -1169,6 +1379,8 @@ def visible_transcript(transcript):
     for entry in transcript:
         if entry.get("_internal"):
             continue
+        if "_answer_evidence" in entry or "_answer_table_columns" in entry:
+            entry = {k: v for k, v in entry.items() if k not in {"_answer_evidence", "_answer_table_columns"}}
         if entry.get("role") == "assistant" and isinstance(entry.get("content"), list):
             content = [block for block in entry["content"] if block.get("name") != NAME]
             if not content:

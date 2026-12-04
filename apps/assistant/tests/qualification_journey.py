@@ -64,6 +64,7 @@ class Envelope:
         self.errors = []
         self.usage = []
         self.missing_usage = False
+        self.request_bytes = 0
 
     def remaining(self):
         return max(0, self.deadline - self.clock())
@@ -80,9 +81,11 @@ class Envelope:
                 self.halt("deadline")
             if self.calls >= MAX_CALLS:
                 self.halt("call_cap")
-            if len(json.dumps([messages, system, schemas], default=str).encode()) > MAX_REQUEST_BYTES:
+            request_bytes = len(json.dumps([messages, system, schemas], default=str).encode())
+            if request_bytes > MAX_REQUEST_BYTES:
                 self.halt("request_cap")
             self.calls += 1
+            self.request_bytes += request_bytes
             kwargs["max_tokens"] = min(kwargs["max_tokens"], MAX_TOKENS)
             kwargs["timeout"] = min(kwargs.get("timeout") or SDK_SECONDS, SDK_SECONDS, self.remaining())
             events, size = 0, 0
@@ -179,7 +182,7 @@ def classify(state, events, scenario, previous=()):
 
 
 def run_qualification(config, toolbox, system_blocks, *, kind="live_observation", envelope=None):
-    """One connection probe and three Chat turns, with no harness retries."""
+    """Run the synthetic read-only questions with the original shared envelope."""
     envelope = envelope or Envelope()
     state = toolbox.session.state
     result = {"kind": kind, "provider": config.provider, "auth_mode": config.auth_mode,
@@ -206,6 +209,7 @@ def run_qualification(config, toolbox, system_blocks, *, kind="live_observation"
                     result["scenarios"][scenario] = "unmeasured_envelope"
                     continue
                 started, calls, responses = envelope.clock(), envelope.calls, envelope.responses
+                request_bytes = envelope.request_bytes
                 deadline = envelope.clock() + min(SCENARIO_SECONDS, envelope.remaining())
                 from apps.assistant import turns
                 if not turns.claim(toolbox.session, SCENARIO_SECONDS):
@@ -215,9 +219,15 @@ def run_qualification(config, toolbox, system_blocks, *, kind="live_observation"
                 previous_checkpoint = getattr(toolbox, "checkpoint", None)
                 toolbox.checkpoint = lambda: turns.checkpoint(toolbox.session)
                 try:
-                    events = list(llm.stream_turn(config, state, prompt, toolbox=toolbox, system_blocks=system_blocks,
+                    events, first_delivery = [], None
+                    stream = llm.stream_turn(config, state, prompt, toolbox=toolbox, system_blocks=system_blocks,
                         max_turns=MAX_ROUNDS, max_tokens=MAX_TOKENS, deadline_s=SCENARIO_SECONDS,
-                        remaining=lambda: min(envelope.remaining(), max(0, deadline - envelope.clock()))))
+                        remaining=lambda: min(envelope.remaining(), max(0, deadline - envelope.clock())))
+                    for event in stream:
+                        events.append(event)
+                        if event["type"] == "done":
+                            # HTTP releases approved text only when done arrives.
+                            first_delivery = round(envelope.clock() - started, 3)
                     turns.checkpoint(toolbox.session, release=True)
                 finally:
                     turns.release(toolbox.session)
@@ -225,7 +235,9 @@ def run_qualification(config, toolbox, system_blocks, *, kind="live_observation"
                 result["scenarios"][scenario] = classify(state, events, scenario, previous)
                 result["scenario_observations"][scenario] = {
                     "calls": envelope.calls - calls, "responses": envelope.responses - responses,
+                    "request_bytes": envelope.request_bytes - request_bytes,
                     "elapsed_seconds": round(envelope.clock() - started, 3),
+                    "first_useful_seconds": first_delivery if result["scenarios"][scenario] == "passed" else None,
                     "review_attempts": state.get("_answer_review", {}).get("attempts", 0),
                     "review_rejections": list(state.get("_answer_review", {}).get("rejections") or []),
                     "runtime_codes": sorted({e["code"] if e.get("code") in {

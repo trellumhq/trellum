@@ -581,7 +581,10 @@ class AssistantToolbox:
         if not tool_allowed(self, schema):
             return False
         from apps.assistant.authoring_tools import AUTHORING_NAMES, available as authoring_available
+        from . import table_reports
         if schema.get("name") in AUTHORING_NAMES and not authoring_available(self):
+            return False
+        if schema.get("name") == table_reports.NAME and not table_reports.enabled(self):
             return False
         from apps.assistant.metric_tools import METRIC_NAMES, available as metrics_available
         if schema.get("name") in METRIC_NAMES and not metrics_available(self):
@@ -1250,6 +1253,10 @@ class AssistantToolbox:
         if not slug or not dataset_id:
             return "Error: 'slug' and 'dataset_id' are required."
 
+        from . import table_reports
+        snapshot = None
+        if getattr(self.session, "purpose", None) == "workspace" and table_reports.enabled(self):
+            snapshot = table_reports.report_version(self.studio, slug)
         df, note = self.load_dataset(slug, dataset_id)
         if df is None:
             return note
@@ -1306,6 +1313,11 @@ class AssistantToolbox:
             "link": link,
         }
 
+        if snapshot and table_reports.report_version(self.studio, slug) == snapshot:
+            self.provenance["private_report_version"] = snapshot
+            if all(column in df.columns for column in group_by):
+                # pandas groupby excludes rows missing any grouping key.
+                self.provenance["rows_grouped"] = int(df[group_by].notna().all(axis=1).sum()) if group_by else len(df)
         if df.empty:
             self.provenance.update(kind="report_query", status="answered", columns=list(df.columns),
                                    rows=[], truncated=False)

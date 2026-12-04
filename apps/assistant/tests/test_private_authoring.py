@@ -101,6 +101,158 @@ def test_same_invocation_recovers_committed_write_without_ack(box):
         row.save()
 
 
+def test_followup_prefers_selected_draft_and_detects_stale_revision(box):
+    from apps.assistant import context_refs
+    first = create(box)
+    box.call_identity = "another-draft"
+    second = create(box)
+    data = tools.followup_context(box)
+    assert data["most_recent_report_draft"] == {
+        "work_id": second["work_id"], "revision_id": second["revision_id"], "kind": "report",
+    }
+    selected = next(row for row in context_refs.choices(kind="work", query="", **ctx(box))["results"]
+                    if row["work_id"] == first["work_id"])
+    box.context_refs = [{key: selected[key] for key in ("id", "kind", "revision")}]
+    assert tools.followup_context(box) == {"selected_drafts": [
+        {"work_id": first["work_id"], "revision_id": first["revision_id"], "kind": "report"},
+    ]}
+    stale = copy.deepcopy(box.context_refs)
+    latest = edit(box, first)
+    assert tools.followup_context(box)["selected_drafts"][0]["revision_id"] == latest["revision_id"]
+    box.context_refs = stale
+    with pytest.raises(PermissionDenied):
+        tools.followup_context(box)
+
+
+def test_followup_accepted_evidence_requires_usable_same_chat_snapshot(source_context, assistant_config, settings):
+    from apps.assistant import answer_review, system_prompt
+    from apps.assistant.models import SourceQuery
+    from apps.assistant.tests.test_answer_review import evidence
+    studio, user, session, grant = source_context
+    settings.TRELLUM_GROUNDED_CHAT_ORGS = [str(studio.org_id)]
+    OrgAssistantConfig.objects.filter(pk=assistant_config.pk).update(actions_enabled=True)
+    box = make_box(studio, user, session)
+    query = SourceQuery.objects.create(studio=studio, org=studio.org, user=user, session=session,
+        grant=grant, state="succeeded", kind="query", sql="SELECT 1 FROM analytics.sales",
+        policy_fingerprint=policy_fingerprint(grant), result={"columns": ["value"], "rows": [[42]],
+        "truncated": False, "elapsed_ms": 1, "query": "SELECT 1", "executed_at": timezone.now().isoformat()})
+    entry = evidence(query_id=str(query.pk), source_id=grant.pk, policy_revision=query.policy_fingerprint)
+    identity = {k: v for k, v in answer_review.reference(entry).items() if k != "context"}
+    box.session.state["transcript"] = [entry, {"role": "assistant", "_answer_evidence": [identity],
+                                             "content": [{"type": "text", "text": "Result"}]}]
+    expected = [{**identity, "kind": "source_query", "source_query_id": str(query.pk)}]
+    assert tools.followup_context(box)["last_accepted_result"] == expected
+    assert str(query.pk) in system_prompt.build_system_prompt(box)[-1]["text"]
+    entry["provenance"]["rows"] = [[43]]
+    assert "last_accepted_result" not in tools.followup_context(box)
+    entry["provenance"]["rows"] = [[42]]
+    grant.users.clear()
+    with pytest.raises(PermissionDenied):
+        tools.followup_context(box)
+
+
+@pytest.mark.parametrize("pinned", [False, True])
+def test_private_table_tool_resumes_with_original_pilot_setting(box, settings, pinned):
+    from apps.assistant import table_reports
+    settings.TRELLUM_GROUNDED_CHAT_ORGS = [] if pinned else [str(box.studio.org_id)]
+    box.session.state["_answer_review"] = {"grounded_chat": pinned}
+    table_reports.pin_turn(box, continuing=True)
+    assert (table_reports.NAME in {s["name"] for s in box.schemas}) is pinned
+    table_reports.pin_turn(box, continuing=False)
+    assert (table_reports.NAME in {s["name"] for s in box.schemas}) is not pinned
+
+
+def test_private_snapshot_uses_projected_cells_and_rechecks_generation(box, report_row, settings):
+    from apps.assistant import answer_review, table_reports
+    from apps.assistant.tests.test_answer_review import evidence
+    assert table_reports.NAME not in {s["name"] for s in box.schemas}
+    settings.TRELLUM_GROUNDED_CHAT_ORGS = [str(box.studio.org_id)]
+    assert table_reports.NAME in {s["name"] for s in box.schemas}
+    version = table_reports.report_version(box.studio, report_row.slug)
+    entry = evidence("report_query", report=report_row.slug, columns=["platform", "hidden", "value"],
+                     rows=[["web", "private raw value", 73]], private_report_version=version)
+    entry["input"] = {"slug": report_row.slug, "dataset_id": "sales", "group_by": ["platform"],
+                      "metrics": [{"column": "value", "agg": "sum"}]}
+    entry["provenance"].update(dataset="sales", group_by=["platform"], rows_after=3, rows_grouped=3, rows_returned=1)
+    identity = {k: v for k, v in answer_review.reference(entry).items() if k != "context"}
+    box.session.state["transcript"] = [entry, {"role": "assistant", "_answer_evidence": [identity],
+                                             "_answer_table_columns": ["value", "platform"]}]
+    saved = tools.mutate(box, table_reports.NAME, identity)
+    assert tools.mutate(box, table_reports.NAME, identity) == saved
+    rev = WorkRevision.objects.get(pk=saved["revision_id"])
+    box.session.transcript.append({"role": "assistant", "_answer_evidence": [identity]})
+    with pytest.raises(work.WorkError, match="latest accepted table"):
+        tools.mutate(box, table_reports.NAME, identity)
+    box.session.transcript.pop()
+    files = work.read_revision(saved["work_id"], rev.pk, **ctx(box))["files"]
+    assert "private raw value" not in str(files)
+    path, blob = table_reports.mount(files, rev.provenance, box.session)
+    assert path.startswith("snapshots/") and json.loads(blob)["table"] == {"columns": ["value", "platform"], "data": [[73, "web"]]}
+    with pytest.raises(work.WorkError, match="cannot be published"):
+        table_reports.private_only(rev)
+    with pytest.raises(PermissionDenied):
+        table_reports.mount(files, [], box.session)
+    # A new grouping of the same source updates the input of the existing work.
+    entry2 = evidence("report_query", report=report_row.slug, columns=["channel", "value"],
+                      rows=[["online", 73]], private_report_version=version)
+    entry2["input"] = {**entry["input"], "group_by": ["channel"]}
+    entry2["provenance"].update(dataset="sales", group_by=["channel"], rows_after=3, rows_grouped=3, rows_returned=1)
+    box.session.state["_answer_review"] = {"start": 2}
+    box.session.transcript.append(entry2)
+    new_identity = {k: v for k, v in answer_review.reference(entry2).items() if k != "context"}
+    box.call_identity = "change-group"
+    revised = tools.mutate(box, table_reports.NAME, {**new_identity, "work_id": saved["work_id"],
+                                                     "expected_revision": saved["revision_id"]})
+    assert revised["work_id"] == saved["work_id"] and revised["number"] == 2
+    latest = WorkRevision.objects.get(pk=revised["revision_id"])
+    assert json.loads(table_reports.mount(latest.content, latest.provenance, box.session)[1])["table"] == {
+        "columns": ["channel", "value"], "data": [["online", 73]]}
+    Report.objects.filter(pk=report_row.pk).update(last_built_at=timezone.now())
+    with pytest.raises(PermissionDenied):
+        work.read_revision(saved["work_id"], rev.pk, **ctx(box))
+    box.call_identity = "another-call"
+    with pytest.raises(work.WorkError, match="changed"):
+        tools.mutate(box, table_reports.NAME, identity)
+
+
+@pytest.mark.parametrize("change, message", [
+    ("filter", "Preserve"), ("date", "Preserve"), ("measure", "Preserve"),
+    ("undeclared", "declared"), ("missing_keys", "complete"), ("truncated", "complete"),
+    ("partial", "complete"), ("totals", "reconcile"), ("nullable", "reconcile"),
+])
+def test_regroup_rejects_changed_scope_or_incomplete_totals(change, message):
+    from copy import deepcopy
+    from apps.assistant import answer_review, table_reports
+    args = {"slug": "store", "dataset_id": "sales", "group_by": ["platform"],
+            "metrics": [{"column": "value", "agg": "sum"}]}
+    original = {"input": args, "provenance": {**answer_review.query_context("query_report_data", args),
+                "columns": ["platform", "value"], "rows": [["web", 22]], "truncated": False,
+                "rows_after": 5, "rows_grouped": 5, "rows_returned": 1}}
+    updated = deepcopy(original)
+    updated["input"]["group_by"] = ["channel"]
+    if change == "filter":
+        updated["input"]["filters"] = {"region": ["West"]}
+    if change == "date":
+        updated["input"].update(date_column="day", date_from="2026-01-01")
+    if change == "measure":
+        updated["input"]["metrics"][0]["agg"] = "mean"
+    actual = updated["provenance"]
+    actual.update(answer_review.query_context("query_report_data", updated["input"]))
+    actual["columns"] = ["channel", "value"]
+    if change == "undeclared":
+        actual["filters"] = {"region": ["West"]}
+    if change == "missing_keys":
+        actual["rows_grouped"] = 4
+    if change == "truncated":
+        actual["truncated"] = True
+    if change == "partial":
+        original["provenance"]["truncated"] = True
+    if change in {"totals", "nullable"}:
+        actual["rows"] = [["online", 21 if change == "totals" else None]]
+    with pytest.raises(work.WorkError, match=message):
+        table_reports._check_regroup(original, updated)
+
+
 def test_identity_argument_conflict_does_not_write(box):
     create(box)
     changed = [{**FILES[0], "content": SOURCE + "# changed\n"}, FILES[1]]

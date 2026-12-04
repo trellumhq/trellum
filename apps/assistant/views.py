@@ -581,6 +581,7 @@ def _resolve_reply_to(raw, session) -> dict | None:
 @require_POST
 @_session_only
 def session_message(request, org_slug, studio_slug, session_id):  # noqa: ARG001
+    request_started = time.monotonic()
     from . import storage
     raw_len = request.META.get('CONTENT_LENGTH')
     if raw_len not in (None, ''):
@@ -675,6 +676,9 @@ def session_message(request, org_slug, studio_slug, session_id):  # noqa: ARG001
         report=session.report,
         role=caller_role(request), may_write=config.actions_enabled, session=session,
     )
+
+    from . import table_reports
+    table_reports.pin_turn(toolbox, continuing=continuing)
 
     if not session.transcript:
         session.title = infer_title(message)
@@ -813,6 +817,7 @@ def session_message(request, org_slug, studio_slug, session_id):  # noqa: ARG001
                 max_tokens=settings.ASSISTANT_MAX_OUTPUT_TOKENS,
                 remaining=remaining,
                 deadline_s=deadline_s,
+                recorder=recorder,
             ):
                 # Draft text is buffered, and keepalives disclose no content.
                 # Bound progress checks by time, while checking every delivery
@@ -834,6 +839,8 @@ def session_message(request, org_slug, studio_slug, session_id):  # noqa: ARG001
                 if event.get("type") in ("usage", "done", "tool_use", "tool_result", "source_wait", "private_run_wait"):
                     check_history(session, actor=user, studio=request.studio)
                 if event.get("type") == "done":
+                    if answer_text:
+                        recorder.first_table_ready(session.state.get("_answer_review") or {}, request_started)
                     for buffered in answer_text:
                         yield _frame(buffered)
                     answer_text.clear()
