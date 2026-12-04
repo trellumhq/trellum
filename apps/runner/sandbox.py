@@ -25,6 +25,7 @@ from __future__ import annotations
 import logging
 import shlex
 import socket
+import time
 from pathlib import Path, PurePosixPath
 
 from django.conf import settings
@@ -115,6 +116,8 @@ class SandboxProc:
         self._oom = False
         self._inspection_unavailable = False
         self._termination_confirmed = False
+        self._last_stats_at: float | None = None
+        self._stats_interval_s: float = 10.0
 
     def poll(self) -> int | None:
         if self._exit is not None:
@@ -195,8 +198,17 @@ class SandboxProc:
     def peak_rss_mb(self) -> int | None:
         """Best-effort peak memory from container stats. None on any failure —
         the field is informational (shown on failures), never load-bearing."""
+        if self._inspection_unavailable:
+            return None
+        now = time.monotonic()
+        if self._last_stats_at is not None and (now - self._last_stats_at) < self._stats_interval_s:
+            return None
+        self._last_stats_at = now
         try:
-            stats = self._c.stats(stream=False)
+            try:
+                stats = self._c.stats(stream=False, one_shot=True)
+            except TypeError:
+                stats = self._c.stats(stream=False)
             mem = stats.get("memory_stats", {})
             peak = mem.get("max_usage") or mem.get("peak") or mem.get("usage")
             return int(peak) // (1024 * 1024) if peak else None

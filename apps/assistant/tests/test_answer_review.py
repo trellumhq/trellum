@@ -134,14 +134,14 @@ def rendered(events):
 
 def test_direct_numerical_draft_is_never_streamed_or_stored_and_corrections_are_bounded(monkeypatch):
     draft = "__REJECTED_DRAFT__ sales were 999999"
-    replies = [[{"type": "text_delta", "text": draft}, response([{"type": "text", "text": draft}])]] * 3
+    replies = [[{"type": "text_delta", "text": draft}, response([{"type": "text", "text": draft}])]] * review.MAX_ATTEMPTS
     events, state, calls, _ = run(monkeypatch, replies)
     assert len(calls) == review.MAX_ATTEMPTS
     assert draft not in json.dumps(events) + json.dumps(state["transcript"])
     assert rendered(events) == review.LIMITATION
-    assert len([e for e in events if e["type"] == "usage"]) == 3
+    assert len([e for e in events if e["type"] == "usage"]) == review.MAX_ATTEMPTS
     assert state["_answer_review"]["status"] == "limited"
-    assert state["_answer_review"]["attempts"] == 3
+    assert state["_answer_review"]["attempts"] == review.MAX_ATTEMPTS
     assert review.NAME in [schema["name"] for schema in calls[0][2]]
 
 
@@ -320,12 +320,12 @@ def test_correction_can_succeed_without_leaking_failed_submission(monkeypatch):
 def test_resume_preserves_attempts_and_evidence_identity(monkeypatch):
     entry = evidence()
     state = state_for(entry)
-    state["_answer_review"]["attempts"] = 2
+    state["_answer_review"]["attempts"] = review.MAX_ATTEMPTS - 1
     question = state["_answer_review"]["question"]
     state = json.loads(json.dumps(state))  # persisted/reloaded continuation
     events, state, calls, _ = run(monkeypatch, [submit_response({"mode": "analysis"})], state=state, message=None)
     assert rendered(events) == review.LIMITATION and len(calls) == 1
-    assert state["_answer_review"]["attempts"] == 3
+    assert state["_answer_review"]["attempts"] == review.MAX_ATTEMPTS
     assert state["_answer_review"]["question"] == question
 
 

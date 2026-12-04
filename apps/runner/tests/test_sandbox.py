@@ -417,6 +417,43 @@ class TestSandboxProc:
     def test_peak_rss_from_stats(self):
         assert SandboxProc(FakeContainer()).peak_rss_mb() == 200
 
+    def test_peak_rss_uses_one_shot_throttles_and_skips_when_daemon_unavailable(self, monkeypatch):
+        from apps.runner import sandbox as sandbox_mod
+
+        now = [100.0]
+        monkeypatch.setattr(sandbox_mod.time, "monotonic", lambda: now[0])
+        calls = []
+
+        class OneShotContainer(FakeContainer):
+            def stats(self, stream=False, one_shot=False):
+                calls.append((stream, one_shot))
+                return {"memory_stats": {"max_usage": 128 * 1024 * 1024}}
+
+        proc = SandboxProc(OneShotContainer())
+        assert proc.peak_rss_mb() == 128
+        assert calls == [(False, True)]
+
+        # Throttled within 10s interval.
+        now[0] += 5.0
+        assert proc.peak_rss_mb() is None
+        assert len(calls) == 1
+
+        # Skipped while daemon inspection is unavailable.
+        now[0] += 15.0
+        proc._inspection_unavailable = True
+        assert proc.peak_rss_mb() is None
+        assert len(calls) == 1
+
+        # Samples again once poll() clears unavailable and interval elapsed.
+        proc._inspection_unavailable = False
+        assert proc.poll() is None
+        assert proc.peak_rss_mb() == 128
+        assert len(calls) == 2
+
+        # Fallback when mock/engine stats(one_shot=True) raises TypeError (FakeContainer signature).
+        proc_fallback = SandboxProc(FakeContainer())
+        assert proc_fallback.peak_rss_mb() == 200
+
 
 # ── mode resolution ─────────────────────────────────────────────────────────
 class TestSandboxMode:

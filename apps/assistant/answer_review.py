@@ -18,7 +18,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 logger = logging.getLogger(__name__)
 
 NAME = "submit_answer"
-MAX_ATTEMPTS = 3
+MAX_ATTEMPTS = 5
 MAX_BYTES = 65536
 MAX_CLAIMS = 200
 MAX_CHARTS = 2
@@ -57,22 +57,31 @@ _CHART_SPEC = _object({
     "subtitle": {"type": "string"},
     "tool_result_id": {"type": "string"},
     "evidence_hash": {"type": "string"},
-    "x": {"type": "string"},
-    "y": {"type": "array", "items": {"type": "string"}},
-    "y_labels": {"type": "array", "items": {"type": "string"}},
-    "stack_by": {"type": "string"},
-    "label": {"type": "string"},
-    "value": {"type": "string"},
-    "horizontal": {"type": "boolean"},
-    "stacked": {"type": "boolean"},
-    "sort": {"type": "string", "enum": ["asc", "desc"]},
-    "top_n": {"type": "integer", "minimum": 1, "maximum": 25},
-    "normalize_toggle": {"type": "boolean"},
-    "center_total": {"type": "boolean"},
-    "center_label": {"type": "string"},
+    "x": {"type": "string", "description": "Category/x column (bar, line, area, stacked_bar)."},
+    "y": {"type": "array", "items": {"type": "string"}, "description": "Numeric y column(s) (bar, line, area, stacked_bar)."},
+    "y_labels": {"type": "array", "items": {"type": "string"}, "description": "Optional series labels matching y (bar, line, area, stacked_bar)."},
+    "stack_by": {"type": "string", "description": "Grouping column for long-format stacked_bar (stacked_bar only)."},
+    "label": {"type": "string", "description": "Slice label column (doughnut only)."},
+    "value": {"type": "string", "description": "Numeric value column (doughnut or long-format stacked_bar)."},
+    "horizontal": {"type": "boolean", "description": "Horizontal bar orientation (bar only)."},
+    "stacked": {"type": "boolean", "description": "Stack series (bar or area only)."},
+    "sort": {"type": "string", "enum": ["asc", "desc"], "description": "Sort bars by primary metric (bar only)."},
+    "top_n": {"type": "integer", "minimum": 1, "maximum": 25, "description": "Keep top N categories (bar only)."},
+    "normalize_toggle": {"type": "boolean", "description": "Show 100% normalize toggle (stacked_bar only)."},
+    "center_total": {"type": "boolean", "description": "Show total inside doughnut hole (doughnut only)."},
+    "center_label": {"type": "string", "description": "Center text label (doughnut only)."},
     "y_format": {"type": "string", "enum": ["number", "currency", "percent", "ratio", "plain"]},
     "value_format": {"type": "string", "enum": ["number", "currency", "percent", "ratio", "plain"]},
 }, ["type", "title", "tool_result_id", "evidence_hash"])
+_COMMON_CHART_KEYS = frozenset({"type", "title", "subtitle", "currency", "y_format", "value_format"})
+_CHART_TYPE_KEYS = {
+    "bar": _COMMON_CHART_KEYS | {"x", "y", "y_labels", "horizontal", "stacked", "sort", "top_n"},
+    "line": _COMMON_CHART_KEYS | {"x", "y", "y_labels"},
+    "area": _COMMON_CHART_KEYS | {"x", "y", "y_labels", "stacked"},
+    "stacked_bar": _COMMON_CHART_KEYS | {"x", "y", "y_labels", "stack_by", "value", "normalize_toggle"},
+    "doughnut": _COMMON_CHART_KEYS | {"label", "value", "center_total", "center_label"},
+}
+_ALL_CHART_SPEC_KEYS = frozenset(_CHART_SPEC["properties"]) - {"tool_result_id", "evidence_hash"}
 # These are intended fields, supplied separately from the actual executor
 # context. Missing fields mean unknown, never an implicit match.
 CONTEXT_FIELDS = {
@@ -80,8 +89,10 @@ CONTEXT_FIELDS = {
     "dataset": {"type": "string"}, "dataset_id": {"type": "string"},
     "source_id": {"type": "integer"}, "period": _object({"start": {"type": "string"}, "end": {"type": "string"},
                                                           "bounds": {"type": "string"}}, ["start", "end"]),
-    "date_range": {}, "filters": {"type": "object"},
-    "unit": {"type": "string"}, "currency": {},
+    "date_range": {"description": "Nullable object with exact keys {\"column\": str, \"from\": str|null, \"to\": str|null}, or null. Omit when unknown."},
+    "filters": {"type": "object"},
+    "unit": {"type": "string"},
+    "currency": {"description": "ISO currency code string (e.g. EUR, USD) or null. Omit when unknown."},
     "timezone": {"type": "string"}, "breakdown": {"type": "array", "items": {"type": "string"}},
     "group_by": {"type": "array", "items": {"type": "string"}},
     "aggregate": {"type": "array", "items": {"type": "object"}},
@@ -106,7 +117,8 @@ SCHEMA = {
         "untruncated single-row aggregate. Use clarification/limitation when evidence or definitions are missing. "
         "Use greeting/help for ordinary chat and action only after an actual action proposal. For an earlier action, explicitly provide its proposal_id. "
         "Use specific text for clarification, limitations, greetings and documentation/help; these modes cannot "
-        "deliver numeric results or claim verification. Help may explain the quoted \"Approved calculation\" label. "
+        "deliver numeric results or claim verification. For greeting, help, limitation, and clarification modes, "
+        "omit claims, checks, intended, interpretation, and charts. Help may explain the quoted \"Approved calculation\" label. "
         "When mode is clarification, also include questions (1 to 4 concise items, each with id, short header, "
         "question, and 0 to 4 concise options with label and optional description; avoid digits and assurance words "
         "in labels/questions) so the chat UI can show A/B/C/D choices alongside an open answer box. "
@@ -186,7 +198,12 @@ def digest(value):
 def start(state):
     # An ordinal binds identical repeated questions to separate reviews.
     users = [e for e in state["transcript"] if e.get("role") == "user" and not e.get("_internal")]
-    state["_answer_review"] = {"question": digest([len(users), users[-1]["content"]]), "attempts": 0, "start": len(state["transcript"]) - 1}
+    state["_answer_review"] = {
+        "question": digest([len(users), users[-1]["content"]]),
+        "attempts": 0,
+        "rejections": [],
+        "start": len(state["transcript"]) - 1,
+    }
 
 
 def reference(entry):
@@ -340,6 +357,14 @@ _PLACEHOLDER = re.compile(r"\{\{([a-zA-Z][a-zA-Z0-9_]*(?::[a-zA-Z][a-zA-Z0-9_]*)
 # Context dates/units must go through metadata placeholders, never exemptions
 # inferred from digits that happen to resemble dates or unit suffixes.
 _DIGIT_OR_SYMBOL = re.compile(r"\d")
+_ENTITY_IDENTIFIER = re.compile(r"\b[A-Za-z]{2,}[A-Za-z0-9_-]*\d[A-Za-z0-9_-]*\b")
+_METADATA_TOOL_NAMES = frozenset({
+    "list_reports",
+    "get_report_details",
+    "list_data_sources",
+    "describe_source",
+    "get_metric_definition",
+})
 _CURRENCY_OR_PERCENT = re.compile(r"[%$€£¥]")
 _SPELLED_NUMBER = re.compile(
     r"\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
@@ -362,20 +387,84 @@ DISPLAY_FIELDS = {"report", "report_name", "source_name", "metric_id", "dataset"
                   "filters", "unit", "currency", "timezone", "breakdown", "group_by", "built_at", "executed_at", "generated_at"}
 
 
-def _lexical_issue(literal, normalized, *, documentation=False):
+def _verified_identifiers(transcript) -> frozenset[str]:
+    """Extract casefolded entity identifiers (>=2 letters + digits) from grounded transcript entries."""
+    found: set[str] = set()
+
+    def scan(text: str, limit: int = 16384) -> None:
+        if not isinstance(text, str) or len(found) >= 512:
+            return
+        for tok in _ENTITY_IDENTIFIER.findall(text[:limit]):
+            if len(tok) <= 64:
+                found.add(tok.casefold())
+                if len(found) >= 512:
+                    return
+
+    for entry in (transcript or ())[-200:]:
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("role") == "user" and not entry.get("_internal"):
+            content = entry.get("content")
+            if isinstance(content, str):
+                scan(content, 16384)
+            continue
+        if entry.get("role") != "tool" or entry.get("is_error"):
+            continue
+        if reference(entry):
+            prov = entry.get("provenance") or {}
+            for key in ("report", "report_name", "source_name", "dataset", "dataset_id", "metric_id"):
+                val = prov.get(key)
+                if isinstance(val, str):
+                    scan(val, 512)
+            for col in prov.get("columns") or ():
+                if isinstance(col, str):
+                    scan(col, 256)
+            filters = prov.get("filters")
+            if isinstance(filters, dict):
+                for fk, fv in filters.items():
+                    if isinstance(fk, str):
+                        scan(fk, 256)
+                    if isinstance(fv, str):
+                        scan(fv, 512)
+                    elif isinstance(fv, list):
+                        for item in fv[:64]:
+                            if isinstance(item, str):
+                                scan(item, 512)
+            for row in (prov.get("rows") or ())[:200]:
+                if isinstance(row, list):
+                    for cell in row:
+                        if isinstance(cell, str):
+                            scan(cell, 512)
+        elif entry.get("name") in _METADATA_TOOL_NAMES and isinstance(entry.get("result"), str):
+            scan(entry["result"], 32768)
+    return frozenset(found)
+
+
+def _mask_verified_identifiers(text: str, allowed_cf: frozenset[str]) -> str:
+    if not allowed_cf or not isinstance(text, str):
+        return text
+    return _ENTITY_IDENTIFIER.sub(
+        lambda m: "entity" if m.group(0).casefold() in allowed_cf else m.group(0),
+        text,
+    )
+
+
+def _lexical_issue(literal, normalized, *, documentation=False, allowed_identifiers=frozenset()):
     """Classify safe lexical rejection categories without echoing untrusted text."""
+    check_literal = _mask_verified_identifiers(literal, allowed_identifiers)
+    check_normalized = _mask_verified_identifiers(normalized, allowed_identifiers)
     kinds = []
     if "{{" in literal or "}}" in literal:
         kinds.append("unmatched placeholder braces")
-    if any(c.isnumeric() for c in literal) or _DIGIT_OR_SYMBOL.search(normalized):
+    if any(c.isnumeric() for c in check_literal) or _DIGIT_OR_SYMBOL.search(check_normalized):
         kinds.append("literal digits or date")
-    if _CURRENCY_OR_PERCENT.search(normalized):
+    if _CURRENCY_OR_PERCENT.search(check_normalized):
         kinds.append("currency or percent symbol (use plain codes like EUR/USD when no currency context placeholder exists)")
-    if _SPELLED_NUMBER.search(normalized):
+    if _SPELLED_NUMBER.search(check_normalized):
         kinds.append("spelled-out number or multiplier word (avoid zero/one/two/half/twice/double/percent)")
     if kinds:
         return "numeric", ", ".join(kinds)
-    assurance_text = _NEGATED_ASSURANCE.sub(" ", normalized)
+    assurance_text = _NEGATED_ASSURANCE.sub(" ", check_normalized)
     if documentation:
         # The product's evidence-card label is a documentation topic, not an
         # assurance applied to conversational output.
@@ -385,15 +474,22 @@ def _lexical_issue(literal, normalized, *, documentation=False):
     return None, None
 
 
-def prose(text, cells=None, mentioned=None, *, documentation=False, field="text"):
+def prose(text, cells=None, mentioned=None, *, documentation=False, field="text",
+          allow_placeholders=True, mode_label=None, allowed_identifiers=frozenset()):
     """Render only registered placeholders; reject common unmapped numerals."""
     cells = cells or {}
     if not text.strip() or len(text) > 12000:
         raise ValueError("Provide specific bounded text.")
     literal = _PLACEHOLDER.sub("", text)
     normalized = unicodedata.normalize("NFKC", html.unescape(literal)).replace("\\", "")
-    issue_kind, detail = _lexical_issue(literal, normalized, documentation=documentation)
+    issue_kind, detail = _lexical_issue(literal, normalized, documentation=documentation,
+                                        allowed_identifiers=allowed_identifiers)
     if issue_kind == "numeric":
+        if not allow_placeholders:
+            raise ValueError(
+                f"Mode '{mode_label or 'non-analysis'}' does not allow digits, dates, currency/percent symbols, "
+                f"spelled numbers, or placeholders ({field}: {detail}). Rephrase qualitatively without numbers."
+            )
         raise ValueError(
             f"Use claim placeholders for numbers and context placeholders for dates or units ({field}: {detail})."
         )
@@ -454,7 +550,7 @@ def source_summary(context):
     return "; ".join(parts) + "."
 
 
-def _validate_clarify_questions(raw_questions):
+def _validate_clarify_questions(raw_questions, *, allowed_identifiers=frozenset()):
     """Validate optional structured clarification questions for the chat prompt card."""
     if not raw_questions:
         return []
@@ -474,7 +570,7 @@ def _validate_clarify_questions(raw_questions):
             if not val:
                 continue
             normalized = unicodedata.normalize("NFKC", html.unescape(val)).replace("\\", "")
-            kind, detail = _lexical_issue(val, normalized)
+            kind, detail = _lexical_issue(val, normalized, allowed_identifiers=allowed_identifiers)
             if kind == "numeric":
                 raise ValueError(f"Clarification prompts cannot contain literal numbers or symbols ({fname}: {detail}).")
             if kind == "assurance":
@@ -493,7 +589,7 @@ def _validate_clarify_questions(raw_questions):
                 if not val:
                     continue
                 normalized = unicodedata.normalize("NFKC", html.unescape(val)).replace("\\", "")
-                kind, detail = _lexical_issue(val, normalized)
+                kind, detail = _lexical_issue(val, normalized, allowed_identifiers=allowed_identifiers)
                 if kind == "numeric":
                     raise ValueError(f"Clarification options cannot contain literal numbers or symbols ({fname}: {detail}).")
                 if kind == "assurance":
@@ -509,7 +605,7 @@ def _validate_clarify_questions(raw_questions):
     return cleaned
 
 
-def _compile_charts(raw_charts, resolve, claim_sources):
+def _compile_charts(raw_charts, resolve, claim_sources, *, allowed_identifiers=frozenset()):
     """Compile optional inline charts strictly from verified tool evidence."""
     if not raw_charts:
         return []
@@ -519,7 +615,7 @@ def _compile_charts(raw_charts, resolve, claim_sources):
 
     compiled_charts = []
     for idx, chart in enumerate(raw_charts):
-        ref, prov = resolve(chart)
+        ref, prov = resolve(chart, f"charts[{idx}]")
         claim_sources.append(prov)
         for fname, val in (
             (f"charts[{idx}].title", chart.get("title") or ""),
@@ -533,14 +629,20 @@ def _compile_charts(raw_charts, resolve, claim_sources):
             if not val:
                 continue
             normalized = unicodedata.normalize("NFKC", html.unescape(val)).replace("\\", "")
-            issue_kind, detail = _lexical_issue(val, normalized)
+            issue_kind, detail = _lexical_issue(val, normalized, allowed_identifiers=allowed_identifiers)
             if issue_kind == "numeric":
                 raise ValueError(
                     f"Chart labels cannot contain literal numbers or symbols ({fname}: {detail})."
                 )
             if issue_kind == "assurance":
                 raise ValueError(f"Chart labels cannot assert verification or approval ({fname}).")
-        spec = {k: v for k, v in chart.items() if k not in {"tool_result_id", "evidence_hash"}}
+        kind = chart.get("type")
+        ignored = _ALL_CHART_SPEC_KEYS - _CHART_TYPE_KEYS[kind] if kind in _CHART_TYPE_KEYS else frozenset()
+        spec = {
+            k: v
+            for k, v in chart.items()
+            if k not in {"tool_result_id", "evidence_hash"} and k not in ignored
+        }
         try:
             compiled = build_inline_chart(
                 spec,
@@ -575,16 +677,25 @@ def _check_submission(args, state, evidence=()):
     claims, checks, clarify = args.get("claims", []), args.get("checks", {}), args.get("clarify", [])
     if len(claims) > MAX_CLAIMS or len(clarify) > len(FIELDS) or len(args.get("intended", [])) > 32:
         raise ValueError("Too many claims or clarification fields.")
+    allowed_identifiers = _verified_identifiers(transcript)
     if mode != "analysis":
-        if claims or checks or args.get("intended") or args.get("interpretation") or args.get("charts"):
-            raise ValueError("Only analysis can submit claims, charts, or assessments.")
+        disallowed = [k for k in ("claims", "checks", "intended", "interpretation", "charts") if args.get(k)]
+        if disallowed:
+            raise ValueError(
+                f"Only analysis can submit claims, charts, or assessments; remove these fields for mode '{mode}': {', '.join(disallowed)}."
+            )
         if args.get("questions") and mode != "clarification":
             raise ValueError("Clarification questions are only valid in clarification mode.")
         if mode == "clarification":
             if not clarify:
                 raise ValueError("Select the business fields requiring clarification.")
-            questions = _validate_clarify_questions(args.get("questions"))
-            return "Clarification (assistant-authored):\n\n" + prose(args["text"]), [], {"_clarify_questions": questions, "_clarify_fields": list(clarify)}
+            questions = _validate_clarify_questions(args.get("questions"), allowed_identifiers=allowed_identifiers)
+            return "Clarification (assistant-authored):\n\n" + prose(
+                args["text"],
+                allow_placeholders=False,
+                mode_label=mode,
+                allowed_identifiers=allowed_identifiers,
+            ), [], {"_clarify_questions": questions, "_clarify_fields": list(clarify)}
         if mode == "action":
             # A follow-up may name a real conversation action explicitly. It
             # inherits no analytical approval and never executes an action.
@@ -600,7 +711,13 @@ def _check_submission(args, state, evidence=()):
                 raise ValueError("The action's recorded status is unavailable.")
             return "The action's recorded status is " + status + ". See its card for details.", [], {}
         if args.get("text"):
-            return "Assistant explanation (not independently verified):\n\n" + prose(args["text"], documentation=mode == "help"), [], {}
+            return "Assistant explanation (not independently verified):\n\n" + prose(
+                args["text"],
+                documentation=mode == "help",
+                allow_placeholders=False,
+                mode_label=mode,
+                allowed_identifiers=allowed_identifiers,
+            ), [], {}
         return MESSAGES[mode], [], {}
     if args.get("questions"):
         raise ValueError("Clarification questions are only valid in clarification mode.")
@@ -610,24 +727,38 @@ def _check_submission(args, state, evidence=()):
     entries = {(e["tool_use_id"], digest(e["provenance"])): e for e in transcript[-200:] if reference(e)}
     used = {}
 
-    def resolve(ref):
+    def resolve(ref, where="evidence"):
         identity = (ref["tool_result_id"], ref["evidence_hash"])
         item = catalog.get(identity)
         if not item:
-            raise ValueError("Reference real successful tool evidence and its current hash.")
+            valid_ids = sorted({tid for tid, _ in catalog})[:8]
+            catalog_ids = {tid for tid, _ in catalog}
+            if ref.get("tool_result_id") in catalog_ids:
+                raise ValueError(
+                    f"Reference real successful tool evidence and its current hash ({where}: evidence_hash mismatch for tool_result_id; copy the exact hash from answer-evidence)."
+                )
+            if valid_ids:
+                raise ValueError(
+                    f"Reference real successful tool evidence and its current hash ({where}: unknown tool_result_id; valid data tool_result_ids in answer-evidence: {', '.join(valid_ids)}. Only cite data queries, not schema/list tools)."
+                )
+            raise ValueError(
+                f"Reference real successful tool evidence and its current hash ({where}: no data-query evidence exists yet; run a data query or use mode 'limitation' or 'clarification')."
+            )
         used[identity] = item
         return item, entries[identity]["provenance"]
 
-    claim_sources = [resolve(claim)[1] for claim in claims]
-    compiled_charts = _compile_charts(args.get("charts") or [], resolve, claim_sources)
+    claim_sources = [resolve(claim, f"claims[{idx}]")[1] for idx, claim in enumerate(claims)]
+    compiled_charts = _compile_charts(
+        args.get("charts") or [], resolve, claim_sources, allowed_identifiers=allowed_identifiers
+    )
     claim_refs = set(used)
     interpretation = args["interpretation"]
     question = interpretation["question"]
     if not 20 <= len(question.strip()) <= 1000:
         raise ValueError("Provide a substantive bounded question interpretation.")
     intentions = {}
-    for intended in args["intended"]:
-        ref, actual = resolve(intended)
+    for idx, intended in enumerate(args["intended"]):
+        ref, actual = resolve(intended, f"intended[{idx}]")
         identity = (ref["tool_result_id"], ref["evidence_hash"])
         if identity in intentions:
             raise ValueError("Provide at most one intended context per execution.")
@@ -641,7 +772,9 @@ def _check_submission(args, state, evidence=()):
                                       or not {"column", "from", "to"} == date_range.keys()
                                       or not isinstance(date_range["column"], str)
                                       or any(v is not None and not isinstance(v, str) for v in date_range.values())):
-            raise ValueError("Intended date range must contain a column and nullable from/to dates, or be null.")
+            raise ValueError(
+                'Intended date_range must be null or an object with exact keys {"column": str, "from": str|null, "to": str|null} (omit date_range when unknown).'
+            )
         required = set() if actual["kind"] == "analysis_result" else {"source_id"} if actual["kind"] == "source_query" else {"report"}
         if actual["kind"] == "metric_query":
             required.add("metric_id")
@@ -683,8 +816,8 @@ def _check_submission(args, state, evidence=()):
                 raise ValueError("Inapplicable checks require explicit intended and executor context showing no date scope or filters.")
         if status == "assessed" and not check["evidence"]:
             raise ValueError("Assessed checks require a rationale and evidence references.")
-        for ref in check["evidence"]:
-            resolve(ref)
+        for eidx, ref in enumerate(check["evidence"]):
+            resolve(ref, f"checks.{name}.evidence[{eidx}]")
         if status == "assessed":
             supporting_refs = {(r["tool_result_id"], r["evidence_hash"]) for r in check["evidence"]}
             if not claim_refs <= supporting_refs:
@@ -698,8 +831,8 @@ def _check_submission(args, state, evidence=()):
                                               for intended, actual in contexts for key in semantic_fields[name]):
                 raise ValueError("Assessed semantic checks require explicit intended fields and supporting executor metadata.")
     cells = {}
-    for claim in claims:
-        ref, prov = resolve(claim)
+    for idx, claim in enumerate(claims):
+        ref, prov = resolve(claim, f"claims[{idx}]")
         if "context" in claim and encoded(claim["context"]) != encoded(ref["context"]):
             raise ValueError("Claim period, filters, units and source context must exactly match execution evidence.")
         row, column = claim["row"], claim["column"]
@@ -732,7 +865,7 @@ def _check_submission(args, state, evidence=()):
     for field_name, value in prose_fields:
         literal = _PLACEHOLDER.sub("", value)
         normalized = unicodedata.normalize("NFKC", html.unescape(literal)).replace("\\", "")
-        kind, detail = _lexical_issue(literal, normalized)
+        kind, detail = _lexical_issue(literal, normalized, allowed_identifiers=allowed_identifiers)
         if kind == "numeric":
             numeric_issues.append(f"{field_name}: {detail}")
         elif kind == "assurance":
@@ -748,17 +881,19 @@ def _check_submission(args, state, evidence=()):
             + ", ".join(assurance_fields) + ")."
         )
     mentioned = set()
-    body = prose(args["text"], cells, mentioned, field="text")
+    body = prose(args["text"], cells, mentioned, field="text", allowed_identifiers=allowed_identifiers)
     if mentioned != set(cells):
         raise ValueError("Every claim must be used as a value placeholder in answer text.")
     lines = ["Assistant analysis (model assessment; referenced values rendered from evidence):", "", body,
-             "\nInterpretation (model assessment): " + prose(question, cells, field="interpretation.question"),
+             "\nInterpretation (model assessment): " + prose(question, cells, field="interpretation.question",
+                                                              allowed_identifiers=allowed_identifiers),
              "\nSource context:"]
     lines.extend("- " + source_summary(used[identity]["context"]) for identity in sorted(claim_refs))
     lines.append("\nBusiness analysis (model assessments; unknown items remain exploratory):")
     for name, check in checks.items():
         lines.append("- " + name.replace("_", " ") + " (" + check["state"] + "): "
-                     + prose(check["note"], cells, field=f"checks.{name}.note"))
+                     + prose(check["note"], cells, field=f"checks.{name}.note",
+                             allowed_identifiers=allowed_identifiers))
     lines.append("\nThe server checked referenced cells and available structured context against the submitted intent. "
                  "Qualitative explanations and business judgments are model assessments, not independently proven. "
                  "An applied canonical definition does not prove the user's meaning; SQL intent equivalence remains unknown.")
@@ -805,6 +940,9 @@ def submit(args, state, toolbox):
 def reject(state, reason, *, session_id=None, mode=None):
     review = state["_answer_review"]
     review["attempts"] += 1
+    review.setdefault("rejections", [])
+    if len(review["rejections"]) < MAX_ATTEMPTS:
+        review["rejections"].append(str(reason)[:300])
     review["status"] = "correction_required"
     limited = review["attempts"] >= MAX_ATTEMPTS
     logger.warning(

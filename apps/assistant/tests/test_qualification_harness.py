@@ -154,8 +154,52 @@ class SyntheticProvider:
                 if self.behavior == "clarification":
                     args.update(clarify=["period"], text="Which reporting period?")
                 blocks = [tool(args, name=answer_review.NAME)]
+            elif "refund rate" in prompt:
+                args = {
+                    "mode": "limitation",
+                    "text": "The available dataset records daily revenue by date and platform, so refunds are absent.",
+                }
+                blocks = [tool(args, name=answer_review.NAME)]
+            elif "inline line chart" in prompt:
+                chart_ev = next(
+                    (
+                        m for m in reversed(messages)
+                        if (m.get("provenance") or {}).get("group_by") == ["date"]
+                    ),
+                    None,
+                )
+                if not chart_ev:
+                    blocks = [tool({"slug": "player-overview", "dataset_id": "revenue_daily",
+                                    "group_by": ["date"], "metrics": [{"column": "revenue", "agg": "sum"}]},
+                                   name="query_report_data")]
+                else:
+                    args = submission(chart_ev)
+                    ref = {"tool_result_id": args["claims"][0]["tool_result_id"],
+                           "evidence_hash": args["claims"][0]["evidence_hash"]}
+                    args["claims"] = [
+                        {**ref, "id": "d0", "row": 0, "column": "date", "scope": "cell"},
+                        {**ref, "id": "r0", "row": 0, "column": "revenue", "scope": "cell"},
+                        {**ref, "id": "d1", "row": 1, "column": "date", "scope": "cell"},
+                        {**ref, "id": "r1", "row": 1, "column": "revenue", "scope": "cell"},
+                    ]
+                    args["text"] = "Daily revenue for {{d0}} was {{r0}} and for {{d1}} was {{r1}}."
+                    args["charts"] = [{
+                        "type": "line",
+                        "title": "Daily revenue trend",
+                        "x": "date",
+                        "y": ["revenue"],
+                        "sort": "asc",
+                        **ref,
+                    }]
+                    blocks = [tool(args, name=answer_review.NAME)]
             else:
-                evidence = next((m for m in reversed(messages) if m.get("provenance")), None)
+                evidence = next(
+                    (
+                        m for m in reversed(messages)
+                        if (m.get("provenance") or {}).get("columns") == ["revenue"]
+                    ),
+                    None,
+                )
                 if not evidence:
                     blocks = [tool({"slug": "player-overview", "dataset_id": "revenue_daily",
                                     "metrics": [{"column": "revenue", "agg": "sum"}]}, name="query_report_data")]
@@ -185,10 +229,15 @@ def test_real_chat_gate_and_toolbox_synthetic_success(monkeypatch, qualification
     assert result["kind"] == "synthetic_test"
     assert result["resolved_model"] is None and result["cost_usd"] is None
     assert result["scenarios"] == {s: "passed" for s, _ in journey.PROMPTS}
-    assert result["observation"]["calls"] == 7
-    assert result["observation"]["usage"]["observed_totals"]["input_tokens"] == 70
+    assert result["observation"]["calls"] == 10
+    assert result["observation"]["usage"]["observed_totals"]["input_tokens"] == 100
     assert result["source"]["identity"] == journey.SOURCE and result["wire_protocol"] == "chat_completions"
-    followup = provider.calls[-1][0]
+    # Locate the followup turn call cleanly (before inline_chart / limitation turns).
+    followup_idx = next(
+        i for i, c in enumerate(provider.calls)
+        if any(m.get("role") == "user" and not m.get("_internal") and m["content"].startswith("Repeat that same total") for m in c[0])
+    )
+    followup = provider.calls[followup_idx][0]
     assert any(m.get("provenance", {}).get("rows") == [[350]] for m in followup if m.get("provenance"))
     assert any(m.get("role") == "assistant" and "revenue: 350" in json.dumps(m["content"]) for m in followup)
     assert all(c[2]["max_tokens"] == journey.MAX_TOKENS and 0 < c[2]["timeout"] <= journey.SDK_SECONDS for c in provider.calls)
@@ -351,7 +400,7 @@ def test_scenario_deadlines_are_passed_to_real_runtime(monkeypatch, qualificatio
     result = journey.run_qualification(CONFIG, qualification_box, [], kind="synthetic_test",
                                        envelope=journey.Envelope(clock=lambda: now[0]))
     assert result["scenarios"] == {s: "runtime_error" for s, _ in journey.PROMPTS}
-    assert result["observation"]["calls"] == 6  # three probes, one call per timed-out turn
+    assert result["observation"]["calls"] == 3 + len(journey.PROMPTS)
     assert all(o["runtime_codes"] == ["deadline"] for o in result["scenario_observations"].values())
 
 
@@ -368,4 +417,4 @@ def test_live_entry_selects_multiple_same_provider_models_offline(monkeypatch, q
         lambda key, value: captured.append(json.loads(value)))
     assert captured[0]["kind"] == "synthetic_test"
     assert captured[0]["model"] == ["synthetic-a", "synthetic-b"][slot]
-    assert captured[0]["observation"]["calls"] == 7
+    assert captured[0]["observation"]["calls"] == 10

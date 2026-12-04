@@ -11,6 +11,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 - Add an organization-admin **AI insights** page (`/orgs/<org>/settings/ai-insights`) with 7/30/90-day usage, error-rate, latency (`avg` and `p95`), and spend tiles, a **Needs attention** failure and pending source-access panel, daily/studio/surface/source/tool breakdowns, an expandable filterable turn-telemetry log (`AssistantTurnLog`) with instant-apply filters and debounced search, privacy-preserving metadata capture (never storing chat prompts, replies, SQL, or secrets), audited CSV export (`assistant.insights.export`), GDPR export/preview/single-org erasure handling, and configurable `RETENTION_ASSISTANT_TURN_LOG_DAYS` cleanup.
 
+### Fixed
+
+- Harden the AI assistant `submit_answer` review gate (`apps/assistant/answer_review.py`): document `date_range`/`currency` schemas and chart-type property scopes, ignore benign cross-type optional keys across inline chart types, allow grounded entity identifiers containing digits (such as `GOP3`) sourced from verified conversation metadata/cells while keeping standalone number/date/unit guards intact, eliminate placeholder Catch-22 rejections in non-analysis modes, provide field-specific evidence-reference and field-removal feedback, and increase retry headroom to 5 attempts.
+- Reduce Docker Engine daemon pressure during report builds (`apps/runner/sandbox.py`) by using one-shot `stats(stream=False, one_shot=True)` sampling throttled to every 10 seconds and skipped while container inspection is unavailable.
+- Expand live Chat qualification scenarios (`apps/assistant/tests/qualification_journey.py`) and add schema-validator parity and log-replay contract tests (`apps/assistant/tests/test_answer_review_contracts.py`).
+
 ## [0.12.0] — 2026-12-03
 
 ### Added
