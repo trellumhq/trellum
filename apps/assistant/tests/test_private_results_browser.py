@@ -187,6 +187,7 @@ def test_report_resume_durable_prep_two_named_native_tabs(journey, fast_renderer
     page, base, box, backend, calls, errors = journey
     start(box, backend, kind='report', title='Regional report')
     page.goto(base + f'/chat?conversation={box.session.pk}')
+    expect(page.locator('#assistantSend')).to_have_text('Send')
     page.locator('#assistantMessages [data-private-result] button').last.click()
     expect(page.locator('#privateReportPane')).to_be_visible()
     expect(page.locator('#privateReportStatus')).to_contain_text('Preparing')
