@@ -204,3 +204,12 @@ ordinary explicit Chat authoring with new identities. Missing recipes, changed
 schema or unavailable inputs need selection or source repair. The ordinary
 execution runtime remains unavailable by default; retaining source does not
 supply execution authority.
+
+## Docker worker recovery
+
+Workers sharing a Docker daemon identify their own private guests using the
+configured database host, port and name, the data volume or bind path, and the
+runtime deployment ID. Rotating database credentials preserves that identity.
+Drain active executions before changing those identifiers. A worker can clean
+up a pre-upgrade guest when its execution and attempt match a local reservation.
+Unidentified pre-upgrade guests require operator inspection.

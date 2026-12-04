@@ -62,6 +62,7 @@ class _FakeDockerClient:
                 (out_dir / "result.json").write_bytes(self.output_bytes)
 
         c = _FakeContainer(cid, _on_start, exit_code=self.exit_code)
+        c.labels = kwargs["labels"]
         self.containers_by_id[cid] = c
         return c
 
@@ -334,7 +335,7 @@ def test_docker_recovery_sweeps_prepared_receipt_and_orphan_containers(studio, d
     from django.utils import timezone
     from apps.assistant.analysis_receipts import encode
     from apps.runner.analysis_backend import Identity, Phase, Receipt
-    from apps.runner.analysis_docker import PRIVATE_EXECUTION_LABEL, PRIVATE_SANDBOX_LABEL
+    from apps.runner.analysis_docker import PRIVATE_ATTEMPT_LABEL, PRIVATE_EXECUTION_LABEL, PRIVATE_SANDBOX_LABEL
 
     settings.DATA_DIR = tmp_path
     settings.TRELLUM_DATA_VOLUME = ""
@@ -388,9 +389,21 @@ def test_docker_recovery_sweeps_prepared_receipt_and_orphan_containers(studio, d
         id=run.pk, lease_token=lease, owner=uuid.uuid4(), input_hash=revision.source_hash, receipt=encode(rec)
     )
     leaked = _FakeContainer("l" * 64, lambda: None)
-    leaked.labels = {PRIVATE_SANDBOX_LABEL: "1", PRIVATE_EXECUTION_LABEL: str(run.pk)}
+    leaked.labels = {PRIVATE_SANDBOX_LABEL: "1", PRIVATE_EXECUTION_LABEL: str(run.pk), PRIVATE_ATTEMPT_LABEL: str(lease)}
     orphan = _FakeContainer("o" * 64, lambda: None)
-    orphan.labels = {PRIVATE_SANDBOX_LABEL: "1", PRIVATE_EXECUTION_LABEL: str(uuid.uuid4())}
+    orphan.labels = {PRIVATE_SANDBOX_LABEL: runtime._installation_label, PRIVATE_EXECUTION_LABEL: str(uuid.uuid4())}
+    other_data = tmp_path / "another-deployment"
+    other_data.mkdir()
+    from django.test import override_settings
+    with override_settings(DATA_DIR=other_data):
+        other = DockerAnalysisRuntime(image=runtime.image, client=fake_docker)._installation_label
+    assert runtime._installation_label != other
+    foreign = _FakeContainer("f" * 64, lambda: None)
+    foreign.labels = {PRIVATE_SANDBOX_LABEL: other, PRIVATE_EXECUTION_LABEL: str(uuid.uuid4())}
+    legacy_orphan = _FakeContainer("u" * 64, lambda: None)
+    legacy_orphan.labels = {PRIVATE_SANDBOX_LABEL: "1", PRIVATE_EXECUTION_LABEL: str(uuid.uuid4())}
+    fake_docker.containers_by_id[foreign.id] = foreign
+    fake_docker.containers_by_id[legacy_orphan.id] = legacy_orphan
     fake_docker.containers_by_id[leaked.id] = leaked
     fake_docker.containers_by_id[orphan.id] = orphan
 
@@ -398,4 +411,5 @@ def test_docker_recovery_sweeps_prepared_receipt_and_orphan_containers(studio, d
     assert result["confirmed"] == 1
     assert leaked.removed is True
     assert orphan.removed is True
+    assert not foreign.removed and not legacy_orphan.removed
     assert not AgentExecutionReservation.objects.filter(pk=run.pk).exists()
