@@ -18,6 +18,11 @@ from apps.assistant.tests.test_answer_review import (
 )
 
 
+def test_identifier_scan_excludes_long_tokens_and_amounts():
+    prompt = "a" * 16000 + " GOP3 PS5 USD100 kg12"
+    assert review._verified_identifiers([{"role": "user", "content": prompt}]) == {"gop3", "ps5"}
+
+
 def _line_evidence():
     return evidence(
         "source_query",

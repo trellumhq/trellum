@@ -360,9 +360,7 @@ _PLACEHOLDER = re.compile(r"\{\{([a-zA-Z][a-zA-Z0-9_]*(?::[a-zA-Z][a-zA-Z0-9_]*)
 # Context dates/units must go through metadata placeholders, never exemptions
 # inferred from digits that happen to resemble dates or unit suffixes.
 _DIGIT_OR_SYMBOL = re.compile(r"\d")
-_ENTITY_IDENTIFIER = re.compile(
-    r"\b(?:[A-Za-z]{2,}[A-Za-z0-9_-]*\d[A-Za-z0-9_-]*|[A-Za-z][A-Za-z0-9_-]*\d[A-Za-z0-9_-]*[A-Za-z][A-Za-z0-9_-]*)\b"
-)
+_ENTITY_IDENTIFIER = re.compile(r"\b[A-Za-z][A-Za-z0-9_-]*\b")
 # ISO 4217 codes and measurement prefixes can introduce amounts in prose.
 _AMOUNT_PREFIXES = frozenset("""
 aed afn all amd ang aoa ars aud awg azn bam bbd bdt bgn bhd bif bmd bnd bob bov brl bsd btn
@@ -413,13 +411,14 @@ def _verified_identifiers(transcript) -> frozenset[str]:
         if not isinstance(text, str) or len(found) >= 512:
             return
         for tok in _ENTITY_IDENTIFIER.findall(text[:limit]):
+            if len(tok) > 64 or not any(c.isdigit() for c in tok) or sum(c.isalpha() for c in tok) < 2:
+                continue
             prefix = re.match(r"[a-z]+", tok.casefold()).group()
             if prefix in _AMOUNT_PREFIXES and tok[len(prefix):].lstrip("-_")[:1].isdigit():
                 continue
-            if len(tok) <= 64:
-                found.add(tok.casefold())
-                if len(found) >= 512:
-                    return
+            found.add(tok.casefold())
+            if len(found) >= 512:
+                return
 
     for entry in (transcript or ())[-200:]:
         if not isinstance(entry, dict):
