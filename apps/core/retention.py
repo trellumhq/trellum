@@ -387,6 +387,23 @@ def purge_report_view_events(dry_run: bool = False) -> tuple[str, int]:
     return "report view events", _delete_in_batches(old)
 
 
+def purge_assistant_turn_logs(dry_run: bool = False) -> tuple[str, int]:
+    """Operational AI turn telemetry rows, batch-deleted past their window.
+
+    ``LlmUsage`` (the billing ledger) is never touched here so monthly org
+    spend survives telemetry pruning.
+    """
+    from apps.assistant.insights_models import AssistantTurnLog
+
+    cutoff = _cutoff(settings.RETENTION["assistant_turn_log_days"])
+    if cutoff is None:
+        return "assistant turn logs", 0
+    old = AssistantTurnLog.objects.filter(created_at__lt=cutoff)
+    if dry_run:
+        return "assistant turn logs", old.count()
+    return "assistant turn logs", _delete_in_batches(old)
+
+
 
 
 # ── Dormant accounts: warn, then disable, then erase ────────────────────────
@@ -1361,6 +1378,7 @@ TARGETS = (
     purge_sessions,
     purge_user_sessions,
     purge_report_view_events,
+    purge_assistant_turn_logs,
     # The three dormancy stages, listed in the order they happen so a cleanup
     # run reads as the policy does. Off unless RETENTION_DORMANT_DAYS is set.
     warn_dormant_accounts,

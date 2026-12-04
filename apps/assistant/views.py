@@ -765,6 +765,21 @@ def session_message(request, org_slug, studio_slug, session_id):  # noqa: ARG001
             # Never expose UUID parsing, SQL, or driver exceptions.
             return JsonResponse({"error": "This source read cannot resume this conversation."}, status=403 if isinstance(exc, PermissionDenied) else 400)
 
+    from apps.assistant.insights import TurnRecorder
+
+    trigger = "private_resume" if private_resume else ("source_resume" if resume_id else "message")
+    recorder = TurnRecorder(
+        org=org,
+        studio=request.studio,
+        user=user,
+        session=session,
+        purpose=session.purpose or "legacy",
+        trigger=trigger,
+        provider=config.provider,
+        model=config.model,
+        request_id=getattr(request, "request_id", "") or "",
+    )
+
     def events():
         # turn_start goes out BEFORE the prompt is assembled. Building it walks
         # every built report in the studio to refresh the data catalog, and
@@ -834,6 +849,7 @@ def session_message(request, org_slug, studio_slug, session_id):  # noqa: ARG001
                 if event.get("type") == "usage":
                     if event.get("cost_delta_usd") is not None:
                         budget_mod.record(org, user, event["cost_delta_usd"])
+                recorder.observe(event)
                 if event.get("type") == "error" and not is_admin:
                     event.pop("detail", None)
                 yield _frame(event)
@@ -842,31 +858,31 @@ def session_message(request, org_slug, studio_slug, session_id):  # noqa: ARG001
                 if event.get("type") == "usage":
                     still_ok, why = budget_mod.precheck(org, user)
                     if not still_ok:
+                        recorder.record_error("budget", why)
                         yield _frame({"type": "error", "code": "budget", "message": why})
                         break
         except storage.StorageError as exc:
+            recorder.record_error(exc.code, str(exc))
             yield _frame({'type': 'error', 'code': exc.code, 'message': str(exc)})
         except turns.StaleTurnError:
-            yield _frame({
-                "type": "error", "code": "turn_cancelled",
-                "message": "This reply was stopped or superseded in another tab.",
-            })
+            msg = "This reply was stopped or superseded in another tab."
+            recorder.record_error("turn_cancelled", msg)
+            yield _frame({"type": "error", "code": "turn_cancelled", "message": msg})
         except PermissionDenied:
-            yield _frame({
-                "type": "error", "code": "access_changed",
-                "message": "Source access changed. Start a new conversation with your current permissions.",
-            })
+            msg = "Source access changed. Start a new conversation with your current permissions."
+            recorder.record_error("access_changed", msg)
+            yield _frame({"type": "error", "code": "access_changed", "message": msg})
         except Exception:  # provider exceptions can contain credentials or prompts
             logger.warning("assistant: turn failed (session %s)", session.pk)
-            yield _frame({
-                "type": "error", "code": "unavailable",
-                "message": "The assistant hit an unexpected error. Try again.",
-            })
+            msg = "The assistant hit an unexpected error. Try again."
+            recorder.record_error("unavailable", msg)
+            yield _frame({"type": "error", "code": "unavailable", "message": msg})
         finally:
             try:
                 turns.checkpoint(session, release=True)
             except Exception:
                 turns.release(session)
+            recorder.finish(session_state=session.state)
         yield _frame({
             "type": "turn_end",
             "session_id": session.pk,

@@ -13,10 +13,10 @@ from apps.assistant.provider_registry import PROVIDERS
 from apps.assistant.tools import AssistantToolbox
 from apps.assistant.transport import TransportError, normalize_error
 
-MAX_CALLS = 21
+MAX_CALLS = 33
 MAX_ROUNDS = 6
 MAX_TOKENS = 2048
-MODEL_SECONDS = 120
+MODEL_SECONDS = 180
 SCENARIO_SECONDS = 30
 SDK_SECONDS = 15
 MAX_REQUEST_BYTES = 131072
@@ -25,6 +25,10 @@ MAX_EVENTS = 8192
 SOURCE = "synthetic-published-revenue-v1"
 PROMPTS = (
     ("greeting", "Hello! How can you help me with this synthetic report?"),
+    ("limitation", "What was the refund rate and cancelled order share in player-overview? Check what fields are "
+     "available and answer with limitation or clarification mode if refunds are absent."),
+    ("inline_chart", "Plot daily revenue in player-overview / revenue_daily grouped by date with an inline line chart "
+     "through submit_answer, naming player-overview without inventing a business definition."),
     ("analysis", "For this synthetic fixture, sum all revenue cells in player-overview / revenue_daily, "
      "with no filters or grouping. Deliver the known-answer calculation using report evidence and "
      "submit_answer; treat business meaning as exploratory. Do not invent a business definition."),
@@ -128,13 +132,23 @@ def classify(state, events, scenario, previous=()):
         return "no_reviewed_delivery"
     if scenario == "greeting":
         return "passed" if gate.get("mode") in {"greeting", "help"} else "wrong_answer_mode"
+    if scenario == "limitation":
+        return "passed" if gate.get("mode") in {"limitation", "clarification"} else "wrong_answer_mode"
     if gate.get("mode") != "analysis":
         return "unnecessary_abstention" if gate.get("mode") in {"limitation", "clarification"} else "wrong_answer_mode"
     refs = {(r["tool_result_id"], r["evidence_hash"]) for r in gate.get("evidence", [])}
     known = set()
     for entry in state.get("transcript", []):
         p = entry.get("provenance") or {}
-        if (entry.get("name") == "query_report_data" and p.get("kind") == "report_query"
+        if scenario == "inline_chart":
+            if (entry.get("name") == "query_report_data" and p.get("kind") == "report_query"
+                    and p.get("report") == "player-overview" and p.get("dataset") == "revenue_daily"
+                    and p.get("columns") == ["date", "revenue"]
+                    and p.get("aggregate") == [{"column": "revenue", "agg": "sum"}]
+                    and p.get("group_by") == ["date"] and p.get("rows_total") == 3
+                    and p.get("rows_after") == 3 and not p.get("truncated")):
+                known.add((entry["tool_use_id"], answer_review.digest(p)))
+        elif (entry.get("name") == "query_report_data" and p.get("kind") == "report_query"
                 and p.get("report") == "player-overview" and p.get("dataset") == "revenue_daily"
                 and p.get("columns") == ["revenue"] and p.get("rows") == [[350]]
                 and p.get("aggregate") == [{"column": "revenue", "agg": "sum"}]
@@ -156,6 +170,11 @@ def classify(state, events, scenario, previous=()):
     if delivered.get("role") == "assistant" and not delivered.get("_internal"):
         accepted = "".join(block.get("text", "") for block in delivered.get("content", [])
                            if block.get("type") == "text")
+    if scenario == "inline_chart":
+        charts = delivered.get("charts") or []
+        done_charts = any(e.get("type") == "done" and e.get("charts") for e in events)
+        if not charts or not done_charts:
+            return "inline_chart_missing"
     return "passed" if accepted and text == accepted else "known_answer_missing"
 
 
@@ -208,6 +227,7 @@ def run_qualification(config, toolbox, system_blocks, *, kind="live_observation"
                     "calls": envelope.calls - calls, "responses": envelope.responses - responses,
                     "elapsed_seconds": round(envelope.clock() - started, 3),
                     "review_attempts": state.get("_answer_review", {}).get("attempts", 0),
+                    "review_rejections": list(state.get("_answer_review", {}).get("rejections") or []),
                     "runtime_codes": sorted({e["code"] if e.get("code") in {
                         "deadline", "turn_limit", "provider", "budget", "metering", "cut_off", "new_conversation",
                         "continuation_unconfirmed"} else "unknown" for e in events if e["type"] == "error"}),

@@ -9,6 +9,7 @@ from apps.assistant import private_run_views
 from apps.accounts import views as account_views
 from apps.accounts.forms import BoundedPasswordResetForm
 from apps.assistant import mcp as assistant_mcp
+from apps.assistant import insights_views as assistant_insights_views
 from apps.assistant import views as assistant_views
 from apps.assistant import workspace_views as assistant_workspace_views
 from apps.assistant import history_management as assistant_history_management
@@ -524,6 +525,8 @@ urlpatterns = [
     path("orgs/<slug:org_slug>/settings/chat-retention/cancel", chat_retention_views.cancel, name="org-chat-retention-cancel"),
     path("orgs/<slug:org_slug>/settings/chat-retention/<uuid:impact_id>", chat_retention_views.status, name="org-chat-retention-status"),
     path("orgs/<slug:org_slug>/settings/assistant", org_views.assistant_settings, name="org-assistant"),
+    path("orgs/<slug:org_slug>/settings/ai-insights", assistant_insights_views.ai_insights, name="org-assistant-insights"),
+    path("orgs/<slug:org_slug>/settings/ai-insights/export.csv", assistant_insights_views.ai_insights_export_csv, name="org-assistant-insights-export"),
     path("orgs/<slug:org_slug>/settings/assistant/models", org_views.assistant_models, name="org-assistant-models"),
     path(
         "orgs/<slug:org_slug>/settings/assistant/test",

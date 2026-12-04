@@ -1,0 +1,372 @@
+{% extends "settings_base.html" %}
+{% block title %}AI insights — {{ org.name }}{% endblock %}
+{% block settings %}
+<header class="page-head-row">
+  <div>
+    <div class="ui-label page-kicker scope-org">Organization · {{ org.name }}</div>
+    <h1>AI insights</h1>
+  </div>
+  <span class="spacer"></span>
+  <div class="insights-head-actions">
+    <a class="ui-btn ghost" data-console-nav href="{% url 'org-assistant' org.slug %}">AI settings</a>
+    <a class="ui-btn ghost" href="{% url 'org-assistant-insights-export' org.slug %}{% querystring page=None %}">Export CSV</a>
+  </div>
+</header>
+<p class="muted page-sub">Adoption, latency, cost and failure telemetry across {{ org.name }}. Private chat prompts, SQL queries and replies are never recorded or displayed here.</p>
+
+<div class="filter-row" role="group" aria-label="Time window">
+  {% for d in day_choices %}
+  <a class="ui-pill{% if days == d %} active{% endif %}" data-console-nav href="{% querystring days=d page=None %}">
+    Last {{ d }} days
+  </a>
+  {% endfor %}
+</div>
+
+<div class="ui-stat-row">
+  <div class="ui-stat">
+    <div class="lbl">Turns</div>
+    <div class="num">{{ summary.turns }}</div>
+    <div class="sub">{{ summary.succeeded }} ok · {{ summary.paused }} paused</div>
+  </div>
+  <div class="ui-stat">
+    <div class="lbl">Errors</div>
+    <div class="num">{{ summary.errors }}</div>
+    <div class="sub">{{ summary.error_rate_pct }}% rate · {{ summary.review_limited }} limited</div>
+  </div>
+  <div class="ui-stat">
+    <div class="lbl">Active users</div>
+    <div class="num">{{ summary.active_users }}</div>
+    <div class="sub">{{ summary.active_studios }} studio{{ summary.active_studios|pluralize }} active</div>
+  </div>
+  <div class="ui-stat">
+    <div class="lbl">Latency</div>
+    <div class="num">{{ summary.avg_latency_label }}</div>
+    <div class="sub">p95 {{ summary.p95_latency_label }}</div>
+  </div>
+  <div class="ui-stat">
+    <div class="lbl">Estimated spend</div>
+    <div class="num">${{ summary.total_cost_usd|floatformat:4 }}</div>
+    <div class="sub">{{ summary.input_tokens }} in · {{ summary.output_tokens }} out</div>
+  </div>
+</div>
+
+{% if summary.needs_attention %}
+<div class="panel insights-attention{% if not summary.errors and not summary.failed_source_count %} warn{% endif %}" aria-label="Needs attention">
+  <div class="ui-label" style="margin-bottom:8px">Needs attention</div>
+  <div class="insights-attention-list">
+    {% for err in summary.error_breakdown %}
+    <div class="insights-attention-row">
+      <span class="ui-badge fail">{{ err.error_code }}</span>
+      <span><strong>{{ err.count }}</strong> turn failure{{ err.count|pluralize }}</span>
+      <span class="muted">latest {{ err.latest_at|date:"Y-m-d H:i" }}</span>
+      <span class="spacer"></span>
+      <a class="ui-btn ghost" data-console-nav href="{% querystring days=days error_code=err.error_code outcome=None page=None %}">Filter turns</a>
+    </div>
+    {% endfor %}
+    {% if summary.review_limited %}
+    <div class="insights-attention-row">
+      <span class="ui-badge warn">review_limited</span>
+      <span><strong>{{ summary.review_limited }}</strong> answer{{ summary.review_limited|pluralize }} stopped by answer-review verification limits</span>
+      <span class="spacer"></span>
+      <a class="ui-btn ghost" data-console-nav href="{% querystring days=days outcome='review_limited' error_code=None page=None %}">Filter turns</a>
+    </div>
+    {% endif %}
+    {% for fs in summary.failing_sources %}
+    <div class="insights-attention-row">
+      <span class="ui-badge fail">source failure</span>
+      <span><strong>{{ fs.grant__datasource__name }}</strong> <span class="muted">({{ fs.grant__datasource__type }}, {{ fs.studio__name }})</span> — {{ fs.failures }} failed check{{ fs.failures|pluralize }}{% if fs.latest_message %}: <span class="muted">{{ fs.latest_message }}</span>{% endif %}</span>
+      <span class="spacer"></span>
+      {% if fs.studio__slug %}
+      <a class="ui-btn ghost" data-console-nav href="{% url 'studio-datasources' org.slug fs.studio__slug %}">Open data sources</a>
+      {% endif %}
+    </div>
+    {% endfor %}
+    {% for req in summary.pending_access_items %}
+    <div class="insights-attention-row">
+      <span class="ui-badge info">access request</span>
+      <span><strong>{{ req.requests }}</strong> pending request{{ req.requests|pluralize }} for <strong>{{ req.datasource__name }}</strong> <span class="muted">({{ req.studio__name }})</span></span>
+      <span class="spacer"></span>
+      {% if req.studio__slug %}
+      <a class="ui-btn ghost" data-console-nav href="{% url 'studio-datasources' org.slug req.studio__slug %}">Review requests</a>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+
+<div class="insights-grid">
+  <section class="panel" aria-labelledby="insights-daily-heading">
+    <h2 id="insights-daily-heading" class="insights-sec-title">Daily activity (last {{ days }} days)</h2>
+    {% if summary.daily_series %}
+    <div class="insights-daily-list">
+      {% for d in summary.daily_series %}
+      <div class="insights-daily-row">
+        <span class="mono muted">{{ d.day|date:"Y-m-d" }}</span>
+        <progress class="insights-bar" value="{{ d.pct }}" max="100" aria-label="{{ d.turns }} turns on {{ d.day|date:'Y-m-d' }}"></progress>
+        <span class="mono insights-num">{{ d.turns }} turn{{ d.turns|pluralize }}{% if d.errors %} · {{ d.errors }} err{% endif %}</span>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+    <p class="muted" style="margin:0">No AI assistant turns recorded in the last {{ days }} days.</p>
+    {% endif %}
+  </section>
+
+  <section class="panel" aria-labelledby="insights-studio-heading">
+    <h2 id="insights-studio-heading" class="insights-sec-title">By studio</h2>
+    {% if summary.by_studio %}
+    <div class="ui-table-scroll">
+      <table class="ui-table dense">
+        <thead><tr><th>Studio</th><th>Turns</th><th>Users</th><th>Errors</th><th>Avg</th><th>Spend</th></tr></thead>
+        <tbody>
+        {% for row in summary.by_studio %}
+          <tr>
+            <td><a data-console-nav href="{% querystring days=days studio=row.studio__slug page=None %}">{{ row.studio__name }}</a></td>
+            <td class="mono">{{ row.turns }}</td>
+            <td class="mono">{{ row.users }}</td>
+            <td class="mono">{{ row.errors }}</td>
+            <td class="mono">{{ row.avg_latency_label }}</td>
+            <td class="mono">${{ row.cost_usd|floatformat:4 }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="muted" style="margin:0">No studio turn activity recorded in this window.</p>
+    {% endif %}
+  </section>
+
+  <section class="panel" aria-labelledby="insights-surface-heading">
+    <h2 id="insights-surface-heading" class="insights-sec-title">By surface &amp; answer mode</h2>
+    {% if summary.by_purpose or summary.by_response_mode %}
+    <div class="ui-table-scroll">
+      <table class="ui-table dense">
+        <thead><tr><th>Surface</th><th>Turns</th><th>Errors</th><th>Spend</th></tr></thead>
+        <tbody>
+        {% for row in summary.by_purpose %}
+          <tr>
+            <td><a data-console-nav href="{% querystring days=days purpose=row.purpose page=None %}">{{ row.label }}</a></td>
+            <td class="mono">{{ row.turns }}</td>
+            <td class="mono">{{ row.errors }}</td>
+            <td class="mono">${{ row.cost_usd|floatformat:4 }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if summary.by_response_mode %}
+    <div class="insights-modes">
+      <span class="ui-label">Answer modes:</span>
+      {% for m in summary.by_response_mode %}
+      <span class="ui-badge">{{ m.response_mode }}: {{ m.count }}</span>
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% else %}
+    <p class="muted" style="margin:0">No surface activity yet.</p>
+    {% endif %}
+  </section>
+
+  <section class="panel" aria-labelledby="insights-sources-heading">
+    <h2 id="insights-sources-heading" class="insights-sec-title">Data sources &amp; tools used</h2>
+    {% if summary.top_sources %}
+    <div class="ui-table-scroll">
+      <table class="ui-table dense">
+        <thead><tr><th>Data source</th><th>Studio</th><th>Reads</th><th>Failed</th></tr></thead>
+        <tbody>
+        {% for s in summary.top_sources %}
+          <tr>
+            <td><strong>{{ s.grant__datasource__name }}</strong> <span class="muted mono">{{ s.grant__datasource__type }}</span></td>
+            <td class="muted">{{ s.studio__name }}</td>
+            <td class="mono">{{ s.total }}</td>
+            <td class="mono">{{ s.failed }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="muted" style="margin:0 0 10px">No AI source reads recorded in this window.</p>
+    {% endif %}
+    {% if summary.top_tools %}
+    <div class="insights-modes">
+      <span class="ui-label">Top tools:</span>
+      {% for t in summary.top_tools %}
+      <span class="ui-badge mono">{{ t.tool }} ({{ t.uses }})</span>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </section>
+</div>
+
+<section aria-labelledby="insights-log-heading" style="margin-top:18px">
+  <h2 id="insights-log-heading" class="insights-sec-title" style="margin-bottom:10px">Turn activity log</h2>
+
+  <div class="filter-row" role="group" aria-label="Outcome filter">
+    <a class="ui-pill{% if not applied.outcome %} active{% endif %}" data-console-nav href="{% querystring outcome=None page=None %}">
+      All <span class="n">{{ summary.turns }}</span>
+    </a>
+    {% for key, label, count in outcome_pills %}
+    <a class="ui-pill{% if applied.outcome == key %} active{% endif %}" data-console-nav href="{% querystring outcome=key page=None %}">
+      {{ label }} <span class="n">{{ count }}</span>
+    </a>
+    {% endfor %}
+  </div>
+
+  {% include "_list_toolbar.html" with q=applied.q placeholder="Search request ID, model, error…" total=page.paginator.count %}
+
+  <form class="insights-filters" method="get" data-auto-filter data-console-nav>
+    <input type="hidden" name="days" value="{{ days }}">
+    {% if applied.outcome %}<input type="hidden" name="outcome" value="{{ applied.outcome }}">{% endif %}
+    {% if applied.q %}<input type="hidden" name="q" value="{{ applied.q }}">{% endif %}
+    <select name="studio" aria-label="Studio">
+      <option value="">All studios</option>
+      {% for slug, name in choices.studios %}
+      <option value="{{ slug }}" {% if applied.studio == slug %}selected{% endif %}>{{ name }}</option>
+      {% endfor %}
+    </select>
+    <select name="user" aria-label="User">
+      <option value="">All users</option>
+      {% for id, email in choices.users %}
+      <option value="{{ id }}" {% if applied.user == id|stringformat:"s" %}selected{% endif %}>{{ email }}</option>
+      {% endfor %}
+    </select>
+    <select name="purpose" aria-label="Surface">
+      <option value="">All surfaces</option>
+      {% for key, label in choices.purposes %}
+      <option value="{{ key }}" {% if applied.purpose == key %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+    <select name="error_code" aria-label="Error code">
+      <option value="">All error codes</option>
+      {% for code in choices.error_codes %}
+      <option value="{{ code }}" {% if applied.error_code == code %}selected{% endif %}>{{ code }}</option>
+      {% endfor %}
+    </select>
+    {% if any_filter_active %}
+    <a class="ui-btn ghost" data-console-nav href="{% querystring studio=None user=None purpose=None outcome=None error_code=None q=None page=None %}">Clear filters</a>
+    {% endif %}
+  </form>
+  {% if choices.studios_truncated or choices.users_truncated %}
+  <p class="ui-help" style="margin:0 0 10px">Filter dropdowns show the first 500 entries; narrow by search or CSV export when an organization exceeds that size.</p>
+  {% endif %}
+
+  <div class="panel" style="padding:0">
+    <div class="ui-table-scroll">
+      <table class="ui-table dense insights-log-table">
+        <thead><tr class="insights-cols">
+          <th>When</th><th>User</th><th>Studio</th><th>Surface / Model</th><th>Outcome</th><th>Duration</th><th>Cost</th>
+        </tr></thead>
+        <tbody>
+        {% for row in page %}
+        <tr>
+          <td colspan="7" style="padding:0">
+            <details class="insights-row">
+              <summary class="insights-cols insights-summary">
+                <span class="muted mono">{{ row.created_at|date:"Y-m-d H:i:s" }}</span>
+                <span>{{ row.user.email|default:"anonymized" }}</span>
+                <span>{{ row.studio.name|default:"—" }}</span>
+                <span>{{ row.purpose_label }}{% if row.model %} <span class="muted mono">· {{ row.model }}</span>{% endif %}</span>
+                <span>
+                  {% if row.outcome == "succeeded" and row.review_limited %}<span class="ui-badge warn">review limited</span>
+                  {% elif row.outcome == "succeeded" %}<span class="ui-badge ok">succeeded</span>
+                  {% elif row.outcome == "paused" %}<span class="ui-badge info">paused</span>
+                  {% elif row.outcome == "cancelled" %}<span class="ui-badge warn">cancelled</span>
+                  {% else %}<span class="ui-badge fail">{{ row.error_code|default:"error" }}</span>{% endif %}
+                </span>
+                <span class="mono">{{ row.duration_label }}</span>
+                <span class="mono">${{ row.cost_usd|floatformat:4 }}</span>
+              </summary>
+              <div class="insights-detail">
+                <div class="insights-detail-grid">
+                  <div><span class="ui-label">Request ID</span><div class="mono">{{ row.request_id|default:"—" }}</div></div>
+                  <div><span class="ui-label">Session</span><div class="mono">{% if row.session_id %}#{{ row.session_id }}{% else %}—{% endif %}</div></div>
+                  <div><span class="ui-label">Trigger</span><div class="mono">{{ row.trigger }}</div></div>
+                  <div><span class="ui-label">Response mode</span><div class="mono">{{ row.response_mode|default:"—" }}</div></div>
+                  <div><span class="ui-label">Tokens</span><div class="mono">{{ row.input_tokens }} in · {{ row.output_tokens }} out · {{ row.cache_read_tokens }} cache</div></div>
+                  <div><span class="ui-label">Tools</span><div class="mono">{{ row.tool_calls }} call{{ row.tool_calls|pluralize }} ({{ row.tool_errors }} err){% if row.tool_names %} — {{ row.tool_names|join:", " }}{% endif %}</div></div>
+                  <div><span class="ui-label">Review rejections</span><div class="mono">{{ row.review_rejections }}{% if row.review_limited %} (limited){% endif %}</div></div>
+                  <div><span class="ui-label">Provider</span><div class="mono">{{ row.provider|default:"—" }}</div></div>
+                </div>
+                {% if row.error_code or row.error_summary %}
+                <div class="insights-error-box">
+                  <span class="ui-label">Failure details</span>
+                  <div>{% if row.review_limited and not row.error_code %}<span class="ui-badge warn">review limited</span>{% else %}<span class="ui-badge fail">{{ row.error_code|default:"error" }}</span>{% endif %} <span>{{ row.error_summary|default:"No summary recorded." }}</span></div>
+                </div>
+                {% endif %}
+              </div>
+            </details>
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="7"><div class="ui-empty">
+          {% if any_filter_active %}No turns match these filters.
+            <div class="ui-empty-action"><a class="ui-btn ghost" data-console-nav href="{% querystring studio=None user=None purpose=None outcome=None error_code=None q=None page=None %}">Clear filters</a></div>
+          {% else %}No AI assistant turns recorded in the last {{ days }} days.{% endif %}
+        </div></td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% include "_pagination.html" with page=page %}
+</section>
+
+<style>
+.insights-head-actions { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+.filter-row { display:flex; gap:6px; align-items:center; margin:0 0 14px; flex-wrap:wrap; }
+.ui-stat .sub { max-height:none; overflow:visible; }
+.insights-attention { border-left:3px solid var(--red); margin-bottom:16px; }
+.insights-attention.warn { border-left-color:var(--warn); }
+.insights-attention-list { display:flex; flex-direction:column; gap:8px; }
+.insights-attention-row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; font-size:var(--fs-md); }
+.insights-attention-row .spacer { flex:1; }
+.insights-grid { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:14px; }
+.insights-sec-title { margin:0 0 10px; font-size:var(--fs-lg); font-weight:600; }
+.insights-daily-list { display:flex; flex-direction:column; gap:6px; }
+.insights-daily-row { display:grid; grid-template-columns:88px 1fr auto; gap:10px; align-items:center; font-size:var(--fs-sm); }
+.insights-bar { width:100%; height:8px; border-radius:999px; accent-color:var(--accent); }
+.insights-num { white-space:nowrap; }
+.insights-modes { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:10px; }
+.insights-filters { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:0 0 var(--sp-3); }
+body.mgmt .insights-filters select { width:auto; min-width:150px; max-width:220px; }
+.insights-cols {
+    display:grid;
+    grid-template-columns:145px 1.2fr 0.9fr 1.3fr 130px 76px 82px;
+    gap:10px; align-items:center;
+}
+.insights-cols > span { min-width:0; overflow-wrap:anywhere; }
+.insights-log-table thead tr.insights-cols { padding:0 14px; }
+.insights-row { border-bottom:1px solid var(--border); }
+.insights-row:last-child { border-bottom:none; }
+.insights-summary { padding:8px 14px; cursor:pointer; list-style:none; min-height:40px; }
+.insights-summary::-webkit-details-marker { display:none; }
+.insights-summary:hover { background:var(--bg-hover); }
+.insights-detail { padding:12px 14px 14px; background:var(--bg); border-top:1px dashed var(--border); }
+.insights-detail-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:10px; }
+.insights-detail-grid > div { min-width:0; overflow-wrap:anywhere; }
+.insights-error-box { margin-top:10px; padding-top:10px; border-top:1px solid var(--border); display:flex; flex-direction:column; gap:6px; overflow-wrap:anywhere; }
+
+@media (max-width: 960px) {
+  .insights-grid { grid-template-columns:1fr; }
+}
+@media (max-width: 767px) {
+  .insights-head-actions .ui-btn,
+  .insights-attention-row .ui-btn,
+  .insights-filters .ui-btn { min-height:44px; display:inline-flex; align-items:center; }
+  .insights-attention-row .spacer { display:none; }
+  body.mgmt .insights-filters select { width:100%; max-width:none; min-height:44px; font-size:16px; }
+  .insights-cols { grid-template-columns:86px minmax(0, 1fr) auto; gap:8px; }
+  .insights-cols > span:nth-child(3),
+  .insights-cols > span:nth-child(4),
+  .insights-cols > span:nth-child(6),
+  .insights-cols > span:nth-child(7),
+  .insights-cols > th:nth-child(3),
+  .insights-cols > th:nth-child(4),
+  .insights-cols > th:nth-child(6),
+  .insights-cols > th:nth-child(7) { display:none; }
+}
+</style>
+{% endblock %}
