@@ -210,49 +210,54 @@ def test_migration_0016_disables_legacy_relation_scoped_postgres_grants_and_poli
     from django.db.migrations.executor import MigrationExecutor
 
     executor = MigrationExecutor(connection)
+    latest = executor.loader.graph.leaf_nodes()
     app = "assistant"
-    # Roll back to 0015, seed legacy rows, and migrate forward to 0016.
-    executor.migrate([(app, "0015_source_governance")])
-    old_apps = executor.loader.project_state([(app, "0015_source_governance")]).apps
-    Organization = old_apps.get_model("orgs", "Organization")
-    Studio = old_apps.get_model("studios", "Studio")
-    DataSource = old_apps.get_model("datasources", "DataSource")
-    OrgSourcePolicy = old_apps.get_model(app, "OrgSourcePolicy")
-    SourceReadGrant = old_apps.get_model(app, "SourceReadGrant")
+    try:
+        # Roll back to 0015, seed legacy rows, and migrate forward to 0016.
+        executor.migrate([(app, "0015_source_governance")])
+        old_apps = executor.loader.project_state([(app, "0015_source_governance")]).apps
+        Organization = old_apps.get_model("orgs", "Organization")
+        Studio = old_apps.get_model("studios", "Studio")
+        DataSource = old_apps.get_model("datasources", "DataSource")
+        OrgSourcePolicy = old_apps.get_model(app, "OrgSourcePolicy")
+        SourceReadGrant = old_apps.get_model(app, "SourceReadGrant")
 
-    org = Organization.objects.create(name="Mig Org", slug="mig-org-0016")
-    studio = Studio.objects.create(org=org, name="Mig Studio", slug="mig-studio")
-    pg_org = DataSource.objects.create(org=org, name="pg_org", type="postgres")
-    pg_scoped = DataSource.objects.create(studio=studio, name="pg_scoped", type="postgres")
-    pg_wild = DataSource.objects.create(studio=studio, name="pg_wild", type="postgres")
-    api_ds = DataSource.objects.create(studio=studio, name="api_ds", type="http_api")
+        org = Organization.objects.create(name="Mig Org", slug="mig-org-0016")
+        studio = Studio.objects.create(org=org, name="Mig Studio", slug="mig-studio")
+        pg_org = DataSource.objects.create(org=org, name="pg_org", type="postgres")
+        pg_scoped = DataSource.objects.create(studio=studio, name="pg_scoped", type="postgres")
+        pg_wild = DataSource.objects.create(studio=studio, name="pg_wild", type="postgres")
+        api_ds = DataSource.objects.create(studio=studio, name="api_ds", type="http_api")
 
-    pol_legacy = OrgSourcePolicy.objects.create(
-        org=org, datasource=pg_org, enabled=True, relations=["analytics.sales"]
-    )
-    grant_legacy = SourceReadGrant.objects.create(
-        studio=studio, datasource=pg_scoped, enabled=True, relations=["public.orders"]
-    )
-    grant_wild = SourceReadGrant.objects.create(
-        studio=studio, datasource=pg_wild, enabled=True, relations=["*"]
-    )
-    grant_api = SourceReadGrant.objects.create(
-        studio=studio, datasource=api_ds, enabled=True, relations=["/v1/sales"]
-    )
+        pol_legacy = OrgSourcePolicy.objects.create(
+            org=org, datasource=pg_org, enabled=True, relations=["analytics.sales"]
+        )
+        grant_legacy = SourceReadGrant.objects.create(
+            studio=studio, datasource=pg_scoped, enabled=True, relations=["public.orders"]
+        )
+        grant_wild = SourceReadGrant.objects.create(
+            studio=studio, datasource=pg_wild, enabled=True, relations=["*"]
+        )
+        grant_api = SourceReadGrant.objects.create(
+            studio=studio, datasource=api_ds, enabled=True, relations=["/v1/sales"]
+        )
 
-    executor.loader.build_graph()
-    executor.migrate([(app, "0016_source_level_grants")])
-    new_apps = executor.loader.project_state([(app, "0016_source_level_grants")]).apps
-    NewPolicy = new_apps.get_model(app, "OrgSourcePolicy")
-    NewGrant = new_apps.get_model(app, "SourceReadGrant")
+        executor.loader.build_graph()
+        executor.migrate([(app, "0016_source_level_grants")])
+        new_apps = executor.loader.project_state([(app, "0016_source_level_grants")]).apps
+        NewPolicy = new_apps.get_model(app, "OrgSourcePolicy")
+        NewGrant = new_apps.get_model(app, "SourceReadGrant")
 
-    assert NewPolicy.objects.get(pk=pol_legacy.pk).enabled is False
-    assert NewGrant.objects.get(pk=grant_legacy.pk).enabled is False
-    assert NewGrant.objects.get(pk=grant_wild.pk).enabled is True
-    assert NewGrant.objects.get(pk=grant_api.pk).enabled is True
+        assert NewPolicy.objects.get(pk=pol_legacy.pk).enabled is False
+        assert NewGrant.objects.get(pk=grant_legacy.pk).enabled is False
+        assert NewGrant.objects.get(pk=grant_wild.pk).enabled is True
+        assert NewGrant.objects.get(pk=grant_api.pk).enabled is True
 
-    # Reverse migration remains clean (noop).
-    executor.loader.build_graph()
-    executor.migrate([(app, "0015_source_governance")])
-    executor.loader.build_graph()
-    executor.migrate([(app, "0016_source_level_grants")])
+        # Reverse migration remains clean (noop).
+        executor.loader.build_graph()
+        executor.migrate([(app, "0015_source_governance")])
+        executor.loader.build_graph()
+        executor.migrate([(app, "0016_source_level_grants")])
+    finally:
+        MigrationExecutor(connection).migrate(latest)
+    assert MigrationExecutor(connection).migration_plan(latest) == []
