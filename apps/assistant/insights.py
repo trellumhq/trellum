@@ -189,6 +189,10 @@ class TurnRecorder:
 
         error_code = self.error_code
         error_summary = self.error_summary
+        if review_limited and not error_summary:
+            rejections = review.get("rejections") or []
+            if rejections:
+                error_summary = _clean_text(" | ".join(str(r) for r in rejections[-2:]), 240)
         if error_code == "turn_cancelled":
             outcome = AssistantTurnLog.CANCELLED
         elif error_code:

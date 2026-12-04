@@ -10,7 +10,7 @@ import pytest
 from django.db import connections
 from django.utils import timezone
 
-from apps.assistant import llm, turns
+from apps.assistant import answer_review, llm, turns
 from apps.assistant.models import AssistantSession, AssistantTurnLog, LlmUsage
 from apps.assistant.source_models import SourceAccessRequest, SourceQuery, SourceReadGrant
 from apps.core import retention, roles
@@ -159,15 +159,18 @@ class TestTurnRecording:
         )
         _install_fake_llm(
             monkeypatch,
-            *[_Resp([_TextBlock("unstructured draft")]) for _ in range(4)],
+            *[_Resp([_TextBlock("SECRET_UNSTRUCTURED_DRAFT")]) for _ in range(answer_review.MAX_ATTEMPTS + 1)],
         )
-        _post_and_drain(login(workspace_user), prefix, session)
+        _post_and_drain(login(workspace_user), prefix, session, message="SECRET_PROMPT_LIMITED")
 
         row = AssistantTurnLog.objects.get(session=session)
         assert row.outcome == AssistantTurnLog.SUCCEEDED
         assert row.review_limited is True
-        assert row.review_rejections > 0
+        assert row.review_rejections == answer_review.MAX_ATTEMPTS
         assert row.response_mode == "limited"
+        assert "prose draft" in row.error_summary.lower()
+        assert "SECRET_UNSTRUCTURED_DRAFT" not in row.error_summary
+        assert "SECRET_PROMPT_LIMITED" not in row.error_summary
 
     def test_records_provider_error_without_exposing_detail(
         self, login, workspace_user, org, studio_tree, prefix, assistant_config, monkeypatch

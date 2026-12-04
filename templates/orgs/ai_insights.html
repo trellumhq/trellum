@@ -293,7 +293,7 @@
                 {% if row.error_code or row.error_summary %}
                 <div class="insights-error-box">
                   <span class="ui-label">Failure details</span>
-                  <div><span class="ui-badge fail">{{ row.error_code|default:"error" }}</span> <span>{{ row.error_summary|default:"No summary recorded." }}</span></div>
+                  <div>{% if row.review_limited and not row.error_code %}<span class="ui-badge warn">review limited</span>{% else %}<span class="ui-badge fail">{{ row.error_code|default:"error" }}</span>{% endif %} <span>{{ row.error_summary|default:"No summary recorded." }}</span></div>
                 </div>
                 {% endif %}
               </div>

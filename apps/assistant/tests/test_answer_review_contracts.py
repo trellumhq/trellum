@@ -5,7 +5,17 @@ import pytest
 
 from apps.assistant import answer_review as review
 from apps.assistant.llm import _validate_arguments
-from apps.assistant.tests.test_answer_review import Box, evidence, state_for, submission
+from apps.assistant.tests.test_answer_review import (
+    Box,
+    evidence,
+    rendered,
+    response,
+    run,
+    state_for,
+    submission,
+    submit_response,
+    tool,
+)
 
 
 def _line_evidence():
@@ -253,3 +263,257 @@ def test_bad_intended_date_range_and_evidence_ref_feedback_are_actionable():
     assert fb is None and text
     assert state["_answer_review"]["attempts"] == 3
     assert len(state["_answer_review"]["rejections"]) == 3
+
+
+def test_normalization_strips_null_optionals_empty_limitation_checks_and_string_y():
+    entry = evidence(
+        "report_query",
+        columns=["day", "revenue"],
+        rows=[["2026-11-01", 100], ["2026-11-02", 150]],
+    )
+    args, ref = _line_submission(entry)
+    upper_ref = {
+        "tool_result_id": "  " + ref["tool_result_id"] + " ",
+        "evidence_hash": " " + ref["evidence_hash"].upper() + " ",
+    }
+    args["proposal_id"] = None
+    args["clarify"] = None
+    args["questions"] = None
+    args["claims"][0].update(upper_ref)
+    args["claims"][0]["context"] = None
+    args["intended"][0].update(upper_ref)
+    args["intended"][0]["context"] = {"report": "sales", "date_range": None, "currency": None, "dataset": None}
+    args["checks"]["question_interpretation"]["evidence"] = [upper_ref]
+    args["checks"]["reconciliation"]["evidence"] = [upper_ref]
+    args["charts"] = [
+        {
+            "type": "bar",
+            "title": "Revenue trend",
+            "x": "day",
+            "y": "revenue",
+            "subtitle": None,
+            "currency": "EUR",
+            "show_values": True,
+            **upper_ref,
+        }
+    ]
+    state = state_for(entry)
+    text, fb = review.submit(args, state, Box(entry))
+    assert fb is None and text
+    assert state["_answer_review"]["charts"][0]["currency"] == "EUR"
+
+    # Empty checks: {} on limitation is tolerated rather than failing schema validation.
+    lim = {
+        "mode": "limitation",
+        "text": "The dataset omits requested refund records.",
+        "checks": {},
+        "claims": [],
+        "charts": None,
+        "clarify": None,
+        "questions": None,
+    }
+    lim_text, lim_fb = review.submit(lim, state_for(), Box())
+    assert lim_fb is None and "refund records" in lim_text
+
+    # Nullable intended.context.date_range=None still works for period not_applicable.
+    na_args, _ = _line_submission(entry)
+    na_args["intended"][0]["context"]["date_range"] = None
+    na_args["checks"]["period_bounds_timezone"].update(
+        state="not_applicable",
+        note="This report has no requested date scope across rows.",
+    )
+    na_text, na_fb = review.submit(na_args, state_for(entry), Box(entry))
+    assert na_fb is None and "period bounds timezone (not_applicable)" in na_text
+
+    # Nullable expected=None still matches NULL cells and never accepts 0.
+    null_entry = evidence("source_query", columns=["value"], rows=[[None]])
+    null_args = submission(null_entry)
+    null_args["claims"][0]["expected"] = None
+    null_text, null_fb = review.submit(null_args, state_for(null_entry), Box(null_entry))
+    assert null_fb is None and "NULL (missing; not zero)" in null_text
+
+
+def test_postgres_numeric_strings_match_expected_while_bool_and_null_fail_closed():
+    entry = evidence(
+        "source_query",
+        columns=["rev_str", "whole_str", "neg_str", "null_val", "zero_val", "one_val"],
+        rows=[["43118.400000000000", "150.00", "-12.50", None, 0, 1]],
+    )
+    ref = {k: review.reference(entry)[k] for k in ("tool_result_id", "evidence_hash")}
+    args = submission(entry)
+    args["claims"] = [
+        {**ref, "id": "r", "row": 0, "column": "rev_str", "scope": "cell", "expected": 43118.4},
+        {**ref, "id": "w", "row": 0, "column": "whole_str", "scope": "cell", "expected": 150},
+        {**ref, "id": "n", "row": 0, "column": "neg_str", "scope": "cell", "expected": -12.5},
+    ]
+    args["text"] = "Values are {{r}}, {{w}}, {{n}}."
+    text, fb = review.submit(args, state_for(entry), Box(entry))
+    assert fb is None and "43,118\\.40" in text and "150\\.00" in text and "\\-12\\.50" in text
+
+    for col, bad_expected in [("null_val", 0), ("zero_val", False), ("one_val", True), ("rev_str", 999)]:
+        bad = submission(entry)
+        bad["claims"] = [{**ref, "id": "c", "row": 0, "column": col, "scope": "cell", "expected": bad_expected}]
+        bad["text"] = "Value is {{c}}."
+        res, err = review.submit(bad, state_for(entry), Box(entry))
+        assert res is None and "claims[0].expected mismatch" in err
+
+
+def test_bi_identifiers_with_digits_between_letters_grounded_and_blocks_stay_strict():
+    entry = evidence(
+        "source_query",
+        columns=["d7_retention", "b2b", "value"],
+        rows=[[0.42, "p95_latency", 10]],
+    )
+    ref = {k: review.reference(entry)[k] for k in ("tool_result_id", "evidence_hash")}
+    args = submission(entry)
+    args["claims"] = [{**ref, "id": "v", "row": 0, "column": "value", "scope": "cell"}]
+    args["text"] = "Count {{v}} covers d7_retention for b2b and p95_latency."
+    text, fb = review.submit(args, state_for(entry), Box(entry))
+    assert fb is None and "Count 10 covers d7_retention for b2b and p95_latency." in text
+
+    for blocked in (
+        "Count {{v}} covers d30_roas without evidence.",
+        "Count {{v}} covers Q4 without evidence.",
+        "Count {{v}} covers m2 without evidence.",
+        "Count {{v}} covers Last 30 days.",
+    ):
+        bad = copy.deepcopy(args)
+        bad["text"] = blocked
+        assert review.submit(bad, state_for(entry), Box(entry))[0] is None
+
+
+def test_pinpoint_feedback_across_context_checks_claims_and_schema():
+    entry = evidence("metric_query")
+
+    # Bad schema highlights exact failing field.
+    res, fb = review.submit({"mode": "analysis", "charts": "not-a-list"}, state_for(entry), Box(entry))
+    assert res is None and "charts" in fb
+
+    # Intended missing metric_id
+    missing_intended = submission(entry)
+    missing_intended["intended"][0]["context"].pop("metric_id")
+    res, fb = review.submit(missing_intended, state_for(entry), Box(entry))
+    assert res is None and "intended[0].context missing: metric_id" in fb
+
+    # Intended mismatch highlights field name
+    mismatch = submission(entry)
+    mismatch["intended"][0]["context"]["currency"] = "USD"
+    res, fb = review.submit(mismatch, state_for(entry), Box(entry))
+    assert res is None and "intended[0].context.currency" in fb
+
+    # Check bounds & state pinpoint checks.<name>
+    short_note = submission(entry)
+    short_note["checks"]["data_quality"]["note"] = "Too short"
+    res, fb = review.submit(short_note, state_for(entry), Box(entry))
+    assert res is None and "checks.data_quality.note" in fb
+
+    bad_state = submission(entry)
+    bad_state["checks"]["reconciliation"]["state"] = "unknown"
+    bad_state["checks"]["reconciliation"]["evidence"] = []
+    res, fb = review.submit(bad_state, state_for(entry), Box(entry))
+    assert res is None and "checks.reconciliation.state" in fb
+
+    # Out-of-bounds claim & unused claim indices
+    oob = submission(entry)
+    oob["claims"][0]["row"] = 99
+    res, fb = review.submit(oob, state_for(entry), Box(entry))
+    assert res is None and "claims[0]" in fb
+
+    unused = submission(entry)
+    ref = {k: unused["claims"][0][k] for k in ("tool_result_id", "evidence_hash")}
+    unused["claims"].append({**ref, "id": "extra", "row": 0, "column": "value", "scope": "cell"})
+    res, fb = review.submit(unused, state_for(entry), Box(entry))
+    assert res is None and "unused claim indices: 1" in fb
+
+
+def test_stream_turn_litellm_quirk_recovery_end_to_end(monkeypatch):
+    entry = evidence(
+        "source_query",
+        columns=["day", "revenue"],
+        rows=[["2026-11-01", "100.00"], ["2026-11-02", "150.50"]],
+    )
+    box = Box(entry)
+    base_args = {
+        "mode": "analysis",
+        "interpretation": {
+            "question": "Summarize daily GOP3 revenue across the returned exploratory dates.",
+            "approach": "exploratory",
+        },
+        "intended": [
+            {
+                "tool_result_id": "tool-1",
+                "evidence_hash": None,
+                "context": {"source_id": 1, "date_range": {"start": "2026-11-01", "end": "2026-11-02"}},
+            }
+        ],
+        "checks": {
+            key: {
+                "state": "assessed" if key in {"question_interpretation", "reconciliation"} else "unknown",
+                "note": f"Assessment note for {key} covering GOP3 exploratory behavior.",
+                "evidence": [{"tool_result_id": "tool-1", "evidence_hash": ""}]
+                if key in {"question_interpretation", "reconciliation"}
+                else [],
+            }
+            for key in review.CHECKS
+        },
+        "claims": [
+            {"id": "r0", "tool_result_id": "tool-1", "evidence_hash": "", "row": 0, "column": "revenue", "scope": "cell", "expected": 100},
+            {"id": "r1", "tool_result_id": "tool-1", "evidence_hash": "", "row": 1, "column": "revenue", "scope": "cell", "expected": 150.5},
+        ],
+        "text": "GOP3 revenue was {{r0}} then {{r1}}.",
+        "charts": None,
+    }
+
+    def attempt1(state):
+        # First query call returns tool-1, then model sends malformed date_range + null charts.
+        ev_item = next(e for e in state["transcript"] if e.get("provenance"))
+        h = review.reference(ev_item)["evidence_hash"]
+        bad = copy.deepcopy(base_args)
+        bad["intended"][0]["evidence_hash"] = h
+        for c in bad["claims"]:
+            c["evidence_hash"] = h
+        for ck in ("question_interpretation", "reconciliation"):
+            bad["checks"][ck]["evidence"][0]["evidence_hash"] = h
+        return [response([tool(bad, name=review.NAME, id="sub-1")])]
+
+    def attempt2(state):
+        # Model fixes date_range=None and attaches a line chart with sort="asc" and string y="revenue".
+        ev_item = next(e for e in state["transcript"] if e.get("provenance"))
+        h = review.reference(ev_item)["evidence_hash"]
+        good = copy.deepcopy(base_args)
+        good["intended"][0]["evidence_hash"] = h
+        good["intended"][0]["context"]["date_range"] = None
+        for c in good["claims"]:
+            c["evidence_hash"] = h
+        for ck in ("question_interpretation", "reconciliation"):
+            good["checks"][ck]["evidence"][0]["evidence_hash"] = h
+        good["charts"] = [
+            {
+                "type": "line",
+                "title": "Daily GOP3 Revenue",
+                "x": "day",
+                "y": "revenue",
+                "sort": "asc",
+                "subtitle": None,
+                "tool_result_id": "tool-1",
+                "evidence_hash": h,
+            }
+        ]
+        return [response([tool(good, name=review.NAME, id="sub-2")])]
+
+    events, state, calls, _ = run(
+        monkeypatch,
+        [
+            [response([tool({"source_id": 1, "sql": "SELECT day, revenue"}, name="query_source", id="tool-1")])],
+            attempt1,
+            attempt2,
+        ],
+        message="Plot daily GOP3 revenue",
+        box=box,
+    )
+    assert len(calls) == 3
+    assert state["_answer_review"]["status"] == "accepted"
+    assert state["_answer_review"]["attempts"] == 1
+    assert "GOP3 revenue was 100\\.00 then 150\\.50." in rendered(events)
+    assert any(e.get("type") == "done" and len(e.get("charts") or []) == 1 for e in events)
+

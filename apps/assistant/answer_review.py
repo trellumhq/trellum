@@ -10,6 +10,7 @@ import hashlib
 import html
 import json
 import logging
+import math
 import re
 import time
 import unicodedata
@@ -70,12 +71,14 @@ _CHART_SPEC = _object({
     "normalize_toggle": {"type": "boolean", "description": "Show 100% normalize toggle (stacked_bar only)."},
     "center_total": {"type": "boolean", "description": "Show total inside doughnut hole (doughnut only)."},
     "center_label": {"type": "string", "description": "Center text label (doughnut only)."},
+    "show_values": {"type": "boolean", "description": "Display value labels on bars (bar only)."},
+    "currency": {"type": "string", "description": "Optional ISO currency code override."},
     "y_format": {"type": "string", "enum": ["number", "currency", "percent", "ratio", "plain"]},
     "value_format": {"type": "string", "enum": ["number", "currency", "percent", "ratio", "plain"]},
 }, ["type", "title", "tool_result_id", "evidence_hash"])
 _COMMON_CHART_KEYS = frozenset({"type", "title", "subtitle", "currency", "y_format", "value_format"})
 _CHART_TYPE_KEYS = {
-    "bar": _COMMON_CHART_KEYS | {"x", "y", "y_labels", "horizontal", "stacked", "sort", "top_n"},
+    "bar": _COMMON_CHART_KEYS | {"x", "y", "y_labels", "horizontal", "stacked", "sort", "top_n", "show_values"},
     "line": _COMMON_CHART_KEYS | {"x", "y", "y_labels"},
     "area": _COMMON_CHART_KEYS | {"x", "y", "y_labels", "stacked"},
     "stacked_bar": _COMMON_CHART_KEYS | {"x", "y", "y_labels", "stack_by", "value", "normalize_toggle"},
@@ -357,7 +360,10 @@ _PLACEHOLDER = re.compile(r"\{\{([a-zA-Z][a-zA-Z0-9_]*(?::[a-zA-Z][a-zA-Z0-9_]*)
 # Context dates/units must go through metadata placeholders, never exemptions
 # inferred from digits that happen to resemble dates or unit suffixes.
 _DIGIT_OR_SYMBOL = re.compile(r"\d")
-_ENTITY_IDENTIFIER = re.compile(r"\b[A-Za-z]{2,}[A-Za-z0-9_-]*\d[A-Za-z0-9_-]*\b")
+_ENTITY_IDENTIFIER = re.compile(
+    r"\b(?:[A-Za-z]{2,}[A-Za-z0-9_-]*\d[A-Za-z0-9_-]*|[A-Za-z][A-Za-z0-9_-]*\d[A-Za-z0-9_-]*[A-Za-z][A-Za-z0-9_-]*)\b"
+)
+_NUMERIC_CELL_RE = re.compile(r"-?(?:0|[1-9]\d*)(?:\.\d+)?")
 _METADATA_TOOL_NAMES = frozenset({
     "list_reports",
     "get_report_details",
@@ -461,7 +467,7 @@ def _lexical_issue(literal, normalized, *, documentation=False, allowed_identifi
     if _CURRENCY_OR_PERCENT.search(check_normalized):
         kinds.append("currency or percent symbol (use plain codes like EUR/USD when no currency context placeholder exists)")
     if _SPELLED_NUMBER.search(check_normalized):
-        kinds.append("spelled-out number or multiplier word (avoid zero/one/two/half/twice/double/percent)")
+        kinds.append("spelled-out number or multiplier word (avoid zero/one/two/half/quarter/twice/double/percent; use 'a', 'single', 'duplicate', 'share', or 'period' instead)")
     if kinds:
         return "numeric", ", ".join(kinds)
     assurance_text = _NEGATED_ASSURANCE.sub(" ", check_normalized)
@@ -659,15 +665,162 @@ def _compile_charts(raw_charts, resolve, claim_sources, *, allowed_identifiers=f
     return compiled_charts
 
 
+_CHART_OPTIONAL_KEYS = (
+    "subtitle", "y_labels", "stack_by", "label", "value", "horizontal", "stacked",
+    "sort", "top_n", "normalize_toggle", "center_total", "center_label",
+    "y_format", "value_format", "currency", "show_values",
+)
+
+
+def _norm_ref_dict(obj):
+    if not isinstance(obj, dict):
+        return obj
+    out = dict(obj)
+    if isinstance(out.get("tool_result_id"), str):
+        out["tool_result_id"] = out["tool_result_id"].strip()
+    if isinstance(out.get("evidence_hash"), str):
+        out["evidence_hash"] = out["evidence_hash"].strip().lower()
+    return out
+
+
+def _normalize_submission_args(raw_args):
+    """Strip benign null optionals and normalize LiteLLM/OpenAI tool-arg quirks."""
+    if not isinstance(raw_args, dict):
+        return raw_args
+    args = dict(raw_args)
+    for key in ("proposal_id", "text", "interpretation", "intended", "checks", "claims", "charts", "clarify", "questions"):
+        if key in args and args[key] is None:
+            args.pop(key)
+    if args.get("mode") != "analysis" and args.get("checks") == {}:
+        args.pop("checks")
+
+    charts = args.get("charts")
+    if isinstance(charts, list):
+        norm_charts = []
+        for chart in charts:
+            if not isinstance(chart, dict):
+                norm_charts.append(chart)
+                continue
+            item = _norm_ref_dict(chart)
+            for opt in _CHART_OPTIONAL_KEYS:
+                if opt in item and item[opt] is None:
+                    item.pop(opt)
+            if isinstance(item.get("y"), str) and item["y"].strip():
+                item["y"] = [item["y"].strip()]
+            norm_charts.append(item)
+        args["charts"] = norm_charts
+
+    intended = args.get("intended")
+    if isinstance(intended, list):
+        norm_intended = []
+        for entry in intended:
+            if not isinstance(entry, dict):
+                norm_intended.append(entry)
+                continue
+            item = _norm_ref_dict(entry)
+            ctx = item.get("context")
+            if isinstance(ctx, dict):
+                item["context"] = {k: v for k, v in ctx.items() if v is not None or k in ("date_range", "currency")}
+            norm_intended.append(item)
+        args["intended"] = norm_intended
+
+    claims = args.get("claims")
+    if isinstance(claims, list):
+        norm_claims = []
+        for claim in claims:
+            if not isinstance(claim, dict):
+                norm_claims.append(claim)
+                continue
+            item = _norm_ref_dict(claim)
+            if "context" in item and item["context"] is None:
+                item.pop("context")
+            norm_claims.append(item)
+        args["claims"] = norm_claims
+
+    checks = args.get("checks")
+    if isinstance(checks, dict):
+        norm_checks = {}
+        for cname, cval in checks.items():
+            if not isinstance(cval, dict):
+                norm_checks[cname] = cval
+                continue
+            item = dict(cval)
+            if isinstance(item.get("evidence"), list):
+                item["evidence"] = [_norm_ref_dict(r) for r in item["evidence"]]
+            norm_checks[cname] = item
+        args["checks"] = norm_checks
+
+    questions = args.get("questions")
+    if isinstance(questions, list):
+        norm_qs = []
+        for q in questions:
+            if not isinstance(q, dict):
+                norm_qs.append(q)
+                continue
+            item = {k: v for k, v in q.items() if not (k in ("header", "options") and v is None)}
+            if isinstance(item.get("options"), list):
+                item["options"] = [
+                    {ok: ov for ok, ov in opt.items() if not (ok == "description" and ov is None)}
+                    if isinstance(opt, dict) else opt
+                    for opt in item["options"]
+                ]
+            norm_qs.append(item)
+        args["questions"] = norm_qs
+
+    return args
+
+
+def _schema_error_fields(args, root_schema, validate_fn, error_cls) -> list[str]:
+    if not isinstance(args, dict):
+        return []
+    props = root_schema.get("properties") or {}
+    bad = []
+    if "mode" not in args:
+        bad.append("mode")
+    for key in props:
+        if key not in args:
+            continue
+        try:
+            validate_fn(args[key], props[key])
+        except (error_cls, TypeError, RecursionError):
+            bad.append(key)
+    return bad
+
+
+def _decimal_value(val) -> Decimal | None:
+    if val is None or isinstance(val, bool):
+        return None
+    if isinstance(val, Decimal):
+        return val if val.is_finite() else None
+    if isinstance(val, int):
+        return Decimal(val)
+    if isinstance(val, float):
+        return Decimal(str(val)) if math.isfinite(val) else None
+    if isinstance(val, str):
+        raw = val.strip()
+        if len(raw) <= 64 and _NUMERIC_CELL_RE.fullmatch(raw):
+            try:
+                d = Decimal(raw)
+                return d if d.is_finite() else None
+            except InvalidOperation:
+                return None
+    return None
+
+
 def _check_submission(args, state, evidence=()):
     transcript = [*state["transcript"], *evidence]
     from .llm import _validate_arguments
     from .transport import TransportError
+    args = _normalize_submission_args(args)
+    root_schema = _object(SCHEMA["input_schema"]["properties"], ["mode"])
     try:
         if len(encoded(args).encode()) > MAX_BYTES:
             raise ValueError("Submission exceeds the byte limit.")
-        _validate_arguments(args, _object(SCHEMA["input_schema"]["properties"], ["mode"]))
+        _validate_arguments(args, root_schema)
     except (TransportError, TypeError, RecursionError):
+        bad_fields = _schema_error_fields(args, root_schema, _validate_arguments, TransportError)
+        if bad_fields:
+            raise ValueError(f"Use the declared submission schema (check fields: {', '.join(bad_fields)}).") from None
         raise ValueError("Use the declared submission schema.") from None
     mode = args["mode"]
     if "text" in args and (not args["text"].strip() or len(args["text"]) > 12000):
@@ -779,10 +932,15 @@ def _check_submission(args, state, evidence=()):
         if actual["kind"] == "metric_query":
             required.add("metric_id")
         if not required <= context.keys():
-            raise ValueError("Identify the intended source/report and canonical metric when used.")
+            missing_keys = sorted(required - context.keys())
+            raise ValueError(
+                f"Identify the intended source/report and canonical metric when used (intended[{idx}].context missing: {', '.join(missing_keys)})."
+            )
         for key, value in context.items():
             if key in actual and encoded(value) != encoded(actual[key]):
-                raise ValueError("Intended metric, source, period, filters, units or grain do not match executor metadata.")
+                raise ValueError(
+                    f"Intended metric, source, period, filters, units or grain do not match executor metadata (intended[{idx}].context.{key} does not match actual metadata; copy the exact value from answer-evidence or omit unknown fields)."
+                )
         intentions[identity] = context
     missing = claim_refs - set(intentions)
     if missing:
@@ -797,25 +955,31 @@ def _check_submission(args, state, evidence=()):
     notes = set()
     for name, check in checks.items():
         note = check["note"].strip()
-        if not 12 <= len(note) <= 500 or len(check["evidence"]) > 32 or note.casefold() in notes:
-            raise ValueError("Every check needs a specific distinct rationale within the note/reference bounds.")
+        if len(note) < 12:
+            raise ValueError(f"Every check needs a specific distinct rationale within the note/reference bounds (checks.{name}.note is too short (<12 chars)).")
+        if len(note) > 500:
+            raise ValueError(f"Every check needs a specific distinct rationale within the note/reference bounds (checks.{name}.note is too long (>500 chars)).")
+        if len(check["evidence"]) > 32:
+            raise ValueError(f"Every check needs a specific distinct rationale within the note/reference bounds (checks.{name}.evidence has too many entries).")
+        if note.casefold() in notes:
+            raise ValueError(f"Every check needs a specific distinct rationale within the note/reference bounds (checks.{name}.note repeats another check rationale).")
         notes.add(note.casefold())
         status = check["state"]
         if name in {"question_interpretation", "reconciliation"} and status != "assessed":
-            raise ValueError("Question interpretation and cell reconciliation must be substantively assessed.")
+            raise ValueError(f"Question interpretation and cell reconciliation must be substantively assessed (set checks.{name}.state to 'assessed' with evidence).")
         if (name in {"business_meaning", "period_bounds_timezone", "filters", "grain_units"}
                 and any(p["kind"] in {"source_query", "analysis_result"} for p in claim_sources) and status != "unknown"):
-            raise ValueError("Exploratory source/code semantic checks remain unknown; missing structured metadata does not mean inapplicable.")
+            raise ValueError(f"Exploratory source/code semantic checks remain unknown; missing structured metadata does not mean inapplicable (set checks.{name}.state to 'unknown').")
         if status == "not_applicable":
             if name not in {"period_bounds_timezone", "filters"}:
-                raise ValueError("Core analytical checks cannot be dismissed as not applicable; use unknown with a reason.")
+                raise ValueError(f"Core analytical checks cannot be dismissed as not applicable; use unknown with a reason (checks.{name}).")
             field, empty = ("date_range", None) if name == "period_bounds_timezone" else ("filters", {})
             if any(field not in intended or field not in actual or intended[field] != empty or actual[field] != empty
                    or (name == "period_bounds_timezone" and (actual.get("period") or intended.get("period")))
                    for intended, actual in contexts):
-                raise ValueError("Inapplicable checks require explicit intended and executor context showing no date scope or filters.")
+                raise ValueError(f"Inapplicable checks require explicit intended and executor context showing no date scope or filters (checks.{name}).")
         if status == "assessed" and not check["evidence"]:
-            raise ValueError("Assessed checks require a rationale and evidence references.")
+            raise ValueError(f"Assessed checks require a rationale and evidence references (checks.{name}.evidence is empty).")
         for eidx, ref in enumerate(check["evidence"]):
             resolve(ref, f"checks.{name}.evidence[{eidx}]")
         if status == "assessed":
@@ -824,38 +988,41 @@ def _check_submission(args, state, evidence=()):
                 missing_ids = ", ".join(sorted({tid for tid, _ in (claim_refs - supporting_refs)})[:8])
                 raise ValueError(f"Assessed checks must reference every execution used by the answer's claims ({name} missing: {missing_ids}).")
             if name in {"business_meaning", "period_bounds_timezone", "grain_units"} and any(p["kind"] != "metric_query" for p in claim_sources):
-                raise ValueError("Business meaning, semantic period and grain/units without canonical executor evidence must remain unknown.")
+                raise ValueError(f"Business meaning, semantic period and grain/units without canonical executor evidence must remain unknown (set checks.{name}.state to 'unknown').")
             if name == "business_meaning" and interpretation["approach"] != "defined":
-                raise ValueError("Exploratory interpretation leaves business meaning unknown.")
+                raise ValueError("Exploratory interpretation leaves business meaning unknown (set checks.business_meaning.state to 'unknown').")
             if name in semantic_fields and any(key not in intended or key not in actual
                                               for intended, actual in contexts for key in semantic_fields[name]):
-                raise ValueError("Assessed semantic checks require explicit intended fields and supporting executor metadata.")
+                raise ValueError(f"Assessed semantic checks require explicit intended fields and supporting executor metadata (checks.{name}).")
     cells = {}
     for idx, claim in enumerate(claims):
         ref, prov = resolve(claim, f"claims[{idx}]")
         if "context" in claim and encoded(claim["context"]) != encoded(ref["context"]):
-            raise ValueError("Claim period, filters, units and source context must exactly match execution evidence.")
+            raise ValueError(f"Claim period, filters, units and source context must exactly match execution evidence (claims[{idx}]).")
         row, column = claim["row"], claim["column"]
-        if row >= len(prov["rows"]) or column not in prov["columns"]:
-            raise ValueError("The referenced result cell does not exist; empty results cannot become zero.")
+        if row >= len(prov["rows"]):
+            raise ValueError(f"The referenced result cell does not exist; empty results cannot become zero (claims[{idx}] row is out of bounds).")
+        if column not in prov["columns"]:
+            raise ValueError(f"The referenced result cell does not exist; empty results cannot become zero (claims[{idx}] unknown column).")
         if claim["scope"] == "complete_total":
             aggregated = (prov["kind"] == "metric_query" and not prov.get("breakdown")) or (
                 prov["kind"] == "report_query" and prov.get("aggregate") and not prov.get("group_by"))
             # Source SQL semantics are not proven by a model's assessment.
             if prov["truncated"] or len(prov["rows"]) != 1 or not aggregated:
-                raise ValueError("Complete totals require untruncated single-row structured aggregation evidence; source SQL supports cell observations only.")
+                raise ValueError(f"Complete totals require untruncated single-row structured aggregation evidence; source SQL supports cell observations only (claims[{idx}]).")
         value = prov["rows"][row][prov["columns"].index(column)]
         if isinstance(value, (list, dict)):
             raise TypeError("Claims require scalar cells.")
         if "expected" in claim:
             expected = claim["expected"]
-            numeric = type(expected) in (int, float) and type(value) in (int, float)
-            matches = (Decimal(str(expected)) == Decimal(str(value))) if numeric else encoded(expected) == encoded(value)
+            d_exp = _decimal_value(expected)
+            d_val = _decimal_value(value)
+            matches = (d_exp == d_val) if (d_exp is not None and d_val is not None) else encoded(expected) == encoded(value)
             if not matches:
-                raise ValueError("Claimed value does not match the canonical result cell (NULL is not zero).")
+                raise ValueError(f"Claimed value does not match the canonical result cell (NULL is not zero) (claims[{idx}].expected mismatch).")
         claim_id = claim["id"]
         if not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_]{0,39}", claim_id) or claim_id in cells:
-            raise ValueError("Claim identities must be unique bounded identifiers.")
+            raise ValueError(f"Claim identities must be unique bounded identifiers (claims[{idx}]).")
         cells[claim_id] = (column, value, ref["context"])
     # Validate all visible model prose fields together so one retry can fix every field.
     numeric_issues, assurance_fields = [], []
@@ -883,7 +1050,8 @@ def _check_submission(args, state, evidence=()):
     mentioned = set()
     body = prose(args["text"], cells, mentioned, field="text", allowed_identifiers=allowed_identifiers)
     if mentioned != set(cells):
-        raise ValueError("Every claim must be used as a value placeholder in answer text.")
+        unused = sorted(str(i) for i, c in enumerate(claims) if c["id"] not in mentioned)[:8]
+        raise ValueError(f"Every claim must be used as a value placeholder in answer text (unused claim indices: {', '.join(unused)}).")
     lines = ["Assistant analysis (model assessment; referenced values rendered from evidence):", "", body,
              "\nInterpretation (model assessment): " + prose(question, cells, field="interpretation.question",
                                                               allowed_identifiers=allowed_identifiers),
