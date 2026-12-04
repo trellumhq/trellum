@@ -619,6 +619,17 @@ jobs:
             echo
             echo "The previous release's tests fail against this branch's schema."
             echo "Check the failure for environment or pre-existing test issues."
+            # Compare only failed cases in the same runner with a fresh database
+            # created by the frozen release. The upgraded-schema failure still
+            # fails this job regardless of the diagnostic result.
+            if [ -s .pytest_cache/v/cache/lastfailed ]; then
+              echo "Comparing failed cases against the original release schema"
+              TRELLUM_TEST_DB_NAME=test_previous_baseline \
+              TRELLUM_PREVIOUS_SCHEMA_TEST_DB=test_previous_baseline \
+                /tmp/previous-venv/bin/python -m pytest -p previous_schema "${SUITES[@]}" \
+                -q --lf --last-failed-no-failures=none -m "not docker_sandbox" \
+                --previous-schema-lane "${{ matrix.lane }}" || true
+            fi
             echo "A schema incompatibility is a CONTRACT-phase change: it is not safe to"
             echo "abandon an upgrade halfway. Either split it expand/contract"
             echo "(docs/MIGRATIONS.md), or make this a MAJOR release and say so"
