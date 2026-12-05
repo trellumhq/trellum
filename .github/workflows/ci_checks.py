@@ -17,6 +17,10 @@ CI_HELPERS = {
     ".github/workflows/ci_checks.py", ".github/workflows/test_ci_checks.py",
     ".github/workflows/test_summary.py", ".github/workflows/test_test_summary.py",
 }
+# Pages tests and exports these independently of the portal and runner.
+PAGES_ONLY_FILES = {
+    ".github/workflows/pages.yml", "website/static/site.css", "website/tests/test_site.py",
+}
 BENCHMARK_PREFIXES = (
     "trellum/components/", "trellum/rendering/", "trellum/static/", "trellum/data/",
     "trellum/reporting/", "trellum/runner/", "trellum/themes/",
@@ -32,9 +36,17 @@ BENCHMARK_FILES = {
 
 
 def classify(paths):
-    """Docs skip expensive jobs; unknown runtime paths conservatively run portal."""
+    """Docs and known Pages inputs skip portal jobs; unknown paths run them."""
     paths = set(paths)
-    portal = any(not (p.startswith("docs/") or p.endswith(".md")) for p in paths)
+    portal = any(
+        not (
+            p.startswith("docs/") or p.endswith(".md")
+            or p in PAGES_ONLY_FILES
+            or (p.startswith("website/templates/") and p.endswith(".html"))
+            or (p.startswith("website/static/media/") and p.endswith((".jpg", ".mp4", ".png", ".vtt")))
+        )
+        for p in paths
+    )
     framework_paths = {
         p for p in paths if p.startswith("trellum/")
         or p == ".github/workflows/framework.yml" or p in CI_HELPERS or p in BENCHMARK_FILES
@@ -62,7 +74,7 @@ def changed_paths(event, base):
 
 
 def portal_failures(needs):
-    """Skipped is valid only after a successful docs-only classification."""
+    """Required jobs may skip only after a successful no-portal classification."""
     failures = []
     for job in ("changes", "fast-checks"):
         if needs.get(job, {}).get("result") != "success":

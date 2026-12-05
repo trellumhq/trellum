@@ -17,6 +17,41 @@ class ClassificationTests(unittest.TestCase):
         for path in ("apps/core/views.py", "requirements-test.txt", "Dockerfile", "new-runtime.cfg"):
             self.assertEqual(classify([path]), {"portal": "yes", "code": "no", "data": "no", "benchmark": "no"})
 
+    def test_nine_chapter_website_film_and_pages_workflow_skip_portal(self):
+        # Paths from 5c26c706, kept inline for shallow CI checkouts.
+        film_paths = [
+            "website/static/media/report-review-after.png",
+            "website/static/media/report-review-before.png",
+            "website/static/media/report-walkthrough-1600.mp4",
+            "website/static/media/report-walkthrough-1920.mp4",
+            "website/static/media/report-walkthrough-2560.mp4",
+            "website/static/media/report-walkthrough-poster-2560.png",
+            "website/static/media/report-walkthrough-poster.png",
+            "website/static/media/report-walkthrough.mp4",
+            "website/static/site.css",
+            "website/templates/_footer.html",
+            "website/templates/_shell.html",
+            "website/templates/base.html",
+            "website/templates/pages/landing.html",
+            "website/tests/test_site.py",
+        ]
+        for paths in (film_paths, [".github/workflows/pages.yml"], film_paths + ["README.md"]):
+            self.assertEqual(classify(paths), {"portal": "no", "code": "no", "data": "no", "benchmark": "no"})
+
+    def test_mixed_website_changes_keep_runtime_and_shared_checks(self):
+        website = "website/static/site.css"
+        for path in (
+            "apps/core/views.py", "templates/base.html", "static/css/site.css",
+            "scripts/sync-docs.sh", "pytest.ini", ".github/workflows/portal.yml",
+            "website/requirements.txt", "website/static/fonts/inter-700.ttf",
+            "website/templates/new_helper.py", "website/static/media/new-script.js",
+            "website/tests/new-config.ini",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(classify([website, path])["portal"], "yes")
+        self.assertEqual(classify([website, "trellum/data/query.py"]),
+                         {"portal": "yes", "code": "yes", "data": "yes", "benchmark": "yes"})
+
     def test_rendering_preserves_normal_tests_without_container_matrix(self):
         self.assertEqual(classify(["trellum/components/filterable.py"]),
                          {"portal": "yes", "code": "yes", "data": "no", "benchmark": "yes"})
@@ -42,28 +77,43 @@ class ClassificationTests(unittest.TestCase):
             self.assertEqual(classify([path])["benchmark"], "no", path)
 
     def test_deletions_renames_and_newline_names_remain_visible(self):
-        # Real git selection, including both sides of a runtime-to-docs rename.
+        # Real git selection, including both sides of a portal-to-website rename.
         with tempfile.TemporaryDirectory() as directory:
             def git(*args):
                 return subprocess.check_output(["git", "-C", directory, *args], stderr=subprocess.DEVNULL).decode().strip()
             git("init")
             git("config", "user.name", "CI test")
             git("config", "user.email", "ci@example.invalid")
-            Path(directory, "runtime.py").write_text("original")
+            Path(directory, "portal.html").write_text("original")
+            Path(directory, "obsolete.py").write_text("obsolete")
             git("add", ".")
             git("commit", "-m", "base")
             base = git("rev-parse", "HEAD")
-            git("mv", "runtime.py", "notes.md")
-            Path(directory, "new\nmodule.py").write_text("new")
-            git("add", ".")
-            git("commit", "-m", "rename")
+            Path(directory, "website/templates").mkdir(parents=True)
+            git("mv", "portal.html", "website/templates/portal.html")
+            git("commit", "-m", "move to website")
+            renamed = git("rev-parse", "HEAD")
             from unittest.mock import patch
             import ci_checks
             original_run = subprocess.run
-            with patch.object(ci_checks.subprocess, "run", side_effect=lambda command, **kw: original_run(command, cwd=directory, **kw)):
-                paths = changed_paths("pull_request", base)
-            self.assertEqual(set(paths), {"runtime.py", "notes.md", "new\nmodule.py"})
-            self.assertEqual(classify(paths)["portal"], "yes")
+
+            def run_local(command, **kwargs):
+                return original_run(command, cwd=directory, **kwargs)
+
+            with patch.object(ci_checks.subprocess, "run", side_effect=run_local):
+                moved_to_website = changed_paths("pull_request", base)
+            git("mv", "website/templates/portal.html", "portal.html")
+            git("rm", "obsolete.py")
+            Path(directory, "new\nmodule.py").write_text("new")
+            git("add", ".")
+            git("commit", "-m", "move back to portal")
+            with patch.object(ci_checks.subprocess, "run", side_effect=run_local):
+                moved_to_portal = changed_paths("push", renamed)
+            rename_paths = {"portal.html", "website/templates/portal.html"}
+            self.assertEqual(set(moved_to_website), rename_paths)
+            self.assertEqual(set(moved_to_portal), rename_paths | {"obsolete.py", "new\nmodule.py"})
+            self.assertEqual(classify(moved_to_website)["portal"], "yes")
+            self.assertEqual(classify(moved_to_portal)["portal"], "yes")
 
 
 class AggregateTests(unittest.TestCase):

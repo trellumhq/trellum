@@ -14,6 +14,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Pilot workspace Chat can reconcile PostgreSQL actuals against targets from an authorized tabular source using matching keys, dates and units. The answer gives the total gap and the largest shortfall.
 - The Chat pilot can compare two periods directly in PostgreSQL and show their dates, totals and change.
 
+### Changed
+
+- The public website illustrates the browser Chat workflow with a captioned demo recording that loads on demand.
+- Pull request Pages previews run independently of production Pages deployments. Changes limited to approved website templates, media, styles, or the Pages workflow skip the portal runtime jobs. Pages still runs its website tests and exports the site.
+- The previous-release schema check runs two parallel browser shards and a separate Docker host lane, each with its own upgraded database.
+
 ### Fixed
 
 - The release schema check retries the v0.13.0 frozen browser test once when private-review preparation hits the recognized advisory-lock race. The retry must pass on the upgraded schema, and the corresponding current test must pass.
