@@ -91,6 +91,7 @@ class Browser:
         self.creation_lock = asyncio.Lock()
         self.action = None
         self.answer_prompt = None
+        self.answer_occurrence = 1
         self.case = "setup"
         self.page = None
         self.dialogs = []
@@ -549,8 +550,9 @@ class Browser:
             snap = await self.inspect(sid)
             legs = snap["usage"][len(turn["before"]["usage"]):]
             count = snap["users"].count(turn["prompt"])
-            require(count <= 1, f"Duplicate durable submission for {key}")
-            if (count == 1 and legs and not snap["busy"] and not snap["pending"]
+            expected = turn["before"]["users"].count(turn["prompt"]) + 1
+            require(count <= expected, f"Duplicate durable submission for {key}")
+            if (count == expected and legs and not snap["busy"] and not snap["pending"]
                     and legs[-1]["outcome"] != "paused"):
                 metered = any(row["provider"] == "openai" and row["model"] == self.args.model
                               and row["request_id"] and (row["input_tokens"] + row["cache_read_tokens"] + row["output_tokens"]) > 0
@@ -575,12 +577,13 @@ class Browser:
         self.turns[key]["wait_until"] = time.monotonic() + self.args.turn_seconds
         snap = await self.completed(key, **options)
         self.answer_prompt = self.turns[key]["prompt"]
+        self.answer_occurrence = self.turns[key]["before"]["users"].count(self.answer_prompt) + 1
         if not await self.locate("#assistantInput").is_visible() and await self.locate("#privateReportChat").is_visible():
             await self.locate("#privateReportChat").click()
         await self.ready()
         bodies = self.locate("#assistantMessages .assistant-msg.user .assistant-message-body")
         exact = re.compile(r"^\s*" + r"\s+".join(map(re.escape, self.answer_prompt.split())) + r"\s*$")
-        await expect(bodies.filter(has_text=exact)).to_have_count(1)
+        await expect(bodies.filter(has_text=exact).nth(self.answer_occurrence - 1)).to_be_visible()
         return snap
 
     async def answer_locator(self):
@@ -588,18 +591,20 @@ class Browser:
         if not self.answer_prompt:
             return self.locate("#assistantMessages .assistant-msg.assistant").last
         prompt = " ".join(self.answer_prompt.split())
-        index = await messages.evaluate_all(r"""(nodes, prompt) => {
-            let active = false, answer = -1;
+        index = await messages.evaluate_all(r"""(nodes, {prompt, occurrence}) => {
+            let active = false, answer = -1, matched = 0;
             for (const [i, node] of nodes.entries()) {
                 if (node.classList.contains('user')) {
                     if (active) break;
-                    active = node.querySelector('.assistant-message-body')?.textContent.replace(/\s+/g, ' ').trim() === prompt;
+                    const same = node.querySelector('.assistant-message-body')?.textContent.replace(/\s+/g, ' ').trim() === prompt;
+                    if (same) matched++;
+                    active = same && matched === occurrence;
                 } else if (active && node.classList.contains('assistant') && node.innerText.trim()) {
                     answer = i;
                 }
             }
             return answer;
-        }""", prompt)
+        }""", {"prompt": prompt, "occurrence": self.answer_occurrence})
         return messages.nth(index) if index >= 0 else None
 
     async def answer(self):
