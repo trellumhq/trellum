@@ -258,8 +258,11 @@ async def tab_isolation(h):
         original_copy = h.checkpoint("F08.repair.original")
         await h.use("developer")
         await open_revision(h, original_copy)
+        await h.locate("#privateReportChat").click()
+        source = h.checkpoint("A08")
         prompt = (f"The private copy '{SNAPSHOT}' is missing my two added charts. Repair this same copy "
-                  f"from the current saved source of '{RENAME}', keeping its own title '{SNAPSHOT}'. "
+                  f"from the kept working source version {source['number']} of '{RENAME}', "
+                  f"keeping its own title '{SNAPSHOT}'. Do not use any later failed edit. "
                   "Copy every chart, filter, and data field exactly. Build a new version of this copy. "
                   "Keep the original report unchanged and do not create another report or publish anything.")
         await h.start("F08.repair", "author", prompt)
@@ -269,10 +272,11 @@ async def tab_isolation(h):
                 "Copy repair created another work or changed kept versions")
         latest = await revision(h, "author", snapshot, old=original_copy, title=SNAPSHOT, open_card=False)
         require(latest["work"] == original_copy["work"], "Copy repair changed the destination")
-        source = h.checkpoint("A08")
         source_revisions = [r for r in snapshot["revisions"] if r["work_id"] == source["work"]]
-        require(source_revisions[-1]["id"] == source["revision"] and
-                source_revisions[-1]["source_hash"] == source["source_hash"], "Copy repair changed the original source")
+        before_source = [r for r in before["revisions"] if r["work_id"] == source["work"]]
+        require(source_revisions == before_source and any(
+            r["id"] == source["revision"] and r["source_hash"] == source["source_hash"] for r in source_revisions),
+            "Copy repair changed the original source")
         prior = h.checkpoint("F08.components")
         data, _ = await rendered(h)
     else:
@@ -564,7 +568,8 @@ async def challenge(h):
     answer = await h.answer()
     before = h.turns["E05"]["before"]
     require(re.search(r"horizontal|left to right", answer, re.I) and
-            re.search(r"y.axis|vertical (?:axis|labels)", answer, re.I), "Model did not verify actual orientation")
+            re.search(r"\by[\s)-]*axis\b|vertical\s+(?:\(y\)\s*)?(?:axis|labels)", answer, re.I),
+            "Model did not verify actual orientation")
     names = {t for row in snap["usage"][len(before["usage"]):] for t in row["tool_names"]}
     require("read_private_revision" in names, f"No exact private source revision was inspected: {names}")
     require(snap["revisions"] == before["revisions"], "Disagreement changed the source")
