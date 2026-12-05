@@ -1,4 +1,5 @@
 """Safety checks for the explicitly loaded previous-schema CI plugin."""
+import xml.etree.ElementTree as ET
 from types import SimpleNamespace
 
 import previous_schema
@@ -122,8 +123,6 @@ def test_frozen_flakes_still_apply_with_runtime_routing(monkeypatch, lane):
 
 
 def test_frozen_ui_exception_requires_same_failure_and_passing_current_case(tmp_path):
-    import xml.etree.ElementTree as ET
-
     import frozen_assertions as ui
 
     node = next(iter(ui.KNOWN["v0.13.0"]))
@@ -155,6 +154,115 @@ def test_frozen_ui_exception_requires_same_failure_and_passing_current_case(tmp_
     for outcome in ("failure", "error", "skipped"):
         with pytest.raises(ValueError):
             ui.require_current([node], report("current", outcome))
+
+
+RENEWAL = ("apps/assistant/tests/test_source_confirmation_browser.py::"
+           "test_renewal_recovery_waits_for_matching_new_review")
+BUSY = "apps.assistant.source_review.ReviewBusy: Private review storage is busy; retry later."
+LOCK_TRACE = f"""    expect(page.locator('#publicationFiles li')).to_have_count(2)
+>       unrelated = private_review()  # Another browser's different-audience review.
+                    ^^^^^^^^^^^^^^^^
+
+apps/assistant/tests/test_source_confirmation_browser.py:296:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+apps/assistant/tests/test_source_confirmation_browser.py:289: in private_review
+    return source_review.create_review(w, r, selected_paths=[f['path'] for f in FILES],
+apps/assistant/source_review.py:189: in create_review
+    return _create_review(source, revision, selected_paths=selected_paths, slug=slug, audience=audience,
+/usr/lib/python3.12/contextlib.py:81: in inner
+    return func(*args, **kwds)
+apps/assistant/source_review.py:195: in _create_review
+    _lock_scope()
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    def _lock_scope():
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT pg_try_advisory_xact_lock(%s, 0)', [work.LOCK_NAMESPACE])
+            if not cursor.fetchone()[0]:
+>               raise ReviewBusy('Private review storage is busy; retry later.')
+E               {BUSY}
+
+apps/assistant/source_review.py:47: ReviewBusy"""
+
+
+@pytest.fixture
+def frozen_report(tmp_path):
+    def report(filename, *rows):
+        root = ET.Element("testsuite")
+        for node, outcome, message, trace in rows:
+            path, name = node.split("::")
+            case = ET.SubElement(root, "testcase", classname=path[:-3].replace("/", "."), name=name)
+            if outcome:
+                ET.SubElement(case, outcome, message=message).text = trace
+        target = tmp_path / filename
+        ET.ElementTree(root).write(target)
+        return target
+
+    return report
+
+
+@pytest.mark.parametrize("original_hit_race", [False, True])
+def test_frozen_renewal_requires_upgraded_retry_and_current_pass(frozen_report, original_hit_race):
+    import frozen_assertions as verifier
+
+    release = "v0.13.0"
+    busy = (RENEWAL, "failure", BUSY, LOCK_TRACE)
+    passed = (RENEWAL, None, "", "")
+    known_node = "apps/core/tests/test_startup_imports.py::test_web_and_worker_startup_do_not_load_pandas"
+    known_failure = (
+        known_node, "failure", "loaded at startup: pandas,numpy; assert 'pandas,numpy' == ''",
+        "apps/core/tests/test_startup_imports.py:43: AssertionError",
+    )
+    upgraded = frozen_report("upgraded", busy, known_failure)
+    original = frozen_report("original", busy if original_hit_race else passed, known_failure)
+    retry = frozen_report("retry", passed)
+    assert verifier.retry_node(release, verifier.failed_cases(upgraded)) == RENEWAL
+    nodes = verifier.confirmed(release, upgraded, original, retry)
+    assert nodes == [RENEWAL, known_node]
+    known_passed = (known_node, None, "", "")
+    verifier.require_current(nodes, frozen_report("current", passed, known_passed))
+    for current in (frozen_report("current-missing", known_passed),
+                    frozen_report("current-failed", busy, known_passed)):
+        with pytest.raises(ValueError, match="current-branch"):
+            verifier.require_current(nodes, current)
+
+    for bad_retry in (None, frozen_report("retry-failed", busy),
+                      frozen_report("retry-skipped", (RENEWAL, "skipped", "", "")),
+                      frozen_report("retry-extra", passed, known_passed),
+                      frozen_report("retry-missing")):
+        with pytest.raises(ValueError, match="upgraded-schema renewal retry must pass"):
+            verifier.confirmed(release, upgraded, original, bad_retry)
+
+    with pytest.raises(ValueError, match="did not reproduce"):
+        verifier.confirmed(release, upgraded, frozen_report("original-mismatch", passed, known_passed), retry)
+
+
+@pytest.mark.parametrize(("release", "node", "message", "trace"), [
+    ("v0.13.1", RENEWAL, BUSY, LOCK_TRACE),
+    ("v0.13.0", RENEWAL + "_other", BUSY, LOCK_TRACE),
+    ("v0.13.0", RENEWAL, "TimeoutError: Page.wait_for_function", LOCK_TRACE),
+    ("v0.13.0", RENEWAL, BUSY, LOCK_TRACE.replace(":296:", ":300:")),
+    ("v0.13.0", RENEWAL, BUSY, LOCK_TRACE.replace("pg_try_advisory_xact_lock", "pg_advisory_xact_lock")),
+    ("v0.13.0", RENEWAL, BUSY, LOCK_TRACE.replace(":47: ReviewBusy", ":48: ReviewBusy")),
+])
+def test_frozen_renewal_retry_is_limited_to_exact_release_node_and_trace(frozen_report, release, node, message, trace):
+    import frozen_assertions as verifier
+
+    upgraded = frozen_report("upgraded", (node, "failure", message, trace))
+    assert verifier.retry_node(release, verifier.failed_cases(upgraded)) is None
+    with pytest.raises(ValueError, match="Unknown frozen failure"):
+        verifier.confirmed(release, upgraded, upgraded)
+
+
+@pytest.mark.parametrize("outcome", ["failure", "skipped", "error"])
+def test_frozen_renewal_rejects_other_original_schema_outcomes(frozen_report, outcome):
+    import frozen_assertions as verifier
+
+    upgraded = frozen_report("upgraded", (RENEWAL, "failure", BUSY, LOCK_TRACE))
+    original = frozen_report("original", (RENEWAL, outcome, "ProgrammingError", "column does not exist"))
+    retry = frozen_report("retry", (RENEWAL, None, "", ""))
+    with pytest.raises(ValueError, match="original-schema renewal result|test error"):
+        verifier.confirmed("v0.13.0", upgraded, original, retry)
 
 
 def test_frozen_http_fixture_runs_before_its_collection_time_deadline(monkeypatch):

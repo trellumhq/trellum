@@ -16,6 +16,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed
 
+- The release schema check retries the v0.13.0 frozen browser test once when private-review preparation hits the recognized advisory-lock race. The retry must pass on the upgraded schema, and the corresponding current test must pass.
+
 - Opening a current private report in Chat prepares its existing source revision again when the installed renderer changes.
 - On phones, the Chat launcher leaves the Cancel loading button reachable during navigation.
 - Portal startup defers Analysis document rendering imports. Idle verification workers leave private report reviews available, and reading the upload limit no longer creates instance settings.

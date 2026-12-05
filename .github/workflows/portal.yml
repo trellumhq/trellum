@@ -622,10 +622,20 @@ jobs:
             status=$?
             [ "$status" -eq 1 ] || exit "$status"
           fi
-          # Reproduce every failure on the frozen tag's own schema. Only a
-          # recognized assertion reproduced on both schemas can proceed.
           check="$GITHUB_WORKSPACE/.github/workflows/frozen_assertions.py"
           python "$check" --failed /tmp/upgraded.xml >/tmp/frozen-failed-cases
+          retry_args=()
+          retry_node="$(python "$check" --retry-node "$TRELLUM_PREVIOUS_RELEASE" /tmp/upgraded.xml)"
+          if [ -n "$retry_node" ]; then
+            # Keep the initial failure visible. Retry only the recognized lock
+            # race in a fresh process against this lane's migrated database.
+            echo "Frozen suite failed with the known ReviewBusy race. Retrying $retry_node on the upgraded schema."
+            /tmp/previous-venv/bin/python -m pytest -p previous_schema "$retry_node" \
+              -q -m "not docker_sandbox" --previous-schema-lane "${{ matrix.lane }}" \
+              --junitxml=/tmp/upgraded-retry.xml
+            retry_args=(--upgraded-retry /tmp/upgraded-retry.xml)
+          fi
+          # Check every initial failure on the frozen tag's own schema.
           TRELLUM_TEST_DB_NAME=test_previous_baseline \
           TRELLUM_PREVIOUS_SCHEMA_TEST_DB=test_previous_baseline \
             /tmp/previous-venv/bin/python -m pytest -p previous_schema @/tmp/frozen-failed-cases \
@@ -635,11 +645,11 @@ jobs:
               [ "$status" -eq 1 ] || exit "$status"
             }
           cd "$GITHUB_WORKSPACE"
-          python "$check" "$TRELLUM_PREVIOUS_RELEASE" /tmp/upgraded.xml /tmp/original.xml >/tmp/current-ui-cases
+          python "$check" "$TRELLUM_PREVIOUS_RELEASE" /tmp/upgraded.xml /tmp/original.xml "${retry_args[@]}" >/tmp/current-ui-cases
           cat /tmp/current-ui-cases
           TRELLUM_TEST_DB_NAME=test_current_ui /tmp/current-venv/bin/python -m pytest \
             -q @/tmp/current-ui-cases --junitxml=/tmp/current-ui.xml
-          python "$check" "$TRELLUM_PREVIOUS_RELEASE" /tmp/upgraded.xml /tmp/original.xml /tmp/current-ui.xml
+          python "$check" "$TRELLUM_PREVIOUS_RELEASE" /tmp/upgraded.xml /tmp/original.xml /tmp/current-ui.xml "${retry_args[@]}"
 
   django-e2e:
     needs: changes
