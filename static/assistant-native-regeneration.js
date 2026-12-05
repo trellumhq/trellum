@@ -35,8 +35,11 @@
             canNew = ['needs_input', 'cancelled', 'refused'].indexOf(j.state) >= 0;
             button.disabled = !canNew; if (canNew) button.textContent = 'Start new source import';
             var chat = new URL(j.chat_url, location.origin);
-            if (root.hasAttribute('data-edit-private')) chat.searchParams.set('editPrivate', '1');
-            link.href = chat.pathname + chat.search; link.hidden = false;
+            var editPrivate = root.hasAttribute('data-edit-private');
+            if (editPrivate) chat.searchParams.set('editPrivate', '1');
+            link.href = chat.pathname + chat.search;
+            if (editPrivate && post) { location.assign(link.href); return; }
+            link.hidden = false;
             status.textContent = j.state === 'success' ? (root.hasAttribute('data-edit-private') ? 'Source saved as a private draft. Open it in Chat to make changes.' : 'Source saved in your private Chat. Execution is unavailable by default; regeneration uses current data.')
                 : ['pending', 'running'].indexOf(j.state) >= 0 ? 'Preparing repository source in your private Chat…'
                 : 'Source import ' + j.state.replace(/_/g, ' ') + '. Open Chat to review source or provide input. No generation was run.';
@@ -46,7 +49,7 @@
             if ((post && e.status >= 400 && e.status < 500) || (!post && (e.status === 404 || (e.status !== 403 && ++failedGets >= 5)))) {
                 try { if (sessionStorage.getItem(key) === id) sessionStorage.removeItem(key); } catch (_) {}
                 id = null; canNew = e.status !== 403; button.disabled = !canNew;
-                button.textContent = canNew ? 'Start new source import' : (root.hasAttribute('data-edit-private') ? 'Edit in Chat' : 'Regenerate');
+                button.textContent = canNew ? 'Start new source import' : (root.hasAttribute('data-edit-private') ? 'Open in Chat' : 'Regenerate');
                 status.textContent = !canNew
                     ? 'Your current access does not permit regeneration.'
                     : (e.status && e.status < 500 && e.status !== 404 ? e.message : 'Source import could not be confirmed. Start a new source import when ready.');

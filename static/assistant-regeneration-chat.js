@@ -57,6 +57,12 @@
             var url = new URL(location.href); id = url.searchParams.get('regeneration');
             editing = url.searchParams.get('editPrivate') === '1';
             use.textContent = editing ? 'Attach private draft' : 'Open source / Prepare prompt';
+            if (url.searchParams.get('repositoryEdit') === '1' && String(selected) === url.searchParams.get('conversation')) {
+                status.textContent = 'This chat opens with the published report attached. Use it to review the report and plan changes. Apply layout and source changes in the studio repository.';
+                panel.hidden = false;
+                use.hidden = cancel.hidden = true;
+                return;
+            }
             panel.hidden = !id || String(selected) !== url.searchParams.get('conversation');
             use.hidden = cancel.hidden = true; if (!panel.hidden) read();
         }};

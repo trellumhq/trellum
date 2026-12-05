@@ -350,7 +350,7 @@
         function clearPrivateState() { clearDrafts(); list.before(document.getElementById('chatSelectedTree')); list.replaceChildren(); reports.select(null); regeneration.select(null); }
         function writeURL(id, replace) {
             url = new URL(location.href);
-            if (id !== pointer()) { url.searchParams.delete('work'); url.searchParams.delete('kept'); url.searchParams.delete('regeneration'); }
+            if (id !== pointer()) { url.searchParams.delete('work'); url.searchParams.delete('kept'); url.searchParams.delete('regeneration'); url.searchParams.delete('repositoryEdit'); }
             if (id) url.searchParams.set('conversation', id); else url.searchParams.delete('conversation');
             if (!replace) ++index;
             history[replace ? 'replaceState' : 'pushState'](Object.assign({}, history.state, { chatIndex: index }), '', url);

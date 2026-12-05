@@ -4,7 +4,9 @@ import json
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.http import Http404, JsonResponse
-from django.views.decorators.http import require_GET, require_POST
+from django.middleware.csrf import get_token
+from django.urls import reverse
+from django.views.decorators.http import require_GET, require_POST, require_http_methods
 
 from apps.core import roles
 from apps.core.http import json_body
@@ -85,3 +87,48 @@ def handoff(request, org_slug, studio_slug, session_id):
         studio=request.studio, actor=request.user, session=conversation)]
     conversation.save(update_fields=['state', 'authoring_context'])
     return _response(conversation.to_full(), 201)
+
+
+@require_studio_role(roles.DEVELOPER)
+@require_http_methods(['GET', 'POST'])
+@_session_only
+@transaction.atomic
+def report_chat(request, org_slug, studio_slug, slug):
+    from apps.core.impersonation import is_impersonating
+    from apps.core.report_access import report_content_block_reason, visible_reports
+    from apps.orgs.models import OrgAssistantConfig
+    from apps.reports.models import Report
+    from .admission import admit, ChatLimitReached, request_key
+    from .authoring_access import report_pin
+    from .work import lock_scope
+
+    if is_impersonating(request) or not request.org_roles.has_full_studio_visibility(request.studio):
+        raise PermissionDenied
+    if request.method == 'POST':
+        lock_scope()
+    report = visible_reports(request.user, Report.objects.filter(
+        studio=request.studio, slug=slug, kind=Report.KIND_REPORT, present_in_scan=True,
+        native_artifact__isnull=True), request=request).first()
+    if report is None or report_content_block_reason(request.user, report, request=request):
+        raise Http404
+    if not OrgAssistantConfig.objects.filter(
+            org=request.org, enabled=True, actions_enabled=True, share_report_source=True).exists():
+        raise PermissionDenied
+    if request.method == 'GET':
+        get_token(request)
+        return _response({'actor': str(request.user.pk)})
+    try:
+        key = request_key(request)
+        conversation, created = admit(request, key=f'report-chat:{report.pk}:{key}' if key else None,
+            purpose='workspace', scope='full', title=f'Edit {report.name or report.slug}'[:200],
+            authoring_context={'version': 1, 'pins': [report_pin(report)], 'blocked': ''})
+    except (ChatLimitReached, StorageError) as exc:
+        return exc.response()
+    except ValueError as exc:
+        return _response({'error': str(exc)}, 400)
+    if created:
+        conversation.state['_attached_context'] = [context_refs._report_item(
+            report, studio=request.studio, actor=request.user, session=conversation)]
+        conversation.save(update_fields=['state'])
+    url = reverse('studio-chat', kwargs={'org_slug': org_slug, 'studio_slug': studio_slug})
+    return _response({'chat_url': f'{url}?conversation={conversation.pk}&repositoryEdit=1'}, 201 if created else 200)

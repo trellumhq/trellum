@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "first_party_expected": 290,
+  "first_party_expected": 291,
   "routes": [
     {
       "id": "route-000",
@@ -26192,6 +26192,71 @@
         "Read handlers never dispatch, recover or retry mutations. Import admits only bounded read-only repository source; no execution, model, query or Git write. Replacement requires fresh schema-4 exact-file consent and separate browser approval."
       ],
       "adapter_sha256": "e772ea35405796a9ef3af2fe52081de09d81699eae275b76e5eef3780c272ed0",
+      "principal_parameter_overrides": {},
+      "conditional_roles": {}
+    },
+    {
+      "id": "route-report-chat",
+      "pattern": "s/<slug:org_slug>/<slug:studio_slug>/api/assistant/reports/<str:slug>/chat",
+      "name": "studio-assistant-report-chat",
+      "view": "apps.assistant.context_views.report_chat",
+      "first_party": true,
+      "case": "C21",
+      "shard": "L5",
+      "allowed_roles": [
+        "developer",
+        "group-admin",
+        "group-member",
+        "operator",
+        "org-admin",
+        "studio-admin"
+      ],
+      "denied_roles": [
+        "anonymous",
+        "cross-org",
+        "group-selected",
+        "impersonated",
+        "inactive",
+        "private-viewer",
+        "revoked",
+        "viewer",
+        "viewer-full"
+      ],
+      "role_policy": "studio-full-developer-report-source-session-only",
+      "seeded_parameters": {
+        "org_slug": {
+          "value": "alpha"
+        },
+        "studio_slug": {
+          "value": "studio-0"
+        },
+        "slug": {
+          "value": "player-overview"
+        }
+      },
+      "disposition": "non-UI API/asset",
+      "scenarios": [
+        {
+          "method": "GET",
+          "action": null,
+          "planned_node_id": "apps/assistant/tests/test_report_chat_entry.py::test_report_chat_permissions_and_attachment",
+          "verification": "pending"
+        },
+        {
+          "method": "POST",
+          "action": null,
+          "planned_node_id": "apps/assistant/tests/test_report_chat_entry.py::test_report_chat_permissions_and_attachment",
+          "verification": "pending"
+        }
+      ],
+      "verification": "pending",
+      "verified_node_ids": [],
+      "source_sha256": "7ab7f7efe75174b3797ba19b07f749848bd2ad2690b6524f878dac6ffc5598b5",
+      "request_conditions": [
+        "Cookie session, CSRF for POST, full studio developer access, current report visibility and enabled report source and actions. Impersonation is rejected.",
+        "GET checks eligibility. POST admits an owned workspace and attaches only an authorized published report reference."
+      ],
+      "adapter_sha256": "699d9872f8d67f5373fa843aa8ca6749331af9779bc574ab29ead3afaa272509",
       "principal_parameter_overrides": {},
       "conditional_roles": {}
     },
