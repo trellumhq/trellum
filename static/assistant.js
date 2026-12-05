@@ -1225,6 +1225,8 @@
         list_private_revisions: 'Reading private versions',
         read_private_revision: 'Reading a private draft',
         create_private_source: 'Saving a private draft',
+        copy_private_report: 'Copying a private report',
+        rename_private_report: 'Renaming a private report',
         append_private_source: 'Updating a private draft',
         run_private_source: 'Building private work',
         configure_data_source: 'Proposing a data source change',
