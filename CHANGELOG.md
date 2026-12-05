@@ -16,6 +16,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Changed
 
+- The assistant's instructions focus on analysis and reporting, allow brief requested humor, and redirect unrelated advice without querying data.
+
 - Pull request Pages previews run independently of production Pages deployments. Changes limited to approved website templates, media, styles, or the Pages workflow skip the portal runtime jobs. Pages still runs its website tests and exports the site.
 - The previous-release schema check runs two parallel browser shards and a separate Docker host lane, each with its own upgraded database.
 
