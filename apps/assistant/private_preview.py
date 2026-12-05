@@ -161,10 +161,11 @@ def _admit(candidate, *, idempotency_key, renderer, studio, actor, session, repl
     if Job.objects.filter(candidate__run__org_id=studio.org_id).count() >= 8192:
         raise work.WorkLimitReached('Private preparation history is full; discard unneeded work.')
     check_slot_capacity(session.pk, studio.org_id)
-    # Reserve worst-case output space at admission, not just after rendering.
-    work._quota(session, studio.org_id, process.MAX_OUTPUT)
+    # Bound the render by the storage available when the job is admitted.
+    output_limit = min(process.MAX_OUTPUT, work._quota(session, studio.org_id, 1))
     job = Job.objects.create(candidate=candidate, idempotency_key=idempotency_key, binding=binding, renderer=renderer)
-    Slot.objects.create(id=job.pk, organization_id=studio.org_id, conversation_id=session.pk)
+    Slot.objects.create(id=job.pk, organization_id=studio.org_id, conversation_id=session.pk,
+                        reserved_bytes=output_limit)
     work._audit(source, 'preview_accepted', preparation_id=str(job.pk))
     return job
 
@@ -183,9 +184,11 @@ def _claim(identifier):
     token = uuid.uuid4()
     if not Slot.objects.filter(pk=job.pk, started=False).update(started=True, lease_token=token):
         return None
+    reserved_bytes = Slot.objects.values_list('reserved_bytes', flat=True).get(pk=job.pk)
+    output_limit = process.MAX_OUTPUT if reserved_bytes is None else reserved_bytes
     job.state, job.lease_token, job.lease_expires_at = 'running', token, timezone.now() + LEASE
     job.save(update_fields=['state', 'lease_token', 'lease_expires_at'])
-    return job, context, payload
+    return job, context, payload, output_limit
 
 
 def _live(job, context):
@@ -197,10 +200,10 @@ def _live(job, context):
     return fresh.binding == binding
 
 
-def _finish(job, context, result, message=''):
+def _finish(job, context, result, message='', *, output_limit):
     # Serialize/hash the bounded document before taking the private mutation lock.
     size = len(json.dumps(result, ensure_ascii=True).encode()) if result is not None else 0
-    if size > process.MAX_OUTPUT:
+    if size > output_limit:
         raise work.WorkLimitReached('The prepared report exceeds its output limit.')
     digest = work.digest(result) if result is not None else None
     return _finish_prepared(job, context, result, message, size, digest)
@@ -243,15 +246,16 @@ def run_once():
         claimed = _claim(identifier)
         if claimed is None:
             return True
-        job, context, payload = claimed
+        job, context, payload, output_limit = claimed
         if job.renderer != installed.fingerprint:
             raise process.PreviewUnavailable('The installed renderer changed. Start a new preparation.')
-        result = process.render(payload, installed, alive=lambda: _live(job, context), supervision=supervision)
+        result = process.render(payload, installed, alive=lambda: _live(job, context), supervision=supervision,
+                                max_output=output_limit)
         # Rehash installed identity outside the transaction. Never bless output
         # prepared across an upgrade. Delivery independently repeats this check.
         if process.installation().fingerprint != job.renderer:
             raise process.PreviewUnavailable('The installed renderer changed. Start a new preparation.')
-        _finish(job, context, result)
+        _finish(job, context, result, output_limit=output_limit)
     except (PermissionDenied, work.WorkError, process.PreviewUnavailable) as exc:
         message = ERROR if isinstance(exc, PermissionDenied) else str(exc)
         _failed(identifier, message, lease_token=claimed[0].lease_token if claimed else None,

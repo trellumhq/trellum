@@ -24,6 +24,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed
 
+- Workspace Chat resumes completed private report builds when preview storage is low. Previews use the remaining quota, and unavailable previews no longer block the conversation.
 - Private report builds retain their original dataset loader across edits and deliver previews with snapshot annotations and metrics. Bound ratio bars can omit the separate `y` column.
 - Private previews of chart edits can retain the original Store Health theme, filters, annotations, metrics, and charts.
 - Double-clicking Send in Chat keeps the newly started reply running.

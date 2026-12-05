@@ -159,7 +159,7 @@ def test_idempotency_expiry_cancel_and_no_lease_capacity_release(candidate, ctx,
 def test_completion_fences_during_fake_process(candidate, ctx, fast_renderer, monkeypatch, event):
     from trellum.preview.worker import prepare
     job = preview.admit(candidate[2], idempotency_key='one', **ctx)
-    def render(payload, installed, *, alive, supervision=None):
+    def render(payload, installed, *, alive, supervision=None, max_output):
         assert Slot.objects.get(pk=job.pk).started
         if event == 'cancel': preview.cancel(job.pk, **ctx)
         elif event == 'erase': work.discard_work(candidate[0], **ctx)
@@ -327,7 +327,7 @@ def test_source_metadata_authorization_is_bounded_and_never_reads_private_blobs(
 
 def test_unknown_renderer_termination_retains_independent_capacity(candidate,ctx,trusted_install,monkeypatch):
     job=preview.admit(candidate[2],idempotency_key='stop-unknown',**ctx)
-    def failed_stop(payload,installed,*,alive,supervision):
+    def failed_stop(payload,installed,*,alive,supervision,max_output):
         supervision.may_be_running=True
         raise OSError('Synthetic supervisor failure')
     monkeypatch.setattr(process,'render',failed_stop)
@@ -371,7 +371,7 @@ def test_concurrent_admissions_reserve_storage_and_workers_claim_once(candidate,
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
     from django.db import connections
-    settings.TRELLUM_WORK_CHAT_BYTES=process.MAX_OUTPUT+candidate[1].byte_count+candidate[2].byte_count+100
+    settings.TRELLUM_WORK_CHAT_BYTES=process.MAX_OUTPUT+candidate[1].byte_count+candidate[2].byte_count
     gate=Barrier(2)
     def admit(key):
         try:

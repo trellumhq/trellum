@@ -185,11 +185,13 @@ def _audit(work, event, **metadata):
 
 
 def _quota(conversation, org_id, added_bytes, *, preview_reservation=None, added_records=1):
+    """Require room for the addition and return byte headroom before it."""
     from django.db.models import Value
     from .analysis_models import AnalysisCandidate
     from .document_models import PreparedDocumentPreview, WorkspaceCapture
     from .native_activation_models import PrivatePublicationOutput
     from .preview_models import PreparedPreview, PreviewReservation
+    headroom = []
     for rows, prefix, byte_default, row_default in (
         (WorkRevision.objects.filter(work__session=conversation), "CHAT", 16 * MAX_BYTES, 512),
         (WorkRevision.objects.filter(work__org_id=org_id), "ORG", 128 * MAX_BYTES, 8192),
@@ -223,8 +225,11 @@ def _quota(conversation, org_id, added_bytes, *, preview_reservation=None, added
         stats['count'] += res_stats['count'] or 0
         ceiling = max(1, int(getattr(settings, f"TRELLUM_WORK_{prefix}_BYTES", byte_default)))
         count_limit = max(1, int(getattr(settings, f"TRELLUM_WORK_{prefix}_REVISIONS", row_default)))
-        if (stats["total"] or 0) + added_bytes > ceiling or stats["count"] + added_records > count_limit:
+        remaining = ceiling - stats["total"]
+        if added_bytes > remaining or stats["count"] + added_records > count_limit:
             raise WorkLimitReached("Private source storage is full; discard unneeded work.")
+        headroom.append(remaining)
+    return min(headroom)
 
 
 def _inherit_session_recipes(target, pins, source_query_ids, *, studio, actor, session):

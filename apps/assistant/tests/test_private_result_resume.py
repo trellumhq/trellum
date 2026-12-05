@@ -7,12 +7,12 @@ from unittest.mock import Mock
 import pytest
 from django.db import connection, connections
 
-from apps.assistant import llm, private_runs, turns, work, preview_process
-from apps.assistant.models import AssistantSession
-from apps.assistant.preview_models import PreviewPreparation, PreviewReservation
+from apps.assistant import llm, private_preview, private_runs, turns, work, preview_process
+from apps.assistant.models import AgentRun, AssistantSession
+from apps.assistant.preview_models import PreparedPreview, PreviewPreparation, PreviewReservation
 from apps.assistant.private_run_models import PrivateRunContinuation
 from apps.assistant.tests.test_private_results_browser import _start
-from apps.assistant.tests.test_private_authoring import box  # noqa: F401
+from apps.assistant.tests.test_private_authoring import box, create, ctx  # noqa: F401
 from apps.assistant.tests.test_message_sse import fake_llm  # noqa: F401
 from apps.assistant.tests.test_analysis_controller import backend  # noqa: F401
 from apps.assistant.tests.private_preview_fixtures import installed_package, trusted_install, fast_renderer  # noqa: F401
@@ -60,6 +60,69 @@ def test_unavailable_preparation_is_persisted_and_not_automatically_replayed(box
     assert not PreviewPreparation.objects.exists()
     with pytest.raises(work.WorkError): resume(box, accepted)
     assert not PreviewPreparation.objects.exists()
+
+
+@pytest.mark.parametrize(('remaining', 'expected'), [
+    (4 * 1024 * 1024, 'ready'),
+    (1, 'failed'),
+    (0, 'unavailable'),
+])
+def test_separate_report_resume_with_low_preview_quota(
+        box, backend, fast_renderer, fake_llm, login, monkeypatch, settings, remaining, expected):
+    from apps.assistant import context_refs
+    from apps.assistant.tests.test_message_sse import FakeResponse, TextBlock, frames
+
+    original = create(box)
+    ref, = context_refs.choices(kind='work', query='', **ctx(box))['results']
+    box.call_identity = 'separate-report'
+    accepted = _start(box, backend, kind='report', title='Separate Snapshot')
+    assert accepted['work_id'] != original['work_id']
+    box.session.refresh_from_db()
+    box.session.state['_turn_context_refs'] = [{k: ref[k] for k in ('kind', 'id', 'revision')}]
+    box.session.state['_answer_review']['grounded_chat'] = True
+    question, provider_reply, _ = box.session.transcript
+    question['content'] = 'Create a separate private report snapshot titled Separate Snapshot.'
+    thinking = {'type': 'thinking', 'thinking': 'Synthetic reasoning', 'signature': 'synthetic-signature'}
+    box.session.state['_provider']['messages']['1'] = {'blocks': [thinking, *provider_reply['content']]}
+    box.session.save(update_fields=['state'])
+    run = AgentRun.objects.get(pk=accepted['run_id'])
+    stored_bytes = sum(work.WorkRevision.objects.values_list('byte_count', flat=True)) + run.candidates.get().byte_count
+    settings.TRELLUM_WORK_CHAT_BYTES = stored_bytes + remaining
+    render = Mock(wraps=preview_process.render)
+    monkeypatch.setattr(preview_process, 'render', render)
+    calls = fake_llm(FakeResponse([TextBlock('Built the separate snapshot.')]))
+    url = f'/s/{box.studio.org.slug}/{box.studio.slug}/api/assistant/sessions/{box.session.pk}/message'
+    response = login(box.actor).post(url, {'resume_private_run': str(run.pk)}, content_type='application/json')
+    assert response.status_code == 200
+    events = frames(response)
+    result = next(data for event, data in events if event == 'private_result')
+    assert result['work'] == accepted['work_id']
+    assert any(event == 'done' for event, _ in events)
+    assert len(calls) == 1
+    assert any(thinking in message['content'] for message in calls[0]['messages']
+               if isinstance(message['content'], list))
+    box.session.refresh_from_db()
+    assert PrivateRunContinuation.objects.get(run=run).consumed
+    assert '_private_run_pending' not in box.session.state
+    assert '_private_run_continuing' not in box.session.state
+    assert work.WorkRevision.objects.filter(work_id=original['work_id']).count() == 1
+    if expected == 'unavailable':
+        assert result['status'] == 'preview_unavailable' and 'preparation' not in result
+        assert not PreviewPreparation.objects.exists()
+        render.assert_not_called()
+    else:
+        job = PreviewPreparation.objects.get(pk=result['preparation'])
+        assert PreviewReservation.objects.get(pk=job.pk).reserved_bytes == remaining
+        assert private_preview.run_once()
+        assert render.call_args.kwargs['max_output'] == remaining
+        job.refresh_from_db()
+        assert job.state == expected, job.message
+        output = PreparedPreview.objects.filter(preparation=job).first()
+        if expected == 'ready':
+            assert 0 < output.byte_count <= remaining
+        else:
+            assert output is None
+    assert not PreviewReservation.objects.exists()
 
 
 def test_ack_failure_rolls_back_preparation_and_consumption(box, backend, fast_renderer, monkeypatch):

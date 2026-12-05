@@ -250,10 +250,14 @@ def _resume(session, *, actor, studio, run_uuid, provider_identity, renderer=Non
             payload.update(status='analysis_result', validated=True,
                            message='Typed exploratory observations are available through server evidence references.')
         elif renderer is not None:
-            job = private_preview._admit(candidate.pk,
-                idempotency_key='chat-run:' + str(run.pk), renderer=renderer, **context)
-            payload.update(status='preview_preparing', preparation=str(job.pk),
-                           message='Native preparation admitted; validated delivery is still pending.')
+            try:
+                job = private_preview._admit(candidate.pk,
+                    idempotency_key='chat-run:' + str(run.pk), renderer=renderer, **context)
+            except work.WorkLimitReached as exc:
+                payload.update(status='preview_unavailable', message=str(exc))
+            else:
+                payload.update(status='preview_preparing', preparation=str(job.pk),
+                               message='Native preparation admitted; validated delivery is still pending.')
         else:
             payload.update(status='preview_unavailable', message='Native preview preparation is unavailable.')
         private_results.remember(session, ref)
