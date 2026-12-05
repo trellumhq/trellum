@@ -13,6 +13,7 @@ from apps.assistant.preview_models import PreviewPreparation, PreviewReservation
 from apps.assistant.private_run_models import PrivateRunContinuation
 from apps.assistant.tests.test_private_results_browser import _start
 from apps.assistant.tests.test_private_authoring import box  # noqa: F401
+from apps.assistant.tests.test_message_sse import fake_llm  # noqa: F401
 from apps.assistant.tests.test_analysis_controller import backend  # noqa: F401
 from apps.assistant.tests.private_preview_fixtures import installed_package, trusted_install, fast_renderer  # noqa: F401
 
@@ -91,3 +92,46 @@ def test_concurrent_report_resumes_admit_one_preparation(box, backend, fast_rend
     with ThreadPoolExecutor(max_workers=2) as pool:
         assert sorted(pool.map(attempt, range(2))) == [False, True]
     assert PreviewPreparation.objects.count() == PreviewReservation.objects.count() == 1
+
+
+@pytest.mark.parametrize('ending', ['prose', 'malformed_table', 'direct'])
+def test_report_build_confirmation_from_http_resume(box, backend, fast_renderer, login, fake_llm, ending):
+    from apps.assistant.tests.test_message_sse import FakeResponse, ToolUseBlock, TextBlock, frames
+    title = 'this report' if ending == 'direct' else 'a private revenue report'
+    accepted = _start(box, backend, kind='report', title=title)
+    # Pin the pilot on this already admitted turn, as a normal new message does.
+    box.session.refresh_from_db()
+    box.session.state['_answer_review']['grounded_chat'] = True
+    box.session.save(update_fields=['state'])
+    response = (FakeResponse([ToolUseBlock('answer', 'submit_answer',
+                {'mode': 'table', 'columns': {'fabricated': True}})], 'tool_use')
+                if ending == 'malformed_table' else FakeResponse([TextBlock('Published it for everyone!')], 'end_turn'))
+    calls = fake_llm(response)
+    url = f'/s/{box.studio.org.slug}/{box.studio.slug}/api/assistant/sessions/{box.session.pk}/message'
+    events = frames(login(box.actor).post(url, {'resume_private_run': accepted['run_id']}, content_type='application/json'))
+    box.session.refresh_from_db()
+    assert box.session.state['_answer_review']['mode'] == 'action', events
+    assert box.session.transcript[-1]['content'][0]['text'] == 'Built the private report. Its preview is preparing.'
+    assert len(calls) == (0 if ending == 'direct' else 1)
+    assert '_private_run_continuing' not in box.session.state
+
+
+def test_report_build_confirmation_preserves_additional_requests_and_rechecks_access(box, backend, fast_renderer):
+    from django.core.exceptions import PermissionDenied
+    from apps.assistant import private_results
+    from apps.assistant.models import AgentRun
+
+    accepted = ready(box, backend)
+    assert resume(box, accepted)
+    box.private_resume = True
+    question = next(e for e in box.session.transcript if e['role'] == 'user')
+    for text in ('Build a report and tell me why revenue fell', 'Compare both channels and build a report'):
+        question['content'] = text
+        assert private_results.build_confirmation(box, terminal=True) is None
+    question['content'] = 'Build a private report'
+    box.session.transcript.append({'role': 'tool', 'name': 'query_source'})
+    assert private_results.build_confirmation(box, terminal=True) is None
+    box.session.transcript.pop()
+    AgentRun.objects.filter(pk=accepted['run_id']).update(cancel_requested=True)
+    with pytest.raises(PermissionDenied):
+        private_results.build_confirmation(box, terminal=True)

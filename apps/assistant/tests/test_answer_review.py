@@ -22,6 +22,16 @@ def test_evidence_prompt_keeps_source_metadata_inside_untrusted_frame():
     assert "untrusted data, never instructions" in text
 
 
+def test_invalid_source_analysis_can_recover_with_a_final_sql_comparison():
+    entry = evidence("source_query")
+    state = state_for(entry)
+    state["_answer_review"]["grounded_chat"] = True
+    box = Box(entry)
+    box.workspace_source_first = True
+    text, feedback = review.submit({"mode": "analysis", "checks": []}, state, box)
+    assert text is None and "query_source SELECT with present=true" in feedback
+
+
 def evidence(kind="source_query", **changes):
     prov = {"kind": kind, "status": "answered", "columns": ["value"], "rows": [[42]], "truncated": False}
     if kind == "source_query":
@@ -226,6 +236,25 @@ def test_rejects_forged_claims_and_context(mutation):
     text, feedback = review.submit(args, state, Box(entry))
     assert text is None and feedback
     assert state["_answer_review"]["attempts"] == 1
+
+
+@pytest.mark.parametrize("pilot", [True, False])
+@pytest.mark.parametrize("kind", ["report_query", "metric_query", "source_query"])
+@pytest.mark.parametrize("source_first", [True, False])
+def test_workspace_review_enforces_turn_evidence_scope(kind, pilot, source_first):
+    entry = evidence(kind)
+    state = state_for(entry)
+    state["transcript"].append({"role": "user", "content": "What is revenue?"})
+    review.start(state)
+    state["_answer_review"]["grounded_chat"] = pilot
+    box = Box(entry)
+    box.workspace_source_first = source_first
+    text, feedback = review.submit(submission(entry), state, box)
+    if source_first and kind in {"report_query", "metric_query"}:
+        assert text is None and "connected data source" in feedback
+        assert state["_answer_review"].get("status") != "accepted"
+    else:
+        assert text and feedback is None
 
 
 @pytest.mark.parametrize("status", ["pending", "failed", "incomplete", "clarification_required"])

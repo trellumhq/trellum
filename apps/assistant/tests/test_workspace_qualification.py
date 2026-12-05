@@ -9,12 +9,12 @@ import time
 
 import pytest
 
-from apps.assistant import answer_review, llm, private_preview, private_runs
+from apps.assistant import answer_review, context_refs, llm, private_preview, private_runs
 from apps.assistant.candidate_access import read_candidate
 from apps.assistant.models import AssistantSession
 from apps.assistant.tests.private_preview_fixtures import installed_package, trusted_install  # noqa: F401
 from apps.assistant.tests.qualification_journey import Envelope
-from apps.assistant.tests.qualification_workspace import CREATE, EDIT, QUESTION, scripted_provider
+from apps.assistant.tests.qualification_workspace import CREATE, EDIT, QUESTION, RENAME, scripted_provider
 from apps.assistant.tests.test_tools import built  # noqa: F401
 
 EXPECTED = [["android", 50], ["ios", 300]]
@@ -25,7 +25,7 @@ EXPECTED = [["android", 50], ["ios", 300]]
 @pytest.mark.heavy
 @pytest.mark.django_db(transaction=True)
 def test_uncoached_answer_report_and_edit(settings, login, org_admin, studio_tree, assistant_config, built,
-                                          trusted_install, monkeypatch, record_property):
+                                          trusted_install, monkeypatch, record_property, report_row):
     settings.TRELLUM_GROUNDED_CHAT_ORGS = [str(studio_tree.org_id)]
     settings.TRELLUM_ANALYSIS_ENABLED = True
     settings.TRELLUM_ANALYSIS_BACKEND = "docker"
@@ -50,7 +50,7 @@ def test_uncoached_answer_report_and_edit(settings, login, org_admin, studio_tre
                 yield json.loads(frame.split(b"\ndata: ", 1)[1])
 
     try:
-        for phase, prompt in (("answer", QUESTION), ("build", CREATE), ("edit", EDIT)):
+        for phase, prompt in (("answer", QUESTION), ("build", CREATE), ("edit", EDIT), ("rename", RENAME)):
             start = time.monotonic()
             calls = envelope.calls
             request_bytes = envelope.request_bytes
@@ -58,7 +58,11 @@ def test_uncoached_answer_report_and_edit(settings, login, org_admin, studio_tre
             try:
                 first_text = None
                 events = []
-                for frame in send({"message": prompt}):
+                body = {"message": prompt}
+                if phase == "answer":
+                    selected = context_refs._report_item(report_row, **context)
+                    body["context_refs"] = [{k: selected[k] for k in ("kind", "id", "revision")}]
+                for frame in send(body):
                     events.append(frame)
                     if frame["type"] == "text_delta" and first_text is None:
                         first_text = time.monotonic() - start
@@ -97,11 +101,15 @@ def test_uncoached_answer_report_and_edit(settings, login, org_admin, studio_tre
                         first_revision = revision
                         assert revision.number == 1 and len(components) == 1
                     else:
-                        assert revision.number == 2 and revision.parent_id == first_revision.pk
+                        assert revision.number == (2 if phase == "edit" else 3) and revision.parent_id == first_revision.pk
                         assert work.pk == first_revision.work_id
                         chart = next(c["options"] for c in components if c["type"] == "BarChart")
                         assert (chart["x"], chart["y"]) == ("platform", "revenue")
                         assert sorted(datasets[chart["df"]]) == EXPECTED
+                        first_revision = revision
+                        if phase == "rename":
+                            assert document["title"] == "Monetization Revenue Summary"
+                            assert "Monetization Revenue Summary" in preview["html"]
                     row["first_useful_seconds"] = round(time.monotonic() - start, 3)
                 row["outcome"] = "passed"
             finally:

@@ -411,8 +411,8 @@ def tool_admission(toolbox, name, args):
     return _tool_admission(toolbox, name, args)
 
 
-_PRIVATE_EFFECT_TOOLS = frozenset({'create_private_source', 'append_private_source', 'run_private_source', 'save_private_table_report'})
-_SOURCE_EFFECT_TOOLS = frozenset({'describe_source', 'query_source', 'fetch_api_source', 'read_tabular_source'})
+_PRIVATE_EFFECT_TOOLS = frozenset({'create_private_source', 'append_private_source', 'rename_private_report', 'run_private_source', 'save_private_table_report'})
+_SOURCE_EFFECT_TOOLS = frozenset({'describe_source', 'query_source', 'compare_source_periods', 'fetch_api_source', 'read_tabular_source'})
 _PROPOSAL_TOOLS = frozenset({'configure_data_source', 'test_data_source', 'run_report', 'publish_repo_changes', 'create_alert', 'update_alert'})
 
 
@@ -788,7 +788,7 @@ def reconcile(session):
             revision = work._revision(invocation.result['revision_id'], source)
             work.provenance_for((), inherited=revision.provenance, **context)
             result = invocation.result
-        elif target.get('name') in ('describe_source', 'query_source', 'fetch_api_source', 'read_tabular_source'):
+        elif target.get('name') in _SOURCE_EFFECT_TOOLS:
             key = hashlib.sha256(json.dumps([str(record.generation), record.response_identity, record.call_id]).encode()).hexdigest()
             query = SourceQuery.objects.filter(session_id=row.pk, idempotency_key=key).first()
             if query is None:
@@ -797,6 +797,7 @@ def reconcile(session):
             from .source_queries import public_result
             result = public_result(query, studio=row.studio, actor=row.user, session=row)
             pending = {'id': str(query.pk), 'tool_use_id': record.call_id,
+                       **({'present': True} if target['name'] == 'compare_source_periods' and len(calls) == 1 else {}),
                        'status_url': status_url(row.studio, row, str(query.pk))}
         else:
             continue

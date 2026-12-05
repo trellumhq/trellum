@@ -49,13 +49,17 @@ AUTHORING_SCHEMAS = [
             {"work_id": {"type": "string"}, "revision_id": {"type": "string"}}, ["work_id", "revision_id"]),
     _schema("create_private_source", "Save private Trellum report source, Analysis document (reports/<slug>/report.yaml + content.md or slides.yaml), or root analysis.py. For Analysis documents, pass capture_ids of the attached evidence captures referenced as evidence/<stem>.png. Read package guidance first. Saving does not Keep, share, publish, or write Git.",
             {"files": FILES, "source_query_ids": QUERY_IDS, "capture_ids": CAPTURE_IDS}, ["files"], write=True),
+    _schema("rename_private_report", "Change an existing private report's display title while preserving its source, table, charts, and data. For title edits use this tool directly. Build the returned revision with run_private_source.",
+            {"work_id": {"type": "string"}, "expected_revision": {"type": "string"},
+             "title": {"type": "string", "minLength": 1, "maxLength": 200}},
+            ["work_id", "expected_revision", "title"], write=True),
     _schema("append_private_source", "Save a complete replacement file set as the next private revision when the user requests an edit. Supply the exact expected latest revision. Omit source_query_ids or capture_ids to inherit from the parent revision; [] selects none. Saving an Analysis document queues an isolated preview automatically.",
             {"work_id": {"type": "string"}, "expected_revision": {"type": "string"}, "files": FILES, "source_query_ids": QUERY_IDS, "capture_ids": CAPTURE_IDS},
             ["work_id", "expected_revision", "files"], write=True),
-    _schema("save_private_table_report", "Save an editable private snapshot report from the latest accepted report-query table, using its verified result ID and hash. Supply work_id and expected_revision to update the same report draft with the accepted table or a freshly re-queried grouping of its source report. Call run_private_source with the returned IDs to build it.",
+    _schema("save_private_table_report", "Save an editable private snapshot report from the latest accepted PostgreSQL or report-query table. Call with empty arguments to create it from that exact result. Supply work_id and expected_revision to update the same report draft with the accepted table or a freshly re-queried grouping of its source report. Call run_private_source with the returned IDs to build it.",
             {"tool_result_id": {"type": "string", "maxLength": 200}, "evidence_hash": {"type": "string", "maxLength": 64},
              "work_id": {"type": "string"}, "expected_revision": {"type": "string"}},
-            ["tool_result_id", "evidence_hash"], write=True),
+            [], write=True),
     _schema("run_private_source", "Request execution of an exact private Python report or analysis.py revision. Never call this for kind: analysis documents (those preview automatically on save). Never claim a result or retry an uncertain execution.",
             {"work_id": {"type": "string"}, "revision_id": {"type": "string"},
              "kind": {"type": "string", "enum": ["analysis", "report"]}},
@@ -197,6 +201,41 @@ def _snapshot_bounds(ids, context):
             raise work.WorkError("Inherited query inputs exceed the 8 MiB execution limit.")
 
 
+def _rename_report(args, context):
+    from trellum.preview.analysis_document import parse_bounded_yaml
+    import yaml
+
+    title = args["title"].strip()
+    if not 1 <= len(title) <= 200 or not title.isprintable():
+        raise work.WorkError("Use a single-line report title of up to 200 characters.")
+    files = work.read_revision(args["work_id"], args["expected_revision"], **context)["files"]
+    manifests = [f for f in files if f["path"].split("/")[-1] == "report.yaml"]
+    if len(manifests) != 1 or work.source_kind(files) not in {"report", "analysis_document"}:
+        raise work.WorkError("Choose a private report revision with one report.yaml manifest.")
+    manifest = manifests[0]
+    content = manifest["content"]
+    try:
+        config = parse_bounded_yaml(content)
+        if not isinstance(config, dict):
+            raise ValueError
+        node = yaml.compose(content, Loader=yaml.SafeLoader)
+        quoted = json.dumps(title, ensure_ascii=False)
+        name = next((value for key, value in node.value if key.value == "name"), None)
+        if name is None:
+            # Data-only manifests may omit the title or use a flow mapping.
+            config["name"] = title
+            updated = yaml.safe_dump(config, allow_unicode=True, sort_keys=False)
+        else:
+            start, end = name.start_mark.index, name.end_mark.index
+            newline = "\n" if content[start:end].endswith("\n") else ""
+            updated = content[:start] + quoted + newline + content[end:]
+        if parse_bounded_yaml(updated) != {**config, "name": title}:
+            raise ValueError
+    except (ValueError, yaml.YAMLError):
+        raise work.WorkError("The report manifest cannot be renamed safely.") from None
+    return [{**f, "content": updated} if f is manifest else f for f in files]
+
+
 @transaction.atomic
 def mutate(toolbox, name, args):
     work.lock_scope()
@@ -209,16 +248,23 @@ def mutate(toolbox, name, args):
             or type(call) is not str or not 1 <= len(call) <= 200):
         raise work.WorkError("Private writes require a durable provider response and call identity.")
     from . import table_reports
-    if name == table_reports.NAME:
-        files, snapshot = table_reports.prepare(toolbox, args, context)
-        pins = access.merge(pins, [snapshot])
+    edit_target = getattr(toolbox, "private_edit_work_id", None)
+    if edit_target and args.get("work_id") != edit_target:
+        raise work.WorkError("Edit the current private report using its work ID and expected revision.")
+    table_query_ids = None
+    if name == "rename_private_report":
+        files = _rename_report(args, context)
+    elif name == table_reports.NAME:
+        files, snapshot, table_query_ids = table_reports.prepare(toolbox, args, context)
+        if snapshot:
+            pins = access.merge(pins, [snapshot])
     else:
         files = _ordinary(args["files"])
     expected = uuid.UUID(args["expected_revision"]) if "expected_revision" in args else None
     kind = work.source_kind(files)
     if "capture_ids" in args and kind != "analysis_document":
         raise work.WorkError("capture_ids can only be passed when saving an Analysis document (kind: analysis).")
-    selected = args.get("source_query_ids", [])
+    selected = table_query_ids if table_query_ids is not None else args.get("source_query_ids", [])
     if not isinstance(selected, list) or len(selected) > 16:
         raise work.WorkError("Select at most 16 successful source queries from this chat.")
     try:
@@ -239,7 +285,7 @@ def mutate(toolbox, name, args):
     # IDs select inputs; only server-resolved policies provide authority.
     pins = work.provenance_for(selected, inherited=pins, **context)
     normalized = {"files": files}
-    if "source_query_ids" in args:
+    if table_query_ids is not None or "source_query_ids" in args:
         normalized["source_query_ids"] = selected
     if "capture_ids" in args:
         normalized["capture_ids"] = selected_capture_ids
@@ -297,7 +343,7 @@ def mutate(toolbox, name, args):
         if selected:
             raise work.WorkError("source_query_ids is not used for Analysis documents (kind: analysis).")
         selected = []
-    elif 'source_query_ids' in args:
+    elif table_query_ids is not None or 'source_query_ids' in args:
         selected = selection(selected, pins)
     elif parent is not None:
         selected = selection(parent.snapshot_query_ids, pins)

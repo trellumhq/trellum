@@ -13,6 +13,7 @@ NAME = "save_private_table_report"
 ROOT = "reports/query-result/"
 INPUT = ROOT + "result_input.py"
 MARKER = "# Trellum private table input: "
+SQL_MARKER = "# Trellum private PostgreSQL table input: "
 SOURCE = """import pandas as pd
 from trellum import BaseReport
 from trellum.components import DataTable
@@ -58,7 +59,12 @@ def snapshot_pin(recipe):
 
 
 def private_only(revision):
-    if any(p["id"].startswith("table:") for p in revision.provenance):
+    from .authoring_models import PrivateInvocation
+    # SQL snapshots use ordinary source grants. Keep the report's private
+    # origin even when a later source edit replaces its generated loader.
+    if (any(p["id"].startswith("table:") for p in revision.provenance)
+            or PrivateInvocation.objects.filter(session_id=revision.work.session_id, tool=NAME,
+                expected_revision__isnull=True, result__work_id=str(revision.work_id)).exists()):
         raise work.WorkError("This report uses a private chat snapshot and cannot be published.")
 
 
@@ -123,19 +129,78 @@ def _check_regroup(original, updated):
             raise work.WorkError("The regrouped totals do not reconcile with the original result.")
 
 
+def _sql_report(toolbox, args, context, entry, columns):
+    from . import source_presentation, source_queries, source_tools
+
+    ref = answer_review.reference(entry)
+    job = source_presentation.recheck(toolbox, ref)
+    payload = source_queries.public_result(job, actor=toolbox.actor, studio=toolbox.studio, session=toolbox.session)
+    prov = source_tools.evidence(job, payload)
+    if (not prov or answer_review.digest(prov) != ref["evidence_hash"] or columns != prov["columns"]
+            or not 1 <= len(columns) <= 16 or prov["truncated"] or prov["preview_truncated"]
+            or prov["rows_returned"] != len(prov["rows"])):
+        raise work.WorkError("Select the complete, unchanged PostgreSQL table answer.")
+    key = str(job.pk)
+    loader = (SQL_MARKER + key + "\n"
+              "import json\nimport os\nfrom pathlib import Path\n\n\n"
+              "def load_snapshot():\n"
+              f'    path = Path(os.environ["TRELLUM_SNAPSHOTS_DIR"]) / "{key}.json"\n'
+              '    result = json.loads(path.read_text(encoding="utf-8"))\n')
+    if entry["name"] == "compare_source_periods":
+        from .source_periods import measure_label
+        try:
+            issue = source_presentation.comparison_table_issue(entry, job, columns, prov["rows"])
+        except (TypeError, ValueError, ArithmeticError):
+            raise work.WorkError("Select the original accepted period comparison.") from None
+        if issue:
+            raise work.WorkError("The accepted comparison has no measured table to save.")
+        title = measure_label(entry["input"]["value_column"])
+        loader += (
+            f'    measure = {title!r}\n'
+            '    ps, pe, previous, cs, ce, current, change, percent = result["rows"][0]\n'
+            '    rows = [["Current", cs, ce, current], ["Previous", ps, pe, previous]]\n'
+            '    summary = "A change could not be calculated because a period has no measured total."\n'
+            '    if change is not None:\n'
+            '        summary = f"{measure} change: {change}" + (f" ({percent}%)" if percent is not None else "")\n'
+            '    return {"table": {"columns": ["Period", "From", "Through", measure], "data": rows},\n'
+            '            "source": summary + " · Exploratory PostgreSQL result, executed at " + result["executed_at"]}\n'
+        )
+    else:
+        loader += (
+            '    return {"table": {"columns": result["columns"], "data": result["rows"]},\n'
+            '            "source": "Exploratory PostgreSQL result, executed at " + result["executed_at"]}\n'
+        )
+    if "work_id" in args:
+        files = work.read_revision(args["work_id"], args["expected_revision"], **context)["files"]
+        if not any(f["path"] == INPUT and f["content"] == loader for f in files):
+            raise work.WorkError("Edit the draft using its original query snapshot.")
+    else:
+        files = [{"path": ROOT + "report.yaml", "content": MANIFEST},
+                 {"path": ROOT + "generator.py", "content": SOURCE}, {"path": INPUT, "content": loader}]
+    return files, None, [key]
+
+
 def prepare(toolbox, args, context):
     """Only accepted projections, or a fresh regrouping of the same draft's report."""
     if not enabled(toolbox):
         raise PermissionDenied("Private table reports are unavailable.")
+    if args.keys() - {"tool_result_id", "evidence_hash", "work_id", "expected_revision"}:
+        raise work.WorkError("Select only the accepted table as the report input.")
     edit = "work_id" in args
     if edit != ("expected_revision" in args):
         raise work.WorkError("Provide both the work and expected revision for an edit.")
     entries = toolbox.session.state["transcript"]
-    identity = {k: args[k] for k in ("tool_result_id", "evidence_hash")}
-    table = next((e for e in reversed(entries[-200:]) if e.get("role") == "assistant"
-                  and e.get("_answer_evidence")), {})
-    columns = table.get("_answer_table_columns") if table.get("_answer_evidence") == [identity] else None
     start = max(0, len(entries) - 200)
+    table_idx = next((i for i in range(len(entries) - 1, start - 1, -1) if entries[i].get("role") == "assistant"
+                      and entries[i].get("_answer_evidence")), None)
+    table = entries[table_idx] if table_idx is not None else {}
+    accepted = table.get("_answer_evidence", [])
+    identity = {k: args[k] for k in ("tool_result_id", "evidence_hash") if k in args}
+    if not identity and not edit and len(accepted) == 1:
+        identity = accepted[0]
+    if set(identity) != {"tool_result_id", "evidence_hash"}:
+        raise work.WorkError("Select the latest accepted table answer with both result identifiers or omit both for creation.")
+    columns = table.get("_answer_table_columns") if accepted == [identity] else None
     if columns is None:
         if not edit:
             raise work.WorkError("Select the latest accepted table answer.")
@@ -146,12 +211,19 @@ def prepare(toolbox, args, context):
         if not latest_ref or any(latest_ref[k] != v for k, v in identity.items()):
             raise work.WorkError("Select the latest successful report query from this question.")
     # IDs may repeat across provider rounds. Bind the execution and its cells.
-    idx = next((i for i in range(len(entries) - 1, start - 1, -1) if entries[i].get("role") == "tool"
-                and entries[i].get("name") == "query_report_data" and entries[i].get("tool_use_id") == args["tool_result_id"]
-                and (answer_review.reference(entries[i]) or {}).get("evidence_hash") == args["evidence_hash"]), None)
+    end = table_idx if columns is not None else len(entries)
+    idx = next((i for i in range(end - 1, start - 1, -1) if entries[i].get("role") == "tool"
+                and entries[i].get("name") in {"query_report_data", "query_source", "compare_source_periods"}
+                and entries[i].get("tool_use_id") == identity["tool_result_id"]
+                and (answer_review.reference(entries[i]) or {}).get("evidence_hash") == identity["evidence_hash"]), None)
     if idx is None:
-        raise work.WorkError("Use an exact authorized report-query result.")
+        raise work.WorkError("Use an exact authorized report or PostgreSQL table result.")
     prov = entries[idx]["provenance"]
+    if prov["kind"] == "source_query":
+        if columns is None or any(e.get("role") == "tool" and e.get("name") in answer_review._DATA_READS
+                                  for e in entries[table_idx + 1:]):
+            raise work.WorkError("Select the latest accepted PostgreSQL table answer.")
+        return _sql_report(toolbox, args, context, entries[idx], columns)
     version = prov.get("private_report_version")
     if not version or version != report_version(toolbox.studio, prov["report"]):
         raise work.WorkError("The source report changed. Query it again.")
@@ -179,7 +251,7 @@ def prepare(toolbox, args, context):
     else:
         files = [{"path": ROOT + "report.yaml", "content": MANIFEST},
                  {"path": ROOT + "generator.py", "content": SOURCE}, _result_files(recipe)]
-    return files, pin
+    return files, pin, None
 
 
 def parse_recipe(content):

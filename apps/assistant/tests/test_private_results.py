@@ -37,6 +37,25 @@ def box(ctx):
     return SimpleNamespace(session=ctx['session'], actor=ctx['actor'], studio=ctx['studio'])
 
 
+def test_source_first_skips_report_derived_candidates(ctx, report_row, monkeypatch):
+    from apps.assistant import authoring_access
+    from apps.assistant.tests import test_analysis_results
+
+    source_ref, _, _ = disclosed(ctx)
+    _, revision = work.create_work(**ctx, files=[{'path': 'analysis.py', 'content': '# fixture'}],
+                                   dependencies=[authoring_access.report_pin(report_row)])
+    original = test_analysis_results.synthetic_candidate
+    monkeypatch.setattr(test_analysis_results, 'synthetic_candidate',
+                        lambda *a, **kw: original(*a, revision=revision, **kw))
+    report_ref, _, _ = disclosed(ctx)
+    toolbox = box(ctx)
+    toolbox.workspace_source_first = True
+    assert {e['provenance']['candidate'] for e in results.evidence(toolbox)} == {source_ref['candidate']}
+    toolbox.workspace_source_first = False
+    assert {e['provenance']['candidate'] for e in results.evidence(toolbox)} == {
+        source_ref['candidate'], report_ref['candidate']}
+
+
 def test_multiple_tables_exact_identity_and_no_raw_store(ctx):
     ref, _, _ = disclosed(ctx)
     data = results.read(ref, **ctx)['data']

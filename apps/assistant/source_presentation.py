@@ -1,11 +1,14 @@
 """Display the bounded worker result of one authorized PostgreSQL read."""
+from decimal import Decimal
+
 from django.core.exceptions import PermissionDenied
 
 from . import answer_review, source_queries, source_tools
 from .models import SourceQuery
 
-READS = {"query_source", "fetch_api_source", "read_tabular_source", "private_analysis_table",
-         "query_metric", "query_report_data"}
+SQL_READS = {"query_source", "compare_source_periods"}
+READS = SQL_READS | {"fetch_api_source", "read_tabular_source", "private_analysis_table",
+                    "query_metric", "query_report_data"}
 
 
 def current_entry(state):
@@ -14,7 +17,7 @@ def current_entry(state):
     if len(transcript) - start > 200:
         return None
     reads = [entry for entry in transcript[start:] if entry.get("role") == "tool" and entry.get("name") in READS]
-    if not reads or reads[-1]["name"] != "query_source":
+    if not reads or reads[-1]["name"] not in SQL_READS:
         return None
     latest = reads[-1]
     result = latest.get("provenance") or {}
@@ -38,7 +41,7 @@ def current_entry(state):
                 and prior == {"kind": "source_route", "source_id": source_id}
                 and state["_answer_review"].get("routed_source_id") == source_id):
             continue
-        if previous["name"] != "query_source" or previous.get("input", {}).get("source_id") != source_id:
+        if previous["name"] not in SQL_READS or previous.get("input", {}).get("source_id") != source_id:
             return None
         if previous.get("is_error") and not prior:
             continue
@@ -74,6 +77,53 @@ def recheck(toolbox, ref):
     return job
 
 
+def comparison_table_issue(entry, job, columns, rows):
+    from trellum.data.assistant_query import validate_query
+    from .source_access import effective_relations
+    from .source_periods import COMPARISON_COLUMNS, comparison_sql
+
+    args = entry["input"]
+    if (validate_query(comparison_sql(args), effective_relations(job.grant)) != job.sql
+            or tuple(columns) != COMPARISON_COLUMNS or len(rows) != 1):
+        raise ValueError("The saved query does not match the requested period comparison.")
+    previous_start, previous_end, previous, current_start, current_end, current, change, percent = rows[0]
+    if current_end is None:
+        return "The source has no dated observations for this comparison."
+    if any(n is not None and not Decimal(str(n)).is_finite() for n in (previous, current, change, percent)):
+        return "The source returned a non-finite value. A change could not be calculated."
+    return None
+
+
+def _period_comparison(entry, job, columns, rows):
+    from .source_periods import measure_label
+    issue = comparison_table_issue(entry, job, columns, rows)
+    if issue:
+        return [issue]
+    args = entry["input"]
+    previous_start, previous_end, previous, current_start, current_end, current, change, percent = rows[0]
+
+    def amount(value):
+        if value is None:
+            return "No measured total"
+        number = Decimal(str(value))
+        rendered = format(number, ",f") if abs(number.adjusted()) < 128 else str(number)
+        return answer_review.escaped(rendered)
+
+    measure = answer_review.escaped(measure_label(args["value_column"]))
+    if change is None:
+        headline = "A change could not be calculated because a period has no measured total."
+    else:
+        delta = Decimal(str(change))
+        headline = f"{measure} was unchanged."
+        if delta:
+            direction = "increased" if delta > 0 else "decreased"
+            percentage = "" if percent is None else f" ({amount(Decimal(str(percent)).copy_abs())}%)"
+            headline = f"{measure} {direction} by {amount(delta.copy_abs())}{percentage}."
+    return [headline, "", f"| Period | From | Through | {measure} |", "| --- | --- | --- | --- |",
+            f"| Current | {current_start} | {current_end} | {amount(current)} |",
+            f"| Previous | {previous_start} | {previous_end} | {amount(previous)} |"]
+
+
 def submission(args, state, toolbox):
     # A model may repeat the displayed cells or write a caption. Only the
     # authorized worker payload is rendered. Scope and selection remain binding.
@@ -93,14 +143,21 @@ def submission(args, state, toolbox):
         raise PermissionDenied("This source query result has changed.")
     columns, rows = prov["columns"], prov["rows"]
     lines = []
-    if rows:
+    if entry["name"] == "compare_source_periods":
+        lines = _period_comparison(entry, job, columns, rows)
+    elif rows:
         def line(values):
             return "| " + " | ".join(answer_review.escaped(cell) for cell in values) + " |"
         lines.extend([line(columns), "| " + " | ".join("---" for _ in columns) + " |"])
         lines.extend(line(row) for row in rows)
     else:
         lines.append("The executed query returned no rows.")
-    lines.append("\n" + answer_review.source_summary(ref["context"]))
+    if entry["name"] == "compare_source_periods":
+        show = answer_review.escaped
+        lines.append(f"\nCalculated from {show(prov['source_name'])} by summing {show(entry['input']['value_column'])} "
+                     f"in {show(entry['input']['relation'])} across all records in each date range.")
+    else:
+        lines.append("\n" + answer_review.source_summary(ref["context"]))
     text = "\n".join(lines)
     if len(text.encode()) > answer_review.MAX_BYTES:
         raise ValueError("The SQL result exceeds the display budget. Narrow the query.")

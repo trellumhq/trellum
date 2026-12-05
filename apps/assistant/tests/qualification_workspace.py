@@ -3,7 +3,8 @@ import json
 
 QUESTION = "How much revenue came from each platform?"
 CREATE = "Turn that into a report."
-EDIT = "Add a bar chart to that report."
+EDIT = "Add a chart."
+RENAME = "Rename this private report to Monetization Revenue Summary and rebuild it. Keep the existing table and data."
 DEMO_QUESTION = "How much revenue came from each platform in the checkout experiment?"
 
 
@@ -45,7 +46,7 @@ def scripted_provider(config, messages, system, schemas, *, report_slug="player-
             args = {"mode": "help", "text": "The private report has built and its preview is being prepared."}
         else:
             args = {"mode": "limitation", "text": "A prepared preview is unavailable."}
-    elif last.get("name") in {"save_private_table_report", "append_private_source"}:
+    elif last.get("name") in {"save_private_table_report", "append_private_source", "rename_private_report"}:
         saved = _result(last)
         name, args = "run_private_source", {
             "work_id": saved["work_id"], "revision_id": saved["revision_id"], "kind": "report",
@@ -64,7 +65,11 @@ def scripted_provider(config, messages, system, schemas, *, report_slug="player-
         name, args = "append_private_source", {
             "work_id": draft["work_id"], "expected_revision": draft["revision_id"], "files": files,
         }
-    elif normalized == EDIT.rstrip(".").casefold() and draft:
+    elif normalized == RENAME.rstrip(".").casefold() and draft:
+        name, args = "rename_private_report", {
+            "work_id": draft["work_id"], "expected_revision": draft["revision_id"], "title": "Monetization Revenue Summary",
+        }
+    elif normalized in {EDIT.rstrip(".").casefold(), "add a bar chart to that report"} and draft:
         name, args = "read_private_revision", {"work_id": draft["work_id"], "revision_id": draft["revision_id"]}
 
     yield {

@@ -1172,6 +1172,7 @@
         suggest_source_access_request: 'Preparing access request card',
         describe_source: 'Inspecting data source schema',
         query_source: 'Running an exploratory query',
+        compare_source_periods: 'Comparing periods in the data source',
         fetch_api_source: 'Reading API data source',
         read_tabular_source: 'Reading tabular data source',
         list_metrics: 'Checking approved metrics',

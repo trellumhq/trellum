@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import uuid
 
 from django.core.exceptions import PermissionDenied
@@ -21,6 +22,14 @@ SOURCE_SCHEMAS = [
     _schema("list_data_sources", "List data sources you may read (PostgreSQL databases, read-only HTTP APIs, uploaded/repo files, Google Sheets, and OneDrive/SharePoint files). Source IDs are grant IDs. Use search to narrow a truncated list.", {"search": {"type": "string"}}),
     _schema("describe_source", "Read source schema metadata: table and column names/types for a PostgreSQL source, or sheet/tab names, column headers, inferred types, and row counts for a file, Google Sheets, or OneDrive/SharePoint source. Starts a durable read; the application waits or resumes automatically. Call only ONE source read tool per turn (never in parallel). Never query or read a source before understanding its schema.",
             {"source_id": {"type": "integer"}}, ["source_id"]),
+    _schema("compare_source_periods", "Compare two adjacent equal-length calendar periods from one authorized PostgreSQL "
+            "relation. Use a documented additive numeric measure and DATE column, summing all rows without filters. "
+            "End at the latest source date unless an explicit end date is requested. Returns dates, totals, change "
+            "and percentage change together as the final answer. For filtered, joined or differently defined metrics use query_source.",
+            {"source_id": {"type": "integer"}, "relation": {"type": "string", "description": "schema.table"},
+             "date_column": {"type": "string"}, "value_column": {"type": "string"},
+             "days": {"type": "integer", "minimum": 1, "maximum": 366}, "end_date": {"type": "string"}},
+            ["source_id", "relation", "date_column", "value_column", "days"]),
     _schema("query_source", "Run ONE read-only PostgreSQL analytical SELECT or CTE per turn against an authorized PostgreSQL source (never call multiple query_source, describe_source, fetch_api_source, or read_tabular_source tools in parallel — wait for the result first). Use schema-qualified table names (e.g. analytics.sales) discovered via describe_source, and return scalar columns only: JSON/array aggregators such as jsonb_agg, json_agg, array_agg, string_agg, and jsonb_build_array are not allowed. Use canonical metric definitions where available; otherwise explain the calculation. Each query fetches up to 5,000 rows (2 MiB) into the full sandbox snapshot (snapshots/<query UUID>.json) while returning a compact preview of the first 50 rows (plus total_rows and preview_truncated) in chat, so multi-dimensional breakdowns run cleanly in a single query without chunking or packing rows. The application handles waiting; do not repeatedly submit the same query.",
             {"source_id": {"type": "integer"}, "sql": {"type": "string"}}, ["source_id", "sql"]),
     _schema("fetch_api_source", "Run ONE read-only HTTPS request per turn against an authorized HTTP API data source (never call multiple source read tools in parallel — wait for the result first). Credentials are injected securely by the worker and never exposed to the model or sandbox. Specify a path starting with '/', optional scalar query params, optional json_path (dot-separated path such as 'rates', 'daily', 'data.results', or '1' to select a nested array/object), and optional method='POST' + JSON body only when allow_post is true. Results are normalized into up to 5,000 scalar rows (2 MiB) saved as a full sandbox snapshot (snapshots/<query UUID>.json) with a 50-row chat preview.",
@@ -43,6 +52,12 @@ def available(toolbox):
                 and not toolbox.is_report_bound and not toolbox.report_id)
 
 
+def period_comparison_available(toolbox):
+    return bool(available(toolbox) and getattr(toolbox, "grounded_chat_enabled", False)
+                and (getattr(toolbox, "workspace_source_first", False)
+                     or (toolbox.session.state.get("_answer_review") or {}).get("routed_source_id")))
+
+
 def remember_grants(toolbox, grants):
     from apps.assistant.source_access import policy_fingerprint
     pins = toolbox.session.state.setdefault("_source_policies", {})
@@ -58,13 +73,100 @@ def remember_grants(toolbox, grants):
 
 _REPORT_READS = {"list_reports", "get_report_details", "query_report_data",
                  "list_metrics", "get_metric_definition", "query_metric"}
-_PG_READS = {"describe_source", "query_source"}
+_PG_READS = {"describe_source", "query_source", "compare_source_periods"}
 _OTHER_READS = _REPORT_READS | (SOURCE_NAMES - _PG_READS)
+
+
+_REPORT_NOUN = re.compile(r"\b(?:reports?|dashboards?)\b", re.I)
+_NEW_REPORT = re.compile(
+    r"\b(?:make|create|build|generate|draft|prepare|design|write|give me)\b"
+    r"[^.!?;]{0,80}?\b(?:report|dashboard)\b|\b(?:a|new) (?:report|dashboard) (?:on|of|for|about)\b", re.I)
+_REPORT_FOLLOWUP = re.compile(
+    r"\b(?:it|its|them|those|instead)\b|\b(?:this|that|same) (?:one|view|table|chart|result|breakdown)\b|"
+    r"\b(?:this|that)\s*(?:[.?!]|$)|\b(?:this|that) (?:into|a)\b|"
+    r"^(?:and |what about |how about |split |break (?:down|out) |add |remove |filter |group |sort )", re.I)
+
+
+def workspace_route(toolbox, message, refs):
+    """Select the turn's data tools before prompt assembly; resume its saved choice."""
+    if not available(toolbox):
+        return
+    state = toolbox.session.state
+    if message is not None:
+        text = message.strip()
+        previous = state.get("_workspace_report_turn")
+        if previous is None:
+            # Conversations predating this switch can still continue an accepted report answer.
+            review = state.get("_answer_review") or {}
+            ids = {ref.get("tool_result_id") for ref in review.get("evidence", [])}
+            previous = review.get("status") == "accepted" and any(
+                entry.get("role") == "tool" and entry.get("tool_use_id") in ids
+                and (entry.get("provenance") or {}).get("kind") in {"report_query", "metric_query"}
+                for entry in state.get("transcript", [])[-200:])
+        followup = bool(previous and _REPORT_FOLLOWUP.search(text))
+        state.pop("_private_edit_work_id", None)
+        if re.match(r"^(?:(?:please|can you|could you)\s+)*(?:add|remove|change|edit|rename|replace|move)\b", text, re.I):
+            transcript = state.get("transcript", [])
+            start = (state.get("_answer_review") or {}).get("start", len(transcript))
+            # The prior turn's resolved result or a selected draft identifies the work; prose cannot.
+            recent = next((entry["private_result"] for entry in reversed(transcript[max(start, len(transcript) - 200):])
+                           if entry.get("name") == "run_private_source" and entry.get("role") == "tool"
+                           and (entry.get("private_result") or {}).get("kind") == "report"), None)
+            if refs:
+                target = refs[0].get("work_id") if len(refs) == 1 and refs[0].get("output_kind") == "report" else None
+            else:
+                target = recent.get("work") if recent else None
+                followup |= bool(recent)
+            if target:
+                state["_private_edit_work_id"] = target
+        source_requested = re.search(
+            r"\b(?:from|using|use|query|check) (?:the |our |a )?(?:database|warehouse|data sources?|connected source)\b"
+            r"|\b(?:without|ignore|avoid|do not use|don't use|instead of) (?:the |a |any )?(?:reports?|dashboards?)\b", text, re.I)
+        report_ref = any(ref["kind"] == "report" or
+                         ref["kind"] == "work" and ref.get("output_kind") == "report" for ref in refs)
+        if source_requested:
+            use_report = False
+        elif report_ref:
+            use_report = True
+        elif _NEW_REPORT.search(text):
+            # Creation uses source data unless an existing report is its input.
+            use_report = bool(followup and not refs or re.search(
+                r"\b(?:from|using|based on)\b.*\b(?:report|dashboard)\b", text, re.I)
+                or _named_report(toolbox, text))
+        elif _REPORT_NOUN.search(text):
+            use_report = True
+        else:
+            use_report = bool(followup and not refs) or _named_report(toolbox, text)
+        state["_workspace_report_turn"] = use_report
+    toolbox.private_edit_work_id = state.get("_private_edit_work_id")
+    toolbox.workspace_source_first = not state.get("_workspace_report_turn", False)
+
+
+def _named_report(toolbox, text):
+    # Match a quoted or referenced title/slug. Do not treat arbitrary mentions
+    # of business terms in a question as requests to use their namesake reports.
+    from django.db.models import Q
+    from django.db.models.functions import Lower
+    from .context_refs import _reports
+    quoted = re.findall(r"""["`“]([^"`”]{1,200})["`”]""", text)
+    match = re.search(r"\b(?:from|using|open|show me|look at|in|according to) (?:the )?([^?!,;]{1,200})", text, re.I)
+    titles = {part.lower() for part in quoted[:8]}
+    bare = text.strip(" .?!")
+    if "-" in bare or (" " in bare and not text.endswith("?")):
+        titles.add(bare.lower())
+    if match:
+        parts = match[1].strip(" .?!").lower().split()[:16]
+        titles.update(" ".join(parts[:end]) for end in range(1, len(parts) + 1))
+    titles = {title for title in titles if 0 < len(title) <= 200}
+    if not titles:
+        return False
+    return _reports(toolbox.studio, toolbox.actor, toolbox.session).alias(
+        title=Lower("name"), report_slug=Lower("slug")).filter(Q(title__in=titles) | Q(report_slug__in=titles)).exists()
 
 
 def route_attached_source(toolbox, review):
     source_id = getattr(toolbox, "attached_source_id", None)
-    if source_id and available(toolbox):
+    if source_id and available(toolbox) and getattr(toolbox, "workspace_source_first", True):
         from .source_access import resolve_grant
         grant = resolve_grant(toolbox.studio, toolbox.actor, source_id, session=toolbox.session)
         if grant.datasource.type == "postgres":
@@ -90,7 +192,7 @@ def routed_schemas(tools, review):
 
 
 def route_read(toolbox, name, args):
-    if not getattr(toolbox, "grounded_chat_enabled", False) or not available(toolbox):
+    if not available(toolbox):
         return
     review = toolbox.session.state.get("_answer_review")
     if review is None or name not in (_OTHER_READS | _PG_READS):
@@ -102,6 +204,8 @@ def route_read(toolbox, name, args):
         from .source_access import resolve_grant
         resolve_grant(toolbox.studio, toolbox.actor, source_id, session=toolbox.session)
     else:
+        if not getattr(toolbox, "grounded_chat_enabled", False):
+            return
         slug = args.get("slug")
         if name not in _REPORT_READS or not isinstance(slug, str) or not slug or getattr(toolbox, "context_refs", None):
             return
@@ -280,7 +384,12 @@ def execute(toolbox, name, args):
         if toolbox.session.state.get('_private_run_pending'):
             raise PermissionDenied('A private run continuation is outstanding.')
         key = getattr(toolbox, "source_call_id", None) or uuid.uuid4().hex
-        if name == "fetch_api_source":
+        if name == "compare_source_periods":
+            if not period_comparison_available(toolbox):
+                raise PermissionDenied("This source comparison is unavailable in this conversation.")
+            from .source_periods import comparison_sql
+            admit_kind, admit_sql = "query", comparison_sql(args)
+        elif name == "fetch_api_source":
             spec = {"method": args.get("method") or "GET", "path": args.get("path"), "query": args.get("query") or {}}
             if args.get("body") is not None:
                 spec["body"] = args["body"]
@@ -318,7 +427,7 @@ def execute(toolbox, name, args):
     except source_queries.QueryAdmissionError as exc:
         return "Error: " + (str(exc) or "Invalid source read request.")
     except ValueError as exc:
-        if name in ("fetch_api_source", "read_tabular_source"):
+        if name in ("fetch_api_source", "read_tabular_source", "compare_source_periods"):
             return "Error: " + (str(exc) or "Invalid source read request.")
         return ("Error: This source query is not supported. Use one read-only PostgreSQL SELECT/CTE returning "
                 "scalar columns only (no jsonb_agg, json_agg, array_agg, string_agg, or JSON/array types) "

@@ -9,10 +9,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Added
 
-- Pilot organizations can receive a table and optional chart directly from a single report or approved metric query. Chat renders the returned cells and checks the query scope before delivery. In a workspace, authors can turn a report-query table into a private draft, build its preview, and edit that draft in the same conversation.
+- Pilot organizations can receive a table and optional chart directly from a single report or approved metric query. Chat renders the returned cells and checks the query scope before delivery. Workspace authors can turn a PostgreSQL or report-query table into a private report, open its preview, and edit the same draft.
+- The Chat pilot can compare two periods directly in PostgreSQL and show their dates, totals and change.
 
 ### Fixed
 
+- Workspace Chat queries authorized data sources by default. Published report data is available when asking about a report.
+- Chat confirms a successful private report build from the worker result. Renaming a draft preserves its data and creates a revision of the same report.
 - Pilot Chat can display a successful report query even if the model omits its presentation details. A completed PostgreSQL read can also return its authorized rows directly to the conversation.
 - Workspace Chat recognizes when a PostgreSQL source name was submitted as a report and directs the read to the authorized database. Report reads with date bounds now require a date column.
 - Private report workers identify their own build containers during recovery, so installations sharing a Docker host can build reports concurrently.

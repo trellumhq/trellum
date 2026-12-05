@@ -1,5 +1,6 @@
 """Small durable result references and bounded, freshly authorized hydration."""
 import json
+import re
 
 from django.core.exceptions import PermissionDenied
 from django.urls import reverse
@@ -126,6 +127,68 @@ def descriptor(ref, *, studio, session):
                 'session_id': session.pk, 'candidate_id': ref['candidate']})}
 
 
+def build_confirmation(toolbox, *, terminal=False):
+    """Confirm only the report produced by this resume, after the last requested tool."""
+    session = getattr(toolbox, 'session', None)
+    delivery = getattr(session, '_private_result_delivery', None)
+    if not getattr(toolbox, 'private_resume', False) or not delivery or delivery.get('kind') != 'report':
+        return None
+    state = session.state
+    review = state['_answer_review']
+    entries = state['transcript']
+    question = next((e.get('content') for e in reversed(entries)
+                     if e.get('role') == 'user' and not e.get('_internal')), '')
+    if not isinstance(question, str):
+        return None
+    # Short build commands are already complete. For richer requests wait for
+    # the provider to finish, and leave analytical or additional tasks open.
+    if not re.fullmatch(r'(?:please )?(?:re)?build (?:it|(?:this|that|the|my) (?:private )?(?:report|draft))[.!]?',
+                        question.strip(), re.I):
+        action = re.match(
+            r"\s*(?:(?:please|can you|could you|would you|I (?:want|need) you to)\s+)*"
+            r"(?:build|rebuild|create|make|turn|convert|rename|edit|update|add)\b", question, re.I)
+        further_request = re.search(
+            r"\b(?:then|also|separately|and)\s+(?:please\s+)?(?:tell|explain|show|calculate|compare|analy[sz]e|publish|share|send|create|make)\b"
+            r"|[?].+|\b(?:why|how much|how many|what (?:is|was|are|were))\b", question, re.I)
+        if not terminal or not action or further_request:
+            return None
+    tool = next((e for e in reversed(entries[review['start']:]) if e.get('role') == 'tool' and not e.get('_internal')), {})
+    if tool.get('name') != 'run_private_source' or tool.get('is_error') or tool.get('private_result') != delivery:
+        return None
+    args = tool.get('input') or {}
+    ref = next((r for r in state.get('_private_results', []) if r['candidate'] == delivery['candidate']
+                and r['kind'] == args.get('kind') == 'report' and r['work'] == args.get('work_id')
+                and r['revision'] == args.get('revision_id')), None)
+    if not ref:
+        return None
+    context = dict(studio=toolbox.studio, actor=toolbox.actor, session=session)
+    from . import private_runs
+    run = private_runs.status(ref['run'], **context)
+    if (run['state'] != 'succeeded' or run['cancel_requested'] or run['kind'] != 'report'
+            or run['revision_id'] != ref['revision'] or run['work_id'] != ref['work']):
+        raise PermissionDenied(ERROR)
+    check_history(**context)
+    text = 'Built the private report.'
+    if delivery.get('preparation'):
+        from . import private_preview
+        job = private_preview.status(delivery['preparation'], **context)
+        if job['candidate'] != ref['candidate']:
+            raise PermissionDenied(ERROR)
+        if job['state'] in private_preview.ACTIVE:
+            text += ' Its preview is preparing.'
+        elif job['state'] == 'ready':
+            text += ' Its preview is ready.'
+        else:
+            text += ' Its preview is unavailable.'
+    elif delivery.get('status') == 'preview_unavailable':
+        text += ' Its preview is unavailable.'
+    else:
+        return None
+    review.update(status='accepted', mode='action', evidence=[], clarification=None, charts=None)
+    state.pop('_private_run_continuing', None)
+    return text
+
+
 def evidence(toolbox):
     """Transient evidence entries, never persisted as provider tool messages."""
     session = getattr(toolbox, 'session', None)
@@ -133,12 +196,16 @@ def evidence(toolbox):
         return []
     check_history(session, studio=toolbox.studio, actor=toolbox.actor)
     # Authorization above covers tombstones too; never hydrate erased bytes.
-    expired = set(str(pk) for pk in AnalysisCandidate.objects.filter(
+    candidates = AnalysisCandidate.objects.filter(
         pk__in=[r['candidate'] for r in session.state.get('_private_results', [])],
-        data_expired_at__isnull=False).values_list('pk', flat=True))
+        data_expired_at__isnull=True)
+    source_first = getattr(toolbox, 'workspace_source_first', False)
+    eligible = {str(pk) for pk, pins in candidates.values_list('pk', 'provenance')
+                if not source_first or not any(
+                    pin['id'].startswith(('report:', 'report-source:', 'table:')) for pin in pins)}
     entries, size = [], 0
     for ref in reversed(session.state.get('_private_results', [])[-4:]):
-        if ref['kind'] != 'analysis' or ref['candidate'] in expired:
+        if ref['kind'] != 'analysis' or ref['candidate'] not in eligible:
             continue
         result = read(ref, studio=toolbox.studio, actor=toolbox.actor, session=session)
         batch = []

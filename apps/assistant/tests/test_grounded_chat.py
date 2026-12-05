@@ -152,3 +152,57 @@ def test_scalar_prose_fallback_excludes_incomplete_or_unrelated_work():
     prov["truncated"] = False
     state["transcript"].append({"role": "tool", "name": "create_private_source", "tool_use_id": "action"})
     assert answer_review.current_report_table(state, scalar_only=True) is None
+
+
+def test_explicit_report_boolean_delivers_aggregate_in_one_call(settings, monkeypatch):
+    settings.TRELLUM_GROUNDED_CHAT_ORGS = ["88"]
+    monkeypatch.setattr(journey, "CONFIG", replace(journey.CONFIG, org_id="88"))
+    args = {"slug": "monetization", "dataset_id": "rev", "metrics": [{"column": "total_revenue", "agg": "sum"}]}
+    prov = journey.evidence("report_query", **answer_review.query_context("query_report_data", args),
+                            columns=["total_revenue"], rows=[[525877.0]])
+    toolbox = journey.Box(prov)
+    toolbox.workspace_source_first = False
+    events, state, calls, _ = journey.run(monkeypatch, [[response([
+        tool(dict(args, present=True), name="query_report_data")])]], box=toolbox)
+    assert len(calls) == 1
+    offered = next(s for s in calls[0][2] if s["name"] == "query_report_data")["input_schema"]
+    assert offered["properties"]["present"]["type"] == "boolean" and "present" in offered["required"]
+    assert state["_answer_review"]["mode"] == "table" and r"525877\.0" in journey.rendered(events)
+
+
+def test_explicit_report_boolean_false_is_exploration(settings, monkeypatch):
+    settings.TRELLUM_GROUNDED_CHAT_ORGS = ["88"]
+    monkeypatch.setattr(journey, "CONFIG", replace(journey.CONFIG, org_id="88"))
+    toolbox = box()
+    toolbox.workspace_source_first = False
+    read = query()
+    read["input"]["present"] = False
+    events, state, calls, _ = journey.run(monkeypatch, [[response([read])],
+        journey.submit_response({"mode": "limitation", "text": "The requested breakdown is unavailable."})], box=toolbox)
+    assert len(calls) == 2 and state["_answer_review"]["mode"] == "limitation"
+    assert "42" not in journey.rendered(events)
+
+
+def test_report_presentation_never_discards_model_scope_or_malformed_columns():
+    import pytest
+    from apps.assistant import grounded_chat
+    from apps.assistant.transport import TransportError
+
+    for presentation in ["false", None, {"columns": None}, {"columns": ["value"], "context": {"filters": {}}}]:
+        read = query()
+        read["input"]["present"] = presentation
+        with pytest.raises(TransportError):
+            grounded_chat.validation_response(response([read]), [])
+
+
+def test_explicit_report_direct_boolean_must_match_executed_filters(settings, monkeypatch):
+    settings.TRELLUM_GROUNDED_CHAT_ORGS = ["88"]
+    monkeypatch.setattr(journey, "CONFIG", replace(journey.CONFIG, org_id="88"))
+    toolbox = box()
+    toolbox.workspace_source_first = False
+    read = query()
+    read["input"].update(present=True, filters={"country": "NL"})
+    events, state, calls, _ = journey.run(monkeypatch, [[response([read])],
+        journey.submit_response({"mode": "limitation", "text": "The filter was unavailable."})], box=toolbox)
+    assert len(calls) == 2 and state["_answer_review"]["mode"] == "limitation"
+    assert "42" not in journey.rendered(events)

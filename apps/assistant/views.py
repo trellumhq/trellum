@@ -805,6 +805,8 @@ def session_message(request, org_slug, studio_slug, session_id):  # noqa: ARG001
             answer_bytes = 0
             from datetime import datetime
             question_clock = session.state.get("_question_clock")
+            from .source_tools import workspace_route
+            workspace_route(toolbox, message, resolved)
             system_blocks = build_system_prompt(toolbox, now=datetime.fromisoformat(question_clock) if question_clock else None)
             turns.check(session)
             next_turn_check = time.monotonic() + 1.0

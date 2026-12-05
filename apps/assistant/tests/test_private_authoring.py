@@ -253,6 +253,28 @@ def test_regroup_rejects_changed_scope_or_incomplete_totals(change, message):
         table_reports._check_regroup(original, updated)
 
 
+def test_rename_only_changes_manifest_name_and_preserves_edit_target(box):
+    saved = create(box, [FILES[0], {**FILES[1], "content": "# user note\nname: Example # title\nslug: example\n"}])
+    original = WorkRevision.objects.get(pk=saved["revision_id"])
+    box.private_edit_work_id = saved["work_id"]
+    assert "create_private_source" not in {schema["name"] for schema in box.schemas}
+    with pytest.raises(work.WorkError, match="Edit the current"):
+        create(box)
+    box.call_identity = "rename"
+    args = {"work_id": saved["work_id"], "expected_revision": saved["revision_id"], "title": 'Revenue: "Net"'}
+    renamed = tools.mutate(box, "rename_private_report", args)
+    assert tools.mutate(box, "rename_private_report", args) == renamed
+    r = WorkRevision.objects.get(pk=renamed["revision_id"])
+    assert r.parent_id == original.pk and r.work_id == original.work_id
+    by_path = {f["path"]: f["content"] for f in r.content}
+    assert by_path[FILES[0]["path"]] == SOURCE
+    assert by_path[FILES[1]["path"]] == f'# user note\nname: {json.dumps(args["title"])} # title\nslug: example\n'
+    box.call_identity = "stale-rename"
+    with pytest.raises(work.WorkError):
+        tools.mutate(box, "rename_private_report", {**args, "title": "Another title"})
+    assert PrivateWork.objects.count() == 1 and WorkRevision.objects.count() == 2
+
+
 def test_identity_argument_conflict_does_not_write(box):
     create(box)
     changed = [{**FILES[0], "content": SOURCE + "# changed\n"}, FILES[1]]
@@ -877,3 +899,74 @@ def test_selected_snapshot_cumulative_bytes_are_bounded(source_context, assistan
     with pytest.raises(work.WorkError, match='8 MiB'):
         tools.mutate(box, 'create_private_source', {'files': ANALYSIS_FILES, 'source_query_ids': [str(q.pk) for q in queries]})
     assert not WorkRevision.objects.exists() and not PrivateInvocation.objects.exists()
+
+
+@pytest.mark.parametrize("compare", [False, True])
+def test_save_private_sql_table_uses_only_bound_durable_snapshot(source_context, assistant_config, settings, tmp_path, monkeypatch, compare):
+    from apps.assistant import answer_review, source_queries, source_tools, table_reports
+    from apps.assistant.models import SourceQuery
+    from apps.assistant.query_recipes import snapshot_bytes
+    from apps.assistant.tests.test_private_work import expire_query_result
+
+    studio, user, session, grant = source_context
+    settings.TRELLUM_GROUNDED_CHAT_ORGS = [str(studio.org_id)]
+    OrgAssistantConfig.objects.filter(pk=assistant_config.pk).update(actions_enabled=True)
+    box = make_box(studio, user, session)
+    sql = "SELECT total FROM analytics.sales"
+    args = {"source_id": grant.pk, "sql": sql}
+    columns, rows = ["total"], [["17585.63"]]
+    if compare:
+        from apps.assistant.source_periods import comparison_sql, COMPARISON_COLUMNS
+        from trellum.data.assistant_query import validate_query
+        args = dict(source_id=grant.pk, relation="analytics.sales", date_column="day", value_column="net_sales_usd", days=7)
+        sql = validate_query(comparison_sql(args), grant.relations)
+        columns = list(COMPARISON_COLUMNS)
+        rows = [["2026-11-21", "2026-11-27", "52675.00", "2026-11-28", "2026-12-04", "52451.00", "-224.00", "-0.43"]]
+    job = SourceQuery.objects.create(studio=studio, org=studio.org, user=user, session=session, grant=grant,
+        state="succeeded", kind="query", sql=sql, finished_at=timezone.now(), policy_fingerprint=policy_fingerprint(grant), result={
+            "columns": columns, "rows": rows, "truncated": False, "elapsed_ms": 1,
+            "query": sql, "executed_at": timezone.now().isoformat()})
+    payload = source_queries.public_result(job, **ctx(box))
+    entry = {"role": "tool", "name": "compare_source_periods" if compare else "query_source", "tool_use_id": "read-answered",
+             "input": args, "provenance": source_tools.evidence(job, payload)}
+    ref = answer_review.reference(entry)
+    identity = {k: ref[k] for k in ("tool_result_id", "evidence_hash")}
+    table = {"role": "assistant", "_answer_evidence": [identity], "_answer_table_columns": columns}
+    session.state["transcript"] = [entry, table]
+    saved = tools.mutate(box, table_reports.NAME, {})
+    rev = WorkRevision.objects.get(pk=saved["revision_id"])
+    assert rev.snapshot_query_ids == [str(job.pk)]
+    assert {"id": str(job.pk), "policy": job.policy_fingerprint} in rev.provenance
+    loader = next(f["content"] for f in rev.content if f["path"] == table_reports.INPUT)
+    assert "17585.63" not in str(rev.content) and sql not in str(rev.content)
+    monkeypatch.setenv("TRELLUM_SNAPSHOTS_DIR", str(tmp_path))
+    (tmp_path / f"{job.pk}.json").write_bytes(snapshot_bytes(job.result))
+    namespace = {}
+    exec(compile(loader, "result_input.py", "exec"), namespace)
+    loaded = namespace["load_snapshot"]()
+    if compare:
+        assert loaded["table"] == {"columns": ["Period", "From", "Through", "Net sales USD"],
+                                   "data": [["Current", "2026-11-28", "2026-12-04", "52451.00"],
+                                            ["Previous", "2026-11-21", "2026-11-27", "52675.00"]]}
+        assert "-224.00 (-0.43%)" in loaded["source"]
+        assert "52451" not in loader and "2026-11-28" not in loader
+    else:
+        assert loaded["table"] == {"columns": ["total"], "data": [["17585.63"]]}
+    with pytest.raises(work.WorkError, match="cannot be published"):
+        table_reports.private_only(rev)
+    with pytest.raises(work.WorkError):
+        tools.mutate(box, table_reports.NAME, {"tool_result_id": str(job.pk), "evidence_hash": identity["evidence_hash"]})
+    table["_answer_evidence"] = [identity, identity]
+    with pytest.raises(work.WorkError):
+        tools.mutate(box, table_reports.NAME, {})
+    table["_answer_evidence"] = [identity]
+    changed = edit(box, saved, FILES)
+    with pytest.raises(work.WorkError, match="cannot be published"):
+        table_reports.private_only(WorkRevision.objects.get(pk=changed["revision_id"]))
+    grant.users.clear()
+    with pytest.raises(PermissionDenied):
+        tools.mutate(box, table_reports.NAME, {})
+    grant.users.add(user)
+    expire_query_result(job)
+    with pytest.raises(PermissionDenied):
+        tools.mutate(box, table_reports.NAME, {})

@@ -244,7 +244,8 @@ def reference(entry):
     if (entry.get("role") != "tool" or entry.get("is_error") or not isinstance(prov, dict)
             or prov.get("status") != "answered"
             or (entry.get("name"), prov.get("kind")) not in {
-                ("query_source", "source_query"), ("fetch_api_source", "source_query"),
+                ("query_source", "source_query"), ("compare_source_periods", "source_query"),
+                ("fetch_api_source", "source_query"),
                 ("read_tabular_source", "source_query"),
                 ("query_metric", "metric_query"),
                 ("query_report_data", "report_query"), ("private_analysis_table", "analysis_result")}
@@ -1161,7 +1162,7 @@ def query_context(name, args):
                            if date_column else None)}
 
 
-_DATA_READS = {"query_source", "fetch_api_source", "read_tabular_source", "private_analysis_table",
+_DATA_READS = {"query_source", "compare_source_periods", "fetch_api_source", "read_tabular_source", "private_analysis_table",
                "query_metric", "query_report_data"}
 
 
@@ -1361,11 +1362,24 @@ def submit(args, state, toolbox):
         else:
             from .private_results import evidence
             text, refs, checks = _check_submission(args, state, evidence(toolbox))
+        if getattr(toolbox, "workspace_source_first", False) and any(
+            ref["context"]["kind"] in {"report_query", "metric_query"} for ref in refs
+        ):
+            raise ValueError("Answer this workspace question using a connected data source.")
     except (ValueError, KeyError, TypeError, OverflowError, RecursionError) as exc:
         # All error text is authored here or in the schema validator, never a
         # source value, draft, tool argument or provider exception.
         reason = str(exc) if isinstance(exc, ValueError) else "Use the declared submission schema."
-        return reject(state, reason, session_id=session_id, mode=args.get("mode") if isinstance(args, dict) else None)
+        mode = args.get("mode") if isinstance(args, dict) else None
+        text, feedback = reject(state, reason, session_id=session_id, mode=mode)
+        if (feedback and mode == "analysis" and review.get("grounded_chat")
+                and getattr(toolbox, "workspace_source_first", False)
+                and any(entry.get("name") == "query_source" and (entry.get("provenance") or {}).get("status") == "answered"
+                        for entry in state["transcript"][max(review["start"], len(state["transcript"]) - 200):])):
+            feedback = (f"Answer review rejected. {reason} For a numerical comparison, combine the observations "
+                        "in one final query_source SELECT with present=true. Include dates, values and change in "
+                        "the returned columns. Trellum will deliver those rows directly. Use submit_answer for interpretation.")
+        return text, feedback
     recheck(toolbox, refs)
     clarify_payload = None
     charts_payload = None

@@ -584,6 +584,8 @@ class AssistantToolbox:
         from . import table_reports
         if schema.get("name") in AUTHORING_NAMES and not authoring_available(self):
             return False
+        if schema.get("name") == "create_private_source" and getattr(self, "private_edit_work_id", None):
+            return False
         if schema.get("name") == table_reports.NAME and not table_reports.enabled(self):
             return False
         from apps.assistant.metric_tools import METRIC_NAMES, available as metrics_available

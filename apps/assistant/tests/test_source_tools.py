@@ -136,7 +136,7 @@ def test_source_read_prompt_and_tool_contract_agree(source_context, may_write):
     box = toolbox(source_context)
     box.may_write = may_write
     schemas = {schema['name']: schema for schema in box.schemas}
-    assert source_tools.SOURCE_NAMES <= schemas.keys()
+    assert source_tools.SOURCE_NAMES - schemas.keys() == {"compare_source_periods"}
     prompt = build_system_prompt(box)[0]['text']
     assert 'Read-only source queries do not need portal' in prompt
     assert 'Never infer\ncurrent capability from an earlier assistant refusal' in prompt
@@ -162,6 +162,21 @@ def test_prompt_supplies_fresh_authorized_inventory_without_model_discovery(sour
     box.session.refresh_from_db()
     with pytest.raises(PermissionDenied):
         source_tools.check_history(box.session, actor=box.actor, studio=box.studio)
+
+
+def test_source_first_prompt_uses_source_inventory_without_reading_built_reports(source_context, monkeypatch):
+    from apps.assistant import metric_context, system_prompt
+
+    def unexpected_read(*args):
+        pytest.fail("A source question attempted to read a report catalog.")
+
+    box = toolbox(source_context)
+    box.workspace_source_first = True
+    monkeypatch.setattr(system_prompt, "build_catalog", unexpected_read)
+    monkeypatch.setattr(metric_context, "registry_text", unexpected_read)
+    blocks = system_prompt.build_system_prompt(box)
+    assert "authorized data sources" in blocks[0]["text"] and "DATA CATALOG" not in blocks[0]["text"]
+    assert '"name": "warehouse"' in blocks[1]["text"]
 
 
 def test_prompt_discovery_does_not_replace_historical_permission_pin(source_context):
@@ -324,10 +339,10 @@ def test_grounded_postgres_table_after_worker_resume(source_context, source, fak
     sql = "SELECT day, SUM(amount) AS revenue FROM analytics.sales GROUP BY day"
     args = {"source_id": grant.pk, "sql": sql}
     if approach != "submit_table":
-        args["present"] = {}
+        args["present"] = True if approach == "coverage_first" else {}
     responses = [FakeResponse([ToolUseBlock("sql1", "query_source", args)], "tool_use")]
     if approach == "coverage_first":
-        probe = {"source_id": grant.pk, "sql": "SELECT MIN(day), MAX(day) FROM analytics.sales"}
+        probe = {"source_id": grant.pk, "sql": "SELECT MIN(day), MAX(day) FROM analytics.sales", "present": False}
         responses.insert(0, FakeResponse([ToolUseBlock("coverage", "query_source", probe)], "tool_use"))
     elif approach == "source_as_report":
         mistaken = {"slug": ds.name, "dataset_id": "analytics.sales",
@@ -339,8 +354,12 @@ def test_grounded_postgres_table_after_worker_resume(source_context, source, fak
     calls = fake_llm(*responses)
     client = login(user)
     url = f"/s/{studio.org.slug}/{studio.slug}/api/assistant/sessions/{session.pk}/message"
-    question = "how is the revenue" if approach == "source_as_report" else "What is the daily revenue?"
+    question = "How is revenue in the warehouse report?" if approach == "source_as_report" else "What is the daily revenue?"
     events = frames(client.post(url, {"message": question}, content_type="application/json"))
+    if approach != "source_as_report":
+        query_schema = next(t["input_schema"] for t in calls[0]["tools"] if t["name"] == "query_source")
+        assert query_schema["properties"]["present"]["type"] == "boolean"
+        assert "present" in query_schema["required"]
     if approach == "source_as_report":
         redirected = next(data for name, data in events if name == "tool_result" and data["id"] == "wrong_tool")
         assert redirected["is_error"]
@@ -364,6 +383,8 @@ def test_grounded_postgres_table_after_worker_resume(source_context, source, fak
     assert "invented" not in text and "11111" not in text
     assert answer_review.escaped("2026-01-01") in text and "Exploratory source query" in text
     assert len(calls) == len(responses)
+    assert all("present" not in entry["input"] for entry in session.transcript
+               if entry.get("name") == "query_source" and entry["role"] == "tool")
     ref = answer_review.reference(next(e for e in session.transcript if e.get("tool_use_id") == "sql1"))
     grant.users.clear()
     with pytest.raises(PermissionDenied):
@@ -387,7 +408,7 @@ def test_source_presentation_refuses_incomplete_or_ambiguous_evidence(source_con
         altered = deepcopy(state)
         altered["transcript"][0]["provenance"].update(overrides)
         assert not source_presentation.available(altered)
-    for name in ("query_source", "query_metric", "query_report_data", "fetch_api_source", "read_tabular_source"):
+    for name in ("query_source", "compare_source_periods", "query_metric", "query_report_data", "fetch_api_source", "read_tabular_source"):
         assert not source_presentation.available({**state, "transcript": [entry, {**entry, "name": name}]})
     forged = deepcopy(state)
     forged["transcript"][0]["provenance"]["rows"] = [[987]]
@@ -445,23 +466,170 @@ def test_report_slug_routes_only_one_authorized_source_for_this_question(source_
     assert not box.session.state["_answer_review"]
 
 
-def test_signed_single_source_limits_first_provider_call(source_context, fake_llm, login, settings):
+@pytest.mark.parametrize("pilot", [True, False])
+def test_signed_single_source_limits_first_provider_call(source_context, fake_llm, login, settings, pilot):
     from apps.assistant import context_refs
 
     studio, actor, session, grant = source_context
-    settings.TRELLUM_GROUNDED_CHAT_ORGS = {str(studio.org_id)}
+    settings.TRELLUM_GROUNDED_CHAT_ORGS = {str(studio.org_id)} if pilot else set()
     item = context_refs.choices(kind="source", query="", studio=studio, actor=actor, session=session)["results"][0]
     ref = {key: item[key] for key in ("kind", "id", "revision")}
     finish = FakeResponse([ToolUseBlock("help", "submit_answer",
         {"mode": "help", "text": "Ask a question about this source."})], "tool_use")
+    calls = fake_llm(finish, finish, finish)
+    endpoint = f"/s/{studio.org.slug}/{studio.slug}/api/assistant/sessions/{session.pk}/message"
+    client = login(actor)
+    for message, refs in [("What can I ask?", [ref]), ("What can I ask?", []),
+                          ("Open the published sales report", [ref])]:
+        frames(client.post(endpoint, {"message": message, "context_refs": refs},
+                           content_type="application/json"))
+    first, following, explicit = [{tool["name"]: tool for tool in call["tools"]} for call in calls]
+    assert first["query_source"]["input_schema"]["properties"]["source_id"]["enum"] == [grant.pk]
+    assert "query_report_data" not in first
+    assert "query_report_data" in explicit
+    assert "query_report_data" not in following
+    assert "enum" not in following["query_source"]["input_schema"]["properties"]["source_id"]
+
+
+def test_edit_just_built_source_first_report_without_selecting_it(source_context):
+    box = toolbox(source_context)
+    source_tools.workspace_route(box, "Build a report about sales", [])
+    assert box.workspace_source_first
+    state = box.session.state
+    state["transcript"] = [{"role": "user", "content": "Build a report about sales"},
+                           {"role": "tool", "name": "run_private_source", "private_result": {"kind": "report", "work": "target"}}]
+    state["_answer_review"] = {"start": 0}
+    source_tools.workspace_route(box, "Add a chart", [])
+    assert not box.workspace_source_first and box.private_edit_work_id == "target"
+    source_tools.workspace_route(box, "How are sales this week?", [])
+    assert box.workspace_source_first
+    state["_answer_review"] = {"start": len(state["transcript"])}
+    source_tools.workspace_route(box, "Add a chart", [])
+    assert box.workspace_source_first
+
+
+def test_workspace_report_selection_and_scope(source_context):
+    from apps.reports.models import Report
+
+    box = toolbox(source_context)
+    Report.objects.create(studio=box.studio, slug="sales-overview", name="Sales Overview", present_in_scan=True)
+    Report.objects.create(studio=box.studio, slug="revenue", name="Revenue", present_in_scan=True)
+    for message, refs, source_first in [
+        ("Revenue?", [], True),
+        ("How is our revenue this week?", [], True),
+        ("Build a report about our sales", [], True),
+        ("Show the published Sales report", [], False),
+        ("Split it by region", [], False),
+        ("How is revenue this week?", [], True),
+        ("What does revenue look like in Sales Overview this week?", [], False),
+        ("Make that into a report", [], False),
+        ("How is revenue?", [{"kind": "report"}], False),
+        ("Add a chart", [{"kind": "work", "output_kind": "report"}], False),
+        ("Show the published Sales report", [{"kind": "source"}], False),
+        ("from the database instead", [], True),
+        ("Use the database instead of a report", [], True),
+    ]:
+        source_tools.workspace_route(box, message, refs)
+        assert box.workspace_source_first is source_first, message
+        assert ("query_report_data" in {t["name"] for t in box.schemas}) == (not source_first)
+        if source_first:
+            assert "not available" in box.execute("query_report_data", {"slug": "sales-overview"})
+    resumed = toolbox(source_context)
+    source_tools.workspace_route(resumed, None, [])
+    assert resumed.workspace_source_first
+
+
+@pytest.mark.parametrize("pilot", [True, False])
+def test_workspace_source_tools_with_no_grant_and_no_report_fallback(source_context, fake_llm, login, settings, pilot):
+    studio, actor, session, grant = source_context
+    settings.TRELLUM_GROUNDED_CHAT_ORGS = {str(studio.org_id)} if pilot else set()
+    grant.users.clear()
+    finish = FakeResponse([ToolUseBlock("help", "submit_answer",
+        {"mode": "help", "text": "Ask a studio administrator for data access."})], "tool_use")
     calls = fake_llm(finish, finish)
     endpoint = f"/s/{studio.org.slug}/{studio.slug}/api/assistant/sessions/{session.pk}/message"
     client = login(actor)
-    for refs in ([ref], []):
-        frames(client.post(endpoint, {"message": "What can I ask?", "context_refs": refs},
-                           content_type="application/json"))
-    first, following = [{tool["name"]: tool for tool in call["tools"]} for call in calls]
-    assert first["query_source"]["input_schema"]["properties"]["source_id"]["enum"] == [grant.pk]
-    assert "query_report_data" not in first
-    assert "query_report_data" in following
-    assert "enum" not in following["query_source"]["input_schema"]["properties"]["source_id"]
+    for message in ("How is the revenue?", "Which reports are available?"):
+        frames(client.post(endpoint, {"message": message}, content_type="application/json"))
+    offered = [{tool["name"] for tool in call["tools"]} for call in calls]
+    assert {"list_data_sources", "query_source", "read_tabular_source"} <= offered[0]
+    assert ("compare_source_periods" in offered[0]) == pilot
+    assert "compare_source_periods" not in offered[1]
+    assert not source_tools._REPORT_READS.intersection(offered[0])
+    assert {"list_reports", "query_report_data"} <= offered[1]
+
+
+@pytest.mark.heavy
+def test_worker_resumes_grouping_error_with_fixed_correction(source_context, source):
+    from trellum.data.assistant_query import GROUPING_CORRECTION
+
+    reader, _ = source
+    studio, actor, session, grant = source_context
+    ds = grant.datasource
+    ds.config = {key: value for key, value in reader.items() if key not in {"user", "password"}}
+    ds.credentials = {"user": reader["user"], "password": reader["password"]}
+    ds.save()
+    box = toolbox(source_context)
+    args = {"source_id": grant.pk, "sql": "SELECT day, SUM(amount) AS private_alias FROM analytics.sales"}
+    ticket = json.loads(source_tools.execute(box, "query_source", args))
+    session.state["_source_pending"] = {"id": ticket["id"], "tool_use_id": "read"}
+    session.transcript.append({"role": "tool", "name": "query_source", "input": args, "tool_use_id": "read"})
+    session.save()
+    assert source_queries.process_next(worker_id="grouping-error-regression")
+    job = SourceQuery.objects.get(pk=ticket["id"])
+    assert job.state == SourceQuery.FAILED and job.message == GROUPING_CORRECTION
+    assert source_tools.resume(session, actor=actor, studio=studio, query_id=ticket["id"])
+    entry = session.transcript[-1]
+    result = json.loads(entry["result"].split(">", 1)[1].rsplit("</data>", 1)[0])
+    assert entry["is_error"] and entry["provenance"] is None
+    assert result["message"] == GROUPING_CORRECTION and "result" not in result
+
+
+@pytest.mark.heavy
+def test_comparison_tool_finishes_after_worker_without_provider_followup(source_context, source, fake_llm, login, settings):
+    import psycopg
+    from decimal import Decimal
+    from apps.assistant import source_presentation
+
+    studio, actor, session, grant = source_context
+    settings.TRELLUM_GROUNDED_CHAT_ORGS = {str(studio.org_id)}
+    reader, admin = source
+    with psycopg.connect(**admin) as db:
+        db.execute("CREATE TABLE analytics.comparison_sales (day date, revenue numeric)")
+        db.execute("INSERT INTO analytics.comparison_sales VALUES ('2026-01-01', 100), ('2026-01-03', 125)")
+        db.execute("GRANT SELECT ON analytics.comparison_sales TO assistant_reader")
+    grant.relations = ["analytics.comparison_sales"]
+    grant.save()
+    ds = grant.datasource
+    ds.config = {key: value for key, value in reader.items() if key not in {"user", "password"}}
+    ds.credentials = {key: reader[key] for key in ("user", "password")}
+    ds.save()
+
+    probe = {"source_id": grant.pk, "sql": "SELECT MAX(day) FROM analytics.comparison_sales", "present": False}
+    args = {"source_id": grant.pk, "relation": "analytics.comparison_sales", "date_column": "day",
+            "value_column": "revenue", "days": 2, "end_date": "2026-01-04"}
+    calls = fake_llm(FakeResponse([ToolUseBlock("coverage", "query_source", probe)], "tool_use"),
+                     FakeResponse([ToolUseBlock("compare", "compare_source_periods", args)], "tool_use"))
+    client = login(actor)
+    url = f"/s/{studio.org.slug}/{studio.slug}/api/assistant/sessions/{session.pk}/message"
+    events = frames(client.post(url, {"message": "Compare the last two days of revenue with the previous two."},
+                                content_type="application/json"))
+    for _ in range(2):
+        pending = next(data for name, data in events if name == "source_wait")
+        assert source_queries.process_next(worker_id="period-comparison")
+        events = frames(client.post(url, {"resume_source_query": pending["id"]}, content_type="application/json"))
+    session.refresh_from_db()
+    assert len(calls) == 2 and session.state["_answer_review"]["status"] == "accepted", events
+    answer = session.transcript[-1]["content"][0]["text"]
+    assert "Revenue increased by 25" in answer and "| Current | 2026-01-03 | 2026-01-04 | 125 |" in answer
+    assert "Calculated from warehouse" in answer and "all records in each date range" in answer
+    assert [ref["tool_result_id"] for ref in session.state["_answer_review"]["evidence"]] == ["compare"]
+    entry = source_presentation.current_entry(session.state)
+    assert entry["name"] == "compare_source_periods" and entry["input"] == args
+    prov = entry["provenance"]
+    cells = dict(zip(prov["columns"], prov["rows"][0], strict=True))
+    assert {key: Decimal(str(cells[key])) for key in ("previous_total", "current_total", "change", "change_pct")} == {
+        "previous_total": 100, "current_total": 125, "change": 25, "change_pct": 25}
+    grant.users.clear()
+    with pytest.raises(PermissionDenied):
+        answer_review.recheck(toolbox(source_context), [answer_review.reference(entry)])

@@ -469,11 +469,12 @@ def stream_turn(
     grounded = review_required and state["_answer_review"].get("grounded_chat") is True
     if review_required:
         toolbox.grounded_chat_enabled = grounded
-    if grounded:
         from .source_tools import route_attached_source, routed_schemas
         route_attached_source(toolbox, state["_answer_review"])
     available_tools = toolbox.schemas
-    schemas = [*available_tools, answer_review.SCHEMA] if review_required else available_tools
+    schemas = available_tools
+    if review_required:
+        schemas = [*routed_schemas(available_tools, state["_answer_review"]), answer_review.SCHEMA]
     checkpoint()
     clock = _Clock(remaining, deadline_s)
     from .transport import TransportError, normalize_error, event_size
@@ -490,6 +491,14 @@ def stream_turn(
         if getattr(toolbox, "session", None) is not None:
             from apps.assistant.source_tools import check_history
             check_history(toolbox.session, actor=toolbox.actor, studio=toolbox.studio)
+        from .private_results import build_confirmation
+        if review_required and turn == 0:
+            confirmation = build_confirmation(toolbox)
+            if confirmation:
+                answer_review.recheck(toolbox)
+                yield answer_review.deliver(state, confirmation)
+                yield answer_review.done_event(state)
+                return
         if config.budgeted and config.org_id and getattr(toolbox, "actor", None) is not None:
             from . import budget
             allowed, reason = budget.precheck(config.org_id, toolbox.actor)
@@ -545,7 +554,10 @@ def stream_turn(
             ))
             if grounded:
                 schemas = grounded_chat.schemas(routed_schemas(available_tools, state["_answer_review"]),
-                                                has_evidence=has_evidence, can_present=can_present)
+                                                has_evidence=has_evidence, can_present=can_present,
+                                                explicit_report=getattr(toolbox, "workspace_source_first", None) is False,
+                                                source_first=bool(getattr(toolbox, "workspace_source_first", False)
+                                                                  or state["_answer_review"].get("routed_source_id")))
             if grounded and not has_evidence:
                 turn_system = [*system_blocks, {"type": "text", "text": grounded_chat.INSTRUCTION}]
             else:
@@ -658,9 +670,11 @@ def stream_turn(
             validation_schemas = [dict(schema, input_schema={"type": "object"})
                                   if review_required and schema["name"] == answer_review.NAME else schema
                                   for schema in schemas]
+            validation_response = response
             if grounded:
+                validation_response = grounded_chat.validation_response(response, schemas)
                 validation_schemas = [grounded_chat.validation_schema(s) for s in validation_schemas]
-            _validate_response(response, validation_schemas, force_tool)
+            _validate_response(validation_response, validation_schemas, force_tool)
         except TransportError as error:
             validation_error = error
         if validation_error is None:
@@ -725,7 +739,10 @@ def stream_turn(
         if review_required and not tools:
             scalar = answer_review.current_report_table(state, scalar_only=True) if can_present and not repairing_table else None
             previous = state["_answer_review"].pop("prose_result", None)
-            if scalar and previous == scalar["tool_result_id"]:
+            confirmation = build_confirmation(toolbox, terminal=True)
+            if confirmation:
+                text, feedback = confirmation, None
+            elif scalar and previous == scalar["tool_result_id"]:
                 # Prose cannot be replayed as a grounded answer. For one observed
                 # aggregate render the cell, with its executed scope, instead.
                 text, feedback = answer_review.submit({"mode": "table"}, state, toolbox)
@@ -764,6 +781,10 @@ def stream_turn(
                                                           session_id=getattr(session, "pk", None), mode="table")
                 else:
                     text, feedback = answer_review.submit(args, state, toolbox)
+                    if state["_answer_review"].get("status") != "accepted" and args.get("mode") in (None, "action", "table"):
+                        confirmation = build_confirmation(toolbox, terminal=True)
+                        if confirmation:
+                            text, feedback = confirmation, None
                 transcript.append({"role": "tool", "tool_use_id": block["id"], "name": name,
                                    "input": {}, "result": feedback or "Submission handled by server.", "_internal": True})
                 if tool_index == len(tools) - 1:
@@ -790,10 +811,14 @@ def stream_turn(
                 str(getattr(getattr(toolbox, "session", None), "_turn_token", "")),
                 response_identity, block["id"]
             ]).encode()).hexdigest()
-            presentation = None
+            presentation = {} if grounded and name == "compare_source_periods" else None
             if grounded and (name in grounded_chat.QUERIES or name == "query_source") and "present" in args:
                 args = dict(args)
                 presentation = args.pop("present")
+                if name == "query_source":
+                    presentation = {} if presentation is True or presentation == {} else None
+                elif presentation is False:
+                    presentation = None
             yield {"type": "tool_use", "id": block["id"], "name": name, "input": args}
             storage.tool_admission(toolbox, name, args)
             result = yield from _run_tool(toolbox, name, args, clock)
@@ -849,7 +874,7 @@ def stream_turn(
                 from apps.assistant.source_tools import status_url
                 state["_source_pending"] = {
                     "id": toolbox.source_pending, "tool_use_id": block["id"],
-                    **({"present": True} if name == "query_source" and presentation == {} and len(tools) == 1 else {}),
+                    **({"present": True} if name in {"query_source", "compare_source_periods"} and presentation == {} and len(tools) == 1 else {}),
                     "status_url": status_url(toolbox.studio, toolbox.session, toolbox.source_pending),
                 }
             direct_text = None
@@ -857,9 +882,11 @@ def stream_turn(
                 # The intent comes from the query request, independently of executor metadata.
                 selection = dict(presentation) if isinstance(presentation, dict) else {}
                 selection.update(mode="table", tool_result_id=block["id"])
-                if name == "query_source" and presentation == {}:
+                if name in {"query_source", "compare_source_periods"} and presentation == {}:
                     state["_answer_review"]["present_source"] = {"call": block["id"], "job": provenance.get("query_id")}
-                if name != "query_source":
+                if name in grounded_chat.QUERIES:
+                    if presentation is True:
+                        selection["columns"] = provenance.get("columns")
                     selection["context"] = answer_review.query_context(name, args)
                 direct_text, feedback = answer_review.submit(selection, state, toolbox)
                 if feedback:
@@ -998,6 +1025,8 @@ def _validate_response(response, schemas, force_tool=None):
         _validate_arguments(args, known[name])
         ids.add(tool_id)
         names.append(name)
+    if "compare_source_periods" in names and len(names) != 1:
+        raise TransportError("protocol", "Call compare_source_periods alone to deliver the comparison.")
     if force_tool and force_tool not in names:
         raise TransportError("unsupported", "The model did not call the required tool.")
 

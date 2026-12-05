@@ -1,7 +1,9 @@
 # The AI assistant
 
-Open **Chat** in the studio navigation to ask questions about reports and
-authorized data in a full-page conversation. Chat is available to users with
+Open **Chat** in the studio navigation to ask questions about your connected
+data sources. For example, “How is revenue?” uses the sources you have
+permission to query. Ask about a particular report or attach it to work with
+its published figures. Chat is available to users with
 full studio access. The contextual AI assistant panel remains available on
 other studio pages and reports; people with access to selected reports keep
 their report-bound assistant.
@@ -27,11 +29,6 @@ anywhere until someone deliberately configures it.
 
 ## What it can and cannot do
 
-**It reads built report output.** When a report runs, it publishes its data
-alongside its charts. The assistant reads that published data — filters it,
-aggregates it, and quotes the result. It is the same data anyone with access
-to the report can already see, reached a different way.
-
 **It can explore explicitly authorized PostgreSQL sources.** In a studio
 conversation, it can discover permitted tables, inspect their columns, and run
 read-only analytical queries, including joins and aggregations. An administrator
@@ -40,6 +37,11 @@ relations. Report visibility and administrator status do not grant this access.
 Queries run as durable worker jobs; the panel waits and resumes the conversation
 automatically. You can cancel a pending read. Report-bound conversations continue
 to use their report's published data.
+
+**It reads published reports on request.** Ask what a particular report
+shows or select it under **Add context**. The assistant can filter and
+aggregate the data published with that report. You can also ask to create
+a report from source results or edit an existing private draft.
 
 Source results include the executed SQL, execution time, returned table and
 truncation indicator. They are labeled exploratory: a successful query does not
@@ -126,6 +128,12 @@ a direct PostgreSQL read in workspace Chat, the worker can return the
 completed rows as an exploratory table. The portal rechecks the source grant
 and the saved query result before showing the table.
 
+For an unfiltered sum from one PostgreSQL table, Chat can compare two
+adjacent periods of the same length. The result gives both date ranges,
+totals and the difference. Percentage change is shown when the earlier
+total is positive. Unless you supply an end date, the comparison ends on
+the latest date in the source.
+
 To ask about a particular PostgreSQL connection, select it under **Add context**
 in workspace Chat. When the connection is the only attachment, report and
 metric queries are hidden and PostgreSQL reads use that connection for the
@@ -138,10 +146,12 @@ each attempt. The latter records elapsed time just before the server sends
 the accepted table to the browser. Both use metadata only.
 
 In workspace Chat, an authorized author can ask “Turn that into a report”
-after receiving a report-query table. With private builds and previews enabled,
-the result opens as a private draft. A follow-up such as “Add a bar chart” can
-update the same draft. This draft uses the reviewed report snapshot. Changes
-to the source report or its permissions can make the draft unavailable.
+after receiving a complete PostgreSQL table or a report-query table. With
+private builds and previews enabled, select **Open report** to see the draft.
+Ask “Rename this report” with a new title or “Add a bar chart” to edit the same
+draft. A PostgreSQL draft retains the authorized query result. A draft based
+on a published report retains its reviewed snapshot. Source permissions and
+data retention still apply when opening or building the draft.
 Publishing a report requires an eligible source that can be shared with the
 intended audience.
 
