@@ -129,7 +129,7 @@ def schemas(tools, *, has_evidence, can_present=False, source_first=False, expli
     if reconcile:
         combined["mode"] = {**combined["mode"], "enum": [*combined["mode"]["enum"], "reconcile"]}
         combined.update(actual=source_reconciliation.INPUT, target=source_reconciliation.INPUT)
-        description = source_reconciliation.INSTRUCTION + " " + description
+        description = source_reconciliation.SUBMISSION_INSTRUCTION + " For other modes: " + description
     projected = []
     for tool in tools:
         if tool["name"] == "query_source":

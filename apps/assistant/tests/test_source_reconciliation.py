@@ -3,7 +3,7 @@ import copy
 import pytest
 from django.core.exceptions import PermissionDenied
 
-from apps.assistant import source_queries, source_reconciliation, source_tools
+from apps.assistant import grounded_chat, source_queries, source_reconciliation, source_tools
 from apps.assistant.models import SourceQuery
 from apps.assistant.source_access import policy_fingerprint
 from apps.assistant.source_models import SourceReadGrant
@@ -71,6 +71,22 @@ def test_independent_inputs_reconcile_at_delivery_and_reject_revocation(source_c
     grant.users.remove(box.actor)
     with pytest.raises(PermissionDenied):
         source_reconciliation.recheck(box)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_reconcile_contract_explains_extra_table_fields(source_context):
+    state, box, _ = prepare_pair(source_context, [["West", 4, *DAYS], ["East", "6.05", *DAYS]])
+    schema = grounded_chat.schemas([], has_evidence=True, reconcile=True)[-1]
+    contract = "Omit tool_result_id, context, and all other fields."
+    assert contract in schema["description"].split("For other modes:")[0]
+
+    args = dict(mode="reconcile", actual=FIELDS, target=FIELDS)
+    for extra in ({"tool_result_id": "query_source"}, {"tool_result_id": "read_tabular_source", "context": {}}):
+        with pytest.raises(ValueError, match=contract):
+            source_reconciliation.submission({**args, **extra}, state, box)
+
+    text, refs, _ = source_reconciliation.submission(args, state, box)
+    assert len(refs) == 2 and "| **Total** | **9.04** | **10.05** | **-1.01** |" in text
 
 
 @pytest.mark.django_db(transaction=True)
