@@ -159,7 +159,7 @@ def test_private_report_switching_restores_toggle_filters(workspace_browser, fas
             DataTable(data, 'Devices', dataset_id='devices', searchable=True),
         ])
         item, _, candidate = synthetic_candidate(context, value=export_preview(report))
-        previews.admit(candidate, idempotency_key=title, **context)
+        previews.admit(candidate, idempotency_key=title.lower().replace(' ', '-'), **context)
         assert previews.run_once()
         return item.pk
 
