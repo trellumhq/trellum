@@ -31,6 +31,12 @@ PROOF = {'schema': 1, 'provider': 'github', 'api_version': '2026-03-10', 'hash_a
     'absence': 'complete_reports_tree_without_target'}
 
 
+def test_idle_recovery_leaves_private_review_writes_available():
+    with patch.object(reviews, '_lock_scope') as acquire:
+        assert verify.recover() == 0
+    acquire.assert_not_called()
+
+
 @pytest.fixture
 def prepared(setup_review):  # noqa: F811 - imported pytest fixture
     ctx, repo, w, r = setup_review

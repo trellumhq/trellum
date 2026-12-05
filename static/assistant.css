@@ -909,6 +909,8 @@ body:not(.tl-report-console):not(.tl-report-focus) .fw-container > .fw-filter-ba
     /* The pill is the launcher here; the header button steps aside. */
     #assistantAsk { display: none !important; }
     #assistantPill { display: flex; }
+    /* Keep Cancel loading reachable above the fixed 44px launcher. */
+    body:has(#assistantPill) .tl-console-loading-feedback { bottom: calc(68px + env(safe-area-inset-bottom, 0px)); }
     body.assistant-sheet-open { overflow: hidden; }
 
     #assistantPanel {
