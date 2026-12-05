@@ -700,6 +700,7 @@ def test_copy_private_report_and_repair_existing_copy(source_context, assistant_
     assert tools.COPY_REPORT in system_prompt.build_system_prompt(box)[0]["text"]
 
     box.call_identity = "exact-copy"
+    copy_pins = access.merge(original.provenance, access.inherited(box))
     copied = json.loads(box.execute(tools.COPY_REPORT, args))
     assert copied == json.loads(box.execute(tools.COPY_REPORT, args))
     assert copied["work_id"] not in (saved["work_id"], incorrect["work_id"])
@@ -721,15 +722,19 @@ def test_copy_private_report_and_repair_existing_copy(source_context, assistant_
     assert "both the destination" in box.execute(tools.COPY_REPORT, {**args, "destination_work_id": incorrect["work_id"]})
     assert "selected private report" in box.execute(tools.COPY_REPORT, {**args,
         "destination_work_id": copied["work_id"], "expected_destination_revision": copied["revision_id"]})
+    repair_pins = access.merge(original.provenance, access.inherited(box),
+                              WorkRevision.objects.get(pk=incorrect["revision_id"]).provenance)
     repaired = json.loads(box.execute(tools.COPY_REPORT, {**args, **existing}))
     assert repaired == json.loads(box.execute(tools.COPY_REPORT, {**args, **existing}))
     assert repaired["work_id"] == incorrect["work_id"]
     assert box.context_refs[0]["revision"] == box.session.state["_turn_context_refs"][0]["revision"] == repaired["revision_id"]
 
-    for result, parent in ((copied, None), (repaired, uuid.UUID(incorrect["revision_id"]))):
+    for result, parent, pins in ((copied, None, copy_pins),
+                                 (repaired, uuid.UUID(incorrect["revision_id"]), repair_pins)):
         row = WorkRevision.objects.get(pk=result["revision_id"])
         assert row.parent_id == parent
-        assert row.provenance == original.provenance
+        assert row.provenance == pins
+        assert all(pin in row.provenance for pin in original.provenance)
         assert row.snapshot_query_ids == original.snapshot_query_ids == [str(query.pk)]
         assert len(row.content) == 3
         assert row.content == [
