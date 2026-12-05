@@ -1,5 +1,6 @@
 """Session-only JSON adapters. Never serve executable report HTML."""
 from functools import wraps
+from uuid import UUID
 
 from django.core.exceptions import PermissionDenied
 from django.http import Http404, JsonResponse
@@ -25,6 +26,8 @@ def _private(view):
             response = JsonResponse({'error': previews.ERROR}, status=403)
         except work.WorkLimitReached as exc:
             response = JsonResponse({'error': str(exc)}, status=429)
+        except previews.RendererChanged as exc:
+            response = JsonResponse({'error': str(exc), 'code': 'renderer_changed'}, status=409)
         except (work.WorkError, PreviewUnavailable) as exc:
             response = JsonResponse({'error': str(exc)}, status=409)
         response['Cache-Control'] = 'private, no-store'
@@ -65,7 +68,14 @@ def prepare(request, org_slug, studio_slug, session_id, candidate_id):
     context = _context(request, session_id)
     if len(request.body) > 1024:
         return JsonResponse({'error': 'Preparation request exceeds its limit.'}, status=400)
-    job = previews.admit(candidate_id, idempotency_key=json_body(request).get('idempotency_key'), **context)
+    data = json_body(request)
+    previous = None
+    if 'replace_preparation' in data:
+        try:
+            previous = UUID(data['replace_preparation'])
+        except (ValueError, TypeError, AttributeError):
+            return JsonResponse({'error': 'Invalid preparation to replace.'}, status=400)
+    job = previews.admit(candidate_id, idempotency_key=data.get('idempotency_key'), replace_preparation=previous, **context)
     prefix = request.path.split('/candidates/')[0]
     return JsonResponse({'id': str(job.pk), 'state': job.state, 'status_url': prefix + '/previews/' + str(job.pk)}, status=202)
 

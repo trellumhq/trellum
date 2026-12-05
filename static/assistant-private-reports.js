@@ -505,8 +505,10 @@
         }
         function reopen(row, kept, fresh, exactPreparation, restoring) {
             restored = true;
+            var previous = open.get(row.id);
             if (!open.has(row.id) && open.size >= 25) open.delete(open.keys().next().value);
             open.set(row.id, { row: row, kept: kept, exact: !!exactPreparation, freshPrepare: !!fresh, number: kept ? row.kept_number : row.preview_number || row.latest_number,
+                rendererRecovery: previous && previous.rendererRecovery,
                 preparation: fresh ? null : kept ? row.kept_preparation : exactPreparation || row.pending_preparation || row.preparation });
             reportView.disabled = false; activate(row.id, restoring);
         }
@@ -653,6 +655,17 @@
                 if (serial !== reportGeneration || chatSerial !== generation || reportAbort !== controller) return;
                 clearFrame();
                 if (e.status === 401 || e.status === 403 || e.status === 404) { denied(); return; }
+                var entry = selection(), row = entry && entry.row;
+                if (e.status === 409 && e.code === 'renderer_changed' && !isDoc && !document.hidden && !pane.hidden
+                        && !publication.isOpen() && !writing && entry && entry === currentEntry && entry.preparation === id
+                        && !entry.kept && !entry.exact && row.preparation === id && row.kept_preparation !== id
+                        && row.latest_revision && row.preview_revision === row.latest_revision
+                        && row.candidate && row.preview_candidate === row.candidate && entry.rendererRecovery !== row.candidate) {
+                    entry.rendererRecovery = row.candidate;
+                    finishOpening();
+                    prepareReport(entry, id);
+                    return;
+                }
                 if (e.status === 409) { reportStatus.textContent = e.message; prepare.hidden = false; }
                 else { reportStatus.textContent = 'Reconnecting to private report…'; pollTimer = setTimeout(function () { loadStatus(id); }, 2000); }
                 finishOpening();
@@ -1002,17 +1015,27 @@
                 paintWorkSelection(); refresh();
             });
         });
+        function prepareReport(entry, replacePreparation) {
+            var doc = isDocWork(entry.row);
+            var candidate = entry.row.candidate, revision = entry.row.latest_revision;
+            var prepPath = doc
+                ? (prefix() + '/work/' + entry.row.id + '/revisions/' + revision + '/prepare')
+                : (prefix() + '/candidates/' + candidate + '/prepare');
+            var data = replacePreparation
+                ? { idempotency_key: 'renderer-refresh:' + replacePreparation, replace_preparation: replacePreparation }
+                : { idempotency_key: S.uuid() };
+            action(prepPath, data, function (j) {
+                if (replacePreparation && (selection() !== entry || entry.preparation !== replacePreparation
+                        || entry.row.candidate !== candidate || entry.row.latest_revision !== revision || publication.isOpen())) return;
+                entry.preparation = j.id; entry.kept = false; entry.freshPrepare = true; prepare.hidden = true;
+                if (!replacePreparation) window.scrollTo(0, 0);
+                loadStatus(j.id);
+            });
+        }
         prepare.addEventListener('click', function () {
             var entry = selection(); if (!entry || writing) return;
             stopReport();
-            var doc = isDocWork(entry.row);
-            var key = S.uuid();
-            var prepPath = doc
-                ? (prefix() + '/work/' + entry.row.id + '/revisions/' + entry.row.latest_revision + '/prepare')
-                : (prefix() + '/candidates/' + entry.row.candidate + '/prepare');
-            action(prepPath, { idempotency_key: key }, function (j) {
-                entry.preparation = j.id; entry.kept = false; entry.freshPrepare = true; prepare.hidden = true; window.scrollTo(0, 0); loadStatus(j.id);
-            });
+            prepareReport(entry);
         });
         cancel.addEventListener('click', function () {
             var entry = selection(); if (!entry || !entry.preparation) return;

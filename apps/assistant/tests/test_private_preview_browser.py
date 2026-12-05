@@ -52,6 +52,61 @@ def capture(page,tmp_path,name):
 
 
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize('mode', ['current', 'kept', 'exact', 'second_upgrade'])
+def test_renderer_upgrade_on_work_reopen(workspace_browser, fast_renderer, installed_package, mode):
+    page, base, old, turns, errors = workspace_browser
+    ctx = {'studio': old.studio, 'actor': old.user, 'session': old}
+    item = synthetic_candidate(ctx)
+    original = previews.admit(item[2], idempotency_key='original', **ctx)
+    assert previews.run_once()
+    if mode == 'kept':
+        previews.keep(original.pk, **ctx)
+    # Change a file in the temporary installed package. The real resolver
+    # rehashes the installation, while rendering uses the fast worker fixture.
+    marker = installed_package[1] / 'trellum' / 'renderer-upgrade-test.txt'
+    marker.write_text('first upgrade')
+    writes = []
+    def observe_prepare(route):
+        writes.append(route.request.post_data_json)
+        route.continue_()
+    page.route('**/candidates/*/prepare', observe_prepare)
+    url = base + f'/chat?conversation={old.pk}'
+    work_url = url + f'&work={item[0].pk}'
+    status = page.locator('#privateReportStatus')
+    try:
+        if mode == 'exact':
+            page.goto(url)
+            row(page, item).locator('details summary').click()
+            row(page, item).get_by_role('button', name='Open preview v1').click()
+        else:
+            page.goto(work_url + ('&kept=1' if mode == 'kept' else ''))
+        if mode in ('kept', 'exact'):
+            expect(status).to_contain_text('The installed renderer changed.')
+            assert not writes
+            assert previews.Job.objects.filter(candidate=item[2]).count() == 1
+            expect(page.locator('#privateReportFrame iframe')).to_have_count(0)
+            return
+        expect(page.locator('#privateReportCancel')).to_be_visible(timeout=15000)
+        replacement = previews.Job.objects.get(candidate=item[2], state='accepted')
+        assert replacement.renderer != original.renderer
+        if mode == 'second_upgrade':
+            page.route('**/previews/' + str(replacement.pk) + '/content',
+                       lambda route: (marker.write_text('second upgrade'), route.continue_()))
+        assert previews.run_once()
+        if mode == 'second_upgrade':
+            expect(status).to_contain_text('The installed renderer changed.')
+            assert not previews.Job.objects.filter(candidate=item[2], state='accepted').exists()
+        else:
+            expect(page.frame_locator('#privateReportFrame iframe').locator('.fw-kpi-value')).to_have_text('100')
+            assert previews.deliver(replacement.pk, **ctx)['revision'] == str(item[1].pk)
+            assert page.url == work_url
+        assert [data['replace_preparation'] for data in writes] == [str(original.pk)]
+        assert errors == [] and turns == []
+    finally:
+        marker.unlink(missing_ok=True)
+
+
+@pytest.mark.django_db(transaction=True)
 def test_two_native_reports_keep_reopen_inline_and_opaque_frame(workspace_browser,fast_renderer,tmp_path,settings):
     page,base,old,turns,errors=workspace_browser
     settings.CSP_REPORT_ONLY=False  # inherited parent CSP must work when enforced

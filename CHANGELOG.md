@@ -16,10 +16,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed
 
+- Opening a current private report in Chat prepares its existing source revision again when the installed renderer changes.
 - On phones, the Chat launcher leaves the Cancel loading button reachable during navigation.
 - Portal startup defers Analysis document rendering imports. Idle verification workers leave private report reviews available, and reading the upload limit no longer creates instance settings.
 - Workspace Chat queries authorized data sources by default. Published report data is available when asking about a report.
 - Chat's structured answer instructions explain that each assessed check must cite every execution used by the answer's claims or charts.
+- Chat specifies the fields for reconciling actuals with targets so table-only references do not trigger avoidable retries.
 - Chat confirms a successful private report build from the worker result. Renaming a draft preserves its data and creates a revision of the same report.
 - Pilot Chat can display a successful report query even if the model omits its presentation details. A completed PostgreSQL read can also return its authorized rows directly to the conversation.
 - Workspace Chat recognizes when a PostgreSQL source name was submitted as a report and directs the read to the authorized database. Report reads with date bounds now require a date column.
