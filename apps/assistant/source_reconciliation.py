@@ -124,8 +124,11 @@ def recheck(toolbox):
 
 def submission(args, state, toolbox):
     sides = pair(state)
-    if not sides or set(args) != {"mode", "actual", "target"}:
+    if not sides:
         raise ValueError("Read one complete SQL result and one complete tabular result with matching keys and dates.")
+    if not {"mode", "actual", "target"} <= args.keys() <= {"mode", "actual", "target", "text"}:
+        raise ValueError("Both results are available. Submit mode reconcile with actual and target mappings "
+                         "(key, value, period_start, period_end). No new reads are needed for a formatting correction.")
     values = {}
     periods = set()
     refs, titles = [], []

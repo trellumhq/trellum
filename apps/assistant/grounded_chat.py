@@ -1,4 +1,6 @@
 """Portal-only tool projections for the opt-in single-query answer path."""
+import re
+
 from . import answer_review, source_reconciliation
 
 QUERIES = {"query_report_data", "query_metric"}
@@ -18,6 +20,69 @@ EXISTING_RESULT = (
     "If this was a probe, inspect its returned cells, then run the remaining calculation with a final query. "
     "Clarify unresolved ambiguity, or use analysis for a supported interpretation."
 )
+# Direct rows can answer a numerical question, but cannot supply a requested
+# explanation or establish a cause. Keep such reads as intermediate evidence.
+_INTERPRETATION = re.compile(
+    r"\b(?:why|caus(?:e|es|ed|al|ality)|attribut(?:e|ed|ion)|driv(?:er|ers|ing)|drove|hypothetical|"
+    r"explain(?:s|ed)?|explanation|assum(?:e|es|ing|ption|ptions)|what if|counterfactual|"
+    r"what (?:data|evidence) (?:would|is|do)|what can we (?:actually )?verify)\b", re.I)
+_SHEET = re.compile(r"\b(?:spreadsheets?|sheets?|csv|workbooks?)\b", re.I)
+_DATABASE = re.compile(r"\b(?:warehouse|postgres(?:ql)?|database)\b", re.I)
+_CONNECTOR = re.compile(r"\b(?:and|with|against|versus|vs|plus|compare)\b", re.I)
+
+
+def response_requirements(state, authorized_sources=()):
+    if not isinstance(state, dict) or not isinstance(state.get("_answer_review"), dict):
+        return False, False
+    entries = state.get("transcript")
+    start = state["_answer_review"].get("start")
+    if not isinstance(entries, list) or type(start) is not int or not 0 <= start < len(entries):
+        return False, False
+    entry = entries[start]
+    if not isinstance(entry, dict) or entry.get("role") != "user" or not isinstance(entry.get("content"), str):
+        return False, False
+    prompt = entry["content"]
+    sheet = list(_SHEET.finditer(prompt))
+    database = list(_DATABASE.finditer(prompt))
+    for kind, name in authorized_sources:
+        if kind not in {"postgres", "file", "google_sheets", "onedrive"} or not name:
+            continue
+        words = re.split(r"[_\s-]+", name)
+        pattern = r"(?<!\w)" + r"[_\s-]+".join(re.escape(word) for word in words) + r"(?!\w)"
+        matches = re.finditer(pattern, prompt, re.I)
+        (database if kind == "postgres" else sheet).extend(matches)
+    # A statement about a spreadsheet alone must never require a database.
+    mixed = False
+    if sheet and database:
+        before_database = prompt[min(m.end() for m in sheet):max(m.start() for m in database)]
+        before_sheet = prompt[min(m.end() for m in database):max(m.start() for m in sheet)]
+        mixed = bool(_CONNECTOR.search(before_database) or _CONNECTOR.search(before_sheet))
+    return bool(_INTERPRETATION.search(prompt)), mixed
+
+
+INTERPRETATION = (
+    "This question requests interpretation. Every data read is intermediate. Finish with submit_answer mode "
+    "analysis, addressing every requested explanation, assumption or unavailable cause. Keep observations "
+    "separate from hypotheses and identify evidence needed to test them. Use clarification or limitation if necessary."
+)
+BOTH_SOURCES = (
+    "The question asks about both a database and a sheet. Read both authorized sources before answering. "
+    "If one is inaccessible, use limitation and identify the missing input. Never infer one source from the other."
+)
+
+def submission_issue(state, mode, interpret, mixed):
+    if interpret and mode in {"table", "reconcile"}:
+        return INTERPRETATION
+    if mixed and mode in {"analysis", "table"}:
+        entries = state["transcript"][state["_answer_review"]["start"]:]
+        reads = {e.get("name") for e in entries if (e.get("provenance") or {}).get("status") == "answered"}
+        if not (reads & {"query_source", "compare_source_periods"} and "read_tabular_source" in reads):
+            return BOTH_SOURCES
+        if mode == "table":
+            return "Use both reads in analysis or reconcile."
+    return None
+
+
 REPAIR_MODES = ["table", "clarification", "limitation"]
 
 
@@ -34,7 +99,7 @@ def repair_schema(*, can_present=False):
                 " If its scope cannot answer the question, use clarification or limitation.")
 
 
-def schemas(tools, *, has_evidence, can_present=False, source_first=False, explicit_report=False, reconcile=False):
+def schemas(tools, *, has_evidence, can_present=False, source_first=False, explicit_report=False, reconcile=False, direct_answer=True):
     """Offer direct presentation only on existing authorized query tools."""
     compact = answer_review.TABLE_SCHEMA["input_schema"]["properties"]
     submit = answer_review.SCHEMA
@@ -52,6 +117,8 @@ def schemas(tools, *, has_evidence, can_present=False, source_first=False, expli
         description = ("Finish an ordinary reply or ask for clarification. Call this tool alone. "
                        "Use a data query for answers containing figures. Additional answer formats "
                        "become available after a successful query.")
+    if not direct_answer:
+        combined["mode"] = {**combined["mode"], "enum": [m for m in combined["mode"]["enum"] if m != "table"]}
     presentation = {
         "type": "object",
         "description": "Deliver this query as the final answer when called alone.",

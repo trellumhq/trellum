@@ -206,3 +206,26 @@ def test_explicit_report_direct_boolean_must_match_executed_filters(settings, mo
         journey.submit_response({"mode": "limitation", "text": "The filter was unavailable."})], box=toolbox)
     assert len(calls) == 2 and state["_answer_review"]["mode"] == "limitation"
     assert "42" not in journey.rendered(events)
+
+
+def test_interpretive_and_multi_source_questions_keep_raw_reads_intermediate():
+    from apps.assistant import grounded_chat
+
+    def requirements(text):
+        return grounded_chat.response_requirements({"transcript": [{"role":"user", "content":text}],
+            "_answer_review":{"start":0}}, [("postgres","order_book"), ("file","plan_records")])
+
+    for legacy in (None, {}, {"transcript": [], "_answer_review": {"start": 2}},
+                   {"transcript": [None], "_answer_review": {"start": "0"}}):
+        assert grounded_chat.response_requirements(legacy) == (False, False)
+    assert requirements("Compare order_book against plan records.") == (False, True)
+    assert requirements("How is the revenue?") == (False, False)
+    assert requirements("What are sales in the spreadsheet?") == (False, False)
+    assert requirements("Compare the warehouse with the target sheet.") == (False, True)
+    assert requirements("What would sales be if Online were flat? Tell me what it assumes.") == (True, False)
+    assert requirements("What data would test the cause using our order book and target sheet?") == (True, True)
+    state = {"_answer_review":{"start":0}, "transcript":[{"role":"tool","name":"compare_source_periods","provenance":{"status":"answered"}}]}
+    assert grounded_chat.submission_issue(state, "table", True, True)
+    assert grounded_chat.submission_issue(state, "analysis", True, True) == grounded_chat.BOTH_SOURCES
+    state["transcript"].append({"role":"tool","name":"read_tabular_source","provenance":{"status":"answered"}})
+    assert grounded_chat.submission_issue(state, "analysis", True, True) is None

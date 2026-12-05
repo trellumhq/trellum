@@ -337,6 +337,8 @@ def execute(toolbox, name, args):
             if len(json.dumps(payload).encode()) > 65536:
                 return "Error: Source metadata exceeds the discovery limit; narrow the source grants."
             remember_grants(toolbox, valid_grants[:25])
+            if not search:
+                toolbox.discovered_source_names = [(s["type"], s["name"]) for s in sources_out]
             return json.dumps(payload)
         if name == "suggest_source_access_request":
             datasource_name = str(args.get("datasource_name") or "").strip()

@@ -471,6 +471,11 @@ def stream_turn(
         toolbox.grounded_chat_enabled = grounded
         from .source_tools import route_attached_source, routed_schemas
         route_attached_source(toolbox, state["_answer_review"])
+    source_workspace = grounded and getattr(toolbox, "workspace_source_first", False)
+    interpret, mixed = grounded_chat.response_requirements(
+        state, getattr(toolbox, "discovered_source_names", ())
+    ) if source_workspace else (False, False)
+    direct_answer = not (interpret or mixed)
     available_tools = toolbox.schemas
     schemas = available_tools
     if review_required:
@@ -526,7 +531,7 @@ def stream_turn(
         from . import source_presentation
         # A requested final read can be part of a larger investigation. Only
         # submit a direct table when the complete turn is eligible for one.
-        if grounded and resumed_source and source_presentation.available(state):
+        if grounded and direct_answer and resumed_source and source_presentation.available(state):
             selection = {"mode": "table", "tool_result_id": resumed_source}
             direct_text, feedback = answer_review.submit(selection, state, toolbox)
             if direct_text is not None:
@@ -539,7 +544,7 @@ def stream_turn(
             transcript.append({"role": "user", "content": feedback, "_internal": True})
         from .private_results import evidence as private_evidence
         turn_system = system_blocks
-        can_present = grounded and (answer_review.current_report_table(state) is not None or source_presentation.available(state))
+        can_present = grounded and direct_answer and (answer_review.current_report_table(state) is not None or source_presentation.available(state))
         repairing_table = grounded and bool(state["_answer_review"].get("table_rejections"))
         if repairing_table:
             schemas = [grounded_chat.repair_schema(can_present=can_present)]
@@ -556,7 +561,8 @@ def stream_turn(
             if grounded:
                 schemas = grounded_chat.schemas(routed_schemas(available_tools, state["_answer_review"]),
                                                 has_evidence=has_evidence, can_present=can_present,
-                                                reconcile=getattr(toolbox, "workspace_source_first", False) and source_reconciliation.pair(state) is not None,
+                                                reconcile=source_workspace and not interpret and source_reconciliation.pair(state) is not None,
+                                                direct_answer=direct_answer,
                                                 explicit_report=getattr(toolbox, "workspace_source_first", None) is False,
                                                 source_first=bool(getattr(toolbox, "workspace_source_first", False)
                                                                   or state["_answer_review"].get("routed_source_id")))
@@ -566,8 +572,12 @@ def stream_turn(
                 turn_system = [*system_blocks, answer_review.prompt(state, extra_evidence)]
                 if grounded:
                     turn_system.append({"type": "text", "text": grounded_chat.EXISTING_RESULT if can_present else grounded_chat.INSTRUCTION})
-        if grounded and not repairing_table and getattr(toolbox, "workspace_source_first", False):
+        if source_workspace and not repairing_table:
             turn_system = [*turn_system, {"type": "text", "text": source_reconciliation.INSTRUCTION}]
+            if mixed:
+                turn_system.append({"type": "text", "text": grounded_chat.BOTH_SOURCES})
+            if interpret:
+                turn_system.append({"type": "text", "text": grounded_chat.INTERPRETATION})
         messages = _with_page_context([dict(entry) for entry in transcript], transcript)
         for index, metadata in (state.get("_provider", {}).get("messages", {})).items():
             if int(index) < len(messages):
@@ -778,6 +788,8 @@ def stream_turn(
                         state, "Submit the assessment alone, after tool results are available.",
                         session_id=getattr(session, "pk", None), mode="batched",
                     )
+                elif issue := grounded_chat.submission_issue(state, args.get("mode"), interpret, mixed):
+                    text, feedback = answer_review.reject(state, issue, mode="source_scope")
                 elif args.get("mode") == "table" and not grounded:
                     text, feedback = answer_review.reject(state, "Use an available answer mode.", mode="unavailable")
                 elif repairing_table and args.get("mode") not in grounded_chat.REPAIR_MODES:
@@ -878,11 +890,11 @@ def stream_turn(
                 from apps.assistant.source_tools import status_url
                 state["_source_pending"] = {
                     "id": toolbox.source_pending, "tool_use_id": block["id"],
-                    **({"present": True} if name in {"query_source", "compare_source_periods"} and presentation == {} and len(tools) == 1 else {}),
+                    **({"present": True} if direct_answer and name in {"query_source", "compare_source_periods"} and presentation == {} and len(tools) == 1 else {}),
                     "status_url": status_url(toolbox.studio, toolbox.session, toolbox.source_pending),
                 }
             direct_text = None
-            if presentation is not None and len(tools) == 1 and not is_error and provenance:
+            if direct_answer and presentation is not None and len(tools) == 1 and not is_error and provenance:
                 # The intent comes from the query request, independently of executor metadata.
                 selection = dict(presentation) if isinstance(presentation, dict) else {}
                 selection.update(mode="table", tool_result_id=block["id"])

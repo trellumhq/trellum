@@ -661,3 +661,32 @@ def test_ineligible_final_read_keeps_full_answer_modes(source_context, executor,
     assert review["status"] == "accepted" and not review.get("rejections")
     submit = next(tool for tool in calls[-1]["tools"] if tool["name"] == "submit_answer")
     assert "analysis" in submit["input_schema"]["properties"]["mode"]["enum"]
+
+
+def test_interpretive_final_sql_returns_for_explanation_and_missing_source(source_context, executor, fake_llm, login, settings):
+    studio, user, session, grant = source_context
+    settings.TRELLUM_GROUNDED_CHAT_ORGS = {str(studio.org_id)}
+    calls = fake_llm(
+        FakeResponse([ToolUseBlock("count", "query_source", {
+            "source_id": grant.pk, "sql": "SELECT count(*) FROM analytics.sales", "present": True,
+        })], "tool_use"),
+        FakeResponse([ToolUseBlock("table", "submit_answer", {"mode": "table"})], "tool_use"),
+        FakeResponse([ToolUseBlock("early", "submit_answer", {"mode": "analysis"})], "tool_use"),
+        FakeResponse([ToolUseBlock("finish", "submit_answer", {
+            "mode": "limitation", "text": "The target sheet is unavailable. Sales counts alone cannot establish the cause.",
+        })], "tool_use"),
+    )
+    client = login(user)
+    url = f"/s/{studio.org.slug}/{studio.slug}/api/assistant/sessions/{session.pk}/message"
+    events = frames(client.post(url, {"message": "Using the warehouse and target sheet, what caused the decline?"},
+                                content_type="application/json"))
+    pending = next(data for name, data in events if name == "source_wait")
+    assert not pending.get("present")
+    assert source_queries.process_next(worker_id="interpretative-source-read")
+    events = frames(client.post(url, {"resume_source_query": pending["id"]}, content_type="application/json"))
+    session.refresh_from_db()
+    review = session.state["_answer_review"]
+    assert review["mode"] == "limitation" and len(calls) == 4, events
+    assert "interpretation" in review["rejections"][0]
+    assert "both a database and a sheet" in review["rejections"][1]
+    assert any("target sheet is unavailable" in data.get("text", "") for name, data in events if name == "text_delta")
