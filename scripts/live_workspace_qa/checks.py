@@ -28,7 +28,23 @@ def unpack(payload, dataset):
 
 
 def component_signature(component):
-    return {k: v for k, v in component.items() if k not in {"id", "dataset_id", "_runtime"}}
+    signature = {k: v for k, v in component.items() if k not in {"id", "dataset_id", "_runtime"}}
+    if component.get("type") == "table":
+        # Native private tables disable export and may display integer cells as decimals.
+        signature.pop("downloadable", None)
+        numeric = set(component.get("numericColumns", []))
+
+        def cell(column, value):
+            if column in numeric and isinstance(value, str):
+                try:
+                    return Decimal(value.replace(",", ""))
+                except ArithmeticError:
+                    pass
+            return value
+
+        signature["rows"] = [[cell(column, value) for column, value in
+                              zip(component["columns"], row, strict=True)] for row in component.get("rows", [])]
+    return signature
 
 
 def preservation(h, rendered, previous=None, *, edited=None):
@@ -37,6 +53,8 @@ def preservation(h, rendered, previous=None, *, edited=None):
     missing = [c.get("title") or c.get("label") or c["type"] for key, c in original.items()
                if key != edited and c["type"] not in {"data_source", "filter_bar"}
                and component_signature(c) not in actual]
+    if missing:
+        save(h.case_dir / "preservation.json", {"expected": original, "actual": rendered["components"]})
     require(not missing, f"Original report components missing or changed: {missing}")
     reference = h.fixture["rows"]
     source_filters = filters(h.fixture["data"])
