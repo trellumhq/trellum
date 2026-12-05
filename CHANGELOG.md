@@ -16,6 +16,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Changed
 
+- Chat clarification uses a searchable report chooser and the main reply composer. Clarification text renders links and emphasis, and replies omit the generic assistant-explanation heading.
 - The assistant's instructions focus on analysis and reporting, allow brief requested humor, and redirect unrelated advice without querying data.
 
 - Pull request Pages previews run independently of production Pages deployments. Changes limited to approved website templates, media, styles, or the Pages workflow skip the portal runtime jobs. Pages still runs its website tests and exports the site.
