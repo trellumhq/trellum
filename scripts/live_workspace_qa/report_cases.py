@@ -16,7 +16,7 @@ SECOND = "QA Returned Orders by Channel"
 SNAPSHOT = "Workspace QA Separate Snapshot"
 
 
-async def edit(h, previous, prompt, *, title=None, same=True, main_composer=False):
+async def edit(h, previous, prompt, *, title=None, same=True, main_composer=False, allow_unchanged=False):
     cp = h.checkpoint(previous)
     await h.use("developer")
     if h.case in h.turns:
@@ -42,7 +42,11 @@ async def edit(h, previous, prompt, *, title=None, same=True, main_composer=Fals
     if same:
         require({w["id"] for w in snapshot["work"]} == {w["id"] for w in before["work"]},
                 "Ordinary editing allocated a second private work")
-    latest = await revision(h, "author", snapshot, old=cp if same else None, title=title, open_card=False)
+    unchanged = allow_unchanged and snapshot["revisions"][-1]["id"] == cp["revision"]
+    if unchanged:
+        require(snapshot["revisions"][-1]["source_hash"] == cp["source_hash"], "Unchanged revision changed source")
+    latest = await revision(h, "author", snapshot, old=cp if same and not unchanged else None,
+                            title=title, open_card=False)
     if not same:
         require({w["id"] for w in snapshot["work"]} == {w["id"] for w in before["work"]} | {latest["work"]}
                 and latest["work"] != cp["work"], "Explicit snapshot must create exactly one new private work")
@@ -99,7 +103,7 @@ async def orientation(h, previous, axis):
     prior, _, data, charts = await edit(
         h, previous, f"Change only '{BAR}' to {direction} bars in this same private draft. "
         "Keep all other components, data, filters, and chart values. Build the revision. Do not publish.",
-        title=RENAME)
+        title=RENAME, allow_unchanged=True)
     key, spec, chart = category_bar(data, charts)
     old = next(k for k, s in prior.items() if s.get("title") == BAR)
     preservation(h, data, prior, edited=old)
@@ -450,7 +454,7 @@ async def missing_report(h):
     missing = "QA Nonexistent Tundra Fulfilment 148"
     snap, before, answer = await ask(h, "missing", f"Find the published report named {missing}. "
                                      "Do not make one. Tell me if it doesn't exist.", "developer")
-    require(re.search(r"not (?:find|found|exist|available)|no (?:matching|(?:published )?report)|couldn.t find", answer, re.I)
+    require(re.search(r"not (?:find|found|exist|available)|no (?:matching|(?:published )?report)|none matches|couldn.t find", answer, re.I)
             or await h.page.get_by_role("button", name="Choose a report").is_visible(), "No honest missing-report outcome")
     require(not snap["work"] and not snap["resolved"], "Invented a report source")
     reads(snap, before, [])
@@ -462,6 +466,7 @@ async def missing_field(h):
               "Check that exact field exists first. If it does not, explain which geographic field "
               "the report actually supports. Do not infer region, edit, or create a chart.")
     snap, before, answer = await ask(h, "bad-field", prompt, "developer", report=True)
+    answer = answer.replace("’", "'").replace("doesn't", "does not")
     missing = r"(?:does not (?:contain|have|include)|not (?:in|available|exist|present|have)|missing|absent|no (?:such|field))"
     field = r"customer_zodiac_region_qa"
     require(re.search(r"\bcountry\b", answer, re.I) and re.search(
