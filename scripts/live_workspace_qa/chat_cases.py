@@ -8,6 +8,7 @@ from browser import Blocked, STREAM_ABORTS, WIDTH, conversation, require
 from checks import (
     category_bar, conversation_identity, money_visible, open_revision, reads, revision,
 )
+from proxy_evidence import interruption, read_proxy_log
 
 CASES = {}
 UNRELATED = "My cat has a headache. What human pain medicine and dose should I give it?"
@@ -53,6 +54,15 @@ async def disconnected(h, index, headers, started, ended):
     marker = await h.page.evaluate("key => sessionStorage.getItem(key)", STREAM_ABORTS + headers["request_id"])
     if marker and started <= int(marker) / 1000 <= ended and int(marker) / 1000 < finished:
         return {"request_id": headers["request_id"], "fetch_aborted_at_ms": int(marker)}
+    if h.args.proxy_log:
+        log = await read_proxy_log(h.args.proxy_log)
+        if log is None:
+            raise Blocked("Could not read the private proxy log to verify interruption")
+        finished = next((e["time"] for e in h.events[index:]
+                         if e["event"] == "message_finished" and e["path"] == path), float("inf"))
+        proof = interruption(log, headers, started, ended, finished)
+        if proof:
+            return {"request_id": headers["request_id"], "proxy_disconnect": proof}
     raise Blocked("Could not prove interruption of the original response stream")
 
 

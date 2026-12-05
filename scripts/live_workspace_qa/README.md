@@ -47,6 +47,39 @@ loopback relay while keeping the browser's canonical Origin, Host and CSRF.
 That mode buffers responses, so it blocks the scenarios that need a real
 disconnect, pending read reload, or pending private-build navigation.
 
+### Optional Nginx evidence for L01 and L08
+
+Chromium may omit a request failure event when navigation destroys a document
+that already received SSE headers. On a private Nginx QA proxy on the same
+host clock as the runner, a matching downstream-close diagnostic and an
+incomplete access record can establish the interruption. Log both to the same
+private file without access-log buffering. Add the `map` and `log_format` in
+`http` and the two log directives to the existing proxy location.
+
+```nginx
+map $uri $live_qa_stream {
+    default 0;
+    ~^/s/[^/]+/[^/]+/api/assistant/sessions/[0-9]+/message$ 1;
+}
+log_format live_qa_stream escape=json
+    '{"request_id":"$upstream_http_x_request_id","uri":"$uri","method":"$request_method",'
+    '"status":$status,"completion":"$request_completion","end":$msec,'
+    '"duration":$request_time,"pid":$pid,"connection":$connection}';
+
+# In the existing proxy location, alongside existing error log destinations.
+access_log /tmp/live-qa-stream.log live_qa_stream if=$live_qa_stream;
+error_log /tmp/live-qa-stream.log info;
+```
+
+Set `LIVE_QA_PROXY_LOG` to a JSON command argument array that reads a recent
+bounded tail of this log, for example `["tail", "-n", "1000", "/tmp/live-qa-stream.log"]`.
+Keep the source log private since Nginx diagnostics can include request URLs.
+The harness stores only the matched access fields and action times. It checks
+the original browser response's request ID and POST path, a client close on the
+same Nginx worker and connection, and an incomplete response within the
+browser action window. The existing durable turn and restored answer checks
+still apply.
+
 ## Run and inspect
 
 ```bash

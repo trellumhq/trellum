@@ -89,13 +89,19 @@ def options():
         p.error("Supply all three authenticated storage states, or use explicit --dev-login on a QA instance")
     if args.dev_login and any(getattr(args, f"{actor}_state") for actor in ("superuser", "developer", "viewer")):
         p.error("Choose either dev login or the stored session states")
-    for name in ("LIVE_QA_DJANGO", "LIVE_QA_PSQL"):
+    args.proxy_log = None
+    commands = ["LIVE_QA_DJANGO", "LIVE_QA_PSQL"]
+    if "LIVE_QA_PROXY_LOG" in os.environ:
+        commands.append("LIVE_QA_PROXY_LOG")
+    for name in commands:
         try:
             cmd = json.loads(os.environ[name])
             if not isinstance(cmd, list) or not cmd or not all(isinstance(part, str) for part in cmd):
                 raise ValueError
         except (ValueError, KeyError):
             p.error(f"{name} must be a JSON command argument array")
+        if name == "LIVE_QA_PROXY_LOG":
+            args.proxy_log = cmd
     if args.live and not (args.max_cost_usd and math.isfinite(args.max_cost_usd) and args.max_cost_usd > 0
                           and args.max_tokens and args.max_tokens > 0):
         p.error("Live execution requires positive --max-cost-usd and --max-tokens")
