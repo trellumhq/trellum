@@ -16,29 +16,43 @@ FIELDS = dict(key="channel", value="net_sales_usd", period_start="start_day", pe
 DAYS = ["2026-11-28", "2026-12-04"]
 
 
-@pytest.mark.django_db(transaction=True)
-def test_independent_inputs_reconcile_at_delivery_and_reject_revocation(source_context):
+def prepare_pair(source_context, target_rows):
     studio, actor, session, warehouse = source_context
-    file = DataSource.objects.create(studio=studio, name="targets", type="file", config={"path":"data-sources/files/targets.csv", "upload":True})
+    file = DataSource.objects.create(
+        studio=studio, name="targets", type="file",
+        config={"path": "data-sources/files/targets.csv", "upload": True},
+    )
     grant = SourceReadGrant.objects.create(studio=studio, datasource=file, enabled=True)
     grant.users.add(actor)
     state = session.state
     state["_answer_review"] = {"start": 0}
     entries = state["transcript"] = []
-    box = toolbox(source_context)
-    for name, g, kind, amounts in (("read_tabular_source", grant, SourceQuery.TABULAR, ["6.05", 4]),
-                                    ("query_source", warehouse, SourceQuery.QUERY, ["4.04", 5])):
-        result = dict(columns=list(FIELDS.values()), rows=[[k, v, *DAYS] for k, v in zip(["East","West"],amounts)],
-                      elapsed_ms=1, truncated=False, query="sample", executed_at="2026-12-04T20:00:00Z")
-        job = SourceQuery.objects.create(studio=studio, org=studio.org, user=actor, session=session, grant=g,
-                kind=kind, sql="SELECT * FROM analytics.sales" if kind == SourceQuery.QUERY else '{"limit":5000,"offset":0}',
-                idempotency_key=name, state=SourceQuery.SUCCEEDED, policy_fingerprint=policy_fingerprint(g), result=result)
+    actual_rows = [["East", "4.04", *DAYS], ["West", 5, *DAYS]]
+    for name, source, kind, rows in (
+        ("read_tabular_source", grant, SourceQuery.TABULAR, target_rows),
+        ("query_source", warehouse, SourceQuery.QUERY, actual_rows),
+    ):
+        result = dict(columns=list(FIELDS.values()), rows=rows, elapsed_ms=1, truncated=False,
+                      query="sample", executed_at="2026-12-04T20:00:00Z")
+        job = SourceQuery.objects.create(
+            studio=studio, org=studio.org, user=actor, session=session, grant=source, kind=kind,
+            sql="SELECT * FROM analytics.sales" if kind == SourceQuery.QUERY else '{"limit":5000,"offset":0}',
+            idempotency_key=name, state=SourceQuery.SUCCEEDED, policy_fingerprint=policy_fingerprint(source),
+            result=result,
+        )
         payload = source_queries.public_result(job, actor=actor, studio=studio, session=session)
-        entries.append(dict(role="tool", tool_use_id=name, name=name, input={"source_id":g.pk},
-                            provenance=source_tools.evidence(job,payload)))
-    args = dict(mode="reconcile", actual=FIELDS,target=FIELDS)
-    text, refs, _ = source_reconciliation.submission(args,state,box)
-    assert len(refs)==2 and "2 returned keys match" in text
+        entries.append(dict(role="tool", tool_use_id=name, name=name, input={"source_id": source.pk},
+                            provenance=source_tools.evidence(job, payload)))
+    return state, toolbox(source_context), grant
+
+
+@pytest.mark.django_db(transaction=True)
+def test_independent_inputs_reconcile_at_delivery_and_reject_revocation(source_context):
+    # A different row order must still match each target to the correct key.
+    state, box, grant = prepare_pair(source_context, [["West", 4, *DAYS], ["East", "6.05", *DAYS]])
+    args = dict(mode="reconcile", actual=FIELDS, target=FIELDS)
+    text, refs, _ = source_reconciliation.submission(args, state, box)
+    assert len(refs) == 2 and "2 returned keys match" in text
     assert "| East | 4.04 | 6.05 | -2.01 |" in text and "| West | 5 | 4 | 1 |" in text
     assert "| **Total** | **9.04** | **10.05** | **-1.01** |" in text
     assert DAYS[0] in text and DAYS[1] in text
@@ -52,20 +66,51 @@ def test_independent_inputs_reconcile_at_delivery_and_reject_revocation(source_c
     clipped = copy.deepcopy(state)
     clipped["transcript"][0]["provenance"]["preview_truncated"] = True
     assert source_reconciliation.pair(clipped) is None
-    grant.users.remove(actor)
+    grant.users.remove(box.actor)
     with pytest.raises(PermissionDenied):
         source_reconciliation.recheck(box)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("target_rows", [
+    pytest.param([["East", 6, *DAYS]], id="missing-key"),
+    pytest.param([["East", 6, *DAYS], ["South", 4, *DAYS]], id="different-keys-same-count"),
+    pytest.param([["east", 6, *DAYS], ["West", 4, *DAYS]], id="case-sensitive-key"),
+    pytest.param([[1, 6, *DAYS], ["West", 4, *DAYS]], id="different-key-type"),
+    pytest.param([["East", 6, DAYS[0], "2026-12-05"], ["West", 4, *DAYS]], id="mixed-periods"),
+    pytest.param([["East", 6, "2026-11-21", "2026-11-27"],
+                  ["West", 4, "2026-11-21", "2026-11-27"]], id="different-week"),
+])
+def test_incompatible_populations_return_no_partial_total(source_context, target_rows):
+    state, box, _ = prepare_pair(source_context, target_rows)
+    with pytest.raises(ValueError, match="periods or keys differ"):
+        source_reconciliation.submission(dict(mode="reconcile", actual=FIELDS, target=FIELDS), state, box)
 
 
 @pytest.mark.parametrize("rows", [
     [["East",1,*DAYS],["East",2,*DAYS]],
     [["East",None,*DAYS]],
+    [[" ", 0, *DAYS]],
+    [["East", "NaN", *DAYS]],
+    [["East", "1e27", *DAYS]],
+    [["East", 3, *reversed(DAYS)]],
     [["East",False,*DAYS]],
     [["East",1,"20261001",DAYS[1]]],
 ])
 def test_row_requirements(rows):
     with pytest.raises(ValueError):
         source_reconciliation._values({"columns":list(FIELDS.values()),"rows":rows},FIELDS)
+
+
+def test_value_mapping_must_use_distinct_columns():
+    with pytest.raises(ValueError, match="distinct"):
+        source_reconciliation._values({"columns": list(FIELDS.values())}, {**FIELDS, "value": "channel"})
+
+
+@pytest.mark.parametrize("column", ["rate_usd", "avg_order_value_usd", "sales_usd_eur", "target_usd"])
+def test_nonadditive_or_undefined_measure_cannot_be_totaled(column):
+    with pytest.raises(ValueError):
+        source_reconciliation._measure(column)
 
 
 @pytest.mark.parametrize(("actual", "target", "matches"), [
