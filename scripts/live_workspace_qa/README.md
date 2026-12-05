@@ -84,9 +84,13 @@ To resume, run the same command with the **same artifact directory**. Passed
 cases are carried forward. Use `--cases A03,F01` to select cases and
 `--with-deps` to include their prerequisites. Use `--recheck` to repeat
 browser checks on selected cases. A submitted message with a durable guard
-is inspected and never resent. For interrupted timing cases, the harness can
-reconcile the original turn and saved browser checkpoints. If the required
-live action was missed, a recheck remains blocked. Only a separate, explicitly
-budgeted run in a new directory can reproduce that transition. Use
+is inspected and never resent. To retain the original summary as well as the
+numbered evidence, stop the runner and copy the private artifact directory
+before resuming the copy. A timing case can resume from its saved checkpoint.
+For a real stream interruption, the harness requires evidence of the original
+SSE request aborting during the action. Pending reads and builds require a
+real wait frame, an accepted or running status, and a still-pending UI before
+the browser action. If the window was missed, a separately budgeted run in a
+new directory can reproduce the transition. Use
 `--cases N01,N05,N06,N08,P01,P03` for navigation and permission checks with
 zero model submissions.

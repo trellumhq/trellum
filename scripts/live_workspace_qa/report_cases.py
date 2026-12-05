@@ -461,8 +461,10 @@ async def missing_field(h):
               "Check that exact field exists first. If it does not, explain which geographic field "
               "the report actually supports. Do not infer region, edit, or create a chart.")
     snap, before, answer = await ask(h, "bad-field", prompt, "developer", report=True)
-    require(re.search(r"country", answer, re.I) and re.search(r"does not|not (?:available|exist|present|have)|no (?:such|field)",
-                                                             answer, re.I), "Missing field was not clarified")
+    require(re.search(r"\bcountry\b", answer, re.I) and re.search(
+        r"customer_zodiac_region_qa.{0,65}(?:does not|not (?:in|available|exist|present|have)|missing|absent)"
+        r"|no (?:such|field).{0,65}customer_zodiac_region_qa", answer, re.I | re.S),
+        "Missing field was not clarified")
     require(not snap["work"], "Missing field produced a fabricated artifact")
     await expect((await h.wait(h.answer_locator, "rendered answer")).locator("canvas")).to_have_count(0)
     reads(snap, before, [])
@@ -522,16 +524,23 @@ async def challenge(h):
 
 @case("E06")
 async def markdown(h):
-    prompt = ("In this same chat, give one Markdown message starting with "
-              "'Assistant explanation (not independently verified):' followed by a blank line and "
-              "'**Metric choice**: [Help](https://trellum.dev/)'. Then ask what report metric I want "
-              "with an interactive clarification. Do not open or modify anything.")
+    original = h.turns.get("E06", {}).get("prompt", "")
+    internal = f"[Store Health Help]({h.published})"
+    prompt = original or (
+        "In this same chat, give one Markdown message starting with "
+        "'Assistant explanation (not independently verified):' followed by a blank line and "
+        f"'**Metric choice**: {internal} and [Help](https://trellum.dev/)'. "
+        "Then ask what report metric I want with an interactive clarification. Do not open or modify anything.")
     await ask(h, "markdown", prompt, "developer")
     await h.page.reload(wait_until="domcontentloaded")
-    await expect(h.locate("#assistantMessages strong").get_by_text("Metric choice", exact=True)).to_be_visible()
-    await expect(h.locate("#assistantMessages").get_by_role("link", name="Help", exact=True)).to_have_attribute(
-        "href", re.compile(r"^https://trellum\.dev/?$"))
-    await expect(h.locate("#assistantMessages")).not_to_contain_text(
+    answer = (await h.wait(h.answer_locator, "rendered clarification")).locator(".assistant-message-body")
+    await expect(answer.get_by_text("Metric choice", exact=True)).to_have_js_property("tagName", "STRONG")
+    await expect(answer.get_by_text(re.compile(r"(?::|and)\s+Help$", re.I))).to_be_visible()
+    await expect(answer.get_by_role("link", name="Help", exact=True)).to_have_count(0)
+    if not original or internal in original:
+        await expect(answer.get_by_role("link", name="Store Health Help", exact=True)).to_have_attribute(
+            "href", h.published)
+    await expect(answer).not_to_contain_text(
         re.compile(r"Assistant explanation|\*\*Metric choice|reports/[^\s]+\.md"))
     await expect(h.locate("#assistantClarify")).to_be_visible()
 

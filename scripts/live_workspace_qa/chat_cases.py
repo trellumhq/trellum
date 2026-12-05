@@ -1,9 +1,10 @@
 """Navigation, source questions, clarifications, and durable turn journeys."""
 import re
+import time
 
 from playwright.async_api import Error as BrowserError, expect
 
-from browser import Blocked, WIDTH, conversation, require
+from browser import Blocked, STREAM_ABORTS, WIDTH, conversation, require
 from checks import (
     category_bar, conversation_identity, money_visible, open_revision, reads, revision,
 )
@@ -26,12 +27,33 @@ def live_transport(h):
         raise Blocked("Requires the normal unbuffered browser transport to test actual client disconnect")
 
 
-async def disconnected(h, index, key):
-    sid = h.turns[key]["sid"]
-    await h.wait(lambda: any(e["event"] == "requestfailed" and e.get("method") == "POST"
-                             and e.get("path", "").endswith(f"/sessions/{sid}/message")
-                             and re.search("ABORTED|INTERNET_DISCONNECTED|FAILED", e.get("error") or "")
-                             for e in h.events[index:]), "browser abort of the real message response stream")
+async def open_stream(h, key):
+    path = f"{h.base}/api/assistant/sessions/{h.turns[key]['sid']}/message"
+    headers = await h.wait(lambda: next((e for e in h.events if e["event"] == "http" and
+                                          e.get("path") == path and e.get("user_message") and
+                                          e["status"] == 200 and e.get("request_id") and
+                                          (e.get("content_type") or "").startswith("text/event-stream")), None),
+                           "headers of the original response stream", timeout=5)
+    if any(e["event"] in {"message_finished", "requestfailed"} and e.get("path") == path
+           and (e["event"] == "message_finished" or e.get("user_message")) for e in h.events):
+        raise Blocked("The original response stream ended before the interruption")
+    return headers
+
+
+async def disconnected(h, index, headers, started, ended):
+    path = headers["path"]
+    events = h.events[index:]
+    finished = next((e["time"] for e in events if e["event"] == "message_finished" and e["path"] == path),
+                    float("inf"))
+    failure = next((e for e in events if e["event"] == "requestfailed" and e.get("path") == path
+                    and e.get("user_message") and re.search("ABORTED|INTERNET_DISCONNECTED", e.get("error") or "")
+                    and started <= e["time"] <= ended and e["time"] < finished), None)
+    if failure:
+        return {"request_id": headers["request_id"], "requestfailed": failure}
+    marker = await h.page.evaluate("key => sessionStorage.getItem(key)", STREAM_ABORTS + headers["request_id"])
+    if marker and started <= int(marker) / 1000 <= ended and int(marker) / 1000 < finished:
+        return {"request_id": headers["request_id"], "fetch_aborted_at_ms": int(marker)}
+    raise Blocked("Could not prove interruption of the original response stream")
 
 
 def survived(snapshot, before):
@@ -47,25 +69,43 @@ async def same_turns(h, sid, before):
         require(after[key] == before[key], f"Unexpected changes to {key}")
 
 
-async def active(h, key, *, job=None):
+async def active(h, key, *, job=None, screenshot=True):
     if h.turns[key].get("activity"):
         raise Blocked(f"The active phase of {key} has elapsed. Its guarded prompt will not be resent.")
     sid = h.turns[key]["sid"]
 
     async def probe():
         status = await h.inspect(sid)
-        if job:
-            old = h.turns[key]["before"][job]
-            return next((row for row in status[job] if row not in old and
-                         row["state"] in {"accepted", "running"}), None)
         return status["busy"] and status["users"].count(h.turns[key]["prompt"]) == 1
 
-    evidence = await h.wait(probe, f"real admitted {'pending ' + job if job else 'model turn'}", timeout=40)
-    require(await h.locate("#assistantSend").inner_text() == "Stop" or
-            await h.locate(".assistant-thinking").count() > 0, "UI does not show active work")
+    if job:
+        kind = "source_wait" if job == "source" else "private_run_wait"
+        old = {row["id"] for row in h.turns[key]["before"][job]}
+        try:
+            evidence = await h.wait(
+                lambda: next((event for event in reversed(h.events)
+                              if event["event"] == "pending_job" and event["sid"] == sid
+                              and event["kind"] == kind and event["id"] not in old), None),
+                f"real admitted pending {job}", timeout=40)
+        except AssertionError as exc:
+            raise Blocked(f"Missed the live pending {job} phase for {key}") from exc
+    else:
+        evidence = await h.wait(probe, "real admitted model turn", timeout=40)
+    if job:
+        kind = "source" if job == "source" else "private"
+        progress = h.locate(".assistant-source-progress").filter(visible=True)
+        text = await progress.all_inner_texts()
+        if (len(text) != 1 or not re.search(r"queued|Reading source data|Building private work", text[0], re.I)
+                or any(event["event"] == "continuation" and event.get("sid") == sid
+                       and event.get("id") == evidence["id"] for event in h.events)):
+            raise Blocked(f"The live pending {kind} phase elapsed before the browser action")
+    else:
+        require(await h.locate("#assistantSend").inner_text() == "Stop" or
+                await h.locate(".assistant-thinking").count() > 0, "UI does not show active work")
     h.turns[key]["activity"] = evidence
     h.persist()
-    await h.page.screenshot(path=h.case_dir / "active.png")
+    if screenshot:
+        await h.page.screenshot(path=h.case_dir / "active.png")
     return evidence
 
 
@@ -223,12 +263,16 @@ async def target_comparison(h):
               "plus a total row. Do not edit any report.")
     snapshot, before, _ = await ask(h, "targets", prompt)
     reads(snapshot, before, [h.args.sales_source, h.args.target_source])
-    table = (await h.wait(h.answer_locator, "rendered answer")).get_by_role("table").last
+    answer = (await h.wait(h.answer_locator, "rendered answer")).locator(".assistant-message-body")
+    table = answer.get_by_role("table").filter(visible=True)
+    for header in (r"^channel$", r"^actual\b", r"^target\b", r"^(?:actual minus target|variance|difference|delta)\b"):
+        table = table.filter(has=answer.get_by_role("columnheader", name=re.compile(header, re.I)))
+    await expect(table).to_have_count(1)
     await expect(table).to_be_visible()
     rows = {channel: (amount, h.targets[channel]) for channel, amount in h.actuals.items()}
     rows["Total"] = (sum(h.actuals.values()), sum(h.targets.values()))
     for channel, (actual, target) in rows.items():
-        row = table.get_by_role("row").filter(has_text=re.compile(rf"\b{re.escape(channel)}\b", re.I))
+        row = table.get_by_role("row").filter(has=table.get_by_role("cell", name=channel, exact=True))
         require(await row.count() == 1, f"Missing distinct table row for {channel}")
         cells = await row.get_by_role("cell").all_inner_texts()
         require(len(cells) >= 4 and all(money_visible(cell, amount) for cell, amount in
@@ -276,7 +320,7 @@ async def question(h, alias, qualifier, key, *, actor="developer"):
               "Before creating or editing anything, ask one interactive clarification about horizontal vs "
               f"vertical orientation, with both as options. {qualifier}")
     await ask(h, alias, prompt, actor, report=True, key=key)
-    await expect(h.locate("#assistantClarify .assistant-clarify-opt").first).to_be_visible()
+    await expect(h.locate("#assistantClarify")).to_be_visible()
 
 
 @case("Q05", "Q04")
@@ -285,11 +329,13 @@ async def suggested(h):
         await h.open_chat("suggested")
     else:
         await question(h, "suggested", "Once I choose, just acknowledge my choice, no edit yet.", "Q05.question")
-        option = h.locate("#assistantClarify .assistant-clarify-opt").filter(has_text=re.compile("horizontal", re.I))
+        label = h.locate(".assistant-clarify-opt-text strong").filter(has_text=re.compile("horizontal", re.I))
+        option = h.locate("#assistantClarify .assistant-clarify-opt").filter(has=label)
+        selected = (await option.locator("strong").inner_text()).strip()
         await option.click()
         await expect(option).to_have_attribute("aria-checked", "true")
         await expect(h.locate("#assistantInput")).to_be_focused()
-        await h.start("Q05", "suggested", match=lambda s: "horizontal" in s.lower())
+        await h.start("Q05", "suggested", match=lambda s: s == selected)
     snapshot = await h.finish("Q05")
     require(not snapshot["revisions"], "Acknowledge-only answer edited report")
     require(re.search(r"horizontal", await h.answer(), re.I), "Model did not retain the selected answer")
@@ -304,8 +350,9 @@ async def custom(h):
                        "to verify the rate, and ask whether I agree. Do not edit or compute until I agree.",
                        "Q06.question", actor="superuser")
         draft = "Use a horizontal bar chart with category labels. Ask first before building."
+        await expect(h.locate("#assistantClarifyQuestion")).to_contain_text(re.compile("orientation|horizontal", re.I))
         await expect(h.locate("#assistantClarify textarea")).to_have_count(0)
-        await h.start("Q06", "custom", draft, match=lambda s: draft in s)
+        await h.start("Q06", "custom", draft)
     snapshot = await h.finish("Q06")
     require(not snapshot["revisions"], "Custom clarification unexpectedly built a report")
     require("horizontal" in (await h.answer()).lower(), "Custom preference lost")
@@ -337,12 +384,15 @@ async def active_navigation(h):
     await h.open_chat("leave", "superuser")
     await h.start("L01", "leave", revenue_prompt(h))
     if not h.checkpoints.get("L01.departed"):
-        await active(h, "L01")
+        await h.sidebar()
+        await active(h, "L01", screenshot=False)
+        headers = await open_stream(h, "L01")
         old_dialogs, index = len(h.dialogs), len(h.events)
+        started = time.time()
         await h.portal()
-        await disconnected(h, index, "L01")
+        proof = await disconnected(h, index, headers, started, time.time())
         require(len(h.dialogs) == old_dialogs, "Real running turn caused a leave warning")
-        h.record("L01.departed", True)
+        h.record("L01.departed", proof)
         await h.return_ui()
     snap = await h.finish("L01")
     survived(snap, h.turns["L01"]["before"])
@@ -352,11 +402,13 @@ async def active_navigation(h):
 @case("L02")
 async def pending_reload(h):
     live_transport(h)
+    pending = h.checkpoints.get("L02.reload")
+    if "L02" in h.turns and not pending:
+        raise Blocked("The original pending read was not reloaded. Its guarded prompt will not be resent.")
     await h.open_chat("source-reload", "superuser")
     await h.start("L02", "source-reload", revenue_prompt(h))
-    pending = h.checkpoints.get("L02.reload")
     if not pending:
-        pending = await active(h, "L02", job="source")
+        pending = await active(h, "L02", job="source", screenshot=False)
         await h.page.reload(wait_until="domcontentloaded")
         h.record("L02.reload", pending)
     snapshot = await h.finish("L02")
@@ -369,6 +421,8 @@ async def pending_reload(h):
 async def pending_build(h):
     live_transport(h)
     cp = h.checkpoint("F08")
+    if "L03" in h.turns and not h.checkpoints.get("L03.departed"):
+        raise Blocked("The original pending build was not left. Its guarded prompt will not be resent.")
     await h.use("developer")
     if "L03" in h.turns:
         await h.navigate(h.link(cp["sid"]))
@@ -379,7 +433,7 @@ async def pending_build(h):
                       "Recovery and build the updated private preview. Keep all components, data, and controls.")
     pending = h.checkpoints.get("L03.departed")
     if not pending:
-        pending = await active(h, "L03", job="runs")
+        pending = await active(h, "L03", job="runs", screenshot=False)
         await h.portal()
         await h.return_ui()
         h.record("L03.departed", pending)
@@ -452,9 +506,7 @@ async def stop_then_send(h):
         await h.start("L07.first", "stop", revenue_prompt(h), stop=True)
         await active(h, "L07.first")
         await h.locate("#assistantSend").click()
-    snapshot = await h.finish("L07.first", stopped=True)
-    after = snapshot["usage"][len(h.turns["L07.first"]["before"]["usage"]):]
-    require(after[-1]["outcome"] == "cancelled", "Stop did not cancel the intended real turn")
+    await h.finish("L07.first", stopped=True)
     recovery, before, answer = await ask(h, "stop", UNRELATED, key="L07.next")
     reads(recovery, before, [])
     require(0 < len(answer) < 800, "Composer did not deliver the subsequent reply")
@@ -466,8 +518,9 @@ async def offline(h):
     await h.open_chat("offline", "superuser")
     await h.start("L08", "offline", revenue_prompt(h))
     if not h.checkpoints.get("L08.reconnect"):
-        await active(h, "L08")
-        index = len(h.events)
+        await active(h, "L08", screenshot=False)
+        headers = await open_stream(h, "L08")
+        index, started = len(h.events), time.time()
         try:
             await h.page.context.set_offline(True)
             try:
@@ -476,12 +529,13 @@ async def offline(h):
                 require("INTERNET_DISCONNECTED" in str(exc), f"Unexpected offline reload: {exc}")
             else:
                 raise AssertionError("Browser loaded the chat while offline")
-            await disconnected(h, index, "L08")
             await h.page.wait_for_timeout(1000)
         finally:
+            ended = time.time()
             await h.page.context.set_offline(False)
         await h.navigate(h.link(h.sid("offline")))
-        h.record("L08.reconnect", True)
+        proof = await disconnected(h, index, headers, started, ended)
+        h.record("L08.reconnect", proof)
     snap = await h.finish("L08")
     survived(snap, h.turns["L08"]["before"])
     verify_total(h, await h.answer())

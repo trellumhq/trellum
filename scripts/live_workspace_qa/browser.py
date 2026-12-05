@@ -14,6 +14,31 @@ from playwright.async_api import Error as BrowserError, expect
 HERE = Path(__file__).resolve().parent
 WIDTH = {"width": 1440, "height": 1000}
 SESSION = re.compile(r"/api/assistant/sessions/(\d+)(?:/(.*))?$")
+STREAM_ABORTS = "trellum-live-qa-stream-abort:"
+OBSERVE_STREAM_ABORT = r"""
+prefix => {
+    const fetch = window.fetch;
+    window.fetch = function (url, init) {
+        const response = fetch.apply(this, arguments);
+        if (typeof url !== "string" || init?.method !== "POST" || !init.signal) return response;
+        const path = new URL(url, location.href);
+        if (path.origin !== location.origin ||
+            !/\/api\/assistant\/sessions\/\d+\/message$/.test(path.pathname)) return response;
+        let message;
+        try { message = JSON.parse(init.body).message; } catch { return response; }
+        if (!message) return response;
+        response.then(res => {
+            const id = res.headers.get("x-request-id");
+            if (!id || !res.ok || !res.headers.get("content-type")?.startsWith("text/event-stream")) return;
+            init.signal.addEventListener("abort", () => {
+                // Keep the evidence when navigation destroys this document.
+                sessionStorage.setItem(prefix + id, String(Date.now()));
+            }, { once: true });
+        }, () => {});
+        return response;
+    };
+}
+"""
 PRIVATE_WRITE = re.compile(r"(?:handoff|candidates/[^/]+/prepare|previews/[^/]+/keep|work/[^/]+/review)")
 
 
@@ -178,6 +203,8 @@ class Browser:
         )
         self.contexts[actor] = context
         context.on("page", self.observe)
+        if not self.args.loopback:
+            await context.add_init_script(f"({OBSERVE_STREAM_ABORT})({json.dumps(STREAM_ABORTS)})")
         await context.route("**/*", self.route)
         self.page = await context.new_page()
         self.page.set_default_timeout(12000)
@@ -191,11 +218,61 @@ class Browser:
         page.on("console", lambda msg: self.log("console", level=msg.type, text=msg.text[:2000]))
         page.on("pageerror", lambda exc: self.log("pageerror", error=str(exc)[:2000]))
         page.on("requestfailed", lambda req: self.log(
-            "requestfailed", path=urlsplit(req.url).path, method=req.method, error=req.failure))
+            "requestfailed", path=urlsplit(req.url).path, method=req.method,
+            user_message=self.is_user_message(req), error=req.failure))
+        page.on("requestfinished", lambda req: self.log("message_finished", path=urlsplit(req.url).path)
+                if self.is_user_message(req) else None)
         page.on("response", lambda res: self.log(
             "http", path=urlsplit(res.url).path, method=res.request.method, status=res.status,
-            request_id=res.headers.get("x-request-id")))
+            user_message=self.is_user_message(res.request), request_id=res.headers.get("x-request-id"),
+            content_type=res.headers.get("content-type")))
+        page.on("requestfinished", self.observe_pending)
         page.on("dialog", self.dismiss)
+
+    @staticmethod
+    def is_user_message(request):
+        return (request.method == "POST" and urlsplit(request.url).path.endswith("/message")
+                and bool((request.post_data_json or {}).get("message")))
+
+    async def observe_pending(self, request):
+        if self.case not in {"L02", "L03"} or request.method != "POST":
+            return
+        path = urlsplit(request.url).path
+        match = SESSION.search(path)
+        case = self.case
+        if not match or match[2] != "message" or self.turns.get(case, {}).get("sid") != match[1]:
+            return
+        response = await request.response()
+        if not response or not response.ok or not response.headers.get("content-type", "").startswith("text/event-stream"):
+            return
+        try:
+            frames = (await response.text()).splitlines()
+            kind, endpoint = ("source_wait", "source-queries") if case == "L02" else ("private_run_wait", "private-runs")
+            for line in frames:
+                if not line.startswith("data: "):
+                    continue
+                event = json.loads(line[6:])
+                identifier = event.get("id", "")
+                if event.get("type") != kind or not re.fullmatch(r"[a-f0-9-]{36}", identifier):
+                    continue
+                status_path = f"{path.removesuffix('/message')}/{endpoint}/{identifier}"
+                if event.get("status_url") != status_path:
+                    continue
+                # Check the real job as soon as the wait frame arrives, before the next UI poll.
+                headers = {"X-Trellum-Chat-Purpose": "workspace"}
+                actor = request.headers.get("x-trellum-chat-actor")
+                if actor:
+                    headers["X-Trellum-Chat-Actor"] = actor
+                status = await request.frame.evaluate("""async ({path, headers}) => {
+                    const response = await fetch(path, {headers, cache: 'no-store', signal: AbortSignal.timeout(3000)});
+                    return response.ok ? response.json() : null;
+                }""", {"path": status_path, "headers": headers})
+                if (self.case == case and status and status.get("id") == identifier
+                        and status.get("state") in {"accepted", "running"}):
+                    self.log("pending_job", sid=match[1], id=identifier, state=status["state"], kind=kind)
+        except (BrowserError, ValueError):
+            # A departed document can cancel this extra read. No pending evidence was captured.
+            return
 
     async def dismiss(self, dialog):
         self.dialogs.append(dialog.type)
@@ -342,6 +419,8 @@ class Browser:
         if body.get("cancel_turn"):
             if action and action.get("stop") and self.chats.get(action["alias"]) == sid:
                 action["stop"] = False
+                self.turns[action["key"]]["stop_forwarded"] = True
+                self.persist()
                 self.log("stop_forwarded", sid=sid)
                 return True
             await self.deny(route, "unexpected Stop")
@@ -445,6 +524,22 @@ class Browser:
         await (click() if click else self.locate("#assistantSend").click())
         return await self.wait(lambda: self.turns.get(key), f"browser submission {key}")
 
+    def stopped_before_usage(self, turn, legs, snapshot):
+        if len(legs) != 1 or not turn.get("activity"):
+            return False
+        row = legs[0]
+        if (row["trigger"] != "message" or row["error_code"] != "turn_cancelled" or not row["request_id"]
+                or row["provider"] != "openai" or row["model"] != self.args.model or row["tool_names"]
+                or any(row[name] for name in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens"))
+                or any(snapshot[name] != turn["before"][name] for name in ("source", "runs", "revisions"))):
+            return False
+        if turn.get("stop_forwarded"):
+            return True
+        # Older runs recorded the Stop guard in browser evidence only.
+        return any(event["event"] == "stop_forwarded" and event.get("sid") == turn["sid"]
+                   for evidence in (self.root / self.case).glob("*/browser.json")
+                   for event in read(evidence, []))
+
     async def completed(self, key, *, stopped=False):
         turn = self.turns[key]
         sid = turn["sid"]
@@ -457,12 +552,17 @@ class Browser:
             require(count <= 1, f"Duplicate durable submission for {key}")
             if (count == 1 and legs and not snap["busy"] and not snap["pending"]
                     and legs[-1]["outcome"] != "paused"):
-                require(any(row["provider"] == "openai" and row["model"] == self.args.model
-                            and row["request_id"] and (row["input_tokens"] + row["cache_read_tokens"] + row["output_tokens"]) > 0
-                            for row in legs),
-                        "No metered OpenAI request for this turn")
-                require(legs[-1]["outcome"] in ({"cancelled", "succeeded"} if stopped else {"succeeded"}),
-                        f"Unexpected real turn outcome: {legs[-1]}")
+                metered = any(row["provider"] == "openai" and row["model"] == self.args.model
+                              and row["request_id"] and (row["input_tokens"] + row["cache_read_tokens"] + row["output_tokens"]) > 0
+                              for row in legs)
+                if stopped:
+                    require(legs[-1]["outcome"] == "cancelled" and legs[-1]["error_code"] == "turn_cancelled",
+                            "Stop did not cancel the original turn")
+                    require(metered or self.stopped_before_usage(turn, legs, snap),
+                            "No metered turn or evidenced early Stop")
+                else:
+                    require(metered, "No metered OpenAI request for this turn")
+                    require(legs[-1]["outcome"] == "succeeded", f"Unexpected real turn outcome: {legs[-1]}")
                 turn["after"] = snap
                 self.persist()
                 return snap
@@ -478,7 +578,9 @@ class Browser:
         if not await self.locate("#assistantInput").is_visible() and await self.locate("#privateReportChat").is_visible():
             await self.locate("#privateReportChat").click()
         await self.ready()
-        await expect(self.locate(".assistant-msg.user").filter(has_text=self.turns[key]["prompt"])).to_have_count(1)
+        bodies = self.locate("#assistantMessages .assistant-msg.user .assistant-message-body")
+        exact = re.compile(r"^\s*" + r"\s+".join(map(re.escape, self.answer_prompt.split())) + r"\s*$")
+        await expect(bodies.filter(has_text=exact)).to_have_count(1)
         return snap
 
     async def answer_locator(self):
@@ -491,7 +593,7 @@ class Browser:
             for (const [i, node] of nodes.entries()) {
                 if (node.classList.contains('user')) {
                     if (active) break;
-                    active = node.innerText.replace(/\s+/g,' ').includes(prompt);
+                    active = node.querySelector('.assistant-message-body')?.textContent.replace(/\s+/g, ' ').trim() === prompt;
                 } else if (active && node.classList.contains('assistant') && node.innerText.trim()) {
                     answer = i;
                 }
