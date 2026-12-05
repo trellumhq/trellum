@@ -266,13 +266,13 @@ async def target_comparison(h):
     answer = (await h.wait(h.answer_locator, "rendered answer")).locator(".assistant-message-body")
     table = answer.get_by_role("table").filter(visible=True)
     for header in (r"^channel$", r"^actual\b", r"^target\b", r"^(?:actual minus target|variance|difference|delta)\b"):
-        table = table.filter(has=answer.get_by_role("columnheader", name=re.compile(header, re.I)))
+        table = table.filter(has=h.page.get_by_role("columnheader", name=re.compile(header, re.I)))
     await expect(table).to_have_count(1)
     await expect(table).to_be_visible()
     rows = {channel: (amount, h.targets[channel]) for channel, amount in h.actuals.items()}
     rows["Total"] = (sum(h.actuals.values()), sum(h.targets.values()))
     for channel, (actual, target) in rows.items():
-        row = table.get_by_role("row").filter(has=table.get_by_role("cell", name=channel, exact=True))
+        row = table.get_by_role("row").filter(has=h.page.get_by_role("cell", name=channel, exact=True))
         require(await row.count() == 1, f"Missing distinct table row for {channel}")
         cells = await row.get_by_role("cell").all_inner_texts()
         require(len(cells) >= 4 and all(money_visible(cell, amount) for cell, amount in
