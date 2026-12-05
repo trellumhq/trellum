@@ -342,6 +342,8 @@ def test_hidden_stop_and_stale_chat_do_not_replay_or_claim_stop(journey):
 
 @pytest.mark.django_db(transaction=True)
 def test_workspace_departure_during_private_wait_and_provider_continuation(journey, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from django.db import connections
     from threading import Event
     from apps.assistant.models import AgentRun
     from apps.assistant.private_run_models import PrivateRunContinuation
@@ -367,7 +369,13 @@ def test_workspace_departure_during_private_wait_and_provider_continuation(journ
         page.get_by_role('link', name='Portal', exact=True).click()
         page.wait_for_url(base + '/')
         assert AgentRun.objects.get(pk=accepted['run_id']).state == 'accepted'
-        assert private_runs.process_next(runtime=backend[0]).code == 'succeeded'
+        def finish_build():
+            try:
+                return private_runs.process_next(runtime=backend[0])
+            finally:
+                connections.close_all()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            assert pool.submit(finish_build).result(timeout=30).code == 'succeeded'
         with page.expect_request('**/sessions/*/message'):
             page.go_back()
         assert entered.wait(5)

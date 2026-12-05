@@ -141,10 +141,11 @@ def test_submitted_new_chat_draft_is_not_restored_as_another_new_chat(workspace_
 
 
 @pytest.mark.django_db(transaction=True)
-def test_browser_navigation_preserves_pending_source_and_draft(workspace_browser, executor, fake_llm, monkeypatch):
+def test_browser_navigation_preserves_pending_source_and_draft(workspace_browser, executor, monkeypatch):
     from apps.assistant import source_queries
     from apps.assistant.models import SourceQuery, SourceReadGrant
     from apps.datasources.models import DataSource
+    from apps.assistant.tests.test_provider_runtime import response, tool
 
     page, base, chat, _, errors = workspace_browser
     source = DataSource.objects.create(studio=chat.studio, name='Warehouse', type='postgres',
@@ -152,11 +153,15 @@ def test_browser_navigation_preserves_pending_source_and_draft(workspace_browser
     grant = SourceReadGrant.objects.create(studio=chat.studio, datasource=source, enabled=True,
         relations=['analytics.sales'])
     grant.users.add(chat.user)
-    calls = fake_llm(
-        FakeResponse([ToolUseBlock('read', 'query_source', {'source_id': grant.pk,
-            'sql': 'SELECT count(*) FROM analytics.sales'})], 'tool_use'),
-        FakeResponse([ToolUseBlock('answer', 'submit_answer', {'mode': 'limitation'})], 'tool_use'),
-    )
+    calls = []
+    def adapter(*args, **kwargs):
+        calls.append(True)
+        if len(calls) == 1:
+            yield response([tool(name='query_source', args={
+                'source_id': grant.pk, 'sql': 'SELECT count(*) FROM analytics.sales'})])
+        else:
+            yield response([tool(name='submit_answer', args={'mode': 'limitation'})])
+    monkeypatch.setattr(llm, '_adapter', lambda provider: adapter)
     monkeypatch.setattr(llm, 'stream_turn', REAL_STREAM)
     dialogs, posts = [], []
     page.on('dialog', lambda dialog: (dialogs.append(dialog.type), dialog.accept()))
