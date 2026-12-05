@@ -38,20 +38,29 @@ def container():
 
 def test_image_installed_wheel_identity_and_native_worker(container):
     result = container('''
-import json, os, re, subprocess
+import json, os, subprocess
 from importlib.metadata import distributions
 from pathlib import Path
+from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
 from apps.assistant import preview_process as p, preview_readiness as r
 first = p.installation()
-normalize = lambda name: re.sub('[-_.]+', '-', name).lower()
-locked = dict(line.strip().split('==', 1)
-              for path in ('/app/constraints.txt', '/app/trellum/requirements.txt')
-              for line in Path(path).read_text().splitlines()
-              if '==' in line and not line.startswith('#'))
-locked = {normalize(name): version for name, version in locked.items()}
-pinned = all(locked.get(normalize(dist.metadata['Name'])) == dist.version
-             for dist in distributions(path=[str(first.prefix / 'lib/python3.12/site-packages')])
-             if normalize(dist.metadata['Name']) != 'trellum')
+locked = {}
+for path in ('/app/constraints.txt', '/app/trellum/requirements.txt'):
+    for line in Path(path).read_text().splitlines():
+        if line.startswith('#') or '==' not in line:
+            continue
+        requirement = Requirement(line)
+        if requirement.marker is None or requirement.marker.evaluate():
+            for spec in requirement.specifier:
+                if spec.operator == '==':
+                    locked[canonicalize_name(requirement.name)] = spec.version
+mismatches = {
+    dist.metadata['Name']: [dist.version, locked.get(canonicalize_name(dist.metadata['Name']))]
+    for dist in distributions(path=[str(first.prefix / 'lib/python3.12/site-packages')])
+    if canonicalize_name(dist.metadata['Name']) != 'trellum'
+    and locked.get(canonicalize_name(dist.metadata['Name'])) != dist.version
+}
 os.environ['TRELLUM_RUNNER_ROLE'] = 'coordinator'
 os.environ['PYTHONPATH'] = '/app'
 os.environ['OPENAI_API_KEY'] = 'synthetic-not-inherited'
@@ -62,7 +71,7 @@ value = json.loads(child.stdout)
 reject = subprocess.run(['/opt/trellum-preview/bin/python', '-I', '-B', '-m', 'trellum.preview.worker'],
     input=b'{"title":"synthetic-secret"}', env={'OPENBLAS_NUM_THREADS':'1','OMP_NUM_THREADS':'1','LC_ALL':'C.UTF-8'}, cwd='/tmp', capture_output=True, timeout=10)
 print(json.dumps({'uid': os.getuid(), 'same_identity': first == second, 'fingerprint': first.fingerprint,
-    'runtime': value['runtime'], 'title': value['title'], 'dependencies_pinned': pinned,
+    'runtime': value['runtime'], 'title': value['title'], 'pin_mismatches': mismatches,
     'csp': 'connect-src &#x27;none&#x27;' in value['html'],
     'reject': json.loads(reject.stdout), 'has_libpython': (first.prefix / 'lib/libpython3.12.so.1.0').is_file(),
     'daemon_visible': os.path.exists('/var/run/docker.sock')}))
@@ -70,7 +79,7 @@ print(json.dumps({'uid': os.getuid(), 'same_identity': first == second, 'fingerp
     assert result['uid'] == 10001 and result['same_identity']
     assert result['runtime'] == __version__ and result['title'] == 'Trusted preview readiness'
     assert result['csp'] and result['has_libpython'] and not result['daemon_visible']
-    assert result['dependencies_pinned']
+    assert result['pin_mismatches'] == {}
     assert result['reject'] == {'protocol': 1, 'error': 'invalid-preview'}
 
 

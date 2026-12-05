@@ -33,6 +33,7 @@ def exercise(live_server, login, org_admin, org, studio_tree, monkeypatch, tmp_p
         expect(page.locator('tbody tr')).to_have_count(2)
         search = page.get_by_role('searchbox', name='Search my chats')
         search.fill('question 05')
+        page.wait_for_url(url + '?q=question+05', wait_until='commit')
         expect(page.locator('tbody tr')).to_have_count(1)
         expect(page.locator('tbody')).to_contain_text('Synthetic saved question 05')
         for theme in ('light', 'dark'):
@@ -48,6 +49,7 @@ def exercise(live_server, login, org_admin, org, studio_tree, monkeypatch, tmp_p
         page.get_by_role('link', name='Cancel', exact=True).click()
         assert AssistantSession.objects.filter(user=org_admin).count() == 27
         page.get_by_role('searchbox', name='Search my chats').fill('question 05')
+        page.wait_for_url(url + '?q=question+05', wait_until='commit')
         expect(page.locator('tbody tr')).to_have_count(1)
         page.get_by_role('link', name='Review deletion', exact=True).click()
         page.get_by_role('checkbox', name='I reviewed this chat').check()
