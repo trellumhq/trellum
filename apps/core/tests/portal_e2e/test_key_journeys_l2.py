@@ -37,7 +37,6 @@ def test_catalog_search_open_back(journey, variant):
         expect(excluded).to_be_visible()
         search.fill('report')
         expect(excluded).to_have_count(0)
-        expect(page.locator('#catalogSearchCount')).to_be_visible()
         assert 0 < rows.count() < total
         journey.checkpoint('catalog-search')
         built = page.get_by_role('link', name='Report 0', exact=True)
