@@ -9,6 +9,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Added
 
+- Workspace developers with report-source access can open an active native report in Chat and edit a private copy of its verified repository source.
 - Pilot organizations can receive a table and optional chart directly from a single report or approved metric query. Chat renders the returned cells and checks the query scope before delivery. Workspace authors can turn a PostgreSQL or report-query table into a private report, open its preview, and edit the same draft.
 - The Chat pilot can compare two periods directly in PostgreSQL and show their dates, totals and change.
 

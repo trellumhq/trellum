@@ -961,7 +961,7 @@
                 } else {
                     refs.push(j.context);
                 }
-                var text = draft ? draft + '\n\n' + j.prompt : j.prompt;
+                var text = row.edit ? draft : (draft ? draft + '\n\n' + j.prompt : j.prompt);
                 if (refs.length > 8 || text.length > 8000) { if (statusEl) statusEl.textContent = 'Your draft is retained. Make room in the composer before adding the regeneration request.'; return; }
                 assistant.refs(refs); assistant.draft(text); byId('assistantInput').dispatchEvent(new Event('input'));
                 showReport(false); viewURL(null); assistant.focus();
