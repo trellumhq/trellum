@@ -155,12 +155,23 @@ def test_named_analysis_real_metadata_results_and_draft(journey):
     expect(page.locator('#assistantSend')).to_have_text('Send')
     # Resume disclosed the typed result; reload discovers it through the real
     # freshly authorized selected-chat overview, without a result-route stub.
-    work_responses = []
-    page.on('response', lambda r: work_responses.append((r.status, r.json())) if '/sessions/' in r.url and '/work?' in r.url and r.status == 200 else None)
-    page.reload()
+    overview_url = f'{base}/api/assistant/sessions/{box.session.pk}/work?page=1'
+    # A previous document's in-flight overview can finish while reload begins.
+    reloaded = False
+
+    def on_navigation(frame):
+        nonlocal reloaded
+        if frame == page.main_frame:
+            reloaded = True
+
+    page.on('framenavigated', on_navigation)
+    with page.expect_request(lambda request: reloaded and request.url == overview_url) as loaded:
+        page.reload()
+    page.remove_listener('framenavigated', on_navigation)
+    overview = loaded.value.response()
+    assert overview.status == 200
+    row, = overview.json()['work']
     expect(page.locator('#privateWorkList li[data-work]')).to_have_count(1)
-    assert work_responses and work_responses[-1][0] == 200
-    row = work_responses[-1][1]['work'][0]
     assert row['output_kind'] == 'analysis' and row['conversation'] == box.session.pk
     assert row['label']
     assert row['result_url'] == f'/s/{box.studio.org.slug}/{box.studio.slug}/api/assistant/sessions/{box.session.pk}/results/{row["candidate"]}'
@@ -187,6 +198,8 @@ def test_report_resume_durable_prep_two_named_native_tabs(journey, fast_renderer
     page, base, box, backend, calls, errors = journey
     start(box, backend, kind='report', title='Regional report')
     page.goto(base + f'/chat?conversation={box.session.pk}')
+    # Opening an output during its active turn intentionally opens Chat beside it.
+    expect(page.locator('#assistantMessages')).to_contain_text('The private report preparation is available below.')
     expect(page.locator('#assistantSend')).to_have_text('Send')
     page.locator('#assistantMessages [data-private-result] button').last.click()
     expect(page.locator('#privateReportPane')).to_be_visible()
