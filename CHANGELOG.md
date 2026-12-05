@@ -24,6 +24,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed
 
+- Wide Chat answer tables scroll horizontally instead of compressing dates and labels into single-character columns.
+
 - Chat links eligible administrators to AI access settings for restricted sources and shows a typing hint in the message composer.
 
 - Private report previews restore each report’s selected toggle filters when you switch between reports.
