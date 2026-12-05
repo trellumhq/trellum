@@ -29,11 +29,30 @@ DOCKER_HOST_TESTS = frozenset({
 })
 
 
+# Keep apps and their shared fixtures together. The v0.13.0 JUnit timings put
+# Assistant and Alerts at 33.6 minutes and the remaining browser apps at 35.0.
+BROWSER_1_APPS = frozenset({"assistant", "alerts"})
+BROWSER_SHARDS = ("browser-1", "browser-2")
+
+
+def _browser_shard(app):
+    return "browser-1" if app in BROWSER_1_APPS else "browser-2"
+
+
 def pytest_addoption(parser):
     parser.addoption(
-        "--previous-schema-lane", choices=("all", "browser", "docker"), default="all",
-        help="Partition frozen-release tests between the pinned browser container and Docker host",
+        "--previous-schema-lane", choices=("all", "browser", *BROWSER_SHARDS, "docker"), default="all",
+        help="Partition frozen-release tests between pinned browser shards and the Docker host",
     )
+
+
+def pytest_ignore_collect(collection_path, config):
+    lane = config.getoption("--previous-schema-lane")
+    if lane in BROWSER_SHARDS and collection_path.parent == config.rootpath / "apps":
+        # Collection-level skips and errors belong to one shard as well.
+        if _browser_shard(collection_path.name) != lane:
+            return True
+    return None
 
 
 def pytest_collection_modifyitems(config, items):
@@ -43,7 +62,10 @@ def pytest_collection_modifyitems(config, items):
     selected = []
     for item in items:
         docker = item.nodeid.split("[", 1)[0] in DOCKER_HOST_TESTS
-        if item.nodeid in flakes or (lane == "browser" and docker) or (lane == "docker" and not docker):
+        path = item.nodeid.split("/", 2)
+        shard = _browser_shard(path[1] if path[0] == "apps" and len(path) == 3 else "")
+        lanes = ("docker",) if docker else ("browser", shard)
+        if item.nodeid in flakes or (lane != "all" and lane not in lanes):
             deselected.append(item)
         else:
             selected.append(item)

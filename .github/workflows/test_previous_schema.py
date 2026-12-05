@@ -109,7 +109,53 @@ def test_runtime_lanes_partition_every_case_without_dropping_heavy_or_schema_tes
         assert {item.nodeid for item in deselected} == set(nodeids) - set(expected)
 
 
-@pytest.mark.parametrize("lane", ["browser", "docker"])
+def test_browser_shards_partition_frozen_cases_and_explicit_retries(monkeypatch, tmp_path):
+    from frozen_assertions import KNOWN, RENEWAL_NODE
+
+    monkeypatch.setenv("TRELLUM_PREVIOUS_RELEASE", "v0.13.0")
+
+    expected = {
+        "browser-1": [
+            RENEWAL_NODE,
+            "apps/alerts/tests/test_forms_browser.py::test_edit[webkit]",
+        ],
+        "browser-2": [
+            *KNOWN["v0.13.0"],
+            "apps/future_app/tests/test_schema.py::test_db[heavy]",
+        ],
+        "docker": sorted(previous_schema.DOCKER_HOST_TESTS),
+    }
+    nodeids = expected["docker"] + expected["browser-2"] + expected["browser-1"]
+
+    def selected(lane, nodes):
+        config, items, deselected = _collection(nodes, lane)
+        config.rootpath = tmp_path
+        previous_schema.pytest_collection_modifyitems(config, items)
+        routed = [item.nodeid for item in items]
+        assert {item.nodeid for item in deselected} == set(nodes) - set(routed)
+        for node in nodes:
+            app = node.split("/")[1]
+            ignored = previous_schema.pytest_ignore_collect(tmp_path / "apps" / app, config)
+            if node in routed:
+                assert ignored is None
+            if lane in previous_schema.BROWSER_SHARDS and node not in expected["docker"]:
+                assert bool(ignored) == (node not in routed)
+        return routed
+
+    first, second, docker = (selected(lane, nodeids) for lane in expected)
+    assert (first, second, docker) == tuple(expected.values())
+    assert set(first).isdisjoint(second)
+    assert set(first + second) == set(selected("browser", nodeids))
+    assert set(first + second).isdisjoint(docker)
+    assert set(first + second + docker) == set(selected("all", nodeids))
+    # Explicit retry/baseline node arguments must obey the same routing even
+    # when pytest does not call pytest_ignore_collect for their parent paths.
+    assert selected("browser-1", [RENEWAL_NODE]) == [RENEWAL_NODE]
+    assert selected("browser-2", [RENEWAL_NODE]) == []
+    assert selected("browser-2", list(KNOWN["v0.13.0"])) == list(KNOWN["v0.13.0"])
+
+
+@pytest.mark.parametrize("lane", ["browser", *previous_schema.BROWSER_SHARDS, "docker"])
 def test_frozen_flakes_still_apply_with_runtime_routing(monkeypatch, lane):
     docker = "apps/core/tests/test_deployment_helpers.py::test_real_postgres_restore_and_failed_swap"
     flaky = "apps/test_x.py::test_flaky[webkit]"
@@ -118,7 +164,8 @@ def test_frozen_flakes_still_apply_with_runtime_routing(monkeypatch, lane):
     monkeypatch.setenv("TRELLUM_PREVIOUS_RELEASE", "v9.9.9")
     config, items, deselected = _collection([docker, flaky, healthy], lane)
     previous_schema.pytest_collection_modifyitems(config, items)
-    assert [item.nodeid for item in items] == ([docker] if lane == "docker" else [healthy])
+    expected = {"docker": [docker], "browser": [healthy], "browser-2": [healthy]}
+    assert [item.nodeid for item in items] == expected.get(lane, [])
     assert flaky in [item.nodeid for item in deselected]
 
 

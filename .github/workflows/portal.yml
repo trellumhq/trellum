@@ -462,19 +462,21 @@ jobs:
     # See docs/MIGRATIONS.md for the expand/contract rule this enforces.
     name: previous release survives the new schema (${{ matrix.lane }})
     runs-on: ubuntu-24.04
-    # The previous release's whole portal suite runs serially, because it has
-    # to reuse the one database this upgrade migrated (parallel workers would
-    # each build a fresh one). The serial browser lane can exceed 45 minutes.
-    timeout-minutes: ${{ matrix.lane == 'browser' && 90 || 45 }}
+    # Each lane independently migrates its own PostgreSQL service, then runs
+    # its frozen tests serially against that database.
+    timeout-minutes: ${{ matrix.lane == 'docker' && 45 || 90 }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - lane: browser
+          - lane: browser-1
             # Frozen browser fixtures keep the same fonts and system libraries.
-            container:
+            container: &previous-release-browser
               image: mcr.microsoft.com/playwright/python:v1.62.0-noble@sha256:51d31fdfacb0cff99a1a724152e34ae408d2bd4e7da310ff157450f49261cc59
               options: --ipc=host
+            database-host: postgres
+          - lane: browser-2
+            container: *previous-release-browser
             database-host: postgres
           - lane: docker
             # Restore and live-source cases need host paths and loopback ports.
@@ -553,7 +555,7 @@ jobs:
           /tmp/previous-venv/bin/python -c "import psycopg2, pymysql"
 
       - name: Verify the previous release's browsers in the pinned environment
-        if: steps.prev.outputs.tag != '' && matrix.lane == 'browser'
+        if: steps.prev.outputs.tag != '' && matrix.lane != 'docker'
         timeout-minutes: 8
         run: |
           # The previous release's Playwright pin selects its browser revisions.
@@ -611,8 +613,9 @@ jobs:
           cd ../previous-release
           SUITES=(apps)
           echo "running previous release: ${SUITES[*]}"
-          # Both lanes reuse their upgraded database. Route only the frozen
-          # live-source/restore cases to the host; keep all other heavy cases.
+          # Each lane reuses its upgraded database. Only the frozen
+          # live-source/restore cases run on the host. Browser shards keep all
+          # other cases, including heavy ones.
           # The existing sandbox exclusion retains its dedicated host jobs.
           if /tmp/previous-venv/bin/python -m pytest -p previous_schema "${SUITES[@]}" \
               -q -ra -m "not docker_sandbox" --previous-schema-lane "${{ matrix.lane }}" \
