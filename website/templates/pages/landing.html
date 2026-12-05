@@ -112,6 +112,17 @@
       <span>Plain files in your repo: <code>reports/*/generator.py</code> · <code>report.yaml</code> · <code>metrics.yaml</code> · <code>events.yaml</code> · <code>slides.yaml</code></span>
       <a href="/docs/latest/workflow/two-workflows/">Compare workflows in docs →</a>
     </div>
+
+    <details class="chat-walkthrough" id="chat-walkthrough">
+      <summary>Watch the browser Chat walkthrough</summary>
+      <p id="chat-walkthrough-description">Synthetic replay using demo data and scripted responses.</p>
+      <template>
+        <video controls playsinline preload="none" aria-label="Browser Chat walkthrough" aria-describedby="chat-walkthrough-description" poster="/static/media/chat-workspace-walkthrough.jpg">
+          <source src="/static/media/chat-workspace-walkthrough.mp4" type="video/mp4">
+          <track kind="captions" src="/static/media/chat-workspace-walkthrough.vtt" srclang="en" label="English" default>
+        </video>
+      </template>
+    </details>
   </div>
 </section>
 
@@ -327,6 +338,18 @@ Setup guide: https://github.com/trellumhq/trellum</pre>
   var $ = function (id) { return document.getElementById(id); };
   var reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+  var chatWalkthrough = $('chat-walkthrough');
+  var chatMedia = chatWalkthrough.querySelector('template');
+  var chatVideo;
+  chatWalkthrough.addEventListener('toggle', function () {
+    if (chatWalkthrough.open && !chatVideo) {
+      chatMedia.replaceWith(chatMedia.content);
+      chatVideo = chatWalkthrough.querySelector('video');
+    } else if (!chatWalkthrough.open && chatVideo) {
+      chatVideo.pause();
+    }
+  });
+
   /* ---- Walkthrough video + DPI-matched tier selection & chapters ------- */
   var video = $('walkthrough-video');
   var playBtn = $('vid-play-btn');
@@ -530,10 +553,10 @@ Setup guide: https://github.com/trellumhq/trellum</pre>
       ['Published automatically on merge', 'Once merged, your self-hosted Portal picks up the update, runs schedules on time, and alerts the team.', 'Portal Operations → Healthy ✓']
     ],
     portal: [
-      ['Explore data in browser AI chat', 'Ask about connected data sources you can access, or name a published report to ask about its figures.', 'Workspace → Chat'],
-      ['Build a private report in the Chat pilot', 'Turn a checked PostgreSQL or report-query table into a private draft. Open the preview and ask for an edit.', 'Open report'],
-      ['Review the draft before sharing', 'A Chat snapshot stays private. Eligible reports have a separate publication flow where an authorized author reviews the source and confirms the destination.', 'Review source'],
-      ['Ready for viewers, schedules, and alerts', 'Control who can view it, schedule email or PDF deliveries, and attach plain-English alerts right away.', 'Live + Scheduled · Checked ✓']
+      ['Explore and compare data in Chat', 'Ask about data you can access, or compare a PostgreSQL result with a separately approved table on matching periods, keys, and measures.', 'Workspace → Chat'],
+      ['Create and refine private drafts', 'Authorized authors can turn a checked PostgreSQL or report-query table into a private draft, open its preview, and ask Chat for changes.', 'Open report'],
+      ['Edit an eligible published report', 'Choose Edit in Chat to import verified source into a private draft. Attach it in Chat to make changes and inspect the new preview.', 'Edit in Chat'],
+      ['Review and publish when ready', 'An authorized author reviews the source and confirms the destination in a separate publication step for eligible reports.', 'Review source']
     ]
   };
   var flowTabs = document.querySelectorAll('[data-flow]');

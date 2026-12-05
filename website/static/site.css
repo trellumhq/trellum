@@ -1522,6 +1522,11 @@ code,pre{font-family:var(--mono)}
 .flow-arr{display:flex;align-items:center;justify-content:center;color:var(--text3);font-weight:700;font-size:16px}
 .flow-foot{margin-top:14px;font-size:var(--fs-sm);color:var(--text2);display:flex;align-items:center;gap:14px;flex-wrap:wrap}
 .flow-foot code{background:var(--bg-hover);border:1px solid var(--border);border-radius:5px;padding:1px 5px;font-size:.88em;color:var(--text)}
+
+.chat-walkthrough{margin-top:20px}
+.chat-walkthrough summary{cursor:pointer;font-weight:600;width:fit-content}
+.chat-walkthrough p{color:var(--text2);margin:8px 0}
+.chat-walkthrough video{display:block;width:100%;max-width:960px;background:var(--hb)}
 .flow-prompt-wrap{margin-top:20px;display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,.75fr);gap:16px;align-items:stretch}
 .flow-files{
   border:1px solid var(--border);border-radius:var(--r-lg);background:var(--bg-card);

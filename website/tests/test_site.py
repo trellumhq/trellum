@@ -19,6 +19,21 @@ def test_public_pages_render(client, path):
     assert client.get(path).status_code == 200
 
 
+def test_chat_walkthrough_media_is_inert_until_opened(client):
+    body = client.get("/").content.decode()
+    walkthrough = body.split('id="chat-walkthrough">', 1)[1].split("</details>", 1)[0]
+    assert "<summary>Watch the browser Chat walkthrough</summary>" in walkthrough
+    assert "Synthetic replay" in walkthrough
+    before, template = walkthrough.split("<template>", 1)
+    player, after = template.split("</template>", 1)
+    assert "chat-workspace-walkthrough." not in before + after
+    assert '<video controls playsinline preload="none"' in player
+    assert 'poster="/static/media/chat-workspace-walkthrough.jpg"' in player
+    assert 'src="/static/media/chat-workspace-walkthrough.mp4"' in player
+    assert '<track kind="captions" src="/static/media/chat-workspace-walkthrough.vtt"' in player
+    assert body.count('class="vid-chap ') + body.count('class="vid-chap"') == 9
+
+
 def test_static_product_contract(client):
     body = client.get("/").content.decode()
     assert "AGPL-3.0-only" in body

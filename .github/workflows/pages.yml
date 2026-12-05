@@ -17,8 +17,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: pages
-  cancel-in-progress: false
+  group: >-
+    ${{ github.event_name == 'pull_request' && format('pages-pr-{0}', github.ref)
+      || (github.repository == 'trellumhq/trellum' && github.ref == 'refs/heads/main'
+        && (github.event_name == 'push' || github.event_name == 'schedule'
+          || (github.event_name == 'workflow_dispatch' && inputs.deploy == true))) && 'pages'
+      || format('pages-preview-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   gallery:
@@ -29,7 +34,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Read published releases
-        if: github.repository == 'trellumhq/trellum' && (github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.deploy == true))
+        if: github.repository == 'trellumhq/trellum' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.deploy == true))
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh api repos/${GITHUB_REPOSITORY}/releases --paginate --slurp > /tmp/gallery-releases.json
