@@ -139,7 +139,8 @@ the targets in the connected spreadsheet for the same week.” In the pilot,
 Chat can compare a PostgreSQL result with a separately authorized tabular
 result. Each needs one row per key, matching dates and compatible additive
 measures and units. The workspace matches the returned keys and calculates
-actual minus target. A matching set of returned keys does not establish that
+actual minus target. It reports the overall gap and identifies the largest
+shortfall, including ties. A matching set of returned keys does not establish that
 an upstream filter includes the entire business. Register a local data file
 as a governed source and grant access before referring to it in workspace Chat.
 

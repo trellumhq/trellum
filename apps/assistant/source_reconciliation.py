@@ -147,8 +147,9 @@ def submission(args, state, toolbox):
         titles.append(answer_review.escaped(prov["source_name"]))
     actual, target = values["actual"], values["target"]
     actual_fields, target_fields = args["actual"], args["target"]
+    units, measure = _measure(actual_fields["value"])
     if (actual_fields["key"].casefold() != target_fields["key"].casefold()
-            or _measure(actual_fields["value"]) != _measure(target_fields["value"])):
+            or (units, measure) != _measure(target_fields["value"])):
         raise ValueError("Select corresponding key columns and the same additive measure in the same unit.")
     if len(periods) != 1 or actual.keys() != target.keys():
         raise ValueError("The periods or keys differ. Inspect the missing keys and align the result sets before totaling.")
@@ -156,16 +157,33 @@ def submission(args, state, toolbox):
     key_title = answer_review.escaped(actual_fields["key"])
     actual_title = answer_review.escaped(actual_fields["value"])
     target_title = answer_review.escaped(target_fields["value"])
-    lines = [f"For {start} through {end}, the {len(actual)} returned keys match.", "",
-             f"| {key_title} | Actual · {actual_title} | Target · {target_title} | Actual minus target |",
+    unit = next(iter(units))
+    if unit not in {"orders", "units"}:
+        unit = unit.upper()
+    lines = [f"| {key_title} | Actual · {actual_title} | Target · {target_title} | Actual minus target |",
              "| --- | ---: | ---: | ---: |"]
     with localcontext() as ctx:
         ctx.prec = 64
+        gaps = {key: actual[key] - target[key] for key in actual}
         for key in actual:
             a, b = actual[key], target[key]
-            lines.append(f"| {answer_review.escaped(key)} | {a:,f} | {b:,f} | {a-b:,f} |")
+            lines.append(f"| {answer_review.escaped(key)} | {a:,f} | {b:,f} | {gaps[key]:,f} |")
         a, b = sum(actual.values()), sum(target.values())
         lines.append(f"| **Total** | **{a:,f}** | **{b:,f}** | **{a-b:,f}** |")
+        gap = a - b
+        overall = ("Actuals matched the total target." if gap == 0 else
+                   f"Actuals were {abs(gap):,f} {unit} {'above' if gap > 0 else 'below'} the total target.")
+        lowest = min(gaps.values())
+        if lowest < 0:
+            tied = [key for key, value in gaps.items() if value == lowest]
+            names = ", ".join(answer_review.escaped(key) for key in tied[:3])
+            if len(tied) > 3:
+                names += f" and {len(tied) - 3} others"
+            detail = f"The largest shortfall was {abs(lowest):,f} {unit} ({names})."
+        else:
+            detail = "Every returned key met or exceeded its target."
+    lines = [f"For {start} through {end}, the {len(actual)} returned keys match.",
+             f"{overall} {detail}", "", *lines]
     lines += ["", f"Actuals from {titles[0]} and targets from {titles[1]}. Totals cover the returned rows "
               "using the reported key, measure and period labels."]
     text = "\n".join(lines)

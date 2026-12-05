@@ -55,6 +55,8 @@ def test_independent_inputs_reconcile_at_delivery_and_reject_revocation(source_c
     assert len(refs) == 2 and "2 returned keys match" in text
     assert "| East | 4.04 | 6.05 | -2.01 |" in text and "| West | 5 | 4 | 1 |" in text
     assert "| **Total** | **9.04** | **10.05** | **-1.01** |" in text
+    assert "1.01 USD below the total target" in text
+    assert "largest shortfall was 2.01 USD (East)" in text
     assert DAYS[0] in text and DAYS[1] in text
     forged=copy.deepcopy(state)
     forged["transcript"][0]["provenance"]["rows"][0][1]="73"
@@ -69,6 +71,18 @@ def test_independent_inputs_reconcile_at_delivery_and_reject_revocation(source_c
     grant.users.remove(box.actor)
     with pytest.raises(PermissionDenied):
         source_reconciliation.recheck(box)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(("east_target", "west_target", "expected"), [
+    ("5.04", 6, "largest shortfall was 1.00 USD (East, West)"),
+    ("4.04", 5, "Actuals matched the total target. Every returned key met or exceeded its target."),
+    ("4.00", 4, "1.04 USD above the total target. Every returned key met or exceeded its target."),
+])
+def test_direct_target_answer_handles_ties_and_no_shortfall(source_context, east_target, west_target, expected):
+    state, box, _ = prepare_pair(source_context, [["East", east_target, *DAYS], ["West", west_target, *DAYS]])
+    text, _, _ = source_reconciliation.submission(dict(mode="reconcile", actual=FIELDS, target=FIELDS), state, box)
+    assert expected in text
 
 
 @pytest.mark.django_db(transaction=True)
