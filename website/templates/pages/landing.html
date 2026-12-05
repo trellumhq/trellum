@@ -112,17 +112,6 @@
       <span>Plain files in your repo: <code>reports/*/generator.py</code> · <code>report.yaml</code> · <code>metrics.yaml</code> · <code>events.yaml</code> · <code>slides.yaml</code></span>
       <a href="/docs/latest/workflow/two-workflows/">Compare workflows in docs →</a>
     </div>
-
-    <details class="chat-walkthrough" id="chat-walkthrough">
-      <summary>Watch the browser Chat walkthrough</summary>
-      <p id="chat-walkthrough-description">Replay with sample data.</p>
-      <template>
-        <video controls playsinline preload="none" aria-label="Browser Chat walkthrough" aria-describedby="chat-walkthrough-description" poster="/static/media/chat-workspace-walkthrough.jpg">
-          <source src="/static/media/chat-workspace-walkthrough.mp4" type="video/mp4">
-          <track kind="captions" src="/static/media/chat-workspace-walkthrough.vtt" srclang="en" label="English" default>
-        </video>
-      </template>
-    </details>
   </div>
 </section>
 
@@ -337,18 +326,6 @@ Setup guide: https://github.com/trellumhq/trellum</pre>
   'use strict';
   var $ = function (id) { return document.getElementById(id); };
   var reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-  var chatWalkthrough = $('chat-walkthrough');
-  var chatMedia = chatWalkthrough.querySelector('template');
-  var chatVideo;
-  chatWalkthrough.addEventListener('toggle', function () {
-    if (chatWalkthrough.open && !chatVideo) {
-      chatMedia.replaceWith(chatMedia.content);
-      chatVideo = chatWalkthrough.querySelector('video');
-    } else if (!chatWalkthrough.open && chatVideo) {
-      chatVideo.pause();
-    }
-  });
 
   /* ---- Walkthrough video + DPI-matched tier selection & chapters ------- */
   var video = $('walkthrough-video');
