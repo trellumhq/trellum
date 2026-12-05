@@ -121,7 +121,8 @@ class ScatterChart(Component):
                 **summary,
             })
 
-        return _chart_container_html(cid, self.title, header_context=self.header_context,
+        return _chart_container_html(cid, ctx.text(self.title), preview=ctx.plain_text,
+                                    header_context=self.header_context,
                                      summary=bool(summary))
 
     @classmethod

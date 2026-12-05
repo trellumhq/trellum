@@ -24,6 +24,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed
 
+- Private previews of chart edits can retain the original Store Health theme, filters, annotations, metrics, and charts.
+- Double-clicking Send in Chat keeps the newly started reply running.
+
 - Follow-up report edits retain the selected private work and append revisions, including when a chart needs more columns from its original report dataset.
 
 - Workspace Chat continues accepted turns when you navigate away. Reopening the workspace restores the conversation, selected work, and unsent draft. Sending queued report requests never stops a running reply.

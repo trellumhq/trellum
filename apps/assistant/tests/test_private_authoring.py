@@ -367,6 +367,148 @@ class ExampleReport(BaseReport):
         _revision_request(fresh, rev, identity, config, (), ctx(box))
 
 
+def test_full_store_health_snapshot_preserves_report_when_adding_chart(box, settings, tmp_path, monkeypatch):
+    from datetime import date
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from playwright.sync_api import sync_playwright
+
+    from apps.assistant.analysis_controller import _revision_request
+    from apps.runner.analysis_backend import Identity, Limits
+    from trellum.preview.build import build_preview
+    from trellum.preview.worker import prepare
+
+    settings.TRELLUM_GROUNDED_CHAT_ORGS = [str(box.studio.org_id)]
+    row = Report.objects.create(studio=box.studio, slug="store-health", name="Store Health", present_in_scan=True)
+    artifact = box.studio.output_dir / row.slug / "data.json"
+    artifact.parent.mkdir(parents=True, exist_ok=True)
+    today = date(2026, 12, 5)
+    columns = ["event_date", "channel", "device", "country", "product", "category", "qty",
+               "discount_pct", "gross_revenue", "margin", "returned", "orders_n", "kept_margin", "refunded"]
+    rows = []
+    for i in range(8678):
+        channel = ("Direct", "Email")[i // 2 % 2]
+        category = ("Footwear", "Tops", "Outerwear")[i // 4 % 3]
+        returned = int(i % (5 if channel == "Direct" else 3) == 0)
+        rows.append([(today - timedelta(days=i % 90)).isoformat(), channel, ("Desktop", "Mobile")[i % 2],
+                     "NL", f"{category} {i // 12 % 3}", category, 1, (i % 10) / 100, 100, 30,
+                     returned, 1, 30 * (1 - returned), 100 * returned])
+    events = [
+        {"date": "2026-11-12", "end_date": "2026-11-15", "label": "Sale",
+         "type": "campaign", "studio": "shared", "default_visible": False},
+        {"date": "2026-11-22", "end_date": "", "label": "Stockout",
+         "type": "incident", "studio": "shared", "default_visible": True},
+    ]
+    refund = {"label": "Refund Rate", "format": "percent", "agg": "ratio",
+              "numerator": "refunded", "denominator": "gross_revenue"}
+    artifact.write_text(json.dumps({"_ds_orders": {"_cols": columns, "_data": rows},
+                                   "_events": events, "_metrics": {"refund_rate": refund}}))
+    demo = Path(__file__).resolve().parents[3] / "trellum/demo/reports/store-health"
+    root = "reports/store-health"
+    generator = """import pandas as pd
+from trellum.components import BarChart
+from . import original
+from .report_input import load_snapshot
+
+class StoreHealthEdit(original.StoreHealthReport):
+    def generate(self, ctx):
+        snapshot = load_snapshot()
+        frame = pd.DataFrame(snapshot["rows"], columns=snapshot["columns"])
+        frame["event_date"] = pd.to_datetime(frame["event_date"]).dt.date
+        ctx.get_connection = lambda name: None
+        original.query_df = lambda *args, **kwargs: frame
+        super().generate(ctx)
+"""
+    addition = """        ctx.sections[-1]["components"].append(BarChart(
+            frame, x="category", y="returned", title="Return Rate by Product Category",
+            dataset_id="orders", horizontal=True, y_format="percent",
+            ratios=[{"numerator": "returned", "denominator": "orders_n", "label": "Return Rate"}],
+        ))
+"""
+    saved = tools.mutate(
+        box, "create_private_source", {
+            "files": [{"path": f"{root}/generator.py", "content": generator},
+                      {"path": f"{root}/original.py", "content": (demo / "generator.py").read_text()},
+                      *[{"path": f"{root}/{name}", "content": (demo / name).read_text()}
+                        for name in ("report.yaml", "queries.py")]],
+            "report_dataset": {"slug": row.slug, "dataset_id": "orders", "columns": columns},
+        })
+    files = work.read_revision(saved["work_id"], saved["revision_id"], **ctx(box))["files"]
+    revised = edit(box, saved, [
+        {**file, "content": generator + addition} if file["path"] == f"{root}/generator.py" else file
+        for file in files
+    ])
+    rev = WorkRevision.objects.get(pk=revised["revision_id"])
+    config = SimpleNamespace(profile=SimpleNamespace(limits=Limits(), image="trellum@sha256:" + "a" * 64,
+                                                     profile_id="test"))
+    identity = Identity(uuid.uuid4(), uuid.uuid4(), 1)
+    monkeypatch.setenv("TRELLUM_SNAPSHOTS_DIR", str(tmp_path / "snapshots"))
+    monkeypatch.setenv("FW_NOW", "2026-12-05T12:00:00+00:00")
+
+    def build(revision):
+        fresh = SimpleNamespace(work_id=revision.work_id, input_revision_id=revision.pk, kind="report")
+        _, request, _ = _revision_request(fresh, revision, identity, config, (), ctx(box))
+        for item in request.files:
+            path = tmp_path / item.path
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(item.data)
+        return json.loads(build_preview(tmp_path / root))
+
+    original = build(rev.parent)
+    updated = build(rev)
+    chart = updated["sections"][-1]["components"].pop()
+    assert updated == original
+    assert revised["work_id"] == saved["work_id"]
+    assert chart["type"] == "BarChart"
+    assert chart["options"]["horizontal"] and chart["options"]["dataset_id"] == "s1"
+    assert chart["options"]["ratios"] == [{"numerator": "returned", "denominator": "orders_n", "label": "Return Rate"}]
+    assert original["theme"] == "ocean" and original["events"] == events
+    assert original["datasets"][0]["rows"] == rows
+    sections = [section["components"] for section in original["sections"]]
+    assert [[c["type"] for c in section] for section in sections] == [
+        ["DataSource", "FilterBar"], ["Grid"], ["LineChart", "LineChart"], ["KpiRow"],
+        ["TreemapChart", "DoughnutChart"], ["ComparisonTable", "ScatterChart"], ["LineChart"],
+    ]
+    assert [c["type"] for c in sections[1][0]["children"]] == ["KpiCard"] * 4
+    assert sections[3][0]["options"]["kpis"][-1] == {"metric": "refund_rate", **refund}
+    assert [f["column"] for f in sections[0][1]["options"]["filters"]] == [
+        "event_date", "channel", "device", "category", "discount_pct"]
+    assert sections[4][1]["options"]["cross_filter"]
+    assert sections[5][0]["options"]["conditional_formats"]["Return %"][0]["color"] == "var(--accent-red)"
+    assert sections[5][1]["options"]["static"]
+    updated["sections"][-1]["components"].append(chart)
+
+    html = prepare(updated)["html"]
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page()
+        errors, requests = [], []
+        page.on("pageerror", lambda exc: errors.append(str(exc)))
+        page.on("request", lambda request: requests.append(request.url))
+        page.route("**/*", lambda route: route.abort())
+        page.set_content(html, wait_until="load")
+        page.wait_for_function("window._fwPreviewReady === true")
+        assert page.locator("html").get_attribute("data-theme") == "ocean"
+        assert page.evaluate("Object.values(_chartInstances).map(c => c.config.type).sort()") == [
+            "bar", "bubble", "doughnut", "line", "line", "line", "treemap"]
+        assert page.locator('[data-anno-type="incident"]').get_attribute("class").endswith("active")
+        assert page.locator(".fw-kpi-label").all_text_contents()[-1] == "Refund Rate"
+        values = """() => Object.values(_chartInstances)
+            .find(c => c.config.type === 'bar').data.datasets[0].data"""
+        before = page.evaluate(values)
+        assert before
+        # The doughnut's native hit callback routes through the matching dropdown.
+        page.evaluate("""() => {
+            const chart = Object.values(_chartInstances).find(c => c.config.type === 'doughnut');
+            chart.options.onClick({}, [{index: chart.data.labels.indexOf('Direct')}]);
+        }""")
+        page.wait_for_function(f"JSON.stringify(({values})()) !== JSON.stringify({json.dumps(before)})")
+        assert page.locator('select[data-filter-col="channel"]').input_value() == "Direct"
+        assert not errors and not requests
+        browser.close()
+
+
 def test_built_report_dataset_requires_visible_current_report_and_report_turn(box, report_row, settings):
     settings.TRELLUM_GROUNDED_CHAT_ORGS = [str(box.studio.org_id)]
     args = {"files": FILES, "report_dataset": {"slug": report_row.slug, "dataset_id": "orders", "columns": ["category"]}}
@@ -406,7 +548,7 @@ def test_expand_private_report_dataset_keeps_revision_lineage_and_mounts_only_ne
     original = {"slug": source_report.slug, "dataset_id": "sales", "columns": ["store", "sales", "channel"]}
     saved = json.loads(box.execute("create_private_source", {"files": FILES + [helper], "report_dataset": original}))
     old = WorkRevision.objects.get(pk=saved["revision_id"])
-    old_path, _ = table_reports.mount_dataset(old.content, old.provenance, **ctx(box))
+    old_path, _, _ = table_reports.mount_dataset(old.content, old.provenance, **ctx(box))
     args = {
         "work_id": saved["work_id"], "expected_revision": saved["revision_id"], "files": FILES,
         "report_dataset": {**original, "columns": ["country", *original["columns"], "gross_revenue"]},
@@ -430,7 +572,8 @@ def test_expand_private_report_dataset_keeps_revision_lineage_and_mounts_only_ne
     assert len(rev.provenance) == len(old.provenance) + 1
     assert helper in rev.content and FILES[1] in rev.content
     assert len([item for item in rev.content if item["path"].endswith("/report_input.py")]) == 1
-    new_path, blob = table_reports.mount_dataset(rev.content, rev.provenance, **ctx(box))
+    new_path, blob, presentation = table_reports.mount_dataset(rev.content, rev.provenance, **ctx(box))
+    assert presentation == b"{}"
     assert new_path != old_path and old_path.rsplit("/", 1)[-1] not in str(rev.content)
     assert json.loads(blob) == {
         "columns": [*original["columns"], "country", "gross_revenue"],

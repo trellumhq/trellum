@@ -103,13 +103,23 @@ def _revision_request(fresh, revision, identity, config, query_ids, context):
     from . import table_reports
     table = table_reports.mount(source, pins, conversation)
     dataset = table_reports.mount_dataset(source, pins, studio=current, actor=user, session=conversation)
-    report_snapshots = [snapshot for snapshot in (table, dataset) if snapshot is not None]
+    report_snapshots = [table] if table is not None else []
+    if dataset is not None:
+        path, data, presentation = dataset
+        report_snapshots.append((path, data))
     total = 0
     require(len(query_pins) + len(report_snapshots) <= MAX_SNAPSHOTS, Code.LIMIT)
     for path, data in report_snapshots:
         total += len(data)
         require(total <= MAX_SNAPSHOT_BYTES, Code.LIMIT)
         files.append(InputFile(path, hashlib.sha256(data).hexdigest(), data))
+    if dataset is not None and presentation != b'{}':
+        from trellum.validation.private_preview import PRESENTATION_FILE
+        require(fresh.kind == 'report', Code.INVALID)
+        total += len(presentation)
+        require(total <= MAX_SNAPSHOT_BYTES, Code.LIMIT)
+        path = f"{report_directory or 'reports/report'}/{PRESENTATION_FILE}"
+        files.append(InputFile(path, hashlib.sha256(presentation).hexdigest(), presentation))
     for pin in query_pins:
         row = rows.get(pin['id'])
         require(row is not None and row.state == SourceQuery.SUCCEEDED

@@ -187,17 +187,24 @@ def mount_dataset(source, pins, *, studio, actor, session):
         if any(isinstance(v, (list, dict)) for row in rows for v in row):
             raise work.WorkError("Select scalar value columns for the private report.")
         blob = answer_review.encoded({"columns": recipe["columns"], "rows": rows}).encode()
+        # Presentation is pinned to the very same served artifact and grant as
+        # the rows. The isolated renderer still validates the emitted document.
+        presentation = answer_review.encoded({
+            key: data["_" + key] for key in ("events", "metrics") if "_" + key in data
+        }).encode()
     except work.WorkError:
         raise
     except (KeyError, AttributeError, ValueError, TypeError, RecursionError, IndexError):
         raise work.WorkError("The selected dataset or columns are unavailable in the built report's data.json.") from None
     if len(blob) > MAX_DATASET_BYTES:
         raise work.WorkError("The selected columns exceed the private snapshot size limit.")
+    if len(presentation) > 64 * 1024:
+        raise work.WorkError("The built report presentation exceeds the private snapshot size limit.")
     if build != storage.summary_build_identity(studio, slug):
         raise work.WorkError("The source report changed while reading it. Open its latest build.")
     deny(studio, slug)
     authoring_access.authorize([pin], **context)
-    return f"snapshots/{uuid.UUID(work.digest(recipe)[:32])}.json", blob
+    return f"snapshots/{uuid.UUID(work.digest(recipe)[:32])}.json", blob, presentation
 
 
 def private_only(revision):

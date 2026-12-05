@@ -158,8 +158,12 @@ class KpiRow(Component):
         if self.dataset_id:
             from trellum.metrics import expand_claim
 
-            kpis = [expand_claim(k) if isinstance(k, dict) else _card_spec(k)
-                    for k in self.kpis]
+            if ctx.plain_text:
+                # The native preview validated the materialized KPI definitions.
+                kpis = self.kpis
+            else:
+                kpis = [expand_claim(k) if isinstance(k, dict) else _card_spec(k)
+                        for k in self.kpis]
             for kpi in kpis:
                 _validate_states(kpi, bound=True)
                 _validate_number_options(kpi.get("format", "number"),

@@ -11,27 +11,35 @@ import pandas as pd
 from trellum.components.charts.bar import BarChart, ComboChart, StackedBar
 from trellum.components.charts.doughnut import DoughnutChart
 from trellum.components.charts.line_area import AreaChart, LineChart
+from trellum.components.charts.scatter import ScatterChart
+from trellum.components.charts.treemap import TreemapChart
 from trellum.components.filterable import DataSource, FilterBar
-from trellum.components.kpis import KpiRow
+from trellum.components.kpis import KpiCard, KpiRow
 from trellum.components.layout import Grid, Panel, Section
 from trellum.components.tables import ComparisonTable, DataTable
 from trellum.report import ReportContext
-from trellum.themes.dark import DarkTheme
+from trellum.themes import BUILTIN_THEMES, DEFAULT_THEME_NAME
 from trellum.validation.private_preview import (
     CONTAINERS,
+    EVENT_TYPES,
+    PREVIEW_THEMES,
     MAX_CELLS,
     MAX_DATASETS,
     OPTIONS,
     VERSION,
     fail,
+    validate_events,
     validate_preview,
 )
 
 FACTORIES = {c.__name__: c for c in (
-    DataSource, FilterBar, Section, Panel, Grid, KpiRow,
+    DataSource, FilterBar, Section, Panel, Grid, KpiCard, KpiRow,
     LineChart, BarChart, StackedBar, ComboChart, AreaChart, DoughnutChart,
-    DataTable, ComparisonTable,
+    TreemapChart, ScatterChart, DataTable, ComparisonTable,
 )}
+
+
+THEMES = {name: BUILTIN_THEMES[name] for name in PREVIEW_THEMES}
 
 
 def _check_context(ctx):
@@ -41,17 +49,16 @@ def _check_context(ctx):
                         ('scopes', ctx.has_scopes), ('live queries', bool(ctx.live_queries)),
                         ('custom header', getattr(ctx, '_header_component', None) is not None),
                         ('header metadata', bool(set(ctx.header_meta) - {'subtitle'})),
-                        ('theme', ctx.theme is not DarkTheme),
                         ('report layout', bool(ctx.config.get('layout'))),
                         ('extra libraries', bool(ctx.config.get('extra_cdn'))),
-                        ('annotations', bool(ctx.config.get('annotations'))),
                         ('metric workspace', hasattr(ctx, '_metric_workspace_catalog'))):
         if value:
             fail('$', f'{name} is unsupported in native preview v1', 'unsupported-content')
 
 
 class _Exporter:
-    def __init__(self):
+    def __init__(self, metrics):
+        self.metrics = metrics
         self.datasets, self.frame_ids, self.source_ids = [], {}, {}
         self.cells = self.count = 0
         self.active = set()
@@ -122,9 +129,26 @@ class _Exporter:
             if getattr(c, field.name) != default:
                 fail(path, f'unsupported option {kind}.{field.name}', 'unsupported-content')
         opts = {key: getattr(c, key) for key in sorted(allowed)}
-        if kind == 'KpiRow' and (type(c.kpis) is not list or any(type(k) is not dict for k in c.kpis)):
-            fail(path+'.kpis', 'preview KpiRow requires dictionary specs; KpiCard children are unsupported',
-                 'unsupported-content')
+        if kind == 'KpiCard' and isinstance(opts['value'], np.generic):
+            opts['value'] = opts['value'].item()
+        if kind == 'KpiRow':
+            if type(c.kpis) is not list or any(type(k) is not dict for k in c.kpis):
+                fail(path+'.kpis', 'preview KpiRow requires dictionary specs; KpiCard children are unsupported',
+                     'unsupported-content')
+            opts['kpis'] = []
+            for spec in c.kpis:
+                if 'metric' in spec:
+                    metric = spec['metric']
+                    if type(metric) is not str or metric not in self.metrics:
+                        fail(path+'.kpis', 'KPI metric requires a definition from the pinned report snapshot',
+                             'unsupported-content')
+                    definition = self.metrics[metric]
+                    if set(spec) & {'agg', 'column', 'numerator', 'denominator'}:
+                        fail(path+'.kpis', 'metric aggregation overrides are unsupported', 'unsupported-content')
+                    keys = ('label', 'format') if 'value' in spec else (
+                        'label', 'format', 'agg', 'column', 'numerator', 'denominator')
+                    spec = {**{k: definition[k] for k in keys if k in definition}, **spec}
+                opts['kpis'].append(spec)
         if 'df' in opts:
             opts['df'] = self.dataframe(c.df, path+'.df')
         if kind == 'DataSource':
@@ -152,14 +176,44 @@ class _Exporter:
         return result
 
 
-def export_preview(ctx: ReportContext) -> bytes:
+def _report_events(ctx, presentation):
+    annotations = ctx.config.get('annotations')
+    if annotations is False:
+        return None
+    events = presentation.get('events')
+    if annotations is None:
+        return events
+    if (type(annotations) is not dict or set(annotations) != {'default_visible'}
+            or events is None):
+        fail('$.events', 'annotation settings require events from the pinned report snapshot',
+             'unsupported-content')
+    visible = annotations['default_visible']
+    if (type(visible) is not list or len(visible) > len(EVENT_TYPES)
+            or any(t not in EVENT_TYPES for t in visible)):
+        fail('$.events', 'unsupported default_visible event types', 'unsupported-content')
+    validate_events(events)
+    return [{**event, 'default_visible': event['type'] in visible} for event in events]
+
+
+def export_preview(ctx: ReportContext, *, presentation=None) -> bytes:
     """Export native report objects as bounded v1 JSON bytes.
 
     Call from generate(ctx) after adding sections, or with a populated context.
     Export runs on the report-producing side, never on a trusted controller.
+    A pinned snapshot presentation can supply native events and metric definitions.
     """
     _check_context(ctx)
-    state = _Exporter()
+    theme = next((name for name, theme in THEMES.items() if ctx.theme is theme), None)
+    if theme is None or (ctx.config.get('theme') and ctx.config['theme'] != theme):
+        fail('$.theme', 'theme is unsupported in native preview v1', 'unsupported-content')
+    if presentation is None:
+        presentation = {}
+    if type(presentation) is not dict or set(presentation) - {'events', 'metrics'}:
+        fail('$', 'malformed pinned report presentation', 'unsupported-content')
+    metrics = presentation.get('metrics', {})
+    if type(metrics) is not dict or len(metrics) > 100 or any(type(v) is not dict for v in metrics.values()):
+        fail('$.metrics', 'malformed pinned metric definitions', 'unsupported-content')
+    state = _Exporter(metrics)
     sections = []
     for i, sec in enumerate(ctx.sections):
         if set(sec) != {'title', 'components', 'collapsible', 'default_collapsed'}:
@@ -168,6 +222,11 @@ def export_preview(ctx: ReportContext) -> bytes:
                                                for j, c in enumerate(sec['components'])]})
     doc = {'version': VERSION, 'title': ctx.config.get('name', 'Report'),
            'subtitle': ctx.header_meta.get('subtitle', ''), 'datasets': state.datasets, 'sections': sections}
+    if theme != DEFAULT_THEME_NAME:
+        doc['theme'] = theme
+    events = _report_events(ctx, presentation)
+    if events is not None:
+        doc['events'] = events
     doc = validate_preview(doc)
     return json.dumps(doc, ensure_ascii=True, allow_nan=False, separators=(',', ':')).encode('utf-8')
 

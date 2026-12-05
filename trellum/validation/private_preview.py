@@ -10,6 +10,11 @@ import re
 from datetime import date
 
 from trellum.validation._private_preview_schema import (  # noqa: F401 -- re-exported symbols
+    EVENT_TYPES,
+    PREVIEW_THEMES,
+    _kpi_card,
+    _scatter,
+    _treemap,
     _DATA_COMPONENTS,
     _RESERVED,
     CONTAINERS,
@@ -43,6 +48,9 @@ from trellum.validation._private_preview_schema import (  # noqa: F401 -- re-exp
     obj,
     text,
 )
+
+
+PRESENTATION_FILE = "snapshot_presentation.json"
 
 
 def _pairs(pairs):
@@ -234,7 +242,7 @@ class _TreeValidator:
         if ds is not None:
             if type(ds) is not str or ds not in self.sources:
                 fail(p+'.dataset_id', 'reference must name an earlier DataSource')
-            bound_cols = self.sources[ds]
+            bound_cols, bound_rows = self.sources[ds]
         else:
             bound_cols = cols
         if kind == 'DataSource' or (kind in _DATA_COMPONENTS and ds is None):
@@ -248,14 +256,30 @@ class _TreeValidator:
             text(sid, p+'.id', 32)
             if not re.fullmatch(r's[1-9][0-9]*', sid) or sid in self.sources:
                 fail(p+'.id', 'expected a unique source reference s1, s2, ...')
-            self.sources[sid] = cols
+            self.sources[sid] = (cols, rows)
         validators = {
             'LineChart': _line, 'AreaChart': _line, 'BarChart': _bar,
             'StackedBar': _stacked_bar, 'ComboChart': _combo, 'DoughnutChart': _doughnut,
-            'DataTable': _table, 'ComparisonTable': _comparison_table,
+            'DataTable': _table, 'ComparisonTable': _comparison_table, 'TreemapChart': _treemap,
         }
         if kind in validators:
             validators[kind](opts, cols, bound_cols, p)
+        if kind == 'TreemapChart':
+            groups = opts['group_cols']
+            self.rendered_cells += len(bound_rows) * (len(groups) + 1)
+            if self.rendered_cells > MAX_CELLS:
+                fail(p+'.df', 'expanded native data exceeds cell budget', 'resource-limit')
+            columns = list(bound_cols)
+            indexes = [columns.index(group) for group in groups]
+            paths = set()
+            for row in bound_rows:
+                paths.add(tuple(row[i] for i in indexes))
+                if len(paths) > 500:
+                    fail(p+'.group_cols', 'treemap exceeds 500 hierarchy paths', 'resource-limit')
+        if kind == 'ScatterChart':
+            _scatter(opts, cols, rows, p)
+        if kind == 'KpiCard':
+            _kpi_card(opts, p)
         if kind == 'KpiRow':
             _kpis(opts, bound_cols, p)
         if kind == 'FilterBar':
@@ -353,7 +377,7 @@ class _TreeValidator:
                 fail(tp, 'propagate_to target must name a different earlier DataSource')
             if type(col_map) is not dict or not 1 <= len(col_map) <= 8:
                 fail(tp, 'expected 1..8 column mappings')
-            target_cols = self.sources[target_ds]
+            target_cols, _ = self.sources[target_ds]
             for src_col, dst_col in col_map.items():
                 text(src_col, tp)
                 text(dst_col, tp)
@@ -363,6 +387,23 @@ class _TreeValidator:
                     fail(tp, 'propagated columns must have matching types')
 
 
+def validate_events(events):
+    for i, ev in enumerate(array(events, '$.events', 100)):
+        p = f'$.events[{i}]'
+        fields = ('date', 'end_date', 'label', 'type', 'studio', 'default_visible')
+        obj(ev, fields, p, ('date', 'label', 'type', 'default_visible'))
+        iso_date(ev['date'], p+'.date')
+        if ev.get('end_date', '') != '':
+            iso_date(ev['end_date'], p+'.end_date')
+            if ev['end_date'] < ev['date']:
+                fail(p+'.end_date', 'must be at least date')
+        text(ev['label'], p+'.label')
+        enum(ev['type'], EVENT_TYPES, p+'.type')
+        if 'studio' in ev:
+            text(ev['studio'], p+'.studio', 100)
+        boolean(ev['default_visible'], p+'.default_visible')
+
+
 def validate_preview(document: bytes | str | dict) -> dict:
     """Validate and return a detached JSON object; this is not an attestation.
 
@@ -370,12 +411,16 @@ def validate_preview(document: bytes | str | dict) -> dict:
     Trusted controllers must supply provenance independently of these bytes.
     """
     doc = _parse(document)
-    obj(doc, ('version', 'title', 'subtitle', 'datasets', 'sections'), '$',
+    obj(doc, ('version', 'title', 'subtitle', 'datasets', 'sections', 'theme', 'events'), '$',
         ('version', 'title', 'subtitle', 'datasets', 'sections'))
     if type(doc['version']) is not int or doc['version'] != VERSION:
         fail('$.version', 'unsupported preview schema version', 'unsupported-version')
     text(doc['title'], '$.title')
     text(doc['subtitle'], '$.subtitle', 2048)
+    if 'theme' in doc:
+        enum(doc['theme'], PREVIEW_THEMES, '$.theme')
+    if 'events' in doc:
+        validate_events(doc['events'])
     state = _TreeValidator(_datasets(doc["datasets"]))
     for i, section in enumerate(array(doc['sections'], '$.sections', 100)):
         p = f'$.sections[{i}]'

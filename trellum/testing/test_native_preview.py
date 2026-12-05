@@ -481,3 +481,39 @@ def test_expanded_chart_and_comparison_components_escape_hostile_text():
     fbar['options']['propagate_to'] = {'s2': {'group': 'val'}}
     with pytest.raises(PreviewError, match='matching types'):
         validate_preview(doc)
+
+
+@pytest.mark.parametrize(('kind', 'options', 'error'), [
+    ('KpiCard', {'label': 'Profit', 'value': 9, 'card_id': HOSTILE}, 'unsupported fields'),
+    ('KpiCard', {'label': 'Profit', 'value': 9, 'delta_direction': HOSTILE}, 'expected one of'),
+    ('ScatterChart', {'df': 'd1', 'x': 'value', 'y': 'value', 'trend_line': {}}, 'unsupported fields'),
+    ('TreemapChart', {'df': 'd1', 'dataset_id': 's1', 'group_cols': ['group'], 'value': 'value',
+                      'color_col': 'note'}, 'unsupported fields'),
+    ('DoughnutChart', {'df': 'd1', 'title': 'Mix', 'label': 'group', 'value': 'value',
+                       'cross_filter': True}, 'requires a bound'),
+    ('LineChart', {'df': 'd1', 'x': 'day', 'y': '', 'ratios': [
+        {'numerator': 'value', 'denominator': 'group', 'label': 'Rate'}], 'dataset_id': 's1'},
+     'requires a numeric column'),
+    ('ComparisonTable', {'df': 'd1', 'title': 'Profit', 'value_col': 'value', 'compare_cols': ['value'],
+                         'conditional_formats': {'value': [{'op': '>', 'value': 0, 'color': 'red;display:none'}]}},
+     'expected a six-digit hex'),
+])
+def test_new_native_options_reject_unreviewed_definitions(kind, options, error):
+    doc = validate_preview(export_preview(synthetic_context()))
+    doc['sections'][-1]['components'].append({'type': kind, 'options': options})
+    with pytest.raises(PreviewError, match=error):
+        render_preview(doc)
+
+
+def test_native_event_labels_are_text_and_event_types_are_closed():
+    from trellum.preview.worker import prepare
+
+    doc = validate_preview(export_preview(synthetic_context()))
+    doc['events'] = [{'type': 'incident', 'date': '2026-01-02', 'label': HOSTILE, 'default_visible': True}]
+    html = prepare(doc)['html']
+    assert '<img src="https://invalid.example/leak"' not in html
+    assert "img-src &#x27;none&#x27;" in html
+    for changes in ({'type': '__proto__'}, {'type': HOSTILE}, {'url': 'https://invalid.example'},
+                    {'date': '2026-19-05'}, {'default_visible': 1}):
+        with pytest.raises(PreviewError):
+            render_preview({**doc, 'events': [{**doc['events'][0], **changes}]})

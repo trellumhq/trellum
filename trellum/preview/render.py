@@ -20,8 +20,10 @@ from trellum.components import (
     KpiRow,
     LineChart,
     Panel,
+    ScatterChart,
     Section,
     StackedBar,
+    TreemapChart,
 )
 from trellum.components.base import RenderContext, collect_asset_parts
 from trellum.components.controls import Dropdown, Toggle
@@ -33,19 +35,20 @@ from trellum.components.filters.toggle import ToggleFilter
 from trellum.components.header import ReportHeader
 from trellum.components.kpis import KpiCard
 from trellum.licensing import embedded_source_notice_html
-from trellum.preview.native import reconstruct
+from trellum.preview.native import THEMES, reconstruct
 from trellum.rendering.sections import _render_section_list
 from trellum.review.inject import native_overlay_js
-from trellum.themes.dark import DarkTheme
+from trellum.themes import DEFAULT_THEME_NAME
 from trellum.validation.private_preview import MAX_BYTES, fail, validate_preview
 
 # This list intentionally excludes the normal data loader, URL state sync,
 # live query, auto-refresh, host hooks, export, chunk loading and review code.
 _RUNTIME = ('storage', 'formatters', 'theme', 'chart_defaults', 'annotations',
-            'month_context', 'monthly_averages', 'filter_engine', 'color_registry',
+            'month_context', 'monthly_averages', 'filter_engine', 'cross_filter', 'color_registry',
             'aggregate', 'live_wrap', 'ui_handlers')
 _VENDOR = ('chart.umd.min.js', 'hammer.min.js', 'chartjs-plugin-zoom.min.js',
            'chartjs-plugin-annotation.min.js', 'chartjs-plugin-datalabels.min.js',
+           'chartjs-chart-treemap.min.js',
            'slimselect.min.js', 'nouislider.min.js')
 _VENDOR_DIR = Path(__file__).resolve().parents[1] / 'static' / 'vendor'
 
@@ -62,7 +65,8 @@ window._reportData = JSON.parse(document.getElementById('fw-preview-data').textC
     }
     measureChrome();
     new ResizeObserver(measureChrome).observe(chrome);
-    ['data_source', 'filter_bar', 'kpi', 'kpi_row_live', 'chart', 'doughnut', 'table'].forEach(function(type) {
+    window._buildAnnoToggleBar();
+    ['data_source', 'filter_bar', 'kpi', 'kpi_row_live', 'chart', 'doughnut', 'treemap', 'scatter', 'table'].forEach(function(type) {
         Object.keys(comps).forEach(function(id) {
             var cfg = comps[id];
             if (cfg.type === type) window._fwRenderers[type](id, cfg);
@@ -88,7 +92,9 @@ def render_preview(document) -> str:
     """
     doc = validate_preview(document)
     sections = reconstruct(doc)
-    ctx = RenderContext(DarkTheme, plain_text=True, filter_factories={
+    theme_name = doc.get('theme', DEFAULT_THEME_NAME)
+    theme = THEMES[theme_name]
+    ctx = RenderContext(theme, plain_text=True, filter_factories={
         'dropdown': DropdownFilter, 'date_range': DateRangeFilter, 'toggle': ToggleFilter, 'slider': SliderFilter,
     })
     sections_html = ''.join(_render_section_list(sections, ctx))
@@ -102,14 +108,18 @@ def render_preview(document) -> str:
            *css, ReportHeader.css(), Dropdown.css(), Toggle.css(),
            load_css('components/filter_bar.css'), DateRangeFilter.css(), SliderFilter.css()]
     css.append(load_css('review.css'))
-    theme_css = DarkTheme.to_css_vars('[data-theme="trellum dark"]')
+    theme_css = theme.to_css_vars(f'[data-theme="{theme_name}"]')
     base_css = load_css('base.css')
-    palette = {'chart_colors': DarkTheme.chart_colors, 'grid_color': DarkTheme.grid_color,
-               'tick_color': DarkTheme.tick_color}
-    config = {'defaultTheme': 'trellum dark', 'themes': {'trellum dark': palette}, 'refreshMs': 0}
-    runtime = '(function(){"use strict";var _fwConfig=' + json.dumps(config) + ';\n'
+    palettes = {name: {'chart_colors': theme.chart_colors, 'grid_color': theme.grid_color,
+                       'tick_color': theme.tick_color} for name, theme in THEMES.items()}
+    # Read the validated choice from HTML so executable assets have one fixed hash.
+    runtime = ('(function(){"use strict";var key=document.documentElement.dataset.theme;'
+               'var _fwConfig={defaultTheme:key,refreshMs:0,themes:{[key]:'
+               + json.dumps(palettes) + '[key]}};\n')
     runtime += '\n'.join(load_js(f'runtime/{name}.js') for name in _RUNTIME) + '\n})();'
     report_data = {'components': ctx.component_data, **ctx.raw_data_blocks}
+    if 'events' in doc:
+        report_data['_events'] = doc['events']
     # JSON in a script text node needs HTML-safe encoding, not HTML entities.
     encoded = orjson.dumps(report_data, option=orjson.OPT_SERIALIZE_NUMPY).decode('utf-8')
     encoded = (encoded.replace('&', '\\u0026').replace('<', '\\u003c').replace('>', '\\u003e')
@@ -123,14 +133,14 @@ def render_preview(document) -> str:
     _, fixed_js = collect_asset_parts({
         DataSource, DataTable, ComparisonTable, Grid, KpiRow, KpiCard,
         LineChart, BarChart, StackedBar, ComboChart, AreaChart, DoughnutChart,
-        Panel, Section,
+        Panel, ScatterChart, Section, TreemapChart,
     })
     fixed_js += [DropdownFilter.client_js(), DateRangeFilter.client_js(), ToggleFilter.client_js(),
                  SliderFilter.client_js(), load_js('components/filter_bar.js')]
     assets = '\n'.join(_script(source) for source in fixed_js)
     interaction = native_overlay_js()
     init = _script('window._fwHasHost=false;window._chartInstances={};window._fwRenderers={};')
-    return (f'<!DOCTYPE html><html lang="en" data-theme="trellum dark"><head>'
+    return (f'<!DOCTYPE html><html lang="en" data-theme="{theme_name}"><head>'
             f'<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
             f'<title>{escape(doc["title"])}</title><style>{theme_css}\n{base_css}\n'
             + '\n'.join(css) + '</style></head><body><div class="fw-report-chrome">' + header + '</div>'
