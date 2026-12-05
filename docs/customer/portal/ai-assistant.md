@@ -724,6 +724,13 @@ uses fixed package guidance and saves an immutable private revision. Saving sour
 it. Keep, discard, sharing and publication are separate explicit actions; source
 tools cannot perform them. API keys, MCP and selected-report conversations cannot
 use these private tools.
+
+Ask for a separate copy of a saved private Python report in the same workspace
+conversation to preserve its charts, data inputs and filter definitions with a
+new title. To repair an existing copy, identify it as the destination and name
+the private report it should match. Chat saves a revision on that destination.
+Both reports must be current and accessible to the same author.
+
 Plain retained source remains readable by its current owner with full studio
 access when an AI provider is unavailable. Source-bearing revisions additionally
 require the original governed source-read evidence and its current disclosure

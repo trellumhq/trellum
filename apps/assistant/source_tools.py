@@ -88,9 +88,14 @@ _REPORT_FOLLOWUP = re.compile(
 _REPORT_CONFIRMATION = re.compile(
     r"(?:yes|yeah|sure|okay|ok)(?:[,.!]?\s+(?:good idea|please|go ahead|do that|that works))?[.!]?", re.I)
 _SEPARATE_REPORT = re.compile(
-    r"^(?:(?:please|can you|could you)\s+)*(?:create|make|build|generate|draft|start)\s+"
+    r"^(?:(?:please|can you|could you|explicitly)\s+)*(?:create|make|build|generate|draft|start)\s+"
     r"(?:me\s+)?(?:a\s+)?(?:another|separate(?:\s+new)?|new(?:\s+separate)?)\s+"
-    r"(?:report|dashboard)(?=\s*(?:[.?!,;:]|$)|\s+(?:about|based on|called|for|from|instead|on|using|with)\b)", re.I)
+    r"(?:private\s+)?(?:report|dashboard|copy)(?=\s*(?:[.?!,;:]|$)"
+    r"|\s+(?:about|based on|called|for|from|instead|on|using|with|snapshot|copy|of|titled)\b)", re.I)
+_COPY_REPORT = re.compile(
+    r"^(?:(?:please|can you|could you)\s+)*(?:copy|duplicate) (?:this|that|the|my) "
+    r"(?:(?:private|report) )?(?:report|dashboard|draft)(?=\s*(?:[.?!,;:]|$)"
+    r"|\s+(?:as|called|exactly|titled|with)\b)", re.I)
 _PRIVATE_EDIT = re.compile(
     r"^(?:(?:please|can you|could you)\s+|(?:ok(?:ay)?|yes)[,.!]?\s+)*"
     r"(?:add|remove|change|edit|rename|replace|move|split|break down|reorder|stack|"
@@ -102,7 +107,7 @@ def _private_edit_route(toolbox, text, refs):
     """Return a trusted work identifier or require explicit draft selection."""
     state = toolbox.session.state
     text = re.sub(r"^[^:\n]{1,200} ·\s*[^:\n]{1,200}:\s*", "", text)
-    if _SEPARATE_REPORT.match(text):
+    if _SEPARATE_REPORT.match(text) or _COPY_REPORT.match(text):
         return None, False
     selected = {ref["work_id"] for ref in refs if ref["kind"] == "work"
                 and ref.get("output_kind") == "report" and ref.get("work_id")}

@@ -13,6 +13,7 @@ from django.core.exceptions import ImproperlyConfigured
 from django.db import transaction
 from django.utils import timezone
 
+from .authoring_tools import PRIVATE_WRITES as _PRIVATE_EFFECT_TOOLS
 from .storage_models import ChatStorageLedger as Ledger, ChatStorageReservation as Reservation
 
 MiB = 1024 * 1024
@@ -411,7 +412,6 @@ def tool_admission(toolbox, name, args):
     return _tool_admission(toolbox, name, args)
 
 
-_PRIVATE_EFFECT_TOOLS = frozenset({'create_private_source', 'append_private_source', 'rename_private_report', 'run_private_source', 'save_private_table_report'})
 _SOURCE_EFFECT_TOOLS = frozenset({'describe_source', 'query_source', 'compare_source_periods', 'fetch_api_source', 'read_tabular_source'})
 _PROPOSAL_TOOLS = frozenset({'configure_data_source', 'test_data_source', 'run_report', 'publish_repo_changes', 'create_alert', 'update_alert'})
 
@@ -753,8 +753,9 @@ def reconcile(session):
     operations remain fenced. Current source authority is checked by the reader.
     """
     import copy
+    from types import SimpleNamespace
     from .models import PrivateInvocation, SourceQuery
-    from . import work
+    from . import context_refs, work
     row = _lock(session)
     records = list(_reservations(row).exclude(response_identity='')[:17])
     if len(records) > 16:
@@ -787,6 +788,10 @@ def reconcile(session):
             source = work._work(invocation.result['work_id'], row.studio, row.user, row)
             revision = work._revision(invocation.result['revision_id'], source)
             work.provenance_for((), inherited=revision.provenance, **context)
+            if invocation.expected_revision:
+                toolbox = SimpleNamespace(session=row, actor=row.user, studio=row.studio,
+                                          context_refs=state.get('_turn_context_refs'))
+                context_refs.advance_work(toolbox, source.pk, invocation.expected_revision, revision.pk)
             result = invocation.result
         elif target.get('name') in _SOURCE_EFFECT_TOOLS:
             key = hashlib.sha256(json.dumps([str(record.generation), record.response_identity, record.call_id]).encode()).hexdigest()

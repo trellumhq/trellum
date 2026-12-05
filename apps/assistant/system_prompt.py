@@ -345,9 +345,12 @@ def build_system_prompt(toolbox, now=None) -> list:
     elif toolbox.is_report_bound and has_actions:
         header = header.replace(_ACTIONS_RULE, _REPORT_ACTIONS_RULE)
     header += "\n" + ASSISTANT_SCOPE
-    from .authoring_tools import PRIVATE_WRITES
+    from .authoring_tools import COPY_GUIDANCE, COPY_REPORT, PRIVATE_WRITES
     from . import private_runtime
-    private_writes = any(s["name"] in PRIVATE_WRITES for s in toolbox.schemas)
+    available_tools = {s["name"] for s in toolbox.schemas}
+    private_writes = bool(available_tools & PRIVATE_WRITES)
+    if COPY_REPORT in available_tools:
+        header += "\n" + COPY_GUIDANCE + "\n"
     if private_writes and not source_first:
         header += (
             "\nFor a private chart based on a named or selected published report, inspect "
@@ -378,13 +381,12 @@ def build_system_prompt(toolbox, now=None) -> list:
         if private_runtime.get_runtime() is not None:
             header += (
                 "\nPrivate report authoring and sandboxed execution ARE enabled in this workspace. "
-                "Unlike shared repository actions, create_private_source, append_private_source and "
-                "run_private_source work privately in this conversation with no approval card required. "
+                "Private source saves and run_private_source work in this conversation without an approval card. "
                 "For quick single-chart visuals or follow-ups like 'show that in a bar chart', use inline "
                 "`submit_answer(..., charts=[...])` directly in chat instead of creating a full Private Report; "
                 "reserve Private Reports for multi-chart dashboards, interactive FilterBars, KPI layouts, or when "
                 "the user asks to build, save, keep, or publish a report. "
-                "When the user asks to create or edit a report: (1) query authorized data sources with "
+                "When the user asks to author or edit report content: (1) query authorized data sources with "
                 "query_source (or inspect built reports) as needed; (2) read package guidance once with "
                 "private_source_guidance(topic='report-starter') — which includes Trellum's analyst and "
                 "report design standards (executive KPIs and trends first, crisp titles/subtitles, no "

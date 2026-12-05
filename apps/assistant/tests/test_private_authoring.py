@@ -661,6 +661,180 @@ def test_rename_only_changes_manifest_name_and_preserves_edit_target(box):
     assert PrivateWork.objects.count() == 1 and WorkRevision.objects.count() == 2
 
 
+def test_copy_private_report_and_repair_existing_copy(source_context, assistant_config, report_row, settings):
+    from apps.assistant import context_refs, grounded_chat, query_recipes, source_tools, system_prompt, table_reports
+    from apps.assistant.tests.test_private_work import succeeded_query
+
+    studio, actor, session, grant = source_context
+    settings.TRELLUM_GROUNDED_CHAT_ORGS = [str(studio.org_id)]
+    OrgAssistantConfig.objects.filter(pk=assistant_config.pk).update(actions_enabled=True)
+    box = make_box(studio, actor, session)
+    query = succeeded_query(ctx(box), grant, rows=[[42]])
+    dataset = {"slug": report_row.slug, "dataset_id": "sales", "columns": ["channel", "returns"]}
+    path = studio.output_dir / report_row.slug / "data.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"_ds_sales": {
+        "_cols": ["channel", "returns"], "_data": [["Direct", 2], ["Partner", 4]],
+    }}), encoding="utf-8")
+    generator = {**FILES[0], "content": SOURCE + "# Return Rate by Product Category and Returned Orders by Channel\n"}
+    manifest = {**FILES[1], "content": "# filter defaults\nname: Original # keep comment\nslug: example\n"}
+    saved = json.loads(box.execute("create_private_source", {
+        "files": [generator, manifest], "source_query_ids": [str(query.pk)], "report_dataset": dataset,
+    }))
+    original = WorkRevision.objects.get(pk=saved["revision_id"])
+    original_recipes = query_recipes.read(saved["work_id"], saved["revision_id"], **ctx(box))
+    original_dataset = table_reports.mount_dataset(original.content, original.provenance, **ctx(box))
+
+    box.call_identity = "incorrect-copy"
+    incorrect = create(box, [{**f, "path": f["path"].replace("/example/", "/old/")} for f in FILES])
+    refs = {ref["work_id"]: ref for ref in context_refs.choices(kind="work", query="", **ctx(box))["results"]}
+    args = {"source_work_id": saved["work_id"], "expected_source_revision": saved["revision_id"],
+            "title": "Workspace QA Separate Snapshot"}
+    source_tools.workspace_route(box, "Explicitly create a separate private report snapshot titled "
+                                "'Workspace QA Separate Snapshot' of this report.", [refs[saved["work_id"]]])
+    assert box.private_edit_work_id is None and not box.workspace_source_first
+    schemas = grounded_chat.schemas(box.schemas, has_evidence=False, explicit_report=True)
+    offered = next(schema["input_schema"] for schema in schemas if schema["name"] == tools.COPY_REPORT)
+    assert set(offered["required"]) == set(args)
+    assert set(offered["properties"]) == set(args) | {"destination_work_id", "expected_destination_revision"}
+    assert tools.COPY_REPORT in system_prompt.build_system_prompt(box)[0]["text"]
+
+    box.call_identity = "exact-copy"
+    copied = json.loads(box.execute(tools.COPY_REPORT, args))
+    assert copied == json.loads(box.execute(tools.COPY_REPORT, args))
+    assert copied["work_id"] not in (saved["work_id"], incorrect["work_id"])
+    assert "different arguments" in box.execute(tools.COPY_REPORT, {**args, "title": "Another title"})
+
+    destination = refs[incorrect["work_id"]]
+    box.context_refs = [destination]
+    box.session.state["_turn_context_refs"] = [destination.copy()]
+    source_tools.workspace_route(box, "Repair this existing copy using the original private report.", [destination])
+    assert box.private_edit_work_id == incorrect["work_id"]
+    schema = next(schema["input_schema"] for schema in box.schemas if schema["name"] == tools.COPY_REPORT)
+    assert schema["properties"]["destination_work_id"]["enum"] == [incorrect["work_id"]]
+    assert set(schema["required"]) == set(offered["properties"])
+    assert "create_private_source" not in {schema["name"] for schema in box.schemas}
+
+    box.call_identity = "repair-copy"
+    existing = {"destination_work_id": incorrect["work_id"], "expected_destination_revision": incorrect["revision_id"]}
+    assert "selected private report" in box.execute(tools.COPY_REPORT, args)
+    assert "both the destination" in box.execute(tools.COPY_REPORT, {**args, "destination_work_id": incorrect["work_id"]})
+    assert "selected private report" in box.execute(tools.COPY_REPORT, {**args,
+        "destination_work_id": copied["work_id"], "expected_destination_revision": copied["revision_id"]})
+    repaired = json.loads(box.execute(tools.COPY_REPORT, {**args, **existing}))
+    assert repaired == json.loads(box.execute(tools.COPY_REPORT, {**args, **existing}))
+    assert repaired["work_id"] == incorrect["work_id"]
+    assert destination["revision"] == box.session.state["_turn_context_refs"][0]["revision"] == repaired["revision_id"]
+
+    for result, parent in ((copied, None), (repaired, uuid.UUID(incorrect["revision_id"]))):
+        row = WorkRevision.objects.get(pk=result["revision_id"])
+        assert row.parent_id == parent
+        assert row.provenance == original.provenance
+        assert row.snapshot_query_ids == original.snapshot_query_ids == [str(query.pk)]
+        assert len(row.content) == 3
+        assert row.content == [
+            {**f, "content": f['content'].replace("name: Original", 'name: "Workspace QA Separate Snapshot"')}
+            if f["path"] == manifest["path"] else f for f in original.content
+        ]
+        assert table_reports.mount_dataset(row.content, row.provenance, **ctx(box)) == original_dataset
+        assert query_recipes.read(result["work_id"], result["revision_id"], **ctx(box)) == original_recipes
+    assert WorkRevision.objects.filter(work=original.work).get().content == original.content
+
+    box.call_identity = "stale-destination"
+    assert "latest revision" in box.execute(tools.COPY_REPORT, {**args, **existing})
+    grant.users.clear()
+    box.call_identity = "repair-copy"
+    assert box.execute(tools.COPY_REPORT, {**args, **existing}).startswith("Error:")
+    assert PrivateWork.objects.count() == 3 and WorkRevision.objects.count() == 4
+
+
+def test_copy_private_report_fences_source_revision_and_replays_committed_copy(box):
+    saved = create(box)
+    args = {"source_work_id": saved["work_id"], "expected_source_revision": saved["revision_id"], "title": "Copy"}
+    destination = {"destination_work_id": saved["work_id"], "expected_destination_revision": saved["revision_id"]}
+    box.call_identity = "copy"
+    assert "different from the source" in box.execute(tools.COPY_REPORT, {**args, **destination})
+    copied = json.loads(box.execute(tools.COPY_REPORT, args))
+    latest = edit(box, saved)
+    box.call_identity = "stale-source"
+    assert "source report changed" in box.execute(tools.COPY_REPORT, args)
+    box.call_identity = "copy"
+    assert json.loads(box.execute(tools.COPY_REPORT, args)) == copied
+    assert "different arguments" in box.execute(tools.COPY_REPORT, {**args, "expected_source_revision": latest["revision_id"]})
+    assert PrivateWork.objects.count() == 2 and WorkRevision.objects.count() == 3
+
+
+@pytest.mark.parametrize("foreign", ["actor", "studio", "session"])
+def test_copy_private_report_refuses_foreign_source_and_destination(box, foreign, make_user, other_studio):
+    saved = create(box)
+    studio = other_studio if foreign == "studio" else box.studio
+    actor = make_user("other-author@example.test") if foreign == "actor" else box.actor
+    session = AssistantSession.objects.create(studio=studio, org=studio.org, user=actor, purpose="workspace")
+    outside = PrivateWork.objects.create(studio=studio, org=studio.org, user=actor, session=session)
+    args = {"source_work_id": saved["work_id"], "expected_source_revision": saved["revision_id"], "title": "Copy"}
+    box.call_identity = "foreign-copy"
+    assert work.DENIED in box.execute(tools.COPY_REPORT, {**args, "source_work_id": str(outside.pk)})
+    assert work.DENIED in box.execute(tools.COPY_REPORT, {**args,
+        "destination_work_id": str(outside.pk), "expected_destination_revision": saved["revision_id"]})
+    assert WorkRevision.objects.count() == PrivateInvocation.objects.count() == 1
+
+
+@pytest.mark.parametrize("files", [
+    FILES[:1],
+    [*FILES, {"path": "reports/other/helpers.py", "content": "VALUE = 1\n"}],
+    [FILES[0], {**FILES[1], "content": "name: Example\nkind: analysis\n"}],
+])
+def test_copy_private_report_rejects_non_report_packages(box, files):
+    saved = create(box, files)
+    box.call_identity = "invalid-package-copy"
+    assert box.execute(tools.COPY_REPORT, {"source_work_id": saved["work_id"],
+        "expected_source_revision": saved["revision_id"], "title": "Copy"}).startswith("Error:")
+    assert WorkRevision.objects.count() == PrivateInvocation.objects.count() == 1
+
+
+def test_copy_private_report_recovers_repair_receipt_and_destination_pin(box):
+    from apps.assistant import context_refs, storage
+
+    source, original = work.create_work(files=FILES, **ctx(box))
+    destination, previous = work.create_work(files=FILES, **ctx(box))
+    row = box.session
+    attached = next(ref for ref in context_refs.choices(kind="work", query="", **ctx(box))["results"]
+                    if ref["work_id"] == str(destination.pk))
+    row.state["_turn_context_refs"] = [attached]
+    box.call_identity = "repair-receipt"
+    args = {"source_work_id": str(source.pk), "expected_source_revision": str(original.pk),
+            "destination_work_id": str(destination.pk), "expected_destination_revision": str(previous.pk),
+            "title": "Repaired"}
+    row.transcript.append({"role": "assistant", "_response_identity": box.response_identity,
+        "_generation": str(row._turn_token), "content": [
+            {"type": "tool_use", "id": box.call_identity, "name": tools.COPY_REPORT, "input": args},
+        ]})
+    turns.checkpoint(row)
+    result = json.loads(box.execute(tools.COPY_REPORT, args))
+    turns.release(row)
+    assert storage.reconcile(row)
+    assert json.loads(row.transcript[-1]["result"]) == result
+    assert row.state["_turn_context_refs"][0]["revision"] == result["revision_id"]
+    assert WorkRevision.objects.count() == 3
+
+
+def test_copy_private_report_preserves_expired_query_recipe(source_context, assistant_config):
+    from apps.assistant import query_recipes
+    from apps.assistant.tests.test_private_work import expire_query_result, succeeded_query
+
+    studio, actor, session, grant = source_context
+    OrgAssistantConfig.objects.filter(pk=assistant_config.pk).update(actions_enabled=True)
+    box = make_box(studio, actor, session)
+    query = succeeded_query(ctx(box), grant, rows=[[1]])
+    source, revision = work.create_work(files=FILES, source_query_ids=[query.pk], **ctx(box))
+    original = query_recipes.read(source.pk, revision.pk, **ctx(box))
+    expire_query_result(query)
+    saved = json.loads(box.execute(tools.COPY_REPORT, {"source_work_id": str(source.pk),
+        "expected_source_revision": str(revision.pk), "title": "Copy"}))
+    assert query_recipes.read(saved["work_id"], saved["revision_id"], **ctx(box)) == original
+    assert original["snapshot_query_ids"] == [str(query.pk)]
+
+
 def test_identity_argument_conflict_does_not_write(box):
     create(box)
     changed = [{**FILES[0], "content": SOURCE + "# changed\n"}, FILES[1]]

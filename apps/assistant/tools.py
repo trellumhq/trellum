@@ -627,8 +627,12 @@ class AssistantToolbox:
             if target and item["name"] in authoring_tools.PRIVATE_WRITES:
                 schema = item["input_schema"]
                 props = schema["properties"]
-                item["input_schema"] = {**schema, "properties": {**props, "work_id": {**props["work_id"], "enum": [target]}}}
-                if item["name"] == table_reports.NAME:
+                copy = item["name"] == authoring_tools.COPY_REPORT
+                key = "destination_work_id" if copy else "work_id"
+                item["input_schema"] = {**schema, "properties": {**props, key: {**props[key], "enum": [target]}}}
+                if copy:
+                    item["input_schema"]["required"] = [*schema["required"], key, "expected_destination_revision"]
+                elif item["name"] == table_reports.NAME:
                     item["input_schema"]["required"] = ["work_id", "expected_revision"]
             if needs_target and item["name"] == "list_private_work":
                 item["description"] += " Ask the user to select a report draft before making this edit."
