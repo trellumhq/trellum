@@ -503,7 +503,8 @@ class StoreHealthEdit(original.StoreHealthReport):
             const chart = Object.values(_chartInstances).find(c => c.config.type === 'doughnut');
             chart.options.onClick({}, [{index: chart.data.labels.indexOf('Direct')}]);
         }""")
-        page.wait_for_function(f"JSON.stringify(({values})()) !== JSON.stringify({json.dumps(before)})")
+        page.wait_for_function("""before => JSON.stringify(Object.values(_chartInstances)
+            .find(c => c.config.type === 'bar').data.datasets[0].data) !== JSON.stringify(before)""", arg=before)
         assert page.locator('select[data-filter-col="channel"]').input_value() == "Direct"
         assert not errors and not requests
         browser.close()
@@ -635,7 +636,7 @@ def test_rename_only_changes_manifest_name_and_preserves_edit_target(box):
     original = WorkRevision.objects.get(pk=saved["revision_id"])
     box.private_edit_work_id = saved["work_id"]
     assert "create_private_source" not in {schema["name"] for schema in box.schemas}
-    with pytest.raises(work.WorkError, match="Edit the current"):
+    with pytest.raises(work.WorkError, match="Use the selected private report's work ID and revision"):
         create(box)
     box.call_identity = "rename"
     args = {"work_id": saved["work_id"], "expected_revision": saved["revision_id"], "title": 'Revenue: "Net"'}

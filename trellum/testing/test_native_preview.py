@@ -237,7 +237,7 @@ def test_dictionary_transport_rejects_cycles_and_excessive_depth():
     lambda d: d['sections'][1]['components'][1]['options'].update(columns=float('inf')),
     lambda d: d['sections'][1]['components'][1]['options'].update(min_width='1; background:url(https://invalid.example)'),
     lambda d: d['sections'][1]['components'][1]['options'].update(columns=True),
-    lambda d: d['sections'][1]['components'][0]['options']['kpis'][0].update(metric='custom'),
+    lambda d: d['sections'][1]['components'][0]['options']['kpis'][0].update(metric='../custom'),
     lambda d: d['sections'][1]['components'][0]['options']['kpis'][0].update(column='note'),
 ])
 def test_forged_document_rejected(mutation):
@@ -246,6 +246,21 @@ def test_forged_document_rejected(mutation):
     with pytest.raises(PreviewError) as exc:
         render_preview(doc)
     assert exc.value.path.startswith('$') and exc.value.code
+
+
+def test_native_metric_name_is_metadata_and_requires_explicit_operands(monkeypatch):
+    doc = document()
+    kpi = doc['sections'][1]['components'][0]['options']['kpis'][0]
+    kpi['metric'] = 'custom'
+
+    def reject_lookup(*args, **kwargs):
+        raise AssertionError('Native previews must not resolve metric names from the host catalog')
+
+    monkeypatch.setattr('trellum.metrics.expand_claim', reject_lookup)
+    assert 'custom' in render_preview(doc)
+    del kpi['column']
+    with pytest.raises(PreviewError, match='requires a numeric column'):
+        render_preview(doc)
 
 
 @pytest.mark.parametrize('options', [
