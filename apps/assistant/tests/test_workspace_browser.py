@@ -1648,7 +1648,7 @@ def test_saved_report_clarification_search_and_select_resumes_turn(workspace_bro
     old.state['transcript'] = [
         {'role': 'user', 'content': 'Chart daily sales from a report'},
         {'role': 'assistant', 'content': 'Assistant explanation (not independently verified):\n\nEarlier answer.'},
-        {'role': 'assistant', 'content': 'Clarification (assistant-authored):\n\nWhich report should I use?',
+        {'role': 'assistant', 'content': 'Clarification (assistant-authored):\n\nAssistant explanation (not independently verified):\n\nWhich report should I use?',
          'clarification': {'fields': ['report'], 'questions': []}},
     ]
     old.save(update_fields=['state'])

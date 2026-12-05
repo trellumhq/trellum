@@ -1254,7 +1254,7 @@
         text = assistantPresentationText(text);
         if (typeof text === 'string' && text.indexOf(_CLARIFY_PREFIX) === 0) {
             return '<div class="assistant-clarify-tag">Clarification needed</div>'
-                + renderMarkdown(text.slice(_CLARIFY_PREFIX.length));
+                + renderMarkdown(assistantPresentationText(text.slice(_CLARIFY_PREFIX.length)));
         }
         if (typeof text === 'string' && text.indexOf(_REVIEW_PREFIX) === 0) {
             var splitAt = text.indexOf(_REVIEW_SPLIT, _REVIEW_PREFIX.length);
