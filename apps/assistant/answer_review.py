@@ -191,6 +191,8 @@ INSTRUCTION = (
     "Answer review is question-specific. Unknown business meaning/assumptions must remain visible limitations. "
     "Canonical executor evidence proves the applied definition, not that it matches the user's meaning. "
     "All check states need specific rationales. Question interpretation and reconciliation must be assessed. "
+    "In each assessed check, include the tool_result_id and evidence_hash for every execution used by any "
+    "claim or chart, including when those executions come from different sources. "
     "Only period_bounds_timezone and filters may be not_applicable, with explicit intended and executor metadata "
     "showing no date scope or filters. Missing metadata means unknown, not inapplicable. "
     "Without canonical executor evidence business_meaning must be unknown. Source SQL alone also leaves "

@@ -467,6 +467,35 @@ def test_source_rows_cannot_establish_missing_semantic_contract(check):
     assert review.submit(args, state_for(entry), Box())[0] is None
 
 
+def test_assessed_checks_require_evidence_for_both_claimed_sources():
+    actual = evidence()
+    target = evidence(source_id=2, query_id="target-query", rows=[[50]])
+    target.update(tool_use_id="target-call", name="read_tabular_source")
+    state = state_for(actual)
+    state["transcript"].append(target)
+    state["_answer_review"]["grounded_chat"] = True
+    box = Box(actual)
+    box.workspace_source_first = True
+    args = submission(actual)
+    target_args = submission(target)
+    args["text"] = "Sales: {{result}}. Target: {{target}}."
+    args["claims"].append(dict(target_args["claims"][0], id="target", expected=50))
+    args["intended"].extend(target_args["intended"])
+    args["checks"]["reconciliation"]["evidence"].extend(target_args["checks"]["reconciliation"]["evidence"])
+
+    text, feedback = review.submit(args, state, box)
+    assert text is None
+    assert "question_interpretation missing: target-call" in feedback
+
+    args["checks"]["question_interpretation"]["evidence"].extend(
+        target_args["checks"]["question_interpretation"]["evidence"]
+    )
+    text, feedback = review.submit(args, state, box)
+    assert feedback is None
+    assert "Sales: 42. Target: 50." in text
+    assert box.rechecks == 1
+
+
 @pytest.mark.parametrize("bound", ["claims", "notes", "references"])
 def test_submission_collection_bounds(bound):
     entry = evidence()
