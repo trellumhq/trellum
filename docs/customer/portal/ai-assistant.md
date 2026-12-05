@@ -174,6 +174,12 @@ intended audience.
 
 ### Editing an existing report
 
+Developers with report-source access can choose **Options → Open in Chat** on
+a report. The workspace carries that report into the new private conversation.
+For eligible native reports, import the source and attach the private draft.
+For repository-built reports, the attachment lets Chat inspect the published
+data and source. Integrate layout and source edits through the studio repository.
+
 Choose the starting point that matches the change:
 
 | Starting point | What Chat edits |
