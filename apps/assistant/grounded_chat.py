@@ -96,7 +96,8 @@ def repair_schema(*, can_present=False):
         fields = {k: fields[k] for k in ("mode", "questions", "clarify", "text")}
     return dict(answer_review.TABLE_SCHEMA, input_schema=dict(spec, properties=fields, required=["mode"]),
                 description=(EXISTING_RESULT if can_present else answer_review.TABLE_SCHEMA["description"]) +
-                " If its scope cannot answer the question, use clarification or limitation.")
+                " If its scope cannot answer the question, use clarification or limitation. " +
+                answer_review.REPORT_CLARIFICATION)
 
 
 def schemas(tools, *, has_evidence, can_present=False, source_first=False, explicit_report=False, reconcile=False, direct_answer=True):
@@ -116,7 +117,7 @@ def schemas(tools, *, has_evidence, can_present=False, source_first=False, expli
         combined["mode"] = {"type": "string", "enum": ["clarification", "help", "greeting", "limitation", "action"]}
         description = ("Finish an ordinary reply or ask for clarification. Call this tool alone. "
                        "Use a data query for answers containing figures. Additional answer formats "
-                       "become available after a successful query.")
+                       "become available after a successful query. " + answer_review.REPORT_CLARIFICATION)
     if not direct_answer:
         combined["mode"] = {**combined["mode"], "enum": [m for m in combined["mode"]["enum"] if m != "table"]}
     presentation = {

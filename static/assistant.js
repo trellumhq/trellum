@@ -200,7 +200,7 @@
         '  </div>' +
         '  <div class="assistant-capture-chips" id="assistantCaptureChips" aria-label="Attached analysis evidence" hidden></div>' +
         '  <div class="assistant-context-chips" id="assistantContextChips" aria-label="Context for your next message"></div>' +
-        '  <textarea id="assistantInput" rows="1" placeholder="Ask the AI assistant…" aria-label="Your question"></textarea>' +
+        '  <textarea id="assistantInput" rows="1" aria-label="Your question"></textarea>' +
         '  <div class="assistant-composer-actions"><div class="assistant-composer-left"><button type="button" id="assistantAddContext" aria-expanded="false" aria-controls="assistantContextPicker" title="Add context"><svg class="assistant-context-plus" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg><span>Add context</span><span class="assistant-context-count" aria-hidden="true" hidden></span></button>' +
         (workspace && workspace.dataset.regenerationAuthor === '1'
             ? '<button type="button" id="assistantAttachEvidence" class="assistant-attach-btn" title="Attach .trellum-capture.json evidence"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5"/><circle cx="5.5" cy="6.5" r="1"/><path d="M3 11.5 6.5 8l2.5 2.5L11 8.5l2 3"/></svg><span>Attach evidence</span></button><input type="file" id="assistantCaptureFile" accept=".json,application/json" hidden>'
@@ -256,18 +256,30 @@
         }
         paintContext(); input().dispatchEvent(new Event('input')); return true;
     }
+    var openContextPicker, contextTrigger;
+    function closeContextPicker() {
+        var trigger = contextTrigger;
+        invalidateContext();
+        if (trigger && trigger.isConnected) trigger.focus({ preventScroll: true });
+    }
     function invalidateContext() {
         ++contextSerial; clearTimeout(contextTimer); if (contextAbort) contextAbort.abort(); contextAbort = null;
-        var picker = byId('assistantContextPicker'); if (picker) picker.hidden = true;
-        byId('assistantAddContext').setAttribute('aria-expanded', 'false');
+        var picker = byId('assistantContextPicker');
+        if (picker) {
+            picker.hidden = true;
+            picker.querySelector('.assistant-context-choices').replaceChildren();
+        }
+        if (contextTrigger) contextTrigger.setAttribute('aria-expanded', 'false');
+        contextTrigger = null;
     }
     function mountContextPicker() {
         var picker = el('div', 'assistant-context-picker'); picker.id = 'assistantContextPicker'; picker.hidden = true;
         picker.setAttribute('role', 'dialog'); picker.setAttribute('aria-label', 'Add context from this studio');
         var head = el('div', 'assistant-context-head');
-        var title = el('div', 'assistant-context-title'); title.append(el('span', '', 'Add context'), el('span', 'assistant-context-scope', _ctx ? _ctx[2] : 'This studio'));
+        var title = el('div', 'assistant-context-title'), titleText = el('span', '', 'Add context');
+        title.append(titleText, el('span', 'assistant-context-scope', _ctx ? _ctx[2] : 'This studio'));
         var close = el('button', 'assistant-context-close'); close.type = 'button'; close.setAttribute('aria-label', 'Close context picker'); close.title = 'Close'; close.innerHTML = CTX_X;
-        close.addEventListener('click', function () { invalidateContext(); byId('assistantAddContext').focus(); });
+        close.addEventListener('click', closeContextPicker);
         head.append(title, close);
         var kinds = el('select'); kinds.id = 'assistantContextKind'; kinds.setAttribute('aria-label', 'Context type'); kinds.hidden = true;
         var tabs = el('div', 'assistant-context-tabs'); tabs.setAttribute('role', 'group'); tabs.setAttribute('aria-label', 'Context type');
@@ -287,6 +299,7 @@
         var choices = el('div', 'assistant-context-choices');
         picker.append(head, tabs, kinds, field, status, choices); panel.querySelector('.assistant-input-row').appendChild(picker);
         syncContextKinds();
+        var pickReport, previousKind;
         function load() {
             clearTimeout(contextTimer);
             ++contextSerial; if (contextAbort) contextAbort.abort();
@@ -300,7 +313,7 @@
                 if (serial !== contextSerial || controller.signal.aborted || picker.hidden) return;
                 var rows = Array.isArray(j.results) ? j.results.slice(0, 500) : [];
                 var emptyLabel = search.value.trim() ? 'No matching context.' : ('No ' + (kinds.value === 'report' ? 'reports' : kinds.value === 'source' ? 'data sources' : 'work') + ' available.');
-                status.textContent = rows.length ? j.pagination && (j.pagination.more || j.pagination.has_next) ? 'Keep typing to narrow the choices.' : '' : emptyLabel;
+                status.textContent = rows.length ? (j.searchable || j.pagination && (j.pagination.more || j.pagination.has_next)) ? 'Keep typing to narrow the choices.' : '' : emptyLabel;
                 rows.forEach(function (r) {
                     var ref = { kind: r.kind || kinds.value, id: String(r.id || ''), revision: r.revision };
                     if (r.work_id) ref.work_id = r.work_id;
@@ -313,7 +326,12 @@
                     var check = el('span', 'assistant-context-choice-check'); check.setAttribute('aria-hidden', 'true'); if (attached) check.innerHTML = CTX_CHECK;
                     button.append(contextIcon(ref.kind, 'assistant-context-choice-icon'), text, check);
                     if (attached) button.setAttribute('aria-pressed', 'true');
-                    button.addEventListener('click', function () { if (addContext(ref)) { invalidateContext(); input().focus(); } }); choices.appendChild(button);
+                    button.addEventListener('click', function () {
+                        if (serial !== contextSerial || picker.hidden) return;
+                        if (pickReport) pickReport(ref);
+                        else if (addContext(ref)) { invalidateContext(); input().focus(); }
+                    });
+                    choices.appendChild(button);
                 });
             }).catch(function (e) {
                 if (serial !== contextSerial || picker.hidden) return;
@@ -321,14 +339,35 @@
                 else status.textContent = 'Context is unavailable. Your message and existing references are preserved.';
             }).finally(function () { clearTimeout(timer); if (contextAbort === controller) contextAbort = null; });
         }
-        byId('assistantAddContext').addEventListener('click', function () {
-            if (!picker.hidden) { invalidateContext(); return; }
-            picker.hidden = false; this.setAttribute('aria-expanded', 'true'); search.focus(); load();
+        openContextPicker = function (trigger, onReport) {
+            var wasOpen = contextTrigger === trigger;
+            invalidateContext();
+            if (wasOpen) return;
+            if (pickReport) kinds.value = previousKind;
+            if (kinds.selectedOptions[0].hidden) kinds.value = 'report';
+            previousKind = kinds.value;
+            pickReport = onReport;
+            var reportOnly = !!pickReport, label = reportOnly ? 'Choose a report' : 'Add context';
+            if (reportOnly) kinds.value = 'report';
+            tabs.hidden = reportOnly;
+            titleText.textContent = label;
+            picker.setAttribute('aria-label', label);
+            search.placeholder = reportOnly ? 'Search reports…' : 'Search context…';
+            search.setAttribute('aria-label', reportOnly ? 'Search reports' : 'Search context');
+            if (reportOnly) search.value = '';
+            syncContextKinds();
+            contextTrigger = trigger;
+            picker.hidden = false; trigger.setAttribute('aria-expanded', 'true'); search.focus(); load();
+        };
+        byId('assistantAddContext').addEventListener('click', function () { openContextPicker(this); });
+        search.addEventListener('input', function () {
+            ++contextSerial; if (contextAbort) contextAbort.abort();
+            choices.replaceChildren(); status.textContent = 'Loading choices…';
+            clearTimeout(contextTimer); contextTimer = setTimeout(load, 400);
         });
-        search.addEventListener('input', function () { ++contextSerial; if (contextAbort) contextAbort.abort(); clearTimeout(contextTimer); contextTimer = setTimeout(load, 400); });
         kinds.addEventListener('change', function () { syncContextKinds(); load(); });
         picker.addEventListener('keydown', function (e) {
-            if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); invalidateContext(); byId('assistantAddContext').focus(); return; }
+            if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeContextPicker(); return; }
             if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
             var rows = Array.from(choices.querySelectorAll('button')), at = rows.indexOf(document.activeElement);
             if (!rows.length || at < 0 && e.target !== search) return;
@@ -339,7 +378,7 @@
         });
         byId('assistantAddContext').addEventListener('keydown', function (e) { if (e.key === 'Escape' && !picker.hidden) { e.preventDefault(); e.stopPropagation(); invalidateContext(); } });
         document.addEventListener('pointerdown', function (e) {
-            if (picker.hidden || !e.target.isConnected || picker.contains(e.target) || byId('assistantAddContext').contains(e.target)) return;
+            if (picker.hidden || !e.target.isConnected || picker.contains(e.target) || contextTrigger && contextTrigger.contains(e.target)) return;
             invalidateContext();
         }, true);
         document.addEventListener('visibilitychange', function () { if (document.hidden) invalidateContext(); });
@@ -711,15 +750,15 @@
             });
             byId('assistantSend').addEventListener('click', send);
             input().addEventListener('keydown', function (ev) {
-                if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); send(); }
+                if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); send(true); }
                 else if (ev.key === 'Escape' && !input().value && _replyTo) { ev.preventDefault(); ev.stopPropagation(); clearReplyTo(); }
             });
             document.addEventListener('keydown', function (ev) {
                 if (ev.key !== 'Escape') return;
                 var picker = byId('assistantContextPicker');
-                if (picker && !picker.hidden) { ev.preventDefault(); ev.stopPropagation(); invalidateContext(); byId('assistantAddContext').focus(); }
+                if (picker && !picker.hidden) { ev.preventDefault(); ev.stopPropagation(); closeContextPicker(); }
             });
-            input().addEventListener('input', autosize);
+            input().addEventListener('input', function () { autosize(); captureClarificationDraft(); });
             return;
         }
         placeAsk();
@@ -764,14 +803,14 @@
         input().addEventListener('keydown', function (ev) {
             if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing && ev.keyCode !== 229) {
                 ev.preventDefault();
-                send();
+                send(true);
             } else if (ev.key === 'Escape' && !input().value && _replyTo) {
                 ev.preventDefault();
                 ev.stopPropagation();
                 clearReplyTo();
             }
         });
-        input().addEventListener('input', autosize);
+        input().addEventListener('input', function () { autosize(); captureClarificationDraft(); });
 
         document.addEventListener('keydown', function (ev) {
             if (ev.key === '/' && (ev.ctrlKey || ev.metaKey) && !ev.altKey) {
@@ -780,7 +819,7 @@
             } else if (ev.key === 'Escape' && isOpen()) {
                 ev.preventDefault();
                 var picker = byId('assistantContextPicker');
-                if (picker && !picker.hidden) { invalidateContext(); byId('assistantAddContext').focus(); }
+                if (picker && !picker.hidden) { closeContextPicker(); }
                 else if (!historyPop().hidden) toggleHistory(false);
                 else closePanel();
             }
@@ -1205,7 +1244,14 @@
     var _REVIEW_SPLIT = '\n\nInterpretation (model assessment): ';
     var _CLARIFY_PREFIX = 'Clarification (assistant-authored):\n\n';
 
+    function assistantPresentationText(text) {
+        var legacyExplanation = 'Assistant explanation (not independently verified):\n\n';
+        return typeof text === 'string' && text.indexOf(legacyExplanation) === 0
+            ? text.slice(legacyExplanation.length) : text;
+    }
+
     function renderAssistantHtml(text) {
+        text = assistantPresentationText(text);
         if (typeof text === 'string' && text.indexOf(_CLARIFY_PREFIX) === 0) {
             return '<div class="assistant-clarify-tag">Clarification needed</div>'
                 + renderMarkdown(text.slice(_CLARIFY_PREFIX.length));
@@ -2570,7 +2616,20 @@
     function clearClarify() {
         _clarifyState = null;
         var dock = byId('assistantClarify');
+        if (contextTrigger && dock && dock.contains(contextTrigger)) invalidateContext();
         if (dock) { dock.replaceChildren(); dock.hidden = true; }
+        if (input()) input().removeAttribute('aria-describedby');
+    }
+
+    function dismissClarification() {
+        var st = _clarifyState;
+        if (st && !input().value) {
+            var typed = st.answers.find(function (answer) { return answer.custom.trim(); });
+            if (typed) input().value = typed.custom;
+        }
+        clearClarify();
+        input().dispatchEvent(new Event('input'));
+        input().focus({ preventScroll: true });
     }
 
     function fallbackClarifyQuestions(text) {
@@ -2582,47 +2641,128 @@
         return [{ id: 'clarification', header: 'Your answer', question: prompt.slice(0, 240), options: [] }];
     }
 
-    function renderClarify() {
-        var dock = byId('assistantClarify');
-        if (!dock) return;
-        if (!_clarifyState || !_clarifyState.questions.length) {
-            dock.replaceChildren(); dock.hidden = true; return;
-        }
+    function clarificationAnswer(question, answer) {
+        if (answer.choice !== null) return question.options[answer.choice].label;
+        return answer.custom.trim();
+    }
+
+    function captureClarificationDraft() {
         var st = _clarifyState;
+        if (!st || st.needsReport) return;
+        var answer = st.answers[st.step];
+        if (answer.custom === input().value) return;
+        answer.custom = input().value;
+        answer.choice = null;
+        byId('assistantClarify').querySelectorAll('[aria-checked="true"]').forEach(function (row) {
+            row.classList.remove('is-selected');
+            row.setAttribute('aria-checked', 'false');
+        });
+    }
+
+    function goToClarificationStep(step) {
+        var st = _clarifyState;
+        st.step = step;
+        input().value = st.answers[step].custom;
+        input().dispatchEvent(new Event('input'));
+        renderClarify();
+        input().focus({ preventScroll: true });
+    }
+
+    function sendClarification(fromEnter) {
+        var st = _clarifyState;
+        captureClarificationDraft();
+        if (fromEnter && st.step < st.questions.length - 1) {
+            goToClarificationStep(st.step + 1);
+            return;
+        }
+        var lines = st.questions.flatMap(function (question, index) {
+            var value = clarificationAnswer(question, st.answers[index]);
+            if (!value) return [];
+            return [st.questions.length > 1 && question.header ? question.header + ': ' + value : value];
+        });
+        if (!lines.length) return;
+        clearClarify();
+        input().value = '';
+        input().dispatchEvent(new Event('input'));
+        sendText(lines.join('\n'));
+    }
+
+    function renderClarify() {
+        var dock = byId('assistantClarify'), st = _clarifyState;
         var qs = st.questions;
-        var q = qs[st.step] || qs[0];
-        var ans = st.answers[st.step] || { choice: null, custom: '' };
         dock.replaceChildren();
         dock.hidden = false;
+        if (!dock.dataset.clarifyKeyBound) {
+            dock.dataset.clarifyKeyBound = '1';
+            dock.addEventListener('keydown', function (e) {
+                if (e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    dismissClarification();
+                }
+            });
+        }
 
         var head = el('div', 'assistant-clarify-head');
         var titleWrap = el('div', 'assistant-clarify-title');
         titleWrap.appendChild(el('span', 'assistant-clarify-dot', ''));
-        titleWrap.appendChild(el('span', '', qs.length > 1 ? 'Clarification · ' + (st.step + 1) + ' of ' + qs.length : 'Clarification needed'));
+        titleWrap.appendChild(el('span', '', !st.needsReport && qs.length > 1 ? 'Clarification · ' + (st.step + 1) + ' of ' + qs.length : 'Clarification needed'));
         head.appendChild(titleWrap);
         var dismiss = el('button', 'assistant-clarify-close', '✕');
         dismiss.type = 'button';
         dismiss.setAttribute('aria-label', 'Dismiss clarification prompt');
         dismiss.title = 'Dismiss and type in chat';
-        dismiss.addEventListener('click', function () { clearClarify(); input().focus({ preventScroll: true }); });
+        dismiss.addEventListener('click', function () { dismissClarification(); });
         head.appendChild(dismiss);
         dock.appendChild(head);
 
+        if (st.needsReport) {
+            var choose = el('button', 'assistant-clarify-nav', 'Choose a report');
+            choose.type = 'button';
+            choose.setAttribute('aria-expanded', 'false');
+            choose.setAttribute('aria-controls', 'assistantContextPicker');
+            choose.addEventListener('click', function () {
+                openContextPicker(choose, function (ref) {
+                    if (busy || sessionLoading || !available || _clarifyState !== st) return;
+                    // The explicit choice replaces earlier report attachments for this question.
+                    var previous = contextRefs;
+                    contextRefs = contextRefs.filter(function (item) { return item.kind !== 'report'; });
+                    if (!addContext(ref)) { contextRefs = previous; return; }
+                    invalidateContext();
+                    if (!qs.length) {
+                        sendText('Use the selected report.');
+                        input().focus({ preventScroll: true });
+                        return;
+                    }
+                    st.needsReport = false;
+                    st.answers[0].custom = input().value;
+                    goToClarificationStep(0);
+                });
+            });
+            dock.appendChild(choose);
+            return;
+        }
+
+        var q = qs[st.step], ans = st.answers[st.step];
         if (qs.length > 1) {
             var tabs = el('div', 'assistant-clarify-steps');
             qs.forEach(function (item, idx) {
                 var a = st.answers[idx] || {};
-                var filled = !!(a.choice !== null && a.choice !== undefined || (a.custom && a.custom.trim()));
+                var filled = !!clarificationAnswer(item, a);
                 var tab = el('button', 'assistant-clarify-step' + (idx === st.step ? ' is-current' : '') + (filled ? ' is-done' : ''), (idx + 1) + '. ' + (item.header || 'Question ' + (idx + 1)));
                 tab.type = 'button';
                 if (idx === st.step) tab.setAttribute('aria-current', 'step');
-                tab.addEventListener('click', function () { st.step = idx; renderClarify(); });
+                tab.addEventListener('click', function () { goToClarificationStep(idx); });
                 tabs.appendChild(tab);
             });
             dock.appendChild(tabs);
         }
 
-        dock.appendChild(el('div', 'assistant-clarify-q', q.question));
+        var question = el('div', 'assistant-clarify-q');
+        question.id = 'assistantClarifyQuestion';
+        question.innerHTML = renderMarkdown(q.question);
+        dock.appendChild(question);
+        input().setAttribute('aria-describedby', question.id);
 
         var optsWrap = el('div', 'assistant-clarify-options');
         var letters = ['A', 'B', 'C', 'D'];
@@ -2631,46 +2771,12 @@
             optsWrap.setAttribute('role', 'radiogroup');
             optsWrap.setAttribute('aria-label', q.question || 'Clarification options');
         }
-        var customInput = document.createElement('input');
-        customInput.type = 'text';
-        customInput.className = 'assistant-clarify-input';
-        customInput.maxLength = 500;
-        customInput.placeholder = opts.length ? 'Or type your own answer…' : 'Type your answer…';
-        customInput.setAttribute('aria-label', q.question);
-        customInput.value = ans.custom || '';
-
-        function updateSubmitState() {
-            var any = qs.some(function (_, idx) {
-                var a = st.answers[idx] || {};
-                return (a.choice !== null && a.choice !== undefined) || !!(a.custom && a.custom.trim());
-            });
-            submitBtn.disabled = !any;
-        }
-
-        function submitAnswers() {
-            var lines = [];
-            qs.forEach(function (item, idx) {
-                var a = st.answers[idx] || {};
-                var val = (a.custom && a.custom.trim())
-                    ? a.custom.trim()
-                    : (a.choice !== null && a.choice !== undefined && item.options && item.options[a.choice])
-                        ? item.options[a.choice].label
-                        : '';
-                if (!val) return;
-                lines.push(qs.length > 1 ? ((item.header || item.question) + ': ' + val) : val);
-            });
-            if (!lines.length) return;
-            var reply = lines.join('\n');
-            clearClarify();
-            sendText(reply);
-        }
-
         if (opts.length) {
             opts.forEach(function (opt, idx) {
-                var row = el('button', 'assistant-clarify-opt' + (ans.choice === idx && !ans.custom.trim() ? ' is-selected' : ''));
+                var row = el('button', 'assistant-clarify-opt' + (ans.choice === idx ? ' is-selected' : ''));
                 row.type = 'button';
                 row.setAttribute('role', 'radio');
-                row.setAttribute('aria-checked', String(ans.choice === idx && !ans.custom.trim()));
+                row.setAttribute('aria-checked', String(ans.choice === idx));
                 var key = el('span', 'assistant-clarify-key', letters[idx]);
                 var copy = el('span', 'assistant-clarify-opt-text');
                 copy.appendChild(el('strong', '', opt.label));
@@ -2678,10 +2784,7 @@
                 row.append(key, copy);
                 row.addEventListener('click', function () {
                     st.answers[st.step] = { choice: idx, custom: '' };
-                    if (st.step < qs.length - 1) {
-                        st.step += 1;
-                    }
-                    renderClarify();
+                    goToClarificationStep(Math.min(st.step + 1, qs.length - 1));
                 });
                 row.addEventListener('keydown', function (e) {
                     if (e.key !== 'ArrowDown' && e.key !== 'ArrowRight' && e.key !== 'ArrowUp' && e.key !== 'ArrowLeft') return;
@@ -2695,65 +2798,25 @@
                 optsWrap.appendChild(row);
             });
         }
-        if (!dock.dataset.clarifyKeyBound) {
-            dock.dataset.clarifyKeyBound = '1';
-            dock.addEventListener('keydown', function (e) {
-                if (e.key === 'Escape') {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    clearClarify();
-                    input().focus({ preventScroll: true });
-                }
-            });
-        }
 
-        var otherRow = el('div', 'assistant-clarify-other' + (ans.custom && ans.custom.trim() ? ' is-selected' : ''));
-        if (opts.length) {
-            otherRow.appendChild(el('span', 'assistant-clarify-key assistant-clarify-key-other', '✎'));
-        }
-        customInput.addEventListener('input', function () {
-            st.answers[st.step] = { choice: null, custom: customInput.value };
-            otherRow.classList.toggle('is-selected', !!customInput.value.trim());
-            optsWrap.querySelectorAll('.assistant-clarify-opt').forEach(function (b) {
-                b.classList.remove('is-selected'); b.setAttribute('aria-checked', 'false');
-            });
-            updateSubmitState();
-        });
-        customInput.addEventListener('keydown', function (e) {
-            if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault();
-                if (st.step < qs.length - 1) { st.step += 1; renderClarify(); }
-                else submitAnswers();
+        if (opts.length) dock.appendChild(optsWrap);
+
+        if (qs.length > 1) {
+            var foot = el('div', 'assistant-clarify-foot');
+            if (st.step > 0) {
+                var back = el('button', 'assistant-clarify-nav', 'Back');
+                back.type = 'button';
+                back.addEventListener('click', function () { goToClarificationStep(st.step - 1); });
+                foot.appendChild(back);
             }
-        });
-        otherRow.appendChild(customInput);
-        optsWrap.appendChild(otherRow);
-        dock.appendChild(optsWrap);
-
-        var foot = el('div', 'assistant-clarify-foot');
-        var left = el('div', 'assistant-clarify-foot-left');
-        if (st.step > 0) {
-            var back = el('button', 'assistant-clarify-nav', 'Back');
-            back.type = 'button';
-            back.addEventListener('click', function () { st.step -= 1; renderClarify(); });
-            left.appendChild(back);
+            if (st.step < qs.length - 1) {
+                var next = el('button', 'assistant-clarify-nav', 'Next');
+                next.type = 'button';
+                next.addEventListener('click', function () { goToClarificationStep(st.step + 1); });
+                foot.appendChild(next);
+            }
+            if (foot.children.length) dock.appendChild(foot);
         }
-        foot.appendChild(left);
-
-        var right = el('div', 'assistant-clarify-foot-right');
-        var submitBtn = el('button', 'assistant-clarify-send', qs.length > 1 ? 'Send answers' : 'Send answer');
-        submitBtn.type = 'button';
-        submitBtn.addEventListener('click', submitAnswers);
-        if (st.step < qs.length - 1) {
-            var nextBtn = el('button', 'assistant-clarify-nav', 'Next');
-            nextBtn.type = 'button';
-            nextBtn.addEventListener('click', function () { st.step += 1; renderClarify(); });
-            right.appendChild(nextBtn);
-        }
-        right.appendChild(submitBtn);
-        foot.appendChild(right);
-        dock.appendChild(foot);
-        updateSubmitState();
         function alignQuestion() {
             var box = messages(), last = lastAnswer();
             if (box && last) {
@@ -2770,21 +2833,24 @@
         }
         alignQuestion();
         window.requestAnimationFrame(alignQuestion);
-        if (!opts.length) customInput.focus({ preventScroll: true });
     }
 
     function showClarify(clarify, fallbackText) {
-        var qs = (clarify && Array.isArray(clarify.questions) && clarify.questions.length)
+        var needsReport = clarify && Array.isArray(clarify.fields) && clarify.fields.indexOf('report') >= 0;
+        var qs = clarify && Array.isArray(clarify.questions) && clarify.questions.length
             ? clarify.questions.slice(0, 4)
-            : fallbackClarifyQuestions(fallbackText);
-        if (!qs.length) { clearClarify(); return; }
-        _clarifyState = { questions: qs, step: 0, answers: qs.map(function () { return { choice: null, custom: '' }; }) };
+            : needsReport ? [] : fallbackClarifyQuestions(fallbackText);
+        if (!needsReport && !qs.length) { clearClarify(); return; }
+        clearClarify();
+        _clarifyState = { questions: qs, step: 0, needsReport: needsReport, answers: qs.map(function (_, index) {
+            return { choice: null, custom: index === 0 ? input().value : '' };
+        }) };
         renderClarify();
     }
 
     function decorate(msgEl, md) {
         if (!msgEl || msgEl.querySelector('.assistant-actions')) return;
-        msgEl.dataset.md = md;
+        msgEl.dataset.md = assistantPresentationText(md);
         var bar = el('div', 'assistant-actions');
         function btn(cls, label, iconSvg) {
             var b = el('button', cls);
@@ -3156,7 +3222,7 @@
         }
     }
 
-    function send() {
+    function send(fromEnter) {
         if (sessionLoading || decisionPending) return;
         if (_source) {
             cancelSource();
@@ -3168,6 +3234,7 @@
             return;
         }
         if (!available) return;
+        if (_clarifyState && !_clarifyState.needsReport) { sendClarification(fromEnter === true); return; }
         var text = input().value.trim();
         if (!text) return;
         input().value = '';

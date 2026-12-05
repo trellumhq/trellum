@@ -581,7 +581,7 @@ def test_deeplink_poll_stop_context_reply_and_escape_lifecycle(workspace_browser
     page.locator('.assistant-msg.assistant .assistant-reply').first.click()
     expect(page.locator('#assistantReplyBar')).to_be_visible()
     page.locator('#assistantClarify .assistant-clarify-opt').first.click()
-    page.locator('#assistantClarify .assistant-clarify-send').click()
+    page.locator('#assistantSend').click()
     expect(page.locator('#assistantClarify')).to_be_hidden()
     expect(page.locator('#assistantReplyBar')).to_be_visible()
 
@@ -867,9 +867,8 @@ def test_layout_clarify_chips_mobile_targets_and_light_dark_contrast(workspace_b
             + '<button class="assistant-clarify-opt" type="button"><span class="assistant-clarify-key">A</span><span class="assistant-clarify-opt-text"><strong>Weekly cohorts</strong><span class="assistant-clarify-opt-desc">Group transactions by UTC ISO week with refund reconciliation notes included.</span></span></button>'
             + '<button class="assistant-clarify-opt" type="button"><span class="assistant-clarify-key">B</span><span class="assistant-clarify-opt-text"><strong>Monthly cohorts</strong><span class="assistant-clarify-opt-desc">Aggregate orders and returns by calendar month across all regions.</span></span></button>'
             + '<button class="assistant-clarify-opt" type="button"><span class="assistant-clarify-key">C</span><span class="assistant-clarify-opt-text"><strong>Quarterly cohorts</strong><span class="assistant-clarify-opt-desc">Summarize fiscal quarters with YoY comparison deltas and coverage warnings.</span></span></button>'
-            + '<div class="assistant-clarify-other"><span class="assistant-clarify-key">✎</span><input class="assistant-clarify-input" type="text" placeholder="Or type your own answer…"></div>'
             + '</div>'
-            + '<div class="assistant-clarify-foot"><div class="assistant-clarify-foot-left"></div><div class="assistant-clarify-foot-right"><button class="assistant-clarify-nav" type="button">Next</button><button class="assistant-clarify-send" type="button">Send answers</button></div></div>';
+            + '<div class="assistant-clarify-foot"><button class="assistant-clarify-nav" type="button">Next</button></div>';
           document.getElementById('assistantReplyBar').hidden = false;
           document.getElementById('assistantReplyExcerpt').textContent = 'Synthetic response for UI checks.';
           const chips = document.getElementById('assistantContextChips');
@@ -1585,4 +1584,46 @@ def test_clicking_active_chat_mid_stream_keeps_stream_alive(workspace_browser):
     expect(page.locator('#assistantSend')).to_have_text('Send')
     expect(page.locator('#assistantMessages')).to_contain_text('Still streaming cleanly.')
     page.unroute(f'**/sessions/{chat.pk}/message')
+    assert errors == []
+
+
+@pytest.mark.django_db(transaction=True)
+def test_saved_report_clarification_search_and_select_resumes_turn(workspace_browser, report_row, other_studio):
+    from apps.reports.models import Report
+
+    page, base, old, turns, errors = workspace_browser
+    Report.objects.filter(pk=report_row.pk).update(name='Store Health')
+    Report.objects.create(studio=other_studio, slug='hidden-store', name='Hidden Store')
+    old.state['transcript'] = [
+        {'role': 'user', 'content': 'Chart daily sales from a report'},
+        {'role': 'assistant', 'content': 'Assistant explanation (not independently verified):\n\nEarlier answer.'},
+        {'role': 'assistant', 'content': 'Clarification (assistant-authored):\n\nWhich report should I use?',
+         'clarification': {'fields': ['report'], 'questions': []}},
+    ]
+    old.save(update_fields=['state'])
+    page.goto(base + f'/chat?conversation={old.pk}')
+
+    choose = page.get_by_role('button', name='Choose a report')
+    expect(choose).to_be_visible()
+    expect(page.locator('#assistantMessages')).not_to_contain_text('Assistant explanation')
+    expect(page.locator('#assistantInput')).not_to_have_attribute('placeholder', 'Ask the AI assistant…')
+    choose.click()
+    picker = page.get_by_role('dialog', name='Choose a report')
+    search = picker.get_by_role('searchbox', name='Search reports')
+    expect(picker.get_by_role('button', name='Store Health')).to_be_visible()
+    expect(picker.get_by_text('Hidden Store')).to_have_count(0)
+    search.fill('missing')
+    expect(picker.get_by_role('status')).to_have_text('No matching context.')
+    search.fill('health')
+    expect(picker.get_by_role('button', name='Store Health')).to_be_visible()
+    search.press('ArrowDown')
+    page.keyboard.press('Enter')
+    expect(page.locator('#assistantSend')).to_have_text('Send')
+    expect(page.locator('#assistantMessages')).to_contain_text('Synthetic answer from the model boundary.')
+    expect(page.locator('#assistantContextChips')).to_contain_text('Store Health')
+    old.refresh_from_db()
+    ref = old.state['_turn_context_refs'][0]
+    from apps.assistant import context_refs
+    assert context_refs.resolve([ref], studio=old.studio, actor=old.user, session=old)[0]['report'] == report_row.slug
+    assert turns == ['Use the selected report.']
     assert errors == []

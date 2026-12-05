@@ -217,8 +217,8 @@ def test_non_data_modes_are_not_an_easy_numeric_or_assurance_bypass(mode, text):
 def test_useful_specific_non_data_text_without_evidence_or_assurance(mode, text):
     args = {"mode": mode, "text": text, "clarify": ["business_meaning"]}
     result, feedback = review.submit(args, state_for(), Box())
-    assert text in result and feedback is None
-    assert result.startswith("Clarification (assistant-authored)" if mode == "clarification" else "Assistant explanation (not independently verified)")
+    assert feedback is None
+    assert result == ("Clarification (assistant-authored):\n\n" + text if mode == "clarification" else text)
 
 
 @pytest.mark.parametrize("location", ["text", "interpretation", "note"])

@@ -30,7 +30,13 @@ CHECKS = (
 )
 STATES = ("assessed", "unknown", "not_applicable")
 MODES = ("analysis", "clarification", "limitation", "greeting", "help", "action")
-FIELDS = ("business_meaning", "source", "period", "timezone", "filters", "grain", "units")
+FIELDS = ("business_meaning", "source", "period", "timezone", "filters", "grain", "units", "report")
+REPORT_CLARIFICATION = (
+    'In a studio conversation, when the user needs to identify a published report, use mode="clarification" '
+    'with clarify=["report"]. Trellum shows the authorized report chooser. Omit text, report links and '
+    'report options. Use questions only for additional details such as which chart to make. '
+    'In a report-scoped conversation, use its existing report.'
+)
 
 
 def _object(properties, required=None):
@@ -148,12 +154,12 @@ SCHEMA = {
         "Checks are model judgments, never proof of intent/SQL equivalence. A complete_total requires an "
         "untruncated single-row aggregate. Use clarification/limitation when evidence or definitions are missing. "
         "Use greeting/help for ordinary chat and action only after an actual action proposal. For an earlier action, explicitly provide its proposal_id. "
-        "Use specific text for clarification, limitations, greetings and documentation/help; these modes cannot "
-        "deliver numeric results or claim verification. For greeting, help, limitation, and clarification modes, "
-        "omit claims, checks, intended, interpretation, and charts. Help may explain the quoted \"Approved calculation\" label. "
-        "When mode is clarification, also include questions (1 to 4 concise items, each with id, short header, "
-        "question, and 0 to 4 concise options with label and optional description; avoid digits and assurance words "
-        "in labels/questions) so the chat UI can show A/B/C/D choices alongside an open answer box. "
+        "For greeting, help, limitation, and clarification modes, omit claims, checks, intended, interpretation, and charts. "
+        "These modes cannot deliver numeric results or claim verification. Help may explain the quoted \"Approved calculation\" label. "
+        "Use specific text for limitations, greetings, help and ordinary clarification. For ordinary clarification, "
+        "include questions (1 to 4 concise items with id, short header, question, and 0 to 4 concise options "
+        "with label and optional description). Omit digits and assurance words in labels and questions. "
+        + REPORT_CLARIFICATION + " "
         "When mode is analysis, you may also attach 1 or 2 inline charts (bar, line, area, stacked_bar, doughnut) "
         "pointing at verified evidence via (tool_result_id, evidence_hash) and column names so numbers plot directly "
         "from tool data without literal numbers or assurance words in chart titles or labels. Never draw ASCII/Unicode "
@@ -863,7 +869,7 @@ def _decimal_value(val) -> Decimal | None:
     return None
 
 
-def _check_submission(args, state, evidence=()):
+def _check_submission(args, state, evidence=(), *, can_select_report=False):
     transcript = [*state["transcript"], *evidence]
     from .llm import _validate_arguments
     from .transport import TransportError
@@ -886,6 +892,9 @@ def _check_submission(args, state, evidence=()):
     claims, checks, clarify = args.get("claims", []), args.get("checks", {}), args.get("clarify", [])
     if len(claims) > MAX_CLAIMS or len(clarify) > len(FIELDS) or len(args.get("intended", [])) > 32:
         raise ValueError("Too many claims or clarification fields.")
+    select_report = "report" in clarify
+    if select_report and (mode != "clarification" or not can_select_report):
+        raise ValueError("Report selection requires clarification in a studio conversation.")
     allowed_identifiers = _verified_identifiers(transcript)
     if mode != "analysis":
         disallowed = [k for k in ("claims", "checks", "intended", "interpretation", "charts") if args.get(k)]
@@ -899,12 +908,15 @@ def _check_submission(args, state, evidence=()):
             if not clarify:
                 raise ValueError("Select the business fields requiring clarification.")
             questions = _validate_clarify_questions(args.get("questions"), allowed_identifiers=allowed_identifiers)
-            return "Clarification (assistant-authored):\n\n" + prose(
+            prompt = "Which report should I use?" if select_report else prose(
                 args["text"],
                 allow_placeholders=False,
                 mode_label=mode,
                 allowed_identifiers=allowed_identifiers,
-            ), [], {"_clarify_questions": questions, "_clarify_fields": list(clarify)}
+            )
+            return "Clarification (assistant-authored):\n\n" + prompt, [], {
+                "_clarify_questions": questions, "_clarify_fields": list(clarify),
+            }
         if mode == "action":
             # A follow-up may name a real conversation action explicitly. It
             # inherits no analytical approval and never executes an action.
@@ -920,7 +932,7 @@ def _check_submission(args, state, evidence=()):
                 raise ValueError("The action's recorded status is unavailable.")
             return "The action's recorded status is " + status + ". See its card for details.", [], {}
         if args.get("text"):
-            return "Assistant explanation (not independently verified):\n\n" + prose(
+            return prose(
                 args["text"],
                 documentation=mode == "help",
                 allow_placeholders=False,
@@ -1370,7 +1382,10 @@ def submit(args, state, toolbox):
                 text, refs, checks = _table_submission(args, state)
         else:
             from .private_results import evidence
-            text, refs, checks = _check_submission(args, state, evidence(toolbox))
+            from .purposes import PORTAL, WORKSPACE
+            session = getattr(toolbox, "session", None)
+            text, refs, checks = _check_submission(args, state, evidence(toolbox),
+                can_select_report=getattr(session, "purpose", None) in (PORTAL, WORKSPACE))
         if getattr(toolbox, "workspace_source_first", False) and any(
             ref["context"]["kind"] in {"report_query", "metric_query"} for ref in refs
         ):

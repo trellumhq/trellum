@@ -385,3 +385,22 @@ def test_continuation_rechecks_original_context_without_replacement_refs(login, 
     response = post(client, f'{prefix}/sessions/{session.pk}/message',
         {'purpose': 'workspace', 'resume_source_query': '00000000-0000-0000-0000-000000000000'})
     assert response.status_code == 403
+
+
+def test_workspace_report_selection_rechecks_revoked_report_before_resuming(login, viewer, prefix, report_row, studio_tree):
+    client = login(viewer)
+    session = create(client, prefix, 'workspace')
+    Report.objects.create(studio=studio_tree, slug='missing-report', name='Missing report', present_in_scan=False)
+    url = f'{prefix}/context?purpose=workspace&conversation={session.pk}&kind=report'
+    items = client.get(url).json()['results']
+    assert [item['report'] for item in items] == [report_row.slug]
+    ref = {field: items[0][field] for field in ('kind', 'id', 'revision')}
+
+    Report.objects.filter(pk=report_row.pk).update(present_in_scan=False)
+    assert client.get(url).json()['results'] == []
+    response = post(client, f'{prefix}/sessions/{session.pk}/message', {
+        'purpose': 'workspace', 'message': 'Use the selected report.', 'context_refs': [ref],
+    })
+    assert response.status_code == 403
+    session.refresh_from_db()
+    assert not session.transcript

@@ -656,3 +656,37 @@ def test_inline_chart_validation_and_server_reply_to_resolution():
     assert resolved_whole == {"index": 0, "chart_index": 0, "excerpt": 'Chart "Orders by region" (bar)'}
     assert _resolve_reply_to({"index": 0, "chart_index": 5}, fake_session) is None
     assert _resolve_reply_to({"index": 0, "chart_index": 0, "point_index": 99}, fake_session) is None
+
+
+def test_report_clarification_uses_server_picker_and_keeps_chart_questions():
+    from apps.assistant import grounded_chat
+    from apps.assistant.models import AssistantSession
+
+    chart_question = {
+        "id": "chart", "header": "Chart",
+        "question": "What would you like to chart?",
+        "options": [{"label": "Return rate"}],
+    }
+    args = {"mode": "clarification", "clarify": ["report"], "questions": [chart_question]}
+    schemas = [
+        review.SCHEMA, grounded_chat.repair_schema(can_present=True),
+        grounded_chat.schemas([], has_evidence=False)[-1],
+        grounded_chat.schemas([], has_evidence=True)[-1],
+    ]
+    for schema in schemas:
+        assert "report" in schema["input_schema"]["properties"]["clarify"]["items"]["enum"]
+        assert 'clarify=["report"]' in schema["description"]
+
+    box = Box()
+    box.session = AssistantSession(pk=1, purpose="workspace")
+    state = state_for()
+    text, feedback = review.submit({**args, "text": "Try [Hidden report](/s/demo/demo/r/hidden/)."}, state, box)
+    assert feedback is None and text.endswith("Which report should I use?")
+    review.deliver(state, text)
+    expected = {"fields": ["report"], "questions": [chart_question]}
+    assert state["transcript"][-1]["clarification"] == expected
+    assert review.done_event(state)["clarification"] == expected
+
+    box.session.purpose = "report_qa"
+    text, feedback = review.submit(args, state_for(), box)
+    assert text is None and "requires clarification in a studio conversation" in feedback
