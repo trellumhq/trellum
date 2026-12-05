@@ -215,6 +215,11 @@ def test_report_resume_durable_prep_two_named_native_tabs(journey, fast_renderer
     expect(page.locator('.authoring-overlay-open .assistant-msg.user .assistant-speaker').first).to_have_text('You')
     page.locator('#assistantInput').fill('Draft beside native report')
     page.locator('#privateOverlayClose').click()
+    page.get_by_role('link', name='Portal', exact=True).click()
+    page.wait_for_url(base + '/')
+    page.get_by_role('link', name='AI workspace', exact=True).click()
+    expect(native.locator('.fw-kpi-value')).to_have_text('40')
+    expect(page.locator('#assistantInput')).to_have_value('Draft beside native report')
     box.session.refresh_from_db()
     start(box, backend, kind='report', title='Channel report')
     # Reload restores the selected report and keeps its conversation draft.
@@ -333,6 +338,55 @@ def test_hidden_stop_and_stale_chat_do_not_replay_or_claim_stop(journey):
     assert AgentRun.objects.get(pk=next_run['run_id']).state == 'accepted'
     assert not page.locator('[data-private-result]').count()
     assert errors == []
+
+
+@pytest.mark.django_db(transaction=True)
+def test_workspace_departure_during_private_wait_and_provider_continuation(journey, monkeypatch):
+    from threading import Event
+    from apps.assistant.models import AgentRun
+    from apps.assistant.private_run_models import PrivateRunContinuation
+
+    page, base, box, backend, calls, errors = journey
+    entered, finish = Event(), Event()
+    def adapter(*args, **kwargs):
+        calls.append(True)
+        entered.set()
+        assert finish.wait(20)
+        yield {'type': 'keepalive'}
+        yield response([tool(name='submit_answer', args={
+            'mode': 'help', 'text': 'Saved after leaving the workspace.'})])
+    monkeypatch.setattr(llm, '_adapter', lambda provider: adapter)
+    accepted = start(box, backend, finish=False)
+    dialogs, posts = [], []
+    page.on('dialog', lambda dialog: (dialogs.append(dialog.type), dialog.accept()))
+    page.on('request', lambda request: posts.append(request.post_data_json) if request.url.endswith('/message') else None)
+    try:
+        page.goto(base + f'/chat?conversation={box.session.pk}')
+        expect(page.locator('#assistantSend')).to_have_text('Stop')
+        page.locator('#assistantInput').fill('Keep this while I check the portal')
+        page.get_by_role('link', name='Portal', exact=True).click()
+        page.wait_for_url(base + '/')
+        assert AgentRun.objects.get(pk=accepted['run_id']).state == 'accepted'
+        assert private_runs.process_next(runtime=backend[0]).code == 'succeeded'
+        with page.expect_request('**/sessions/*/message'):
+            page.go_back()
+        assert entered.wait(5)
+        page.get_by_role('link', name='Portal', exact=True).click()
+        page.wait_for_url(base + '/')
+        page.get_by_role('link', name='AI workspace', exact=True).click()
+        expect(page.locator('#assistantSend')).to_have_text('Stop')
+        expect(page.locator('#assistantInput')).to_have_value('Keep this while I check the portal')
+        finish.set()
+        expect(page.locator('#assistantMessages')).to_contain_text('Saved after leaving the workspace.')
+        expect(page.locator('#assistantSend')).to_have_text('Send')
+        page.reload()
+        expect(page.locator('#assistantMessages .assistant-msg.user')).to_have_count(1)
+        expect(page.locator('#assistantInput')).to_have_value('Keep this while I check the portal')
+        assert posts == [{'purpose': 'workspace', 'resume_private_run': accepted['run_id']}]
+        assert calls == [True] and PrivateRunContinuation.objects.get(run_id=accepted['run_id']).consumed
+        assert not dialogs and not errors
+    finally:
+        finish.set()
 
 
 @pytest.mark.django_db(transaction=True)

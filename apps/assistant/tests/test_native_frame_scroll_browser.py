@@ -223,6 +223,17 @@ def test_framework_review_select_popover_pins_chart_point_and_send(workspace_bro
     expect(page.locator('#privateReportSend')).to_be_visible()
     expect(page.locator('#privateReportSend')).to_have_text('Send 1')
 
+    page.locator('#privateReportQueue').click()
+    queued = page.locator('#privateQueueList textarea')
+    queued.fill('')
+    page.locator('#privateQueueClose').click()
+    page.locator('#privateReportSend').click()
+    expect(queued).to_be_focused()
+    expect(page.locator('#privateReportStatus')).to_contain_text('Enter a non-empty request')
+    assert turns == []
+    queued.fill('Check KPI formula')
+    page.locator('#privateQueueClose').click()
+
     # Clicking a plotted Chart.js point populates the POINT data chip and queues & sends both items.
     point = native.evaluate("""() => {
       const canvas = document.querySelector('canvas');

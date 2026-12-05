@@ -294,6 +294,7 @@ def status(identifier, **context):
     elif state == 'running' and job.lease_expires_at is not None and job.lease_expires_at <= now:
         state, message = 'unconfirmed', EXPIRED_PREPARATION
     return {'id': str(job.pk), 'state': state, 'message': message,
+            'work_id': str(job._source_revision.work_id),
             'candidate': str(job.candidate_id),
             'generated_at': job.candidate.created_at.isoformat(),
             'data_expired_at': expired_at.isoformat() if expired_at is not None else None}

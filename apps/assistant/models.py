@@ -221,6 +221,7 @@ class AssistantSession(models.Model):
             "private_run_pending": (self.state or {}).get("_private_run_pending"),
             "private_continuation": continuing,
             "source_pending": (self.state or {}).get("_source_pending"),
+            "continuation_interrupted": bool((self.state or {}).get("_continuation_error")),
             "context_refs": (self.state or {}).get("_attached_context", []),
         }
 

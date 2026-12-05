@@ -24,6 +24,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed
 
+- Workspace Chat continues accepted turns when you navigate away. Reopening the workspace restores the conversation, selected work, and unsent draft. Sending queued report requests never stops a running reply.
 - Short confirmations retain the selected report during private chart authoring. Complete built-report datasets can supply private interactive snapshots with filtered ratio bars and numeric sliders.
 
 - The release schema check retries the v0.13.0 frozen browser test once when private-review preparation hits the recognized advisory-lock race. The retry must pass on the upgraded schema, and the corresponding current test must pass.

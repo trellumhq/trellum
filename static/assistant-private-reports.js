@@ -141,14 +141,18 @@
             var emptyItem = queue.find(function (item) { return !String(item.text || '').trim(); });
             if (emptyItem) {
                 reportStatus.textContent = 'Enter a non-empty request for every queued item before sending.';
-                if (!queuePane.hidden) {
-                    var idx = queue.indexOf(emptyItem);
-                    var tas = queuePane.querySelectorAll('textarea');
-                    if (tas[idx]) tas[idx].focus({ preventScroll: true });
-                }
+                toggleQueue(true);
+                var target = queuePane.querySelectorAll('textarea')[queue.indexOf(emptyItem)];
+                if (target) target.focus({ preventScroll: true });
                 return;
             }
-            var refs = assistant.refs().slice(), combined = assistant.draft();
+            if (sendNow && assistant.occupied()) {
+                showOverlayQueueError('Chat is working. Your requests are still queued.');
+                return;
+            }
+            var refs = assistant.refs().slice(), originalDraft = assistant.draft(), combined = originalDraft;
+            var serial = generation, previewSerial = reportGeneration;
+            function current() { return !disposed && generation === serial && reportGeneration === previewSerial; }
             var unresolved = [];
             queue.forEach(function (item) {
                 if (item.ref && !refs.some(function (r) { return r.kind === 'work' && r.id === item.ref.id && r.revision === item.ref.revision; })) {
@@ -164,35 +168,35 @@
                 return;
             }
             var finish = function () {
+                if (!current()) return;
+                if (assistant.draft() !== originalDraft || (sendNow && assistant.occupied())) {
+                    showOverlayQueueError('Your requests are still queued. Send them when the composer is ready.');
+                    return;
+                }
                 refs.forEach(function (ref) { if (queue.some(function (item) { return item.ref && item.ref.id === ref.id; })) { ref.chart = null; ref.label = queue.find(function (item) { return item.ref && item.ref.id === ref.id; }).title; } });
                 assistant.refs(refs); assistant.draft(combined.trim()); byId('assistantInput').dispatchEvent(new Event('input'));
                 queue = []; saveQueue(); paintQueue(); syncFrameQueue(); toggleQueue(false); overlay(true);
-                if (sendNow) {
-                    var sendBtn = byId('assistantSend');
-                    if (sendBtn && !sendBtn.disabled) sendBtn.click();
-                }
+                if (sendNow && assistant.sendDraft() === false) showOverlayQueueError('Your requests are in the composer. Send them when Chat is ready.');
             };
             if (!unresolved.length) { finish(); return; }
             flushingQueue = true;
             var useBtn = byId('privateQueueUse');
             if (useBtn) useBtn.disabled = true;
             if (sendQueueButton) sendQueueButton.disabled = true;
-            var failedUnresolved = false;
-            Promise.all(unresolved.map(function (u) {
-                return assistant.contextWork(u.work, u.revision, u.title, null, function () { return !disposed; }).then(function (ref) {
-                    if (ref && !refs.some(function (r) { return r.kind === 'work' && r.id === ref.id && r.revision === ref.revision; })) {
-                        refs.push(Object.assign({}, ref, { label: u.title, chart: null }));
-                    }
-                }).catch(function (e) {
-                    failedUnresolved = (e && e.message) || 'Could not resolve work reference for queued item.';
+            // Work context lookups share a single abortable request in the composer.
+            unresolved.reduce(function (chain, u) {
+                return chain.then(function () {
+                    if (!current()) return;
+                    return assistant.contextWork(u.work, u.revision, u.title, null, current).then(function (ref) {
+                        if (ref && !refs.some(function (r) { return r.kind === 'work' && r.id === ref.id && r.revision === ref.revision; })) {
+                            refs.push(Object.assign({}, ref, { label: u.title, chart: null }));
+                        }
+                    });
                 });
-            })).then(function () {
-                if (failedUnresolved) {
-                    reportStatus.textContent = failedUnresolved;
-                    syncFrameQueue();
-                    return;
-                }
-                finish();
+            }, Promise.resolve()).then(finish).catch(function (e) {
+                if (!current()) return;
+                showOverlayQueueError((e && e.message) || 'Could not resolve work reference for queued item.');
+                syncFrameQueue();
             }).finally(function () {
                 flushingQueue = false;
                 if (useBtn && useBtn.isConnected) useBtn.disabled = !queue.length;
@@ -224,10 +228,11 @@
         });
         function viewStateKey(workId, revision) { return 'trellum-report-view:' + root.dataset.assistantUser + ':' + base + ':' + workId + ':' + revision; }
 
-        function viewURL(work, kept) {
+        function viewURL(work, kept, preparation) {
             var url = new URL(location.href);
             if (work) { url.searchParams.set('work', work); if (kept) url.searchParams.set('kept', '1'); else url.searchParams.delete('kept'); }
             else { url.searchParams.delete('work'); url.searchParams.delete('kept'); }
+            if (preparation) url.searchParams.set('preparation', preparation); else url.searchParams.delete('preparation');
             if (url.href !== location.href) { history.pushState(Object.assign({}, history.state, { chatIndex: ((history.state || {}).chatIndex || 0) + 1 }), '', url); root.dispatchEvent(new CustomEvent('trellum:chat-view')); }
         }
         function shouldRestoreOverlay() {
@@ -490,7 +495,7 @@
                 if (!restoring) viewURL(id); return;
             }
             var doc = isDocWork(entry.row);
-            if (!restoring) viewURL(id, entry.kept);
+            if (!restoring) viewURL(id, entry.kept, entry.exact && entry.preparation);
             byId('privateReportVersion').textContent = revisionLabel(entry);
             var pubBtn = byId('publicationReviewOpen');
             if (pubBtn) {
@@ -512,6 +517,11 @@
                 preparation: fresh ? null : kept ? row.kept_preparation : exactPreparation || row.pending_preparation || row.preparation });
             reportView.disabled = false; activate(row.id, restoring);
         }
+        function reopenFromURL(row) {
+            var params = new URL(location.href).searchParams;
+            var kept = params.get('kept') === '1', preparation = params.get('preparation');
+            reopen(row, kept, false, !kept && /^[0-9a-f-]{36}$/i.test(preparation || '') ? preparation : null, true);
+        }
         function loadStatus(id) {
             if (document.hidden || disposed || pane.hidden || !conversation || publication.isOpen()) return;
             clearTimeout(pollTimer);
@@ -522,6 +532,7 @@
             var path = prefix() + (isDoc ? '/document-preparations/' : '/previews/') + encodeURIComponent(id);
             request(path, controller).then(function (j) {
                 if (serial !== reportGeneration || chatSerial !== generation || controller.signal.aborted) return;
+                if (j.work_id && j.work_id !== currentEntry.row.id) { denied(); return; }
                 if (j.state === 'ready') {
                     cancel.hidden = prepare.hidden = true;
                     if (displayed && displayed.preparation === id) {
@@ -816,7 +827,7 @@
                         workCursor = reused.nextElementSibling;
                         root.querySelectorAll('.assistant-output-card').forEach(function (card) { if (card.dataset.work === r.id) { card.querySelector('.assistant-output-title').textContent = title; } });
                         if (!restored && new URL(location.href).searchParams.get('work') === r.id) {
-                            restored = true; reopen(r, new URL(location.href).searchParams.get('kept') === '1');
+                            reopenFromURL(r);
                         }
                         return;
                     }
@@ -885,7 +896,7 @@
                     actions.open = expanded.indexOf(r.id) >= 0; syncWorkMenu(actions);
                     root.querySelectorAll('.assistant-output-card').forEach(function (card) { if (card.dataset.work === r.id) { card.querySelector('.assistant-output-title').textContent = r.title || r.label || kindLabel + ' · ' + r.id.slice(0, 8); } });
                     if (!restored && new URL(location.href).searchParams.get('work') === r.id) {
-                        restored = true; reopen(r, new URL(location.href).searchParams.get('kept') === '1');
+                        reopenFromURL(r);
                     }
                 });
                 if (!restored) {
@@ -1109,8 +1120,9 @@
             if (!work) showReport(false);
             else if (open.has(work)) {
                 var entry = open.get(work);
-                if (entry.kept !== wantKept && isPreviewableWork(entry.row)) {
-                    reopen(visibleWork.get(work) || entry.row, wantKept, false, null, true);
+                var exact = sp.get('preparation');
+                if (isPreviewableWork(entry.row) && (entry.kept !== wantKept || (entry.exact ? entry.preparation : null) !== exact)) {
+                    reopenFromURL(visibleWork.get(work) || entry.row);
                 } else {
                     activate(work, true);
                 }

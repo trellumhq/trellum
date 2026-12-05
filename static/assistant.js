@@ -1618,12 +1618,14 @@
     var NO_RETRY_CODES = [
         'new_conversation', 'report_context_changed', 'access_changed',
         'identity_changed', 'continuation_unconfirmed', 'chat_action_receipt_unavailable',
-        'turn_cancelled', 'turn_limit', 'budget', 'metering', 'unavailable'
+        'turn_cancelled', 'turn_limit', 'budget', 'metering', 'unavailable', 'reply_unconfirmed'
     ];
     function failTurn(text, userEl, message, detail, code) {
         if (!_gotText && userEl) userEl.remove();
-        input().value = text;
-        autosize();
+        if (!workspace || !input().value) {
+            input().value = text;
+            input().dispatchEvent(new Event('input'));
+        }
         if (code === 'chat_limit_reached' || code === 'chat_storage_full') { appendCapacityBanner(message); return; }
         if (code === 'storage_accounting_pending' || code === 'chat_payload_too_large' || code === 'chat_recovery_pending' || code === 'chat_tool_receipt_unavailable') { appendErrorBanner(message); return; }
         var d = el('div', 'assistant-error-banner');
@@ -2237,7 +2239,9 @@
         clearIncompleteTurnNotices();
         var stick = isNearBottom();
         var note = el('div', 'assistant-incomplete-turn',
-            info && info.hasWork
+            info && info.interrupted
+                ? 'The last reply was interrupted. Saved work is still available. You can try a follow-up here.'
+                : info && info.hasWork
                 ? 'The private work finished, but this turn ended before the assistant replied in chat. Send a follow-up to continue.'
                 : 'This turn ended before the assistant replied in chat. Send a follow-up or ask again to continue.');
         note.setAttribute('role', 'status');
@@ -2325,15 +2329,17 @@
                     syncReplyButtons();
                 }
                 setSessionLoading(false);
-                if (s.source_pending) { clearIncompleteTurnNotices(); stopInFlightPoll(); waitForSource(s.source_pending); pollSourceSoon(); }
-                if (s.private_run_pending) { clearIncompleteTurnNotices(); stopInFlightPoll(); waitForSource(Object.assign({}, s.private_run_pending, { kind: 'private' })); pollSourceSoon(); }
+                var sourcePending = !s.in_flight && s.source_pending;
+                var privatePending = !s.in_flight && s.private_run_pending;
+                if (sourcePending) { clearIncompleteTurnNotices(); stopInFlightPoll(); waitForSource(sourcePending); pollSourceSoon(); }
+                if (privatePending) { clearIncompleteTurnNotices(); stopInFlightPoll(); waitForSource(Object.assign({}, privatePending, { kind: 'private' })); pollSourceSoon(); }
                 if (s.private_continuation) {
                     clearIncompleteTurnNotices();
                     stopInFlightPoll();
                     waitForSource(Object.assign({}, s.private_continuation, { kind: 'private', continuing: true }));
                     _source.reconcile = true; sourceStatus('The explanation is continuing. Checking its saved state…'); pollSourceSoon();
                 }
-                if (!s.source_pending && !s.private_run_pending && !s.private_continuation) {
+                if (!sourcePending && !privatePending && !s.private_continuation) {
                     var activeInFlight = !!(s.in_flight || _bgStreams.has(String(s.id)));
                     var bgErrorShown = false;
                     if (activeInFlight) {
@@ -2344,6 +2350,7 @@
                         stopInFlightPoll();
                         hideThinking();
                         setBusy(false);
+                        if (workspaceUI) workspaceUI.onTurnEnd(s.id, {});
                     }
                     if (!silent && !activeInFlight && _bgErrors.has(String(s.id))) {
                         var pendingBg = _bgErrors.get(String(s.id));
@@ -2365,7 +2372,9 @@
                     }
                     var sysStatus = byId('assistantSystemStatus');
                     var hasErrorBanner = !!(sysStatus && !sysStatus.hidden && sysStatus.querySelector('.assistant-error-banner'));
-                    var incomplete = (!activeInFlight && !bgErrorShown && !hasErrorBanner) ? unansweredUserTurn(s.transcript || []) : null;
+                    var incomplete = (!activeInFlight && !bgErrorShown && !hasErrorBanner)
+                        ? s.continuation_interrupted ? { interrupted: true } : unansweredUserTurn(s.transcript || [])
+                        : null;
                     if (incomplete) {
                         if (!unchanged || !messages().querySelector('.assistant-incomplete-turn')) appendIncompleteTurnNotice(incomplete);
                     } else {
@@ -2842,9 +2851,36 @@
             : needsReport ? [] : fallbackClarifyQuestions(fallbackText);
         if (!needsReport && !qs.length) { clearClarify(); return; }
         clearClarify();
-        _clarifyState = { questions: qs, step: 0, needsReport: needsReport, answers: qs.map(function (_, index) {
+        var shape = JSON.stringify([needsReport, qs]), identity = 2166136261;
+        // Match saved answers to the authorized prompt without storing its text.
+        for (var i = 0; i < shape.length; i++) identity = Math.imul(identity ^ shape.charCodeAt(i), 16777619);
+        _clarifyState = { identity: identity, questions: qs, step: 0, needsReport: needsReport, answers: qs.map(function (_, index) {
             return { choice: null, custom: index === 0 ? input().value : '' };
         }) };
+        renderClarify();
+    }
+
+    function clarificationDraft() {
+        var st = _clarifyState;
+        if (!st) return null;
+        return { identity: st.identity, needsReport: st.needsReport, step: st.step, answers: st.answers.map(function (answer) {
+            return { choice: answer.choice, custom: answer.custom.slice(0, 16000) };
+        }) };
+    }
+
+    function restoreClarification(saved) {
+        var st = _clarifyState;
+        if (!st || !saved || st.identity !== saved.identity || !Array.isArray(saved.answers) || !st.questions.length) return;
+        if (!saved.needsReport && contextRefs.some(function (ref) { return ref.kind === 'report'; })) st.needsReport = false;
+        if (st.needsReport) return;
+        st.step = Number.isInteger(saved.step) && saved.step >= 0 && saved.step < st.questions.length ? saved.step : 0;
+        st.answers = st.questions.map(function (question, index) {
+            var answer = saved.answers[index] || {}, options = question.options || [];
+            var choice = Number.isInteger(answer.choice) && answer.choice >= 0 && answer.choice < Math.min(4, options.length) ? answer.choice : null;
+            return { choice: choice, custom: typeof answer.custom === 'string' ? answer.custom.slice(0, 16000) : '' };
+        });
+        input().value = st.answers[st.step].custom;
+        autosize();
         renderClarify();
     }
 
@@ -3233,14 +3269,19 @@
             setBusy(false);
             return;
         }
-        if (!available) return;
+        sendDraft(fromEnter === true);
+    }
+
+    function sendDraft(fromEnter) {
+        if (sessionLoading || decisionPending || busy || _source || !available) return false;
         if (_clarifyState && !_clarifyState.needsReport) { sendClarification(fromEnter === true); return; }
         var text = input().value.trim();
-        if (!text) return;
+        if (!text) return false;
         input().value = '';
         input().dispatchEvent(new Event('input'));
         autosize();
         sendText(text, { useReply: true });
+        return true;
     }
 
     // One turn: the composer's text, or the automatic follow-up a decided
@@ -3283,7 +3324,7 @@
             else if (e && e.isAuth) appendLoginPrompt();
             else failTurn(text, userEl, workspace && !e.status && !e.fromServer
                 ? 'Reply outcome unconfirmed. Check conversation history before trying again.'
-                : e.message || String(e), e.detail, e.code);
+                : e.message || String(e), e.detail, workspace && !e.status && !e.fromServer ? 'reply_unconfirmed' : e.code);
         });
     }
 
@@ -3319,6 +3360,7 @@
         var complete = false, receivedWait = false, turnFailed = false, turnSid = null;
         var detachedWaiting = false, detachedPending = null, detachedError = null, receivedTerminal = false;
         var controller = _abort = new AbortController();
+        controller.unsentMessage = body.message;
         var signal = controller.signal;
         var timeout = setTimeout(function () { controller.abort(); }, ((_deadline || 120) + 15) * 1000);
         function isDetached() {
@@ -3326,6 +3368,7 @@
             return !!(bg && bg.abort === controller);
         }
         function postTurn(sid, retried) {
+            controller.unsentMessage = null;
             return _fetch(API_BASE + '/sessions/' + sid + '/message', {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
                 signal: signal, body: JSON.stringify(body)
@@ -3599,7 +3642,7 @@
             if (!r.ok) { var error = new Error('Source status is unavailable (' + r.status + ').'); error.status = r.status; throw error; }
             return r.json();
         }).then(function (j) {
-            if (entry.cancelled || _bgPending.get(key) !== entry) return;
+            if (entry.cancelled || _bgPending.get(key) !== entry || controller.signal.aborted || document.hidden) return;
             if (entry.reconcile) {
                 var pending = entry.kind === 'private' ? j.private_run_pending : j.source_pending;
                 if (entry.kind === 'private' && j.private_continuation) {
@@ -3801,6 +3844,7 @@
                 _sourceResuming = false;
             } else {
                 pauseSource();
+                cancelServerTurn(pending.session);
             }
             pending.reconcile = true;
             pending.cancelSent = true;
@@ -3816,7 +3860,7 @@
     }
     document.addEventListener('visibilitychange', function () {
         if (document.hidden) {
-            pauseSource();
+            if (!workspace || !_sourceResuming) pauseSource();
             _bgPending.forEach(function (entry) {
                 clearTimeout(entry.timer); entry.timer = null;
                 if (entry.abort) { entry.abort.abort(); entry.abort = null; }
@@ -3830,7 +3874,7 @@
             });
         }
     });
-    window.addEventListener('pagehide', function () { pauseSource(); stop(); });
+    window.addEventListener('pagehide', function () { if (!workspace) { pauseSource(); stop(); } });
     window.addEventListener('pageshow', function () { pollSourceSoon(); });
 
     function renderSourceEvidence(pv, opts) {
@@ -4389,6 +4433,10 @@
                 },
                 hasWorking: function () { return _bgStreams.size > 0 || _bgPending.size > 0 || !!busy || !!_source; },
                 configure: function (j) { available = !!j.available; _deadline = j.deadline_s; setSessionLoading(sessionLoading); },
+                sendDraft: sendDraft,
+                unsent: function () { return _abort && _abort.unsentMessage; },
+                clarification: clarificationDraft,
+                restoreClarification: restoreClarification,
                 draft: function (value) { if (value !== undefined) { input().value = value; autosize(); } return input().value; },
                 analysis: openAnalysis, closeAnalysis: closeAnalysis, outputs: workOutputs,
                 refs: function (value) { if (value !== undefined) { contextRefs = (Array.isArray(value) ? value : []).filter(validRef).slice(0, 8); _chart = (contextRefs.find(function (ref) { return ref.chart; }) || {}).chart || null; paintContext(); } return contextRefs; },

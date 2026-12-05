@@ -10,8 +10,11 @@ from django.db import connection
 from apps.assistant import llm
 from apps.assistant.models import AssistantSession
 from apps.assistant.tests.private_preview_fixtures import fast_renderer, installed_package, trusted_install  # noqa: F401
+from apps.assistant.tests.test_message_sse import FakeResponse, ToolUseBlock, fake_llm  # noqa: F401
+from apps.assistant.tests.test_source_queries import executor  # noqa: F401
 
 ARTIFACTS = Path(os.environ.get('TRELLUM_UI_ARTIFACTS', '/tmp/trellum-chat-slice-review'))
+REAL_STREAM = llm.stream_turn
 EVIDENCE = {
     'kind': 'source_query', 'query_id': '11111111-1111-1111-1111-111111111111',
     'columns': ['region', 'total'], 'rows': [['North', 42]], 'rows_returned': 1,
@@ -135,6 +138,50 @@ def test_submitted_new_chat_draft_is_not_restored_as_another_new_chat(workspace_
     page.locator('#chatNew').click()
     expect(page.locator('#assistantInput')).to_have_value('')
     assert turns == ['A question saved while visiting history'] and errors == []
+
+
+@pytest.mark.django_db(transaction=True)
+def test_browser_navigation_preserves_pending_source_and_draft(workspace_browser, executor, fake_llm, monkeypatch):
+    from apps.assistant import source_queries
+    from apps.assistant.models import SourceQuery, SourceReadGrant
+    from apps.datasources.models import DataSource
+
+    page, base, chat, _, errors = workspace_browser
+    source = DataSource.objects.create(studio=chat.studio, name='Warehouse', type='postgres',
+        config={'host': 'synthetic.invalid'}, credentials={'user': 'synthetic', 'password': 'test-only'})
+    grant = SourceReadGrant.objects.create(studio=chat.studio, datasource=source, enabled=True,
+        relations=['analytics.sales'])
+    grant.users.add(chat.user)
+    calls = fake_llm(
+        FakeResponse([ToolUseBlock('read', 'query_source', {'source_id': grant.pk,
+            'sql': 'SELECT count(*) FROM analytics.sales'})], 'tool_use'),
+        FakeResponse([ToolUseBlock('answer', 'submit_answer', {'mode': 'limitation'})], 'tool_use'),
+    )
+    monkeypatch.setattr(llm, 'stream_turn', REAL_STREAM)
+    dialogs, posts = [], []
+    page.on('dialog', lambda dialog: (dialogs.append(dialog.type), dialog.accept()))
+    page.on('request', lambda request: posts.append(request.post_data_json) if request.url.endswith('/message') else None)
+    page.goto(base + f'/chat?conversation={chat.pk}')
+    page.locator('#assistantInput').fill('Count sales')
+    page.locator('#assistantSend').click()
+    expect(page.locator('.assistant-source-progress')).to_contain_text(re.compile('queued|Reading'))
+    page.locator('#assistantInput').fill('Draft for later')
+    page.get_by_role('link', name='Portal', exact=True).click()
+    page.wait_for_url(base + '/')
+    job = SourceQuery.objects.get(session=chat)
+    assert job.state == SourceQuery.ACCEPTED
+    assert source_queries.process_next(worker_id='browser-navigation-synthetic')
+    page.go_back()
+    expect(page.locator('.assistant-source-table td').last).to_have_text('42')
+    expect(page.locator('#assistantSend')).to_have_text('Send')
+    expect(page.locator('#assistantInput')).to_have_value('Draft for later')
+    page.reload()
+    expect(page.locator('#assistantInput')).to_have_value('Draft for later')
+    expect(page.locator('#assistantMessages .assistant-msg.user')).to_have_count(1)
+    assert len(calls) == 2 and executor.execute_query.call_count == 1
+    assert [body.get('message') for body in posts] == ['Count sales', None]
+    assert posts[1]['resume_source_query'] == str(job.pk)
+    assert not dialogs and not errors
 
 
 @pytest.mark.django_db(transaction=True)

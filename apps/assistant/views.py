@@ -604,6 +604,38 @@ def session_message(request, org_slug, studio_slug, session_id):  # noqa: ARG001
     if body.get("cancel_turn") is True:
         from . import turns
         return JsonResponse({"cancelled": turns.cancel(session)})
+    from . import turn_stream
+
+    workspace_turn = session.purpose == "workspace"
+    if workspace_turn and not turn_stream.slots.acquire(blocking=False):
+        return JsonResponse(
+            {"error": "Chat is busy. Your message was not sent. Try again shortly.", "code": "chat_busy"},
+            status=503,
+        )
+    release_slot = workspace_turn
+    try:
+        result = _message_events(request, session, body, request_started)
+        if isinstance(result, HttpResponse):
+            return result
+        if workspace_turn:
+            try:
+                result = turn_stream.TurnStream(result)
+            except RuntimeError:
+                from . import turns
+                turns.release(session)
+                return JsonResponse({"error": "Chat could not start this reply."}, status=503)
+            release_slot = False
+        response = StreamingHttpResponse(result, content_type="text/event-stream")
+        response["Cache-Control"] = "no-cache"
+        response["X-Accel-Buffering"] = "no"
+        return response
+    finally:
+        if release_slot:
+            turn_stream.slots.release()
+
+
+def _message_events(request, session, body, request_started):
+    from . import storage
     from . import context_refs
     continuing = bool(body.get('resume_source_query') or body.get('resume_private_run'))
     try:
@@ -692,6 +724,11 @@ def session_message(request, org_slug, studio_slug, session_id):  # noqa: ARG001
     # A provider failure carries a technical ``detail`` line; only someone who
     # can fix the configuration gets to see it.
     is_admin = request.org_roles.is_org_admin
+    studio = request.studio
+
+    def check_workspace_access():
+        if session.purpose == "workspace" and toolbox._access_error(force=True):
+            raise PermissionDenied("Workspace access changed.")
 
     # One reply at a time per conversation. A conditional UPDATE is the
     # whole lock: it succeeds only when no other turn holds the row, and the
@@ -793,13 +830,15 @@ def session_message(request, org_slug, studio_slug, session_id):  # noqa: ARG001
         # an idle connection and no way to show that anything was happening.
         yield _frame({"type": "turn_start", "session_id": session.pk, "model": config.model})
         try:
+            turns.check(session)
+            check_workspace_access()
             if private_resume:
-                check_history(session, actor=user, studio=request.studio)
+                check_history(session, actor=user, studio=studio)
                 result = getattr(session, '_private_result_delivery', None)
                 if result:
                     yield _frame({'type': 'private_result', **result})
             if resumed_evidence:
-                check_history(session, actor=user, studio=request.studio)
+                check_history(session, actor=user, studio=studio)
                 yield _frame({"type": "source_evidence", "evidence": resumed_evidence})
             answer_text = []
             answer_bytes = 0
@@ -830,7 +869,7 @@ def session_message(request, org_slug, studio_slug, session_id):  # noqa: ARG001
                 now = time.monotonic()
                 if event.get("type") not in ("text_delta", "keepalive") or now >= next_turn_check:
                     turns.check(session)
-                    context_refs.resolve(refs, studio=request.studio, actor=user, session=session)
+                    context_refs.resolve(refs, studio=studio, actor=user, session=session)
                     next_turn_check = now + 1.0
                 # Publish a complete server-rendered answer only at done.
                 # Usage, source pauses and errors cannot flush partial text.
@@ -841,7 +880,8 @@ def session_message(request, org_slug, studio_slug, session_id):  # noqa: ARG001
                     answer_text.append(event)
                     continue
                 if event.get("type") in ("usage", "done", "tool_use", "tool_result", "source_wait", "private_run_wait"):
-                    check_history(session, actor=user, studio=request.studio)
+                    check_workspace_access()
+                    check_history(session, actor=user, studio=studio)
                 if event.get("type") == "done":
                     if answer_text:
                         recorder.first_table_ready(session.state.get("_answer_review") or {}, request_started)
@@ -900,10 +940,7 @@ def session_message(request, org_slug, studio_slug, session_id):  # noqa: ARG001
             "updated_at": session.updated_at.timestamp() if session.updated_at else None,
         })
 
-    response = StreamingHttpResponse(events(), content_type="text/event-stream")
-    response["Cache-Control"] = "no-cache"
-    response["X-Accel-Buffering"] = "no"
-    return response
+    return events()
 
 
 # ── Proposed actions: the user's decision ───────────────────────────────────
