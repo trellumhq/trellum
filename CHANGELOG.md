@@ -24,6 +24,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed
 
+- Private report previews restore each report’s selected toggle filters when you switch between reports.
+
 - Workspace Chat copies the saved private report revision, preserving its charts, filters and data inputs. Chat can copy a kept revision after newer drafts are saved. Repairing an existing copy adds a revision to that copy.
 - Publication review shows the reason when a private snapshot cannot be published, instead of leaving sharing information loading.
 - Workspace Chat resumes completed private report builds when preview storage is low. Previews use the remaining quota, and unavailable previews no longer block the conversation.

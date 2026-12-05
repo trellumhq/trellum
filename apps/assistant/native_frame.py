@@ -17,7 +17,7 @@ def layout_asset():
 
 
 def frame_policy(response, scripts):
-    """Authorize fixed installed native assets and the height-only host bridge."""
+    """Authorize fixed installed native assets and the host presentation bridge."""
     if settings.CONTENT_SECURITY_POLICY:
         sources = (*scripts, layout_asset()['hash'])
         policy = re.sub(r'(?<![\w-])script-src\s+([^;]+)',

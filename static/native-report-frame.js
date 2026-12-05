@@ -148,6 +148,12 @@
                     if (!on && layoutPort) onParentResize();
                     return;
                 }
+                if (message.type === 'toggles' && interaction && interaction.onState &&
+                    Array.isArray(message.value) && message.value.length <= 128 &&
+                    message.value.every(function (value) { return Number.isInteger(value) && value >= -1; })) {
+                    remember(Object.assign({}, lastState, { toggles: message.value }));
+                    return;
+                }
                 if (message.type !== 'height' ||
                     !Number.isInteger(message.value) || message.value < 1 || message.value > 1000000) return;
                 cancelAnimationFrame(pending);
@@ -166,7 +172,8 @@
                 type: 'trellum-native-layout',
                 version: 1,
                 viewportHeight: initialVp.height,
-                stickyOffset: initialVp.sticky
+                stickyOffset: initialVp.sticky,
+                trackToggles: !!(interaction && interaction.onState)
             }, '*', [sizing.port2]);
             if (interaction) {
                 if (port) port.close();
@@ -177,13 +184,16 @@
                     var message = event.data;
                     if (message.type === 'ready' && message.value && message.value.version === 1) {
                         if (interaction.state) port.postMessage({ type: 'restore', value: interaction.state });
+                        if (Array.isArray(state.toggles)) layoutPort.postMessage({ type: 'restore-toggles', value: state.toggles });
                         if (interaction.onReady) interaction.onReady();
                     } else if (message.type === 'selection' && interaction.onSelect) interaction.onSelect(message.value);
                     else if (message.type === 'chart_captured' && interaction.onChartCaptured) interaction.onChartCaptured(message.value);
                     else if (message.type === 'queue_sync' && interaction.onQueueSync) interaction.onQueueSync(message.value);
                     else if (message.type === 'queue_send' && interaction.onQueueSend) interaction.onQueueSend(message.value);
                     else if (message.type === 'open_queue' && interaction.onOpenQueue) interaction.onOpenQueue(message.value === true);
-                    else if (message.type === 'state' && message.value && typeof message.value === 'object') remember(message.value);
+                    else if (message.type === 'state' && message.value && typeof message.value === 'object') {
+                        remember(Object.assign({}, message.value, { toggles: lastState.toggles }));
+                    }
                     else if (message.type === 'selecting' && interaction.onSelecting) interaction.onSelecting(message.value === true);
                 };
                 port.start();

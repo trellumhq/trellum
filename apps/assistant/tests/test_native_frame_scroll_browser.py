@@ -3,6 +3,7 @@ import os
 import time
 from pathlib import Path
 
+import pandas as pd
 import pytest
 from playwright.sync_api import expect
 
@@ -10,8 +11,9 @@ from apps.assistant.tests.test_workspace_browser import workspace_browser, ensur
 from apps.assistant.tests.private_preview_fixtures import synthetic_candidate, fast_renderer, installed_package, trusted_install  # noqa: F401
 from apps.assistant.tests.test_private_preview_browser import open_prepared
 from apps.assistant import private_preview as previews
-from trellum.components import LineChart, Section
+from trellum.components import DataSource, DataTable, FilterBar, KpiRow, LineChart, Section
 from trellum.preview import export_preview
+from trellum.report import ReportContext
 from trellum.testing.test_native_preview import synthetic_context
 
 
@@ -138,6 +140,65 @@ def test_page_scroll_resize_overlay_and_restore(workspace_browser, fast_renderer
     expect(page.locator('#privateReportFrame')).to_have_attribute('data-native-fit', 'true')
     wait_for(page, 'scrollY >= 200')
     expect(page.frame_locator('#privateReportFrame iframe').locator('.fw-kpi-value')).to_have_text('100')
+    assert turns == [] and errors == []
+
+
+@pytest.mark.django_db(transaction=True)
+def test_private_report_switching_restores_toggle_filters(workspace_browser, fast_renderer, settings):
+    page, base, chat, turns, errors = workspace_browser
+    settings.CSP_REPORT_ONLY = False
+    context = {'studio': chat.studio, 'actor': chat.user, 'session': chat}
+    data = pd.DataFrame({'device': ['Mobile', 'Desktop'], 'value': [25, 75]})
+
+    def ready_report(title):
+        report = ReportContext({'name': title}, 'device-report', '/unused')
+        report.add_section('Results', [
+            DataSource('devices', data),
+            FilterBar('devices', data, [{'column': 'device', 'type': 'toggle', 'label': 'Device'}]),
+            KpiRow([{'label': 'Total', 'column': 'value', 'agg': 'sum', 'format': 'number'}], dataset_id='devices'),
+            DataTable(data, 'Devices', dataset_id='devices', searchable=True),
+        ])
+        item, _, candidate = synthetic_candidate(context, value=export_preview(report))
+        previews.admit(candidate, idempotency_key=title, **context)
+        assert previews.run_once()
+        return item.pk
+
+    original = ready_report('Original report')
+    copy = ready_report('Copied report')
+    page.goto(base + f'/chat?conversation={chat.pk}')
+    native = page.frame_locator('#privateReportPane:not(.is-opening) #privateReportFrame iframe:only-of-type')
+
+    def switch_to(work_id, title):
+        page.locator(f'#privateWorkList button.assistant-work-open[data-work="{work_id}"]').click()
+        expect(page.locator('#privateReportFrame iframe:only-of-type')).to_have_attribute(
+            'title', f'{title} · private native report',
+        )
+
+    def device(name):
+        return native.locator('.fw-toggle-group[data-filter-id]').get_by_role('button', name=name, exact=True)
+
+    def check(name, total):
+        expect(device(name)).to_have_attribute('aria-pressed', 'true')
+        expect(native.locator('.fw-kpi-value')).to_have_text(total)
+
+    switch_to(original, 'Original report')
+    check('All', '100')
+    device('Mobile').click()
+    check('Mobile', '25')
+    native.locator('.fw-table-search').fill('Mobile')
+
+    switch_to(copy, 'Copied report')
+    check('All', '100')
+    device('Desktop').click()
+    check('Desktop', '75')
+
+    switch_to(original, 'Original report')
+    check('Mobile', '25')
+    expect(native.locator('.fw-table-search')).to_have_value('Mobile')
+
+    switch_to(copy, 'Copied report')
+    check('Desktop', '75')
+    expect(native.locator('.fw-table-search')).to_have_value('')
     assert turns == [] and errors == []
 
 
