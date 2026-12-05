@@ -23805,13 +23805,13 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "d9e0398d619bc10fbee1ef9ed7c22ec0cc372e2a82d3e6fb54771dcd4622afaf",
+      "source_sha256": "1d85ffea1aa9eacb076661a4785f0f9663f6e1885d348893dcb95bb6fcc69a4b",
       "request_conditions": [
         "Session only, current full studio visibility and same-user full private chat; deny API keys and MCP.",
         "Mutations require CSRF. Candidate bytes have no route. Output is authenticated JSON only, private/no-store/nosniff.",
         "Current source-policy and exact persisted lineage checks at preparation, completion and every prepared-content delivery."
       ],
-      "adapter_sha256": "c0608888f045bacfdc5b8331bc45a9dabf052fe4d16ddd21793bcc9a74bf100d",
+      "adapter_sha256": "49c6a4566fd5e095df853e746b1f0a2ba8ef16080b23f35dfdeb8c8e73be7c09",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
