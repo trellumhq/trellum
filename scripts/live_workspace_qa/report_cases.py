@@ -164,7 +164,20 @@ async def filter_view(h, checkpoint="A08"):
     cp = h.checkpoint(checkpoint)
     await h.use("developer")
     await open_revision(h, cp)
-    return cp, defaults(h)
+    rules = defaults(h)
+    data, _ = await rendered(h)
+    # Filter choices intentionally survive reopening; each isolated case sets its own baseline.
+    for column, spec in filters(data).items():
+        if spec["type"] == "dropdown":
+            await clear_dropdown(h, column)
+        elif spec["type"] == "toggle":
+            await select_filter(h, column, "All")
+        elif spec["type"] == "slider":
+            frame = report_frame(h)
+            await frame.get_by_role("slider", name=re.compile("discount.*minimum", re.I)).press("Home")
+            await frame.get_by_role("slider", name=re.compile("discount.*maximum", re.I)).press("End")
+    await dates(h, *rules["event_date"])
+    return cp, rules
 
 
 @case("F01", "A06")
@@ -197,7 +210,7 @@ async def discount_range(h):
     await slider.press("Home")
     for _ in range(20):
         await slider.press("ArrowRight")
-    await expect(slider).to_have_attribute("aria-valuenow", re.compile(r"^0\.05(?:0+)?$"))
+    await expect(slider).to_have_attribute("aria-valuetext", re.compile(r"^0\.05(?:0+)?$"))
     await chart_matches(h, {**rules, "discount_pct": [0.05, rules["discount_pct"][1]]})
 
 

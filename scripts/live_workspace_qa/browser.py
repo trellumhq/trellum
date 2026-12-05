@@ -513,8 +513,11 @@ class Browser:
                 raise Blocked(f"Previous turn still active in QA conversation {sid}")
             # Never enqueue another paid write after a previously unknown outcome.
             for old in self.turns.values():
-                if old["sid"] == sid and old["forwarded"] and before["users"].count(old["prompt"]) != 1:
-                    raise Blocked(f"Previous write has no unique durable transcript entry in {sid}")
+                if old["sid"] == sid and old["forwarded"]:
+                    expected = max(t["before"]["users"].count(old["prompt"]) + 1 for t in self.turns.values()
+                                   if t["sid"] == sid and t["forwarded"] and t["prompt"] == old["prompt"])
+                    if before["users"].count(old["prompt"]) != expected:
+                        raise Blocked(f"Previous write has no reconciled durable transcript entry in {sid}")
         else:
             before = {"users": [], "usage": [], "source": [], "runs": [], "revisions": [], "previews": []}
             self.begin_create(alias, self.base + "/api/assistant/sessions")
