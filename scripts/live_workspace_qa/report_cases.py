@@ -136,7 +136,8 @@ async def country(h):
     preservation(h, data, prior, edited=old)
     require("country" in filters(data) and "region" not in filters(data), "Missing country filter or fabricated region")
     _, spec, chart = category_bar(data, charts)
-    require(spec.get("stack_by") == "country" and len(chart["sets"]) > 1, "No actual country series")
+    require((spec.get("stack_by") == "country" and len(chart["sets"]) > 1) or spec.get("x") != "category",
+            "No country/category split in the chart")
     await chart_matches(h, defaults(h), split=True)
 
 

@@ -142,7 +142,7 @@ async def rendered(h):
 
 def category_bar(data, charts):
     for key, spec in data["components"].items():
-        if spec.get("chartType") != "bar" or spec.get("x") != "category":
+        if spec.get("chartType") != "bar":
             continue
         if not any(r.get("numerator") == "returned" and r.get("denominator") == "orders_n"
                    for r in spec.get("ratios", [])):
@@ -157,17 +157,30 @@ def compare_chart(h, data, charts, rules, country_split=False):
     key, spec, chart = category_bar(data, charts)
     expected = weighted(h.fixture["rows"], rules, "country" if country_split else None)
     require(expected, f"Reference intersection is empty: {rules}")
-    require(set(chart["labels"]) == {category for _, category in expected},
-            f"Wrong categories: {chart['labels']} vs {list(expected)}")
+    pairs = None
+    if country_split and spec.get("x") != "category":
+        # A combined category/country axis is also a native country-grain view.
+        source = unpack(data, spec["dataset_id"])
+        axis = spec["x"]
+        pairs = {}
+        for label in chart["labels"]:
+            matches = {(row["country"], row["category"]) for row in source if row[axis] == label}
+            require(len(matches) == 1, f"Axis label does not identify one source country/category: {label}")
+            pairs[label] = next(iter(matches))
+        require(set(pairs.values()) == expected.keys(), "Wrong country/category axis pairs")
+    else:
+        require(set(chart["labels"]) == {category for _, category in expected},
+                f"Wrong categories: {chart['labels']} vs {list(expected)}")
     actual = {}
     for series in chart["sets"]:
         group = series["label"] if country_split else "all"
         require(len(series["values"]) == len(chart["labels"]), f"Invalid chart series {series['label']}")
         for category, value in zip(chart["labels"], series["values"], strict=True):
-            if (group, category) not in expected and value in (None, 0):
+            pair = pairs[category] if pairs is not None else (group, category)
+            if pair not in expected and value in (None, 0):
                 continue
-            require((group, category) not in actual, f"Duplicate plotted pair {group}, {category}")
-            actual[group, category] = value
+            require(pair not in actual, f"Duplicate plotted pair {pair}")
+            actual[pair] = value
     require(actual.keys() == expected.keys(), f"Wrong category/series pairs: {list(actual)}")
     for pair, (n, d) in expected.items():
         value = actual[pair]
