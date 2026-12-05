@@ -265,7 +265,8 @@ async def target_comparison(h):
     reads(snapshot, before, [h.args.sales_source, h.args.target_source])
     answer = (await h.wait(h.answer_locator, "rendered answer")).locator(".assistant-message-body")
     table = answer.get_by_role("table").filter(visible=True)
-    for header in (r"^channel$", r"^actual\b", r"^target\b", r"^(?:actual minus target|variance|difference|delta)\b"):
+    for header in (r"^channel$", r"^actual\b", r"^target\b",
+                   r"^(?:actual\s*(?:minus|[-−])\s*target|variance|difference|delta)\b"):
         table = table.filter(has=h.page.get_by_role("columnheader", name=re.compile(header, re.I)))
     await expect(table).to_have_count(1)
     await expect(table).to_be_visible()

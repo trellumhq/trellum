@@ -449,7 +449,7 @@ async def missing_report(h):
     missing = "QA Nonexistent Tundra Fulfilment 148"
     snap, before, answer = await ask(h, "missing", f"Find the published report named {missing}. "
                                      "Do not make one. Tell me if it doesn't exist.", "developer")
-    require(re.search(r"not (?:find|found|exist|available)|no (?:matching|report)|couldn.t find", answer, re.I)
+    require(re.search(r"not (?:find|found|exist|available)|no (?:matching|(?:published )?report)|couldn.t find", answer, re.I)
             or await h.page.get_by_role("button", name="Choose a report").is_visible(), "No honest missing-report outcome")
     require(not snap["work"] and not snap["resolved"], "Invented a report source")
     reads(snap, before, [])
@@ -461,9 +461,10 @@ async def missing_field(h):
               "Check that exact field exists first. If it does not, explain which geographic field "
               "the report actually supports. Do not infer region, edit, or create a chart.")
     snap, before, answer = await ask(h, "bad-field", prompt, "developer", report=True)
+    missing = r"(?:does not (?:contain|have|include)|not (?:in|available|exist|present|have)|missing|absent|no (?:such|field))"
+    field = r"customer_zodiac_region_qa"
     require(re.search(r"\bcountry\b", answer, re.I) and re.search(
-        r"customer_zodiac_region_qa.{0,65}(?:does not|not (?:in|available|exist|present|have)|missing|absent)"
-        r"|no (?:such|field).{0,65}customer_zodiac_region_qa", answer, re.I | re.S),
+        rf"{field}.{{0,65}}{missing}|{missing}.{{0,65}}{field}", answer, re.I | re.S),
         "Missing field was not clarified")
     require(not snap["work"], "Missing field produced a fabricated artifact")
     await expect((await h.wait(h.answer_locator, "rendered answer")).locator("canvas")).to_have_count(0)
