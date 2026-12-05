@@ -6,6 +6,10 @@ request a focused change from the report itself. Trellum relays that feedback
 to the coding agent working in your repository; the agent edits the source,
 rebuilds, and the preview reloads.
 
+If you started in the portal, continue editing your private draft in its
+workspace conversation. An eligible published native report also offers **Edit
+in Chat** to start a private copy. [Editing an existing report](../portal/ai-assistant.md#editing-an-existing-report)
+
 ## The live review loop
 
 1. **Ask your coding agent to create or update a report.** It builds and

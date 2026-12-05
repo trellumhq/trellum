@@ -322,3 +322,18 @@ running thread. This harness does not provide hard termination of SDK work,
 credential acquisition or tool threads, and elapsed time can exceed its deadline
 before control returns. A live spend review must account for these limitations;
 this command is not a campaign service or a production-readiness gate.
+
+
+## Checking a configured workspace
+
+To qualify the model and connections you actually use, start a fresh workspace
+conversation with synthetic data. Calculate expected values independently
+before sending the prompt. Include at least one named-report question and one
+question with no source selected. For a cross-source question, check the period,
+units, keys and total independently in both sources. Test a missing key and
+an empty period as well as a matching pair.
+
+Then ask for a private report, open its preview, and edit it. Check the source
+and revision of the resulting draft. Record the request ID, model, tools,
+elapsed time and cost estimate from AI insights. A configured provider can bill
+these manual turns. [Workspace Chat](ai-assistant.md)

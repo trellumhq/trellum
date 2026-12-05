@@ -99,7 +99,7 @@ and choose **Present** to try the synthetic four-slide walkthrough. See its
 
 | Workflow | Coverage | Status &amp; Guide |
 |---|---|---|
-| Build &amp; refine reports (AI Workspace + visual Select) | Query governed data → verified inline chart → **Build full report** → Select &amp; refine → Git review | Recorded (`walkthrough-report.png`) · [Browser refinement](docs/customer/workflow/refine-reports.md) |
+| Build &amp; refine reports (AI Workspace + visual Select) | Query governed data, inspect a private draft, and review edits before sharing eligible work | Recorded (`walkthrough-report.png`) · [Browser refinement](docs/customer/workflow/refine-reports.md) |
 | Analyses &amp; presentations (capture, entry flows &amp; Publish) | **Capture for analysis** → **Send to AI workspace** with context / **Create analysis** / **Attach evidence** → slides &amp; **Present** | Recorded (`walkthrough-analysis.png`) · [Publish an analysis](docs/customer/workflow/published-analyses.md) |
 | Coding harness + passive skills + browser launch | `trellum setup project` passive skills (`trellum-analyst`, `trellum-design`), CLI build script, local browser launch on your own subscription | Guide ready (video queued) · [Working with AI agents](docs/customer/workflow/working-with-ai-agents.md) |
 | Plain-language AI alerts | Natural-language anomaly rules on built reports, scheduled/post-build evaluation, and **Test now** diagnostics | Guide ready (video queued) · [Alerts](docs/customer/portal/alerts.md) |
