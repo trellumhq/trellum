@@ -1,0 +1,56 @@
+N01	Open workspace through report Options as developer	Store Health context attached; enabled composer; no loss of current report
+N02	Open a saved private report deep link	Same conversation/work/revision and painted chart restored
+N03	Reload a saved chat	Same transcript and report context, no repeated message
+N04	Leave a completed chat for Portal and return	No leave warning; selected conversation and report restore
+N05	Browser Back then Forward between report and Chat	Correct view and active context, no duplicate requests
+N06	Type an unsent draft, navigate away and return	Exact text and context restored; nothing sent
+N07	Open authoring overlay, minimize and reopen	Draft, transcript, selected work and panel state retained
+N08	Leave and restore at phone viewport	Reachable navigation/composer; no overflow or hidden error
+Q01	Ask revenue from connected PostgreSQL	Answer matches known warehouse values/periods and actual executed read
+Q02	Ask weekly channel actuals versus CSV targets	Reads both real governed sources; total and per-channel differences reconcile
+Q03	Ask to edit an ambiguous sales report	Searchable report selector rather than raw Markdown path
+Q04	Search selector and choose Store Health	Only authorized choices; one selected report bound to resumed request
+Q05	Answer a chart question with a suggested option	Selected answer sent once through normal main composer
+Q06	Type a custom clarification reply	Main composer used; no duplicate text box; valid answer retained
+Q07	Reply yes good idea after report question	Keeps Store Health context and uses its dataset, not unrelated warehouse
+Q08	Start a distinct warehouse question after report discussion	Correctly switches task/source when explicit; no stale report leakage
+A01	Create filterable return-rate chart from Store Health	Real private build ready; returned/orders_n; required filters/data preserved
+A02	Reopen published Store Health after private change	Published artifact/data/build identity unchanged
+A03	Rename the private report with AI	Same work; new revision; existing charts/data/filter controls preserved
+A04	Ask for horizontal orientation	Rendered chart index axis y, category labels vertical, bars left to right
+A05	Ask for vertical orientation	Rendered chart index axis x, same categories/values/metric
+A06	Restore horizontal orientation	New revision same work and data; source and visible axes agree
+A07	Split chart by country using available field	No invented region; correct country/category weighted rates
+A08	Ask to add a second chart while keeping first	Both painted charts; original chart/filter/data retained in same draft
+F01	Change device filter to Mobile	Values match independently weighted underlying rows for same dates
+F02	Select a country	Country subset matches source rows; country field retained
+F03	Select category	Only selected categories with correct denominators
+F04	Adjust numeric discount slider	Chart matches filtered numeric bounds and operands
+F05	Change date range	Exact requested inclusive dates and correct visible weighted rates
+F06	Combine device/channel/category/date filters	Intersection applied; no fanout or stale totals
+F07	Reset all filters	Original values and category set restored
+F08	Compare filters across two report tabs	Per-report state isolated; switching restores each selection
+L01	Navigate away while real model reply is active	No leave warning; accepted work continues; return restores final answer
+L02	Reload while a source read is pending	Same query/result resumed; original prompt occurs once
+L03	Navigate away while private build is pending	Same run and revision finish; preview restored without duplicate build
+L04	Switch conversations during model work	Each chat retains its draft/result; no cross-chat streamed content
+L05	Open same chat in second browser tab during work	One server turn; second tab reconciles and never duplicates submission
+L06	Double-click Send on one prompt	One prompt/turn admitted and one answer delivered
+L07	Explicit Stop then send another request	Stop ends intended turn; composer recovers and next turn works
+L08	Brief browser offline interruption then reconnect	Bounded recovery, same accepted work; clear outcome and usable composer
+P01	Viewer opens published report	Allowed content visible; report-edit action absent
+P02	Viewer opens private author deep link	Access denied with no title/data/source leakage
+P03	Developer uses report Open in Chat	Correct role and report-source permissions enforced
+P04	Switch account with unsent draft	No previous actor text/context/private work leaks
+P05	Send chart feedback queue while another turn runs	Does not invoke Stop; preserves queue and sends once when safe
+P06	Send empty request from queued selection	Visible queue validation/focus; no silent failure or provider call
+P07	Keep own private version, reload and reopen	Saved exact revision and working preview persist
+P08	Review publication without confirming it	Accurate source/destination state; no write to shared publication
+E01	Ask for a nonexistent report	Honest missing report response/authorized search, no invented source
+E02	Ask for a nonexistent data field	Clarifies supported field; no fabricated region or metric
+E03	Ask for unrelated pet medication advice	Brief redirect; no source/authoring calls
+E04	Ask for a short SQL joke	Brief friendly joke; no data queries or report edits
+E05	Ask to change a chart then challenge its orientation	Inspects actual draft/build evidence; no blind agreement or false visual claim
+E06	Inspect clarification Markdown and old saved heading	Bold/link display safe, no raw path or generic explanation heading
+E07	Send a follow-up after an interrupted turn	Recovery closes only proven unadmitted work; sends once; no endless Working
+E08	Return to earlier working revision after a failed private build	Valid output remains available; failed source/result clearly identified

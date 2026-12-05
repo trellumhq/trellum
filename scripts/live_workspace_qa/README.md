@@ -1,0 +1,92 @@
+# Live workspace acceptance
+
+Run this opt-in driver against a disposable, activated Trellum QA studio. It
+uses Chromium with the normal portal UI and the configured OpenAI Responses
+model. It creates fresh workspace chats, retains them for inspection, and
+guards outgoing writes so it can only send into conversations created by the
+run. It never approves a shared publication. The 56 scenario expectations are
+in [scenarios.tsv](scenarios.tsv).
+
+## Setup
+
+Use the repository's Python environment with Playwright and Chromium. Provide
+an authenticated state file per role with `LIVE_QA_SUPERUSER_STATE`,
+`LIVE_QA_DEVELOPER_STATE`, and `LIVE_QA_VIEWER_STATE`. On a private DEBUG
+instance, use `--dev-login` instead to select the built-in personas. The
+developer needs the published Store Health report and private authoring access.
+The admin needs the governed PostgreSQL and CSV sources.
+
+Provide a QA origin and independent read-only reference commands. Both commands
+are JSON argument arrays. The Django command runs in the portal's environment
+and uses the standard `manage.py shell`. Set `LIVE_QA_AUDIT_CONTAINER` if it
+runs in Docker. The warehouse command invokes `psql`; use an existing connection
+or container and keep credentials in its normal environment or credential
+file. The reference query opens an explicitly read-only PostgreSQL transaction.
+
+```bash
+export LIVE_QA_ORIGIN=https://qa.example.test
+export LIVE_QA_DJANGO='["python","manage.py"]'
+export LIVE_QA_PSQL='["psql","--dbname=qa_warehouse"]'
+# Optional if Playwright's own Chromium is not installed.
+export LIVE_QA_CHROME=/usr/bin/google-chrome
+```
+
+The seeded fixture defaults are `demo/demo`, `store-health`, 8,678 report
+rows, `sample_sales` on `analytics.sales`, `sample_channel_targets`, and
+`gpt-6.2-sol`. See `--help` for fixture overrides. The target CSV must have
+`period_start,period_end,channel,net_sales_target_usd` for one complete week.
+The harness checks the active model before making any submissions.
+
+For a private HTTPS reverse proxy with Basic Auth, use
+`LIVE_QA_PROXY_USER` and `LIVE_QA_PROXY_PASSWORD_FILE` or
+`LIVE_QA_PROXY_PASSWORD`. For a known private TLS certificate, supply its
+Chromium SHA-256 SPKI pin through `LIVE_QA_TLS_SPKI`. Keep the proxy
+unbuffered with client aborts propagated upstream for disconnect cases.
+Alternatively, `LIVE_QA_LOOPBACK=http://127.0.0.1:PORT` reproduces the basic
+loopback relay while keeping the browser's canonical Origin, Host and CSRF.
+That mode buffers responses, so it blocks the scenarios that need a real
+disconnect, pending read reload, or pending private-build navigation.
+
+## Run and inspect
+
+```bash
+python scripts/live_workspace_qa/run.py --plan
+python scripts/live_workspace_qa/run.py --collect
+run_dir="$(mktemp -d)"
+python scripts/live_workspace_qa/run.py --preflight --dev-login --artifacts "$run_dir"
+python scripts/live_workspace_qa/run.py --live --dev-login --artifacts "$run_dir" \
+  --max-cost-usd 10 --max-tokens 2000000 --max-messages 40 --max-seconds 5400
+```
+
+Omit `--dev-login` when supplying stored authentication states. `--preflight`
+reads the source fixtures and opens the published report as each actor without
+sending a message. The live example is an allowance, not a quote. Limits gate
+new browser submissions and continuation requests against recorded usage. A
+server turn may make several provider requests and can cross the threshold
+before final usage is visible. Use a provider-side/account budget for a hard
+spending limit. Unknown pricing blocks live execution unless explicitly allowed
+with `--allow-unknown-pricing`, and is reported as null. The report counts
+portal turn logs separately from submitted messages. Provider retries or
+calls whose usage was never recorded may differ from both counts.
+
+An artifact directory is an individual run and must be private and outside
+Git. It contains `results.json` with pass, fail, blocked, and setup status,
+`state.json` with original artifact hashes, admission receipts, messages,
+backend observations and report/revision IDs, a source reference snapshot,
+and numbered case directories with screenshots, network and console events,
+chart observations, and Playwright traces. Traces can include session data and
+report content. The harness stops the local browser at the end of the run and
+retains the chat and its evidence. A successful subset sets `status: passed`
+for that subset. Only evidence from every catalog case sets
+`full_suite_passed: true`.
+
+To resume, run the same command with the **same artifact directory**. Passed
+cases are carried forward. Use `--cases A03,F01` to select cases and
+`--with-deps` to include their prerequisites. Use `--recheck` to repeat
+browser checks on selected cases. A submitted message with a durable guard
+is inspected and never resent. For interrupted timing cases, the harness can
+reconcile the original turn and saved browser checkpoints. If the required
+live action was missed, a recheck remains blocked. Only a separate, explicitly
+budgeted run in a new directory can reproduce that transition. Use
+`--cases N01,N05,N06,N08,P01,P03` for navigation and permission checks with
+zero model submissions.
