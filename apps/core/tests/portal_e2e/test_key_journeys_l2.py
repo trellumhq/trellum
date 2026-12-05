@@ -16,6 +16,7 @@ def add_catalog_reports():
     from apps.studios.models import Studio
     studio = Studio.objects.get(org__slug='alpha', slug='studio-0')
     Report.objects.bulk_create([Report(studio=studio, slug=f'journey-{n:02}', name=f'Journey report {n:02}') for n in range(40)])
+    Report.objects.create(studio=studio, slug='search-control', name='Untitled dashboard')
 
 
 @pytest.mark.parametrize('variant', BOTH)
@@ -32,9 +33,12 @@ def test_catalog_search_open_back(journey, variant):
         assert total > 40  # the whole catalog is one scrolling page
         search = page.locator('#searchInput')
         expect(search).to_be_visible()  # the catalog's own field, on phones too
+        excluded = rows.filter(has_text='Untitled dashboard')
+        expect(excluded).to_be_visible()
         search.fill('report')
-        expect(page.locator('#content tr[data-slug]').first).to_be_visible()
-        assert page.locator('#content tr[data-slug]').count() <= total
+        expect(excluded).to_have_count(0)
+        expect(page.locator('#catalogSearchCount')).to_be_visible()
+        assert 0 < rows.count() < total
         journey.checkpoint('catalog-search')
         built = page.get_by_role('link', name='Report 0', exact=True)
         expect(built).to_be_visible()
