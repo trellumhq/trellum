@@ -170,11 +170,11 @@ TOOL_SCHEMAS = [
         "input_schema": {
             "type": "object",
             "properties": {
-                "slug": {"type": "string", "description": "Report slug"},
+                "slug": {"type": "string", "description": "Slug of a built report from the report catalog. For a PostgreSQL source, use query_source with its numeric source_id."},
                 "dataset_id": {
                     "type": "string",
                     "description": (
-                        "Dataset id from the catalog: a DataSource id "
+                        "Dataset ID within the built report, as listed in its catalog "
                         "(e.g. 'payers_weekly') or a dotted path into a "
                         "custom dashboard data block (e.g. 'pulse.hourly_rev_gop3')"
                     ),
@@ -776,6 +776,11 @@ class AssistantToolbox:
         try:
             from .turns import boundary
             boundary(self)
+            from .source_tools import route_read
+            routing_error = route_read(self, name, args)
+            if routing_error:
+                boundary(self)
+                return routing_error
             result = fn(args)
             if not result.startswith("Error") and name not in AUTHORING_NAMES:
                 from .authoring_access import reports_disclosed, remember
@@ -1253,6 +1258,14 @@ class AssistantToolbox:
         if not slug or not dataset_id:
             return "Error: 'slug' and 'dataset_id' are required."
 
+        date_col = args.get("date_column")
+        if "date_from" in args or "date_to" in args:
+            if not isinstance(date_col, str) or not date_col.strip():
+                return "Error: date_column is required for date_from or date_to."
+            for bound in ("date_from", "date_to"):
+                if bound in args and (not isinstance(args[bound], str) or not args[bound].strip()):
+                    return f"Error: {bound} must be a non-empty date string."
+
         from . import table_reports
         snapshot = None
         if getattr(self.session, "purpose", None) == "workspace" and table_reports.enabled(self):
@@ -1280,7 +1293,6 @@ class AssistantToolbox:
                 allowed = [allowed]
             df = df[df[col].astype(str).isin([str(v) for v in allowed])]
 
-        date_col = args.get("date_column")
         date_from, date_to = args.get("date_from"), args.get("date_to")
         if date_col:
             if date_col not in df.columns:

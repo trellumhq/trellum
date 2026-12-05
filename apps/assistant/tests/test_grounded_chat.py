@@ -62,3 +62,93 @@ def test_pilot_rollout_does_not_change_legacy_or_resumed_turns(settings, monkeyp
     state["_answer_review"].pop("status")
     _, _, resumed, _ = journey.run(monkeypatch, replies, message=None, state=state, box=box())
     assert resumed[0][2][-1] == answer_review.SCHEMA
+
+
+def _failed_metric_then_report():
+    class Queries(journey.Box):
+        @property
+        def schemas(self):
+            return [*super().schemas, {"name": "query_metric", "description": "synthetic metric read",
+                                      "input_schema": {"type": "object"}}]
+
+        def execute(self, name, args):
+            if name == "query_metric":
+                self.provenance = None
+                return '{"status":"unsupported"}'
+            return super().execute(name, args)
+
+    args = {"slug": "player-overview", "dataset_id": "main", "date_column": "event_date",
+            "date_from": "2026-11-04", "date_to": "2026-12-04", "metrics": [{"column": "total_revenue"}]}
+    prov = journey.evidence("report_query", **answer_review.query_context("query_report_data", args),
+                            columns=["total_revenue"], rows=[[525877.0]])
+    reads = [[response([tool({"slug": "player-overview", "dataset_id": "main"}, name="query_metric", id="failed")])],
+             [response([tool(args, name="query_report_data", id="succeeded")])]]
+    return Queries(prov), reads
+
+
+def test_uncoached_revenue_scalar_survives_prose_and_malformed_table_serialization(settings, monkeypatch):
+    settings.TRELLUM_GROUNDED_CHAT_ORGS = ["88"]
+    monkeypatch.setattr(journey, "CONFIG", replace(journey.CONFIG, org_id="88"))
+    toolbox, reads = _failed_metric_then_report()
+    private = "PRIVATE_MODEL_VALUE 888999"
+    replies = [*reads, [response([{"type": "text", "text": private}])],
+               journey.submit_response({"mode": "table", "text": private, "table": {"rows": [[888999]]}})]
+    events, state, calls, _ = journey.run(monkeypatch, replies, box=toolbox, message="how is the revenue")
+    assert len(calls) == 4
+    assert [e["name"] for e in events if e["type"] == "tool_use"] == ["query_metric", "query_report_data"]
+    text = journey.rendered(events)
+    assert r"525877\.0" in text and r"2026\-11\-04" in text and r"2026\-12\-04" in text
+    assert "does not show change over time" in text and private not in text and "888999" not in text
+    assert state["_answer_review"]["mode"] == "table" and state["_answer_review"]["attempts"] == 1
+    assert state["_answer_review"]["evidence"][0]["tool_result_id"] == "succeeded"
+    schema = next(s for s in calls[-1][2] if s["name"] == "submit_answer")
+    assert '{"mode":"table"}' in schema["description"]
+    assert "tool_result_id" not in schema["input_schema"]["properties"]
+
+
+def test_repeated_prose_after_single_aggregate_can_show_only_the_scoped_observation(settings, monkeypatch):
+    settings.TRELLUM_GROUNDED_CHAT_ORGS = ["88"]
+    monkeypatch.setattr(journey, "CONFIG", replace(journey.CONFIG, org_id="88"))
+    toolbox, reads = _failed_metric_then_report()
+    prose = [response([{"type": "text", "text": "PRIVATE_MODEL_VALUE"}])]
+    events, state, calls, _ = journey.run(monkeypatch, [*reads, prose, prose], box=toolbox, message="how is the revenue")
+    assert len(calls) == 4 and state["_answer_review"]["mode"] == "table"
+    assert r"525877\.0" in journey.rendered(events) and "PRIVATE_MODEL_VALUE" not in journey.rendered(events)
+
+
+def test_current_table_refuses_a_second_successful_query_or_stale_result():
+    toolbox, _ = _failed_metric_then_report()
+    entry = dict(toolbox.entry, input={"slug": "player-overview", "dataset_id": "main", "date_column": "event_date",
+                                      "date_from": "2026-11-04", "date_to": "2026-12-04",
+                                      "metrics": [{"column": "total_revenue"}]})
+    state = journey.state_for(entry)
+    assert answer_review.current_report_table(state) is not None
+    state["transcript"].append(dict(entry, tool_use_id="second result"))
+    assert answer_review.current_report_table(state) is None
+    state["transcript"].append({"role": "user", "content": "What about cancellations?"})
+    answer_review.start(state)
+    assert answer_review.current_report_table(state) is None
+
+
+def test_observed_default_does_not_override_explicit_disagreeing_scope(settings, monkeypatch):
+    settings.TRELLUM_GROUNDED_CHAT_ORGS = ["88"]
+    monkeypatch.setattr(journey, "CONFIG", replace(journey.CONFIG, org_id="88"))
+    toolbox, reads = _failed_metric_then_report()
+    mismatch = journey.submit_response({"mode": "table", "context": {"date_range": None}})
+    events, state, calls, _ = journey.run(monkeypatch, [*reads, mismatch, mismatch], box=toolbox)
+    assert len(calls) == 4 and state["_answer_review"]["status"] == "limited"
+    assert "525877" not in journey.rendered(events)
+
+def test_scalar_prose_fallback_excludes_incomplete_or_unrelated_work():
+    toolbox, _ = _failed_metric_then_report()
+    entry = dict(toolbox.entry, input={"slug": "player-overview", "dataset_id": "main", "date_column": "event_date",
+                                      "date_from": "2026-11-04", "date_to": "2026-12-04",
+                                      "metrics": [{"column": "total_revenue"}]})
+    state = journey.state_for(entry)
+    assert answer_review.current_report_table(state, scalar_only=True)
+    prov = state["transcript"][-1]["provenance"]
+    prov["truncated"] = True
+    assert answer_review.current_report_table(state, scalar_only=True) is None
+    prov["truncated"] = False
+    state["transcript"].append({"role": "tool", "name": "create_private_source", "tool_use_id": "action"})
+    assert answer_review.current_report_table(state, scalar_only=True) is None

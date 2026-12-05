@@ -313,6 +313,10 @@ def recheck(toolbox, references=()):
         from .source_tools import check_history
         check_history(toolbox.session, actor=toolbox.actor, studio=toolbox.studio)
     for ref in references:
+        if (ref["context"].get("kind") == "source_query" and getattr(toolbox, "session", None)
+                and toolbox.session.state.get("_answer_review", {}).get("mode") == "table"):
+            from .source_presentation import recheck as check_source_table
+            check_source_table(toolbox, ref)
         report = ref["context"].get("report")
         if report:
             error = toolbox._access_error(report)
@@ -1157,6 +1161,63 @@ def query_context(name, args):
                            if date_column else None)}
 
 
+_DATA_READS = {"query_source", "fetch_api_source", "read_tabular_source", "private_analysis_table",
+               "query_metric", "query_report_data"}
+
+
+def current_report_table(state, *, scalar_only=False):
+    """Return one unambiguous current result; a later failed query supersedes it."""
+    transcript = state["transcript"]
+    start_at = state["_answer_review"]["start"]
+    if len(transcript) - start_at > 200:
+        return None
+    tools = [e for e in transcript[start_at:] if e.get("role") == "tool" and not e.get("_internal")]
+    if scalar_only and any(e.get("name") not in _DATA_READS | _METADATA_TOOL_NAMES | {"list_metrics"} for e in tools):
+        return None
+    reads = [e for e in tools if e.get("name") in _DATA_READS]
+    if not reads or reads[-1].get("name") not in {"query_report_data", "query_metric"}:
+        return None
+    latest = reads[-1]
+    if any(e.get("provenance") or e.get("tool_use_id") == latest.get("tool_use_id") for e in reads[:-1]):
+        return None
+    if not reference(latest):
+        return None
+    scope = query_context(latest["name"], latest.get("input"))
+    prov = latest["provenance"]
+    if scope is None or any(k not in prov or encoded(v) != encoded(prov[k]) for k, v in scope.items()):
+        return None
+    if scalar_only and (len(prov["columns"]) != 1 or len(prov["rows"]) != 1 or prov["rows"][0][0] is None
+                        or prov["truncated"] or prov.get("preview_truncated")
+                        or (prov["kind"] == "report_query" and (not prov["aggregate"] or prov["group_by"]))
+                        or (prov["kind"] == "metric_query" and (prov["breakdown"] or prov.get("completeness") != "complete"))):
+        return None
+    return {"tool_result_id": latest["tool_use_id"], "context": scope, "columns": prov["columns"]}
+
+
+def _bind_table_presentation(args, selected):
+    """Keep declarations that can constrain the answer; discard model-drafted output."""
+    if len(encoded(args).encode()) > MAX_BYTES:
+        raise ValueError("Submission exceeds the byte limit.")
+    if any(args.get(key) for key in ("evidence_hash", "claims", "intended", "checks", "interpretation",
+                                      "metrics", "slug", "sort_by", "date_from", "date_to", "limit")):
+        raise ValueError("For this observed table omit redundant references and query arguments. Use analysis for other claims.")
+    bound = {"mode": "table", **selected}
+    for key in ("tool_result_id", "columns", "chart"):
+        if args.get(key) is not None:
+            bound[key] = args[key]
+    context = args.get("context")
+    if context is not None and not isinstance(context, dict):
+        raise ValueError("Omit context to use the observed scope, or provide a structured intended scope.")
+    scope = dict(selected["context"])
+    scope.update(context or {})
+    for key in args.keys() & CONTEXT_FIELDS.keys():
+        if key in scope and encoded(args[key]) != encoded(scope[key]):
+            raise ValueError("The submitted scope conflicts with the original query.")
+        scope[key] = args[key]
+    bound["context"] = scope
+    return bound
+
+
 def _table_submission(args, state):
     """Render a single question-local query; the model supplies intent, never data."""
     from .llm import _validate_arguments
@@ -1178,10 +1239,8 @@ def _table_submission(args, state):
 
     # A gateway may reuse an ID on another call. Bind only the last data
     # execution for this question, including failures which supersede a read.
-    reads = {"query_source", "fetch_api_source", "read_tabular_source", "private_analysis_table",
-             "query_metric", "query_report_data"}
     entries = state["transcript"][max(state["_answer_review"]["start"], len(state["transcript"]) - 200):]
-    current_reads = [e for e in entries if e.get("role") == "tool" and e.get("name") in reads]
+    current_reads = [e for e in entries if e.get("role") == "tool" and e.get("name") in _DATA_READS]
     latest = current_reads[-1] if current_reads else {}
     ref = reference(latest)
     if (not ref or latest.get("tool_use_id") != args["tool_result_id"]
@@ -1254,6 +1313,8 @@ def _table_submission(args, state):
             lines.append("\nSnapshot calculation: " + ", ".join(aggregates) + ".")
         else:
             lines.append("\nThese values cover the loaded report snapshot.")
+    if kind == "report_query" and len(rows) == 1 and prov["aggregate"] and not dimensions:
+        lines.append("This aggregate describes the executed scope. It does not show change over time.")
     if prov.get("preview_truncated") and not prov["truncated"]:
         lines.append("\nOnly the returned preview rows are shown.")
     lines.append("\n" + source_summary(ref["context"]))
@@ -1288,7 +1349,15 @@ def submit(args, state, toolbox):
     session_id = getattr(getattr(toolbox, "session", None), "pk", None)
     try:
         if isinstance(args, dict) and args.get("mode") == "table":
-            text, refs, checks = _table_submission(args, state)
+            if review.get("grounded_chat"):
+                selected = current_report_table(state)
+                if selected:
+                    args = _bind_table_presentation(args, selected)
+            from . import source_presentation
+            if review.get("grounded_chat") and source_presentation.current_entry(state):
+                text, refs, checks = source_presentation.submission(args, state, toolbox)
+            else:
+                text, refs, checks = _table_submission(args, state)
         else:
             from .private_results import evidence
             text, refs, checks = _check_submission(args, state, evidence(toolbox))
@@ -1317,6 +1386,11 @@ def submit(args, state, toolbox):
                   deterministic=["evidence_identity", "execution_context", "cell_values", "available_intended_context"] if refs else [],
                   judgment="model_assessed_not_independently_verified")
     if args["mode"] == "table":
+        if refs[0]["context"]["kind"] == "source_query":
+            from . import source_presentation
+            review["table_columns"] = list(source_presentation.current_entry(state)["provenance"]["columns"])
+            review["deterministic"] = ["evidence_identity", "cell_values"]
+            return text, None
         review["intended"] = [{**review["evidence"][0], "context": args["context"]}]
         review["table_columns"] = list(args["columns"])
     return text, None

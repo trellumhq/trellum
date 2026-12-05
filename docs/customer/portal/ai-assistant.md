@@ -120,6 +120,17 @@ the result. If an optional chart cannot represent those cells, the table is
 still available. Questions that require several sources or additional
 interpretation can use the full analytical review.
 
+An eligible report result can also be presented after the query finishes.
+Trellum binds the columns and execution details to the current question. For
+a direct PostgreSQL read in workspace Chat, the worker can return the
+completed rows as an exploratory table. The portal rechecks the source grant
+and the saved query result before showing the table.
+
+To ask about a particular PostgreSQL connection, select it under **Add context**
+in workspace Chat. When the connection is the only attachment, report and
+metric queries are hidden and PostgreSQL reads use that connection for the
+current question.
+
 Operators can match the request ID in AI insights to the
 `grounded_chat.provider_call` and `grounded_chat.table_ready` server log
 records. The former reports duration and provider-reported token counts for

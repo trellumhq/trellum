@@ -13,6 +13,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed
 
+- Pilot Chat can display a successful report query even if the model omits its presentation details. A completed PostgreSQL read can also return its authorized rows directly to the conversation.
+- Workspace Chat recognizes when a PostgreSQL source name was submitted as a report and directs the read to the authorized database. Report reads with date bounds now require a date column.
 - Private report workers identify their own build containers during recovery, so installations sharing a Docker host can build reports concurrently.
 
 ## [0.13.0] — 2026-12-04

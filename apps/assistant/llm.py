@@ -469,6 +469,9 @@ def stream_turn(
     grounded = review_required and state["_answer_review"].get("grounded_chat") is True
     if review_required:
         toolbox.grounded_chat_enabled = grounded
+    if grounded:
+        from .source_tools import route_attached_source, routed_schemas
+        route_attached_source(toolbox, state["_answer_review"])
     available_tools = toolbox.schemas
     schemas = [*available_tools, answer_review.SCHEMA] if review_required else available_tools
     checkpoint()
@@ -510,12 +513,28 @@ def stream_turn(
                 yield {"type": "done", "stop_reason": "stop"}
                 return
             state["_answer_review"].pop("status", None)
+        resumed_source = state.pop("_present_resumed_source", None)
+        if grounded and resumed_source:
+            selection = {"mode": "table", "tool_result_id": resumed_source}
+            direct_text, feedback = answer_review.submit(selection, state, toolbox)
+            if direct_text is not None:
+                from . import source_presentation
+                boundary(toolbox)
+                if state["_answer_review"]["status"] == "accepted":
+                    answer_review.recheck(toolbox, [answer_review.reference(source_presentation.current_entry(state))])
+                yield answer_review.deliver(state, direct_text)
+                yield answer_review.done_event(state)
+                return
+            transcript.append({"role": "user", "content": feedback, "_internal": True})
         from .private_results import evidence as private_evidence
         turn_system = system_blocks
+        from . import source_presentation
+        can_present = grounded and (answer_review.current_report_table(state) is not None or source_presentation.available(state))
         repairing_table = grounded and bool(state["_answer_review"].get("table_rejections"))
         if repairing_table:
-            schemas = [grounded_chat.repair_schema()]
+            schemas = [grounded_chat.repair_schema(can_present=can_present)]
             turn_system = [*system_blocks, {"type": "text", "text":
+                grounded_chat.EXISTING_RESULT if can_present else
                 "One correction remains. Use submit_answer with the existing result, or explain what is missing."}]
         elif review_required:
             extra_evidence = private_evidence(toolbox)
@@ -525,13 +544,14 @@ def stream_turn(
                 for e in transcript[-200:]
             ))
             if grounded:
-                schemas = grounded_chat.schemas(available_tools, has_evidence=has_evidence)
+                schemas = grounded_chat.schemas(routed_schemas(available_tools, state["_answer_review"]),
+                                                has_evidence=has_evidence, can_present=can_present)
             if grounded and not has_evidence:
                 turn_system = [*system_blocks, {"type": "text", "text": grounded_chat.INSTRUCTION}]
             else:
                 turn_system = [*system_blocks, answer_review.prompt(state, extra_evidence)]
                 if grounded:
-                    turn_system.append({"type": "text", "text": grounded_chat.INSTRUCTION})
+                    turn_system.append({"type": "text", "text": grounded_chat.EXISTING_RESULT if can_present else grounded_chat.INSTRUCTION})
         messages = _with_page_context([dict(entry) for entry in transcript], transcript)
         for index, metadata in (state.get("_provider", {}).get("messages", {})).items():
             if int(index) < len(messages):
@@ -703,10 +723,20 @@ def stream_turn(
                    "message": "The provider omitted usage. Test the connection before another budgeted request."}
             return
         if review_required and not tools:
-            text, feedback = answer_review.reject(
-                state, "A prose draft cannot finish this question; submit the structured assessment.",
-                session_id=getattr(session, "pk", None), mode="prose_draft",
-            )
+            scalar = answer_review.current_report_table(state, scalar_only=True) if can_present and not repairing_table else None
+            previous = state["_answer_review"].pop("prose_result", None)
+            if scalar and previous == scalar["tool_result_id"]:
+                # Prose cannot be replayed as a grounded answer. For one observed
+                # aggregate render the cell, with its executed scope, instead.
+                text, feedback = answer_review.submit({"mode": "table"}, state, toolbox)
+            else:
+                if scalar:
+                    state["_answer_review"]["prose_result"] = scalar["tool_result_id"]
+                text, feedback = answer_review.reject(
+                    state, grounded_chat.EXISTING_RESULT if can_present else
+                    "A prose draft cannot finish this question; submit the structured assessment.",
+                    session_id=getattr(session, "pk", None), mode="prose_draft",
+                )
             if text:
                 answer_review.recheck(toolbox)
                 if clock.remaining() <= 0:
@@ -717,6 +747,8 @@ def stream_turn(
                 return
             transcript.append({"role": "user", "content": feedback, "_internal": True})
             continue
+        if review_required:
+            state["_answer_review"].pop("prose_result", None)
         for tool_index, block in enumerate(tools):
             name, args = block["name"], block["input"]
             if review_required and name == answer_review.NAME:
@@ -759,7 +791,7 @@ def stream_turn(
                 response_identity, block["id"]
             ]).encode()).hexdigest()
             presentation = None
-            if grounded and name in grounded_chat.QUERIES and "present" in args:
+            if grounded and (name in grounded_chat.QUERIES or name == "query_source") and "present" in args:
                 args = dict(args)
                 presentation = args.pop("present")
             yield {"type": "tool_use", "id": block["id"], "name": name, "input": args}
@@ -817,13 +849,18 @@ def stream_turn(
                 from apps.assistant.source_tools import status_url
                 state["_source_pending"] = {
                     "id": toolbox.source_pending, "tool_use_id": block["id"],
+                    **({"present": True} if name == "query_source" and presentation == {} and len(tools) == 1 else {}),
                     "status_url": status_url(toolbox.studio, toolbox.session, toolbox.source_pending),
                 }
             direct_text = None
             if presentation is not None and len(tools) == 1 and not is_error and provenance:
                 # The intent comes from the query request, independently of executor metadata.
                 selection = dict(presentation) if isinstance(presentation, dict) else {}
-                selection.update(mode="table", tool_result_id=block["id"], context=answer_review.query_context(name, args))
+                selection.update(mode="table", tool_result_id=block["id"])
+                if name == "query_source" and presentation == {}:
+                    state["_answer_review"]["present_source"] = {"call": block["id"], "job": provenance.get("query_id")}
+                if name != "query_source":
+                    selection["context"] = answer_review.query_context(name, args)
                 direct_text, feedback = answer_review.submit(selection, state, toolbox)
                 if feedback:
                     transcript.append({"role": "user", "content": feedback, "_internal": True})

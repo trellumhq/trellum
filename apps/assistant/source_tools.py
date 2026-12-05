@@ -43,6 +43,92 @@ def available(toolbox):
                 and not toolbox.is_report_bound and not toolbox.report_id)
 
 
+def remember_grants(toolbox, grants):
+    from apps.assistant.source_access import policy_fingerprint
+    pins = toolbox.session.state.setdefault("_source_policies", {})
+    current = {str(grant.pk): policy_fingerprint(grant) for grant in grants}
+    if any(key in pins and pins[key] != value for key, value in current.items()):
+        raise PermissionDenied("Source access changed. Start a new conversation with your current permissions.")
+    if len(pins.keys() | current.keys()) > 100:
+        raise PermissionDenied("Start a new conversation; this source history is too large to authorize.")
+    from .authoring_access import remember
+    remember(toolbox, [{"id": "grant:" + key, "policy": value} for key, value in current.items()])
+    pins.update(current)
+
+
+_REPORT_READS = {"list_reports", "get_report_details", "query_report_data",
+                 "list_metrics", "get_metric_definition", "query_metric"}
+_PG_READS = {"describe_source", "query_source"}
+_OTHER_READS = _REPORT_READS | (SOURCE_NAMES - _PG_READS)
+
+
+def route_attached_source(toolbox, review):
+    source_id = getattr(toolbox, "attached_source_id", None)
+    if source_id and available(toolbox):
+        from .source_access import resolve_grant
+        grant = resolve_grant(toolbox.studio, toolbox.actor, source_id, session=toolbox.session)
+        if grant.datasource.type == "postgres":
+            review["routed_source_id"] = grant.pk
+
+
+def routed_schemas(tools, review):
+    source_id = review.get("routed_source_id")
+    if not source_id:
+        return tools
+    schemas = []
+    for tool in tools:
+        name = tool["name"]
+        if name in _OTHER_READS:
+            continue
+        if name in _PG_READS:
+            schema = tool["input_schema"]
+            props = schema["properties"]
+            tool = dict(tool, input_schema=dict(schema, properties={
+                **props, "source_id": dict(props["source_id"], enum=[source_id])}))
+        schemas.append(tool)
+    return schemas
+
+
+def route_read(toolbox, name, args):
+    if not getattr(toolbox, "grounded_chat_enabled", False) or not available(toolbox):
+        return
+    review = toolbox.session.state.get("_answer_review")
+    if review is None or name not in (_OTHER_READS | _PG_READS):
+        return
+    source_id = review.get("routed_source_id")
+    if source_id:
+        if name in _PG_READS and args.get("source_id") == source_id:
+            return
+        from .source_access import resolve_grant
+        resolve_grant(toolbox.studio, toolbox.actor, source_id, session=toolbox.session)
+    else:
+        slug = args.get("slug")
+        if name not in _REPORT_READS or not isinstance(slug, str) or not slug or getattr(toolbox, "context_refs", None):
+            return
+        from apps.core.report_access import can_view_report
+        from apps.reports.models import Report
+        report = Report.objects.filter(studio=toolbox.studio, slug=slug, present_in_scan=True).first()
+        if report and can_view_report(toolbox.actor, report):
+            return
+        try:
+            matches = list(grants_for(toolbox.studio, toolbox.actor, session=toolbox.session)
+                           .filter(datasource__type="postgres", datasource__name__iexact=slug)[:2])
+        except PermissionDenied:
+            return
+        if len(matches) != 1:
+            return
+        from .source_access import validate_grant
+        try:
+            grant = validate_grant(matches[0])
+        except PermissionDenied:
+            return
+        remember_grants(toolbox, [grant])
+        source_id = review["routed_source_id"] = grant.pk
+        toolbox.provenance = {"kind": "source_route", "source_id": source_id}
+    return (f"Error: This question uses PostgreSQL source_id={source_id}. "
+            "Use describe_source to inspect its tables and query_source to read them.")
+
+
 def status_url(studio, session, query_id):
     return reverse("studio-assistant-source-query", kwargs={
         "org_slug": studio.org.slug, "studio_slug": studio.slug,
@@ -146,16 +232,7 @@ def execute(toolbox, name, args):
             }
             if len(json.dumps(payload).encode()) > 65536:
                 return "Error: Source metadata exceeds the discovery limit; narrow the source grants."
-            from apps.assistant.source_access import policy_fingerprint
-            pins = toolbox.session.state.setdefault("_source_policies", {})
-            current = {str(grant.pk): policy_fingerprint(grant) for grant in valid_grants[:25]}
-            if any(key in pins and pins[key] != value for key, value in current.items()):
-                raise PermissionDenied("Source access changed. Start a new conversation with your current permissions.")
-            if len(pins.keys() | current.keys()) > 100:
-                raise PermissionDenied("Start a new conversation; this source history is too large to authorize.")
-            from .authoring_access import remember
-            remember(toolbox, [{"id": "grant:" + key, "policy": value} for key, value in current.items()])
-            pins.update(current)
+            remember_grants(toolbox, valid_grants[:25])
             return json.dumps(payload)
         if name == "suggest_source_access_request":
             datasource_name = str(args.get("datasource_name") or "").strip()
@@ -301,5 +378,8 @@ def resume(session, *, actor, studio, query_id):
             break
     else:
         raise ValueError("The pending source response is unavailable.")
+    if pending.get("present") is True and job.kind == SourceQuery.QUERY and prov:
+        session.state["_answer_review"]["present_source"] = {"job": str(job.pk), "call": pending["tool_use_id"]}
+        session.state["_present_resumed_source"] = pending["tool_use_id"]
     session.state.pop("_source_pending", None)
     return True

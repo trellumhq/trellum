@@ -715,6 +715,8 @@ def session_message(request, org_slug, studio_slug, session_id):  # noqa: ARG001
     if not continuing:
         session.state['_turn_context_refs'] = refs
     toolbox.context_refs = refs
+    if len(resolved) == 1 and resolved[0]["kind"] == "source":
+        toolbox.attached_source_id = resolved[0]["source_id"]
     toolbox.checkpoint = lambda: turns.checkpoint(session)
     try:
         # Attachments become durable authorization dependencies before disclosure.
