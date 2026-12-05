@@ -706,8 +706,8 @@ def test_copy_private_report_and_repair_existing_copy(source_context, assistant_
     assert "different arguments" in box.execute(tools.COPY_REPORT, {**args, "title": "Another title"})
 
     destination = refs[incorrect["work_id"]]
-    box.context_refs = [destination]
-    box.session.state["_turn_context_refs"] = [destination.copy()]
+    box.context_refs = [{key: destination[key] for key in ("kind", "id", "revision")}]
+    box.session.state["_turn_context_refs"] = [box.context_refs[0].copy()]
     source_tools.workspace_route(box, "Repair this existing copy using the original private report.", [destination])
     assert box.private_edit_work_id == incorrect["work_id"]
     schema = next(schema["input_schema"] for schema in box.schemas if schema["name"] == tools.COPY_REPORT)
@@ -724,7 +724,7 @@ def test_copy_private_report_and_repair_existing_copy(source_context, assistant_
     repaired = json.loads(box.execute(tools.COPY_REPORT, {**args, **existing}))
     assert repaired == json.loads(box.execute(tools.COPY_REPORT, {**args, **existing}))
     assert repaired["work_id"] == incorrect["work_id"]
-    assert destination["revision"] == box.session.state["_turn_context_refs"][0]["revision"] == repaired["revision_id"]
+    assert box.context_refs[0]["revision"] == box.session.state["_turn_context_refs"][0]["revision"] == repaired["revision_id"]
 
     for result, parent in ((copied, None), (repaired, uuid.UUID(incorrect["revision_id"]))):
         row = WorkRevision.objects.get(pk=result["revision_id"])
