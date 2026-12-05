@@ -254,7 +254,7 @@ async def open_revision(h, checkpoint, *, current_page=False, kept=False):
     if not current_page:
         await h.navigate(h.link(checkpoint["sid"], **query))
     await expect(h.locate("#privateReportPane")).to_be_visible(timeout=45000)
-    await expect(h.locate("#privateReportVersion")).to_contain_text(re.compile(rf"\b{checkpoint['number']}\b"))
+    await expect(h.locate("#privateReportVersion")).to_contain_text(re.compile(rf"\bPreview v{checkpoint['number']}\b"))
     await expect(h.locate("#privateReportFrame iframe")).to_be_visible(timeout=45000)
     require(conversation_identity(h.page.url) == (checkpoint["sid"], checkpoint["work"]),
             "Wrong conversation or work rendered")
