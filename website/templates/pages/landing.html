@@ -115,7 +115,7 @@
 
     <details class="chat-walkthrough" id="chat-walkthrough">
       <summary>Watch the browser Chat walkthrough</summary>
-      <p id="chat-walkthrough-description">Synthetic replay using demo data and scripted responses.</p>
+      <p id="chat-walkthrough-description">Replay with sample data.</p>
       <template>
         <video controls playsinline preload="none" aria-label="Browser Chat walkthrough" aria-describedby="chat-walkthrough-description" poster="/static/media/chat-workspace-walkthrough.jpg">
           <source src="/static/media/chat-workspace-walkthrough.mp4" type="video/mp4">
@@ -553,9 +553,9 @@ Setup guide: https://github.com/trellumhq/trellum</pre>
       ['Published automatically on merge', 'Once merged, your self-hosted Portal picks up the update, runs schedules on time, and alerts the team.', 'Portal Operations → Healthy ✓']
     ],
     portal: [
-      ['Explore and compare data in Chat', 'Ask about data you can access, or compare a PostgreSQL result with a separately approved table on matching periods, keys, and measures.', 'Workspace → Chat'],
-      ['Create and refine private drafts', 'Authorized authors can turn a checked PostgreSQL or report-query table into a private draft, open its preview, and ask Chat for changes.', 'Open report'],
-      ['Edit an eligible published report', 'Choose Edit in Chat to import verified source into a private draft. Attach it in Chat to make changes and inspect the new preview.', 'Edit in Chat'],
+      ['Explore and compare data in Chat', 'Ask about data you can access. In organizations with the Chat pilot enabled, compare a PostgreSQL result with a separately authorized table on matching periods, keys, and measures.', 'Workspace → Chat'],
+      ['Create and refine private drafts', 'In organizations with the Chat pilot and private builds and previews enabled, authorized authors can turn a PostgreSQL or report-query table into a private draft and refine it in Chat.', 'Open report'],
+      ['Edit an eligible published report', 'Workspace developers with report-source access can choose Edit in Chat on an eligible native report to import its verified source into a private draft. Attach the draft to make changes and preview them.', 'Edit in Chat'],
       ['Review and publish when ready', 'An authorized author reviews the source and confirms the destination in a separate publication step for eligible reports.', 'Review source']
     ]
   };

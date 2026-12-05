@@ -23,7 +23,7 @@ def test_chat_walkthrough_media_is_inert_until_opened(client):
     body = client.get("/").content.decode()
     walkthrough = body.split('id="chat-walkthrough">', 1)[1].split("</details>", 1)[0]
     assert "<summary>Watch the browser Chat walkthrough</summary>" in walkthrough
-    assert "Synthetic replay" in walkthrough
+    assert "Replay with sample data." in walkthrough
     before, template = walkthrough.split("<template>", 1)
     player, after = template.split("</template>", 1)
     assert "chat-workspace-walkthrough." not in before + after
