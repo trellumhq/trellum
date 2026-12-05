@@ -437,9 +437,14 @@ def test_publication_back_restores_the_authorized_native_frame_and_filters(works
 
 
 @pytest.mark.django_db(transaction=True)
-def test_snapshot_review_rejection_finishes_sharing_notice(workspace_browser):
+def test_snapshot_review_rejection_finishes_sharing_notice(workspace_browser, fast_renderer):
     page, base, chat, turns, errors = workspace_browser
+    StudioMembership.objects.filter(user=chat.user, studio=chat.studio).update(role='developer')
     source, revision = work.create_work(files=FILES, studio=chat.studio, actor=chat.user, session=chat)
+    ctx = {'studio': chat.studio, 'actor': chat.user, 'session': chat}
+    _, _, candidate = synthetic_candidate(ctx, revision=revision, title='Snapshot report')
+    previews.admit(candidate, idempotency_key='snapshot-refusal-browser', **ctx)
+    assert previews.run_once()
     api = base + f'/api/assistant/sessions/{chat.pk}'
     reason = 'This report uses a private chat snapshot and cannot be published.'
 
