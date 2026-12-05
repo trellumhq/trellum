@@ -336,7 +336,7 @@ def build_system_prompt(toolbox, now=None) -> list:
     from .authoring_tools import PRIVATE_WRITES
     from . import private_runtime
     private_writes = any(s["name"] in PRIVATE_WRITES for s in toolbox.schemas)
-    if private_writes:
+    if private_writes and not source_first:
         header += (
             "\nFor a private chart based on a named or selected published report, inspect "
             "get_report_details before searching a different connection. A complete, unchunked "

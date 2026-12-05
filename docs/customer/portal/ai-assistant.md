@@ -180,6 +180,14 @@ For eligible native reports, import the source and attach the private draft.
 For repository-built reports, the attachment lets Chat inspect the published
 data and source. Integrate layout and source edits through the studio repository.
 
+In pilot organizations, a private chart can use a complete, unchunked dataset
+from an accessible published report. Chat can carry the required columns into
+a private snapshot and preserve interactive filters. A return-rate chart uses
+the sum of returned orders divided by the sum of orders for the selected
+filters. Opening and building the snapshot rechecks access to its report and
+the exact saved build. Changed, removed or unavailable source output requires
+a fresh snapshot. The resulting private chart uses the saved reporting data.
+
 Choose the starting point that matches the change:
 
 | Starting point | What Chat edits |

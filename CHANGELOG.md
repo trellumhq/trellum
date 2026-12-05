@@ -24,6 +24,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed
 
+- Short confirmations retain the selected report during private chart authoring. Complete built-report datasets can supply private interactive snapshots with filtered ratio bars and numeric sliders.
+
 - The release schema check retries the v0.13.0 frozen browser test once when private-review preparation hits the recognized advisory-lock race. The retry must pass on the upgraded schema, and the corresponding current test must pass.
 
 - Opening a current private report in Chat prepares its existing source revision again when the installed renderer changes.

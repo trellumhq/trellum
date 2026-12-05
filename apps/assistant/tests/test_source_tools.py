@@ -178,6 +178,7 @@ def test_source_first_prompt_uses_source_inventory_without_reading_built_reports
     blocks = system_prompt.build_system_prompt(box)
     assert "authorized data sources" in blocks[0]["text"] and "DATA CATALOG" not in blocks[0]["text"]
     assert system_prompt.ASSISTANT_SCOPE in blocks[0]["text"]
+    assert "report_dataset=" not in blocks[0]["text"]
     assert '"name": "warehouse"' in blocks[1]["text"]
 
 
