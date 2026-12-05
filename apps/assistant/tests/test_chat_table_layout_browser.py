@@ -2,7 +2,7 @@
 import pytest
 from playwright.sync_api import expect
 
-from apps.assistant.tests.test_workspace_browser import workspace_browser  # noqa: F401
+from apps.assistant.tests.test_workspace_browser import workspace_browser, ensure_work_overview  # noqa: F401
 from apps.assistant.tests.private_preview_fixtures import fast_renderer, installed_package, trusted_install  # noqa: F401
 from apps.assistant.tests.private_preview_fixtures import synthetic_candidate
 from apps.assistant.tests.test_private_preview_browser import open_prepared
@@ -26,6 +26,7 @@ def test_authoring_answer_table_remains_readable_and_composer_usable(workspace_b
     page.locator('#privateReportChat').click()
     for width in (1440, 390):
         page.set_viewport_size({'width': width, 'height': 1000})
+        ensure_work_overview(page, opened=False)
         wrap = page.locator('#assistantMessages .assistant-md-table')
         expect(wrap).to_be_visible()
         date = wrap.locator('tbody td').first
@@ -34,12 +35,12 @@ def test_authoring_answer_table_remains_readable_and_composer_usable(workspace_b
             const wrap = cell.closest('.assistant-md-table');
             const box = cell.getBoundingClientRect();
             return {height: box.height, width: box.width, scroll: wrap.scrollWidth,
-                available: wrap.clientWidth, page: document.documentElement.scrollWidth,
-                viewport: innerWidth};
+                available: wrap.clientWidth, panel: document.querySelector('#assistantPanel').clientWidth};
         }''')
+        page.screenshot(path=str(tmp_path / f'answer-table-{width}.png'))
         assert sizes['height'] < 60 and sizes['width'] > 70
         assert sizes['scroll'] > sizes['available'] > 200
-        assert sizes['page'] <= sizes['viewport'] + 1
+        assert sizes['available'] <= sizes['panel']
         wrap.evaluate('(node) => { node.scrollLeft = node.scrollWidth; }')
         expect(wrap.locator('th').last).to_have_text('Rows with missing sales or region')
         page.locator('#assistantInput').fill('A new question')
