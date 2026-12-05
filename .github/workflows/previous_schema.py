@@ -47,10 +47,14 @@ def pytest_collection_modifyitems(config, items):
             deselected.append(item)
         else:
             selected.append(item)
+    if os.environ.get("TRELLUM_PREVIOUS_RELEASE") == "v0.13.0":
+        # The frozen fixture creates a one-hour request deadline at import.
+        # Execute all its checks near collection, before lengthy browser work.
+        selected.sort(key=lambda item: not item.nodeid.startswith("apps/assistant/tests/test_remote_verify_http.py::"))
+    items[:] = selected
     if not deselected:
         return
     config.hook.pytest_deselected(items=deselected)
-    items[:] = selected
     reporter = config.pluginmanager.get_plugin("terminalreporter")
     if reporter and lane != "all":
         reporter.write_line(f"Previous-schema {lane} lane: {len(selected)} selected, {len(deselected)} routed out")

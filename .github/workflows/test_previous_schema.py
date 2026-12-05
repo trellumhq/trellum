@@ -119,3 +119,50 @@ def test_frozen_flakes_still_apply_with_runtime_routing(monkeypatch, lane):
     previous_schema.pytest_collection_modifyitems(config, items)
     assert [item.nodeid for item in items] == ([docker] if lane == "docker" else [healthy])
     assert flaky in [item.nodeid for item in deselected]
+
+
+def test_frozen_ui_exception_requires_same_failure_and_passing_current_case(tmp_path):
+    import xml.etree.ElementTree as ET
+
+    import frozen_ui_assertions as ui
+
+    node = next(iter(ui.KNOWN["v0.13.0"]))
+    path, name = node.split("::")
+    line, *messages = ui.KNOWN["v0.13.0"][node]
+    location = f"{path}:{line}: AssertionError"
+
+    def report(filename, outcome, text=location, message=" ".join(messages)):
+        root = ET.Element("testsuite")
+        case = ET.SubElement(root, "testcase", classname=path[:-3].replace("/", "."), name=name)
+        if outcome:
+            ET.SubElement(case, outcome, message=message).text = text
+        target = tmp_path / filename
+        ET.ElementTree(root).write(target)
+        return target
+
+    upgraded = report("upgraded", "failure")
+    original = report("original", "failure")
+    assert ui.confirmed("v0.13.0", upgraded, original) == [node]
+    with pytest.raises(ValueError):
+        ui.confirmed("v0.13.1", upgraded, original)
+    for result in (report("clean", None), report("different", "failure", message="different assertion"),
+                   report("sql", "failure", text="ProgrammingError"), report("teardown", "error")):
+        with pytest.raises(ValueError):
+            ui.confirmed("v0.13.0", upgraded, result)
+        with pytest.raises(ValueError):
+            ui.confirmed("v0.13.0", result, original)
+    ui.require_current([node], report("current", None))
+    for outcome in ("failure", "error", "skipped"):
+        with pytest.raises(ValueError):
+            ui.require_current([node], report("current", outcome))
+
+
+def test_frozen_http_fixture_runs_before_its_collection_time_deadline(monkeypatch):
+    nodes = ["apps/other.py::first", "apps/assistant/tests/test_remote_verify_http.py::test_reject",
+             "apps/other.py::second", "apps/assistant/tests/test_remote_verify_http.py::test_accept"]
+    for release, order in (("v0.13.0", [1, 3, 0, 2]), ("v0.13.1", [0, 1, 2, 3])):
+        monkeypatch.setenv("TRELLUM_PREVIOUS_RELEASE", release)
+        config, items, deselected = _collection(nodes, "browser")
+        previous_schema.pytest_collection_modifyitems(config, items)
+        assert [item.nodeid for item in items] == [nodes[i] for i in order]
+        assert not deselected

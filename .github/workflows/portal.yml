@@ -614,28 +614,32 @@ jobs:
           # Both lanes reuse their upgraded database. Route only the frozen
           # live-source/restore cases to the host; keep all other heavy cases.
           # The existing sandbox exclusion retains its dedicated host jobs.
-          /tmp/previous-venv/bin/python -m pytest -p previous_schema "${SUITES[@]}" \
-            -q -ra -m "not docker_sandbox" --previous-schema-lane "${{ matrix.lane }}" || {
-            echo
-            echo "The previous release's tests fail against this branch's schema."
-            echo "Check the failure for environment or pre-existing test issues."
-            # Compare only failed cases in the same runner with a fresh database
-            # created by the frozen release. The upgraded-schema failure still
-            # fails this job regardless of the diagnostic result.
-            if [ -s .pytest_cache/v/cache/lastfailed ]; then
-              echo "Comparing failed cases against the original release schema"
-              TRELLUM_TEST_DB_NAME=test_previous_baseline \
-              TRELLUM_PREVIOUS_SCHEMA_TEST_DB=test_previous_baseline \
-                /tmp/previous-venv/bin/python -m pytest -p previous_schema "${SUITES[@]}" \
-                -q --lf --last-failed-no-failures=none -m "not docker_sandbox" \
-                --previous-schema-lane "${{ matrix.lane }}" || true
-            fi
-            echo "A schema incompatibility is a CONTRACT-phase change: it is not safe to"
-            echo "abandon an upgrade halfway. Either split it expand/contract"
-            echo "(docs/MIGRATIONS.md), or make this a MAJOR release and say so"
-            echo "in CHANGELOG.md under Upgrade notes."
-            exit 1
-          }
+          if /tmp/previous-venv/bin/python -m pytest -p previous_schema "${SUITES[@]}" \
+              -q -ra -m "not docker_sandbox" --previous-schema-lane "${{ matrix.lane }}" \
+              --junitxml=/tmp/upgraded.xml; then
+            exit 0
+          else
+            status=$?
+            [ "$status" -eq 1 ] || exit "$status"
+          fi
+          # Reproduce every failure on the frozen tag's own schema. Only a
+          # recognized assertion reproduced on both schemas can proceed.
+          check="$GITHUB_WORKSPACE/.github/workflows/frozen_ui_assertions.py"
+          python "$check" --failed /tmp/upgraded.xml >/tmp/frozen-failed-cases
+          TRELLUM_TEST_DB_NAME=test_previous_baseline \
+          TRELLUM_PREVIOUS_SCHEMA_TEST_DB=test_previous_baseline \
+            /tmp/previous-venv/bin/python -m pytest -p previous_schema @/tmp/frozen-failed-cases \
+            -q -m "not docker_sandbox" \
+            --previous-schema-lane "${{ matrix.lane }}" --junitxml=/tmp/original.xml || {
+              status=$?
+              [ "$status" -eq 1 ] || exit "$status"
+            }
+          cd "$GITHUB_WORKSPACE"
+          python "$check" "$TRELLUM_PREVIOUS_RELEASE" /tmp/upgraded.xml /tmp/original.xml >/tmp/current-ui-cases
+          cat /tmp/current-ui-cases
+          TRELLUM_TEST_DB_NAME=test_current_ui /tmp/current-venv/bin/python -m pytest \
+            -q @/tmp/current-ui-cases --junitxml=/tmp/current-ui.xml
+          python "$check" "$TRELLUM_PREVIOUS_RELEASE" /tmp/upgraded.xml /tmp/original.xml /tmp/current-ui.xml
 
   django-e2e:
     needs: changes
