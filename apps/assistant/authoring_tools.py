@@ -24,8 +24,9 @@ COPY_GUIDANCE = (
     "its charts, filters and data inputs. Do not query or recreate it from a published report. "
     "When the user explicitly asks to repair an existing copy, also supply its destination_work_id and "
     "expected_destination_revision so only that destination receives a new revision. Ask which report "
-    "if the source or requested destination is ambiguous. Use list_private_revisions to resolve their latest "
-    "revision IDs when needed. Build the returned revision with run_private_source "
+    "if the source or requested destination is ambiguous. Use the latest source revision by default, or its "
+    "kept revision when requested. Use list_private_work to find the kept revision ID and list_private_revisions "
+    "to find latest revision IDs. Build the returned revision with run_private_source "
     "when available. For ordinary edits, keep editing the selected work."
 )
 
@@ -80,7 +81,7 @@ AUTHORING_SCHEMAS = [
             {"work_id": {"type": "string"}, "expected_revision": {"type": "string"},
              "title": {"type": "string", "minLength": 1, "maxLength": 200}},
             ["work_id", "expected_revision", "title"], write=True),
-    _schema(COPY_REPORT, "Copy the latest saved private report exactly, changing only its display title. "
+    _schema(COPY_REPORT, "Copy the latest or kept revision of a private report exactly, changing only its display title. "
             "Use for an explicitly requested separate copy of a private draft. To repair an explicitly named "
             "existing copy, pass both destination fields to append to that work. Build the returned revision "
             "with run_private_source. The source work is never edited.",
@@ -305,7 +306,7 @@ def _copy_input(args, context):
         if table_reports.snapshot_pin(dataset) not in revision.provenance:
             raise PermissionDenied("This revision has no access to the selected report dataset.")
         files = table_reports.preserve_dataset_input(revision, files, context)
-    return revision, files
+    return source, revision, files
 
 
 @transaction.atomic
@@ -331,7 +332,7 @@ def mutate(toolbox, name, args):
     expanding_dataset = name == "append_private_source" and "report_dataset" in args
     table_query_ids = None
     if copying:
-        copy_revision, files = _copy_input(args, context)
+        copy_source, copy_revision, files = _copy_input(args, context)
         if expected and uuid.UUID(destination) == copy_revision.work_id:
             raise work.WorkError("Choose a destination different from the source report.")
         pins = access.merge(copy_revision.provenance, pins)
@@ -398,8 +399,9 @@ def mutate(toolbox, name, args):
             from . import context_refs
             context_refs.advance_work(toolbox, source.pk, expected, revision.pk)
         return old.result
-    if copying and WorkRevision.objects.filter(work_id=copy_revision.work_id, number__gt=copy_revision.number).exists():
-        raise work.WorkError("The source report changed; use its latest revision.")
+    if (copying and copy_source.kept_revision_id != copy_revision.pk
+            and WorkRevision.objects.filter(work=copy_source, number__gt=copy_revision.number).exists()):
+        raise work.WorkError("The source report changed. Use its latest or kept revision.")
     if (PrivateInvocation.objects.filter(session=toolbox.session).count() >= 512
             or PrivateInvocation.objects.filter(session__org_id=toolbox.studio.org_id).count() >= 8192):
         raise work.WorkLimitReached("Private invocation history is full; start a new conversation or discard unneeded conversations.")

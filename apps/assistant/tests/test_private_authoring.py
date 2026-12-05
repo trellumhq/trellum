@@ -769,6 +769,34 @@ def test_copy_private_report_fences_source_revision_and_replays_committed_copy(b
     assert PrivateWork.objects.count() == 2 and WorkRevision.objects.count() == 3
 
 
+def test_copy_private_report_repairs_from_kept_revision_after_invalid_edit(box):
+    saved = create(box)
+    source_work = work.keep_revision(saved["work_id"], saved["revision_id"], **ctx(box))
+    invalid_files = [FILES[0], {**FILES[1], "content": "name: [\n"}]
+    latest = edit(box, saved, invalid_files)
+    box.call_identity = "create-destination"
+    destination = create(box)
+
+    box.call_identity = "repair-from-kept"
+    repaired = json.loads(box.execute(tools.COPY_REPORT, {
+        "source_work_id": saved["work_id"],
+        "expected_source_revision": saved["revision_id"],
+        "destination_work_id": destination["work_id"],
+        "expected_destination_revision": destination["revision_id"],
+        "title": "Repaired",
+    }))
+    row = WorkRevision.objects.get(pk=repaired["revision_id"])
+    assert str(row.work_id) == destination["work_id"]
+    assert str(row.parent_id) == destination["revision_id"]
+    assert row.content == [FILES[0], {**FILES[1], "content": 'name: "Repaired"\nslug: example\n'}]
+    source_work.refresh_from_db()
+    assert str(source_work.kept_revision_id) == saved["revision_id"]
+    original = WorkRevision.objects.get(pk=saved["revision_id"])
+    assert original.content == FILES
+    assert WorkRevision.objects.filter(work=source_work).count() == 2
+    assert WorkRevision.objects.get(pk=latest["revision_id"]).content == invalid_files
+
+
 @pytest.mark.parametrize("foreign", ["actor", "studio", "session"])
 def test_copy_private_report_refuses_foreign_source_and_destination(box, foreign, make_user, other_studio):
     saved = create(box)
