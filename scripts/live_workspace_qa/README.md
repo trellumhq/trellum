@@ -127,3 +127,9 @@ the browser action. If the window was missed, a separately budgeted run in a
 new directory can reproduce the transition. Use
 `--cases N01,N05,N06,N08,P01,P03` for navigation and permission checks with
 zero model submissions.
+
+After fixing a failed copy operation, `--cases F08 --repair-snapshot-copy`
+asks Chat once to repair the existing recorded copy in place. It keeps the
+original request and failed evidence, records the additional message separately,
+and checks that no extra work is created and the original source is unchanged.
+This verifies recovery after a fix, rather than a clean first-attempt copy.

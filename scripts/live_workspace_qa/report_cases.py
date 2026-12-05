@@ -251,10 +251,35 @@ async def reset_filters(h):
 
 @case("F08", "A08")
 async def tab_isolation(h):
-    prior, latest, data, _ = await edit(
-        h, "A08", f"Explicitly create a separate private report snapshot titled '{SNAPSHOT}' of "
-        "this report. Keep both existing reports and make the new copy with every component, "
-        "data row and filter identical except for the title. Do not publish.", title=SNAPSHOT, same=False)
+    if h.args.repair_snapshot_copy:
+        require("F08" in h.turns and "F08" in h.checkpoints, "Repair needs the original saved copy and submission")
+        if "F08.repair.original" not in h.checkpoints:
+            h.record("F08.repair.original", h.checkpoint("F08"))
+        original_copy = h.checkpoint("F08.repair.original")
+        await h.use("developer")
+        await open_revision(h, original_copy)
+        prompt = (f"The private copy '{SNAPSHOT}' is missing my two added charts. Repair this same copy "
+                  f"from the current saved source of '{RENAME}', keeping its own title '{SNAPSHOT}'. "
+                  "Copy every chart, filter, and data field exactly. Build a new version of this copy. "
+                  "Keep the original report unchanged and do not create another report or publish anything.")
+        await h.start("F08.repair", "author", prompt)
+        snapshot = await h.finish("F08.repair")
+        before = h.turns["F08.repair"]["before"]
+        require({w["id"]: w for w in snapshot["work"]} == {w["id"]: w for w in before["work"]},
+                "Copy repair created another work or changed kept versions")
+        latest = await revision(h, "author", snapshot, old=original_copy, title=SNAPSHOT, open_card=False)
+        require(latest["work"] == original_copy["work"], "Copy repair changed the destination")
+        source = h.checkpoint("A08")
+        source_revisions = [r for r in snapshot["revisions"] if r["work_id"] == source["work"]]
+        require(source_revisions[-1]["id"] == source["revision"] and
+                source_revisions[-1]["source_hash"] == source["source_hash"], "Copy repair changed the original source")
+        prior = h.checkpoint("F08.components")
+        data, _ = await rendered(h)
+    else:
+        prior, latest, data, _ = await edit(
+            h, "A08", f"Explicitly create a separate private report snapshot titled '{SNAPSHOT}' of "
+            "this report. Keep both existing reports and make the new copy with every component, "
+            "data row and filter identical except for the title. Do not publish.", title=SNAPSHOT, same=False)
     preservation(h, data, prior)
     rules = defaults(h)
     cp = h.checkpoint("A08")

@@ -47,6 +47,8 @@ def options():
     p.add_argument("--cases", help="Comma-separated IDs. Other cases retain recorded outcome.")
     p.add_argument("--with-deps", action="store_true", help="Include prerequisites when running a subset")
     p.add_argument("--recheck", action="store_true", help="Re-execute selected browser checks, preserving all send guards")
+    p.add_argument("--repair-snapshot-copy", action="store_true",
+                   help="Ask Chat once to repair the existing failed F08 copy in place; preserve its original attempt")
     p.add_argument("--max-cost-usd", type=float)
     p.add_argument("--max-tokens", type=int)
     p.add_argument("--max-messages", type=int, default=30)
