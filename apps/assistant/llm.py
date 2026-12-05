@@ -449,7 +449,7 @@ def stream_turn(
                "message": "This model cannot continue the private provider state. Start a new conversation."}
         return
     from django.conf import settings
-    from . import answer_review, grounded_chat
+    from . import answer_review, grounded_chat, source_reconciliation
     from .tools import AssistantToolbox
     review_required = purpose == "chat" and force_tool is None and isinstance(toolbox, AssistantToolbox)
     if user_message is not None:
@@ -523,11 +523,13 @@ def stream_turn(
                 return
             state["_answer_review"].pop("status", None)
         resumed_source = state.pop("_present_resumed_source", None)
-        if grounded and resumed_source:
+        from . import source_presentation
+        # A requested final read can be part of a larger investigation. Only
+        # submit a direct table when the complete turn is eligible for one.
+        if grounded and resumed_source and source_presentation.available(state):
             selection = {"mode": "table", "tool_result_id": resumed_source}
             direct_text, feedback = answer_review.submit(selection, state, toolbox)
             if direct_text is not None:
-                from . import source_presentation
                 boundary(toolbox)
                 if state["_answer_review"]["status"] == "accepted":
                     answer_review.recheck(toolbox, [answer_review.reference(source_presentation.current_entry(state))])
@@ -537,7 +539,6 @@ def stream_turn(
             transcript.append({"role": "user", "content": feedback, "_internal": True})
         from .private_results import evidence as private_evidence
         turn_system = system_blocks
-        from . import source_presentation
         can_present = grounded and (answer_review.current_report_table(state) is not None or source_presentation.available(state))
         repairing_table = grounded and bool(state["_answer_review"].get("table_rejections"))
         if repairing_table:
@@ -555,6 +556,7 @@ def stream_turn(
             if grounded:
                 schemas = grounded_chat.schemas(routed_schemas(available_tools, state["_answer_review"]),
                                                 has_evidence=has_evidence, can_present=can_present,
+                                                reconcile=getattr(toolbox, "workspace_source_first", False) and source_reconciliation.pair(state) is not None,
                                                 explicit_report=getattr(toolbox, "workspace_source_first", None) is False,
                                                 source_first=bool(getattr(toolbox, "workspace_source_first", False)
                                                                   or state["_answer_review"].get("routed_source_id")))
@@ -564,6 +566,8 @@ def stream_turn(
                 turn_system = [*system_blocks, answer_review.prompt(state, extra_evidence)]
                 if grounded:
                     turn_system.append({"type": "text", "text": grounded_chat.EXISTING_RESULT if can_present else grounded_chat.INSTRUCTION})
+        if grounded and not repairing_table and getattr(toolbox, "workspace_source_first", False):
+            turn_system = [*turn_system, {"type": "text", "text": source_reconciliation.INSTRUCTION}]
         messages = _with_page_context([dict(entry) for entry in transcript], transcript)
         for index, metadata in (state.get("_provider", {}).get("messages", {})).items():
             if int(index) < len(messages):
@@ -888,9 +892,10 @@ def stream_turn(
                     if presentation is True:
                         selection["columns"] = provenance.get("columns")
                     selection["context"] = answer_review.query_context(name, args)
-                direct_text, feedback = answer_review.submit(selection, state, toolbox)
-                if feedback:
-                    transcript.append({"role": "user", "content": feedback, "_internal": True})
+                if name in grounded_chat.QUERIES or source_presentation.available(state):
+                    direct_text, feedback = answer_review.submit(selection, state, toolbox)
+                    if feedback:
+                        transcript.append({"role": "user", "content": feedback, "_internal": True})
             checkpoint()
             yield {"type": "tool_result", "id": block["id"], "name": name,
                    "excerpt": _excerpt(result, 400), "is_error": is_error, "provenance": provenance}

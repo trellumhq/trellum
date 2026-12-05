@@ -633,3 +633,31 @@ def test_comparison_tool_finishes_after_worker_without_provider_followup(source_
     grant.users.clear()
     with pytest.raises(PermissionDenied):
         answer_review.recheck(toolbox(source_context), [answer_review.reference(entry)])
+
+
+def test_ineligible_final_read_keeps_full_answer_modes(source_context, executor, fake_llm, login, settings, monkeypatch):
+    from apps.assistant import source_presentation
+
+    studio, user, session, grant = source_context
+    settings.TRELLUM_GROUNDED_CHAT_ORGS = {str(studio.org_id)}
+    monkeypatch.setattr(source_presentation, "available", lambda state: False)
+    calls = fake_llm(
+        FakeResponse([ToolUseBlock("read", "query_source", {
+            "source_id": grant.pk, "sql": "SELECT count(*) FROM analytics.sales", "present": True,
+        })], "tool_use"),
+        FakeResponse([ToolUseBlock("finish", "submit_answer", {
+            "mode": "limitation", "text": "Sales records alone cannot establish what caused the change.",
+        })], "tool_use"),
+    )
+    client = login(user)
+    url = f"/s/{studio.org.slug}/{studio.slug}/api/assistant/sessions/{session.pk}/message"
+    events = frames(client.post(url, {"message": "Can sales alone establish what caused the change?"},
+                                content_type="application/json"))
+    pending = next(data for name, data in events if name == "source_wait")
+    assert source_queries.process_next(worker_id="mixed-investigation")
+    frames(client.post(url, {"resume_source_query": pending["id"]}, content_type="application/json"))
+    session.refresh_from_db()
+    review = session.state["_answer_review"]
+    assert review["status"] == "accepted" and not review.get("rejections")
+    submit = next(tool for tool in calls[-1]["tools"] if tool["name"] == "submit_answer")
+    assert "analysis" in submit["input_schema"]["properties"]["mode"]["enum"]
