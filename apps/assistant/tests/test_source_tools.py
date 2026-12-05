@@ -138,6 +138,7 @@ def test_source_read_prompt_and_tool_contract_agree(source_context, may_write):
     schemas = {schema['name']: schema for schema in box.schemas}
     assert source_tools.SOURCE_NAMES - schemas.keys() == {"compare_source_periods"}
     prompt = build_system_prompt(box)[0]['text']
+    assert 'taking a pet to the veterinarian' in prompt
     assert 'Read-only source queries do not need portal' in prompt
     assert 'Never infer\ncurrent capability from an earlier assistant refusal' in prompt
     assert 'only data the assistant reads is what reports have already published' not in schemas['query_report_data']['description']
@@ -176,6 +177,7 @@ def test_source_first_prompt_uses_source_inventory_without_reading_built_reports
     monkeypatch.setattr(metric_context, "registry_text", unexpected_read)
     blocks = system_prompt.build_system_prompt(box)
     assert "authorized data sources" in blocks[0]["text"] and "DATA CATALOG" not in blocks[0]["text"]
+    assert system_prompt.ASSISTANT_SCOPE in blocks[0]["text"]
     assert '"name": "warehouse"' in blocks[1]["text"]
 
 
