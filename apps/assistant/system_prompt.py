@@ -336,6 +336,21 @@ def build_system_prompt(toolbox, now=None) -> list:
     from .authoring_tools import PRIVATE_WRITES
     from . import private_runtime
     private_writes = any(s["name"] in PRIVATE_WRITES for s in toolbox.schemas)
+    if private_writes:
+        header += (
+            "\nFor a private chart based on a named or selected published report, inspect "
+            "get_report_details before searching a different connection. A complete, unchunked "
+            "built report dataset can supply private interactive filters without database credentials. "
+            "Use create_private_source with report_dataset={slug, dataset_id, columns}, selecting "
+            "the measure operands and filter columns needed from that report. In generator.py import "
+            "load_snapshot from .report_input; it returns {'columns': [...], 'rows': [...]}. "
+            "The server supplies report_input.py; do not author or replace it, and preserve it in "
+            "later revisions. Follow the report's documented metric definitions, ratio operands and "
+            "filter defaults. For return rates, aggregate returned orders and order counts before "
+            "dividing; do not average percentages. Explain that this is a private snapshot of the "
+            "published data. If the dataset is unavailable, incomplete or unauthorized, explain "
+            "that specific gap. Never use an unrelated warehouse as a substitute.\n"
+        )
     if source_first and private_writes:
         header += (
             "\nOn a request to create or edit a private report, read private_source_guidance, "
