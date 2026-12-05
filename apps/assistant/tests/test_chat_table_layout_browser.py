@@ -3,7 +3,7 @@ import pytest
 from playwright.sync_api import expect
 
 from apps.assistant.tests.test_workspace_browser import workspace_browser  # noqa: F401
-from apps.assistant.tests.private_preview_fixtures import fast_renderer  # noqa: F401
+from apps.assistant.tests.private_preview_fixtures import fast_renderer, installed_package, trusted_install  # noqa: F401
 from apps.assistant.tests.private_preview_fixtures import synthetic_candidate
 from apps.assistant.tests.test_private_preview_browser import open_prepared
 
