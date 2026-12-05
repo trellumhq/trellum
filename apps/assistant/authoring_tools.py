@@ -27,6 +27,16 @@ CAPTURE_IDS = {"type": "array", "maxItems": 8, "uniqueItems": True,
 FILES = {"type": "array", "items": {"type": "object", "properties": {
     "path": {"type": "string"}, "content": {"type": "string"}},
     "required": ["path", "content"], "additionalProperties": False}}
+REPORT_DATASET = {"type": "object", "description": (
+    "Use this for an authorized built report dataset. Import load_snapshot from .report_input in generator.py. "
+    "The server supplies that helper and mounts the complete selected columns as {'columns': [...], 'rows': [...]} "
+    "in the sandbox. Preserve report_input.py when editing the draft."
+), "properties": {
+    "slug": {"type": "string", "description": "Existing built report slug"},
+    "dataset_id": {"type": "string", "description": "Dataset from get_report_details"},
+    "columns": {"type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": True,
+                "items": {"type": "string"}, "description": "Only the columns needed for the chart and its filters"}},
+    "required": ["slug", "dataset_id", "columns"], "additionalProperties": False}
 
 
 def _schema(name, description, properties, required=(), *, write=False):
@@ -48,7 +58,8 @@ AUTHORING_SCHEMAS = [
     _schema("read_private_recipes", "Read preserved query recipes for an exact owned revision; current full inherited access is required. Does not execute queries.",
             {"work_id": {"type": "string"}, "revision_id": {"type": "string"}}, ["work_id", "revision_id"]),
     _schema("create_private_source", "Save private Trellum report source, Analysis document (reports/<slug>/report.yaml + content.md or slides.yaml), or root analysis.py. For Analysis documents, pass capture_ids of the attached evidence captures referenced as evidence/<stem>.png. Read package guidance first. Saving does not Keep, share, publish, or write Git.",
-            {"files": FILES, "source_query_ids": QUERY_IDS, "capture_ids": CAPTURE_IDS}, ["files"], write=True),
+            {"files": FILES, "source_query_ids": QUERY_IDS, "capture_ids": CAPTURE_IDS,
+             "report_dataset": REPORT_DATASET}, ["files"], write=True),
     _schema("rename_private_report", "Change an existing private report's display title while preserving its source, table, charts, and data. For title edits use this tool directly. Build the returned revision with run_private_source.",
             {"work_id": {"type": "string"}, "expected_revision": {"type": "string"},
              "title": {"type": "string", "minLength": 1, "maxLength": 200}},
@@ -260,6 +271,9 @@ def mutate(toolbox, name, args):
             pins = access.merge(pins, [snapshot])
     else:
         files = _ordinary(args["files"])
+        if name == "create_private_source" and "report_dataset" in args:
+            files, snapshot = table_reports.bind_dataset(toolbox, args["report_dataset"], files, context)
+            pins = access.merge(pins, [snapshot])
     expected = uuid.UUID(args["expected_revision"]) if "expected_revision" in args else None
     kind = work.source_kind(files)
     if "capture_ids" in args and kind != "analysis_document":

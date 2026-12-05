@@ -274,9 +274,12 @@ class _TreeValidator:
         seen = set()
         for i, f in enumerate(array(opts['filters'], p+'.filters', 8, 1)):
             fp = f'{p}.filters[{i}]'
-            obj(f, ('type', 'column', 'label', 'multi', 'default_empty', 'default_days', 'default', 'no_all'), fp, ('column',))
+            fields = ('type', 'column', 'label')
+            slider = type(f) is dict and f.get('type') == 'slider'
+            options = ('format', 'default_min', 'default_max') if slider else ('multi', 'default_empty', 'default_days', 'default', 'no_all')
+            obj(f, fields + options, fp, ('column',))
             ft = f.get('type', 'dropdown')
-            enum(ft, ('dropdown', 'date_range', 'toggle'), fp+'.type')
+            enum(ft, ('dropdown', 'date_range', 'toggle', 'slider'), fp+'.type')
             _column(cols, bound_cols, f['column'], fp+'.column')
             if f['column'] in seen:
                 fail(fp, 'duplicate filter column')
@@ -285,6 +288,8 @@ class _TreeValidator:
                 text(f['label'], fp+'.label')
             if ft in ('dropdown', 'toggle'):
                 self._check_choice_filter(ft, f, cols, rows, fp)
+            elif ft == 'slider':
+                self._check_slider_filter(f, cols, rows, bound_cols, fp)
             else:
                 if cols[f['column']] != 'date' or bound_cols[f['column']] != 'date':
                     fail(fp, 'date_range requires a typed date column')
@@ -299,6 +304,20 @@ class _TreeValidator:
         prop = opts.get('propagate_to')
         if prop is not None:
             self._check_propagate(prop, opts['dataset_id'], bound_cols, p)
+
+    def _check_slider_filter(self, spec, cols, rows, bound_cols, path):
+        column = spec['column']
+        _column(cols, bound_cols, column, path+'.column', True)
+        if 'format' in spec:
+            enum(spec['format'], ('number', 'currency', 'percent'), path+'.format')
+        index = list(cols).index(column)
+        values = [row[index] for row in rows if row[index] is not None]
+        low, high = min(values, default=0), max(values, default=0)
+        if low >= high:
+            fail(path, 'numeric slider requires a measured range')
+        start, end = spec.get('default_min', low), spec.get('default_max', high)
+        number(start, path+'.default_min', low, high)
+        number(end, path+'.default_max', start, high)
 
     def _check_choice_filter(self, ft, f, cols, rows, fp):
         if cols[f['column']] not in ('string', 'date'):

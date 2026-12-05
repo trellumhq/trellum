@@ -8,6 +8,7 @@ import pandas as pd
 import pytest
 
 from trellum.components import (
+    BarChart,
     DataSource,
     DataTable,
     FilterBar,
@@ -44,6 +45,61 @@ def synthetic_context():
              columns=2),
     ])
     return ctx
+
+
+def ratio_context():
+    ctx = ReportContext({'name': 'Return rate by category'}, 'returns', '/unused')
+    frame = pd.DataFrame({
+        'category': ['Footwear', 'Footwear', 'Tops'], 'channel': ['Direct', 'Email', 'Email'],
+        'discount': [0.0, 0.25, 0.25], 'returned': [1, 3, 2], 'orders': [2, 8, 0],
+    })
+    ctx.add_section('Returns', [
+        DataSource('orders', frame),
+        FilterBar('orders', frame, [
+            {'column': 'channel'},
+            {'column': 'discount', 'type': 'slider', 'format': 'percent', 'label': 'Discount %'},
+        ]),
+        BarChart(frame, 'category', 'returned', title='Return rate', dataset_id='orders',
+                 ratios=[{'numerator': 'returned', 'denominator': 'orders', 'label': 'Return rate'}],
+                 y_format='percent'),
+    ])
+    return ctx
+
+
+@pytest.mark.parametrize(('target', 'changes', 'problem'), [
+    ('ratio', {'denominator': None}, 'expected text'),
+    ('ratio', {'denominator': 'channel'}, 'numeric column'),
+    ('ratio', {'denominator': 'missing'}, 'actual frame'),
+    ('ratio', {'callback': HOSTILE}, 'unsupported fields'),
+    ('ratio', {'label': 'x' * 513}, 'at most 512'),
+    ('slider', {'column': 'category'}, 'numeric column'),
+    ('slider', {'default_min': -1}, 'finite number'),
+    ('slider', {'default_min': 0.2, 'default_max': 0.1}, 'finite number'),
+    ('slider', {'format': HOSTILE}, 'expected one of'),
+    ('slider', {'values': [0, 1]}, 'unsupported fields'),
+])
+def test_native_ratio_and_slider_reject_invalid_configuration(target, changes, problem):
+    doc = validate_preview(export_preview(ratio_context()))
+    _, filters, chart = doc['sections'][0]['components']
+    if target == 'ratio':
+        chart['options']['ratios'][0].update(changes)
+    else:
+        filters['options']['filters'][1].update(changes)
+    with pytest.raises(PreviewError, match=problem):
+        render_preview(doc)
+
+
+def test_native_ratio_requires_denominator_and_bound_source():
+    doc = validate_preview(export_preview(ratio_context()))
+    chart = doc['sections'][0]['components'][2]['options']
+    ratio = chart['ratios'][0]
+    del ratio['denominator']
+    with pytest.raises(PreviewError, match='missing fields: denominator'):
+        validate_preview(doc)
+    ratio['denominator'] = 'orders'
+    chart['dataset_id'] = None
+    with pytest.raises(PreviewError, match='require a bound'):
+        validate_preview(doc)
 
 
 def document():

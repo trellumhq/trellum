@@ -97,7 +97,7 @@ OPTIONS = {
                   'show_labels', 'header_context', 'result_presentation'},
     'BarChart': {'df', 'x', 'y', 'title', 'y_cols', 'y_labels', 'horizontal', 'stacked',
                  'net_color', 'dataset_id', 'static', 'y_format', 'sort', 'y_min', 'y_max',
-                 'show_labels', 'top_n', 'top_n_show_other', 'show_values', 'header_context'},
+                 'show_labels', 'top_n', 'top_n_show_other', 'show_values', 'header_context', 'ratios'},
     'StackedBar': {'df', 'x', 'y_cols', 'title', 'diverging', 'stack_tooltip_breakdown',
                    'value_format', 'dataset_id', 'static', 'stack_by', 'stack_by_options',
                    'line_cols', 'line_labels', 'normalize_toggle', 'stack_sort', 'max_stacks',
@@ -226,6 +226,22 @@ def _bar(opts, cols, bound_cols, p):
         fail(p+'.y_labels', 'one label required for each y column')
     if opts.get('y_min') is not None and opts.get('y_max') is not None and opts['y_min'] > opts['y_max']:
         fail(p+'.y_max', 'must be at least y_min')
+    if opts.get('ratios') is not None:
+        rp = p+'.ratios'
+        if opts.get('dataset_id') is None or opts.get('net_color') or opts.get('stacked') or len(set(ys)) != len(ys):
+            fail(rp, 'ratios require a bound, unstacked chart with distinct value columns')
+        labels = set()
+        for i, ratio in enumerate(array(opts['ratios'], rp, 8, 1)):
+            path = f'{rp}[{i}]'
+            fields = ('numerator', 'denominator', 'label')
+            obj(ratio, fields, path, fields)
+            for key in ('numerator', 'denominator'):
+                _column(cols, bound_cols, ratio[key], path+'.'+key, True)
+            label = ratio['label']
+            text(label, path+'.label')
+            if not label.strip() or label in labels:
+                fail(path+'.label', 'ratio label must be non-empty and unique')
+            labels.add(label)
 
 
 def _stacked_bar(opts, cols, bound_cols, p):

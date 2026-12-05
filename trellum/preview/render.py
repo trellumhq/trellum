@@ -28,6 +28,7 @@ from trellum.components.controls import Dropdown, Toggle
 from trellum.components.filterable import FilterBar
 from trellum.components.filters.date_range import DateRangeFilter
 from trellum.components.filters.dropdown import DropdownFilter
+from trellum.components.filters.slider import SliderFilter
 from trellum.components.filters.toggle import ToggleFilter
 from trellum.components.header import ReportHeader
 from trellum.components.kpis import KpiCard
@@ -45,7 +46,7 @@ _RUNTIME = ('storage', 'formatters', 'theme', 'chart_defaults', 'annotations',
             'aggregate', 'live_wrap', 'ui_handlers')
 _VENDOR = ('chart.umd.min.js', 'hammer.min.js', 'chartjs-plugin-zoom.min.js',
            'chartjs-plugin-annotation.min.js', 'chartjs-plugin-datalabels.min.js',
-           'slimselect.min.js')
+           'slimselect.min.js', 'nouislider.min.js')
 _VENDOR_DIR = Path(__file__).resolve().parents[1] / 'static' / 'vendor'
 
 _BOOTSTRAP = """
@@ -88,18 +89,18 @@ def render_preview(document) -> str:
     doc = validate_preview(document)
     sections = reconstruct(doc)
     ctx = RenderContext(DarkTheme, plain_text=True, filter_factories={
-        'dropdown': DropdownFilter, 'date_range': DateRangeFilter, 'toggle': ToggleFilter,
+        'dropdown': DropdownFilter, 'date_range': DateRangeFilter, 'toggle': ToggleFilter, 'slider': SliderFilter,
     })
     sections_html = ''.join(_render_section_list(sections, ctx))
     header = ReportHeader(name=doc['title'], subtitle=doc['subtitle']).render_html(ctx)
     # FilterBar's ordinary assets consult the extensible filter registry. The
     # restricted profile instead names these exact reviewed native plugins.
     types = ctx._seen_types - {FilterBar}
-    css, js = collect_asset_parts(types)
+    css, _ = collect_asset_parts(types)
     css = [(_VENDOR_DIR / 'slimselect.css').read_text(encoding='utf-8'),
+           (_VENDOR_DIR / 'nouislider.min.css').read_text(encoding='utf-8'),
            *css, ReportHeader.css(), Dropdown.css(), Toggle.css(),
-           load_css('components/filter_bar.css'), DateRangeFilter.css()]
-    js += [DropdownFilter.client_js(), DateRangeFilter.client_js(), ToggleFilter.client_js(), load_js('components/filter_bar.js')]
+           load_css('components/filter_bar.css'), DateRangeFilter.css(), SliderFilter.css()]
     css.append(load_css('review.css'))
     theme_css = DarkTheme.to_css_vars('[data-theme="trellum dark"]')
     base_css = load_css('base.css')
@@ -124,7 +125,8 @@ def render_preview(document) -> str:
         LineChart, BarChart, StackedBar, ComboChart, AreaChart, DoughnutChart,
         Panel, Section,
     })
-    fixed_js += [DropdownFilter.client_js(), DateRangeFilter.client_js(), ToggleFilter.client_js(), load_js('components/filter_bar.js')]
+    fixed_js += [DropdownFilter.client_js(), DateRangeFilter.client_js(), ToggleFilter.client_js(),
+                 SliderFilter.client_js(), load_js('components/filter_bar.js')]
     assets = '\n'.join(_script(source) for source in fixed_js)
     interaction = native_overlay_js()
     init = _script('window._fwHasHost=false;window._chartInstances={};window._fwRenderers={};')

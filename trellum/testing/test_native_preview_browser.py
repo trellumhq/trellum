@@ -4,7 +4,7 @@ from playwright.sync_api import expect, sync_playwright
 
 from trellum.components import Section
 from trellum.preview import export_preview, render_preview
-from trellum.testing.test_native_preview import HOSTILE, synthetic_context
+from trellum.testing.test_native_preview import HOSTILE, ratio_context, synthetic_context
 
 
 def _open(browser, width=1600, height=900):
@@ -20,6 +20,30 @@ def _open(browser, width=1600, height=900):
 
 def _values(page):
     return page.evaluate('Object.values(window._chartInstances)[0].data.datasets[0].data')
+
+
+def test_native_ratio_bar_reaggregates_after_discount_slider_filter():
+    from trellum.preview.worker import prepare
+
+    html = prepare(export_preview(ratio_context()))['html']
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page()
+        errors, requests = [], []
+        page.on('pageerror', lambda exc: errors.append(str(exc)))
+        page.on('request', lambda request: requests.append(request.url))
+        page.route('**/*', lambda route: route.abort())
+        page.set_content(html, wait_until='load')
+        page.wait_for_function('() => window._fwPreviewReady === true')
+        assert _values(page) == [0.4, None]
+        minimum = page.get_by_role('slider', name='Discount % minimum')
+        minimum.press('End')
+        page.wait_for_function('() => Object.values(window._chartInstances)[0]?.data.datasets[0].data[0] === 0.375')
+        assert _values(page) == [0.375, None]
+        page.locator('select.fw-dropdown').evaluate('el => el._fwSlimSelect.setSelected(["Direct"])')
+        page.wait_for_function('() => !Object.values(window._chartInstances)[0]?.data.labels.length')
+        assert requests == [] and errors == []
+        browser.close()
 
 
 def test_native_linked_filter_chart_table_and_hostile_text(tmp_path):

@@ -47,14 +47,14 @@ Default options outside the profile retain their ordinary default semantics.
 | Native object | Version 1 options |
 |---|---|
 | `DataSource` | Unique source `id` and actual `df`; inline snapshots only |
-| `FilterBar` | `dataset_id`, actual `df`, 1–8 filter dictionaries, and optional `propagate_to` (list of target `dataset_id`s). Dropdown: `column`, optional `type="dropdown"`, `label`, `multi`, `default_empty`. Toggle: `column`, `type="toggle"`, optional `label`, `default`. Date range: `column`, `type="date_range"`, optional `label`, `default_days` (1–36600). Dropdown/toggle columns must be string/date; date ranges require date columns. Choices and date bounds come from the actual filter frame. |
+| `FilterBar` | `dataset_id`, actual `df`, 1–8 filter dictionaries, and optional `propagate_to` (list of target `dataset_id`s). Dropdown: `column`, optional `type="dropdown"`, `label`, `multi`, `default_empty`. Toggle: `column`, `type="toggle"`, optional `label`, `default`. Date range: `column`, `type="date_range"`, optional `label`, `default_days` (1–36600). Numeric range slider: `column`, `type="slider"`, optional `label`, `format` (number, currency, percent), and `default_min`/`default_max` within the measured range. Dropdown/toggle columns must be string/date; date ranges require date columns. Choices and bounds come from the actual filter frame. |
 | `Section` | `title`, native `children`, `collapsible`, `default_collapsed`; authored anchors are unsupported |
 | `Panel` | Optional `title` and native `children` |
 | `Grid` | Native `children`, `columns` (1–4), `card`, `min_width` (0–1200 px), `show_titles`, `show_controls`, `color_cycle=None\|"theme"` |
 | `KpiRow` | 1–12 dictionary specs; optional `dataset_id`, `static`, `mobile_collapse` (0–12), `live_context`. Specs: `label`, optional `format`, `alignment="left"\|"center"`, `full_number`, `precision` (0–6), `sub`; either numeric/null `value`, or bound `agg="sum"\|"abssum"\|"count"\|"ratio"` with `column` for sums or `numerator`/`denominator` for ratios. Default aggregation is sum. |
 | `LineChart` | Actual `df`, `x`, 1–8 numeric `y` columns; optional `title`, `dataset_id`, `static`, `y_labels`, `colors`, `show_legend`, `show_labels`, `y_format`, finite `y_min`/`y_max`, `tension` (0–1), `height="compact"\|"balanced"\|"roomy"`, `header_context`, `result_presentation` |
 | `AreaChart` | Actual `df`, `x`, 1–8 numeric `y` columns; optional `title`, `dataset_id`, `static`, `y_labels`, `colors`, `stacked`, `show_legend`, `show_labels`, `y_format`, finite `y_min`/`y_max`, `tension` (0–1), `height`, `header_context`, `result_presentation` |
-| `BarChart` | Actual `df`, `x`, 1–8 numeric `y` columns; optional `title`, `dataset_id`, `static`, `y_labels`, `colors`, `horizontal`, `stacked`, `show_legend`, `show_labels`, `y_format`, finite `y_min`/`y_max`, `height`, `header_context`, `result_presentation` |
+| `BarChart` | Actual `df`, `x`, 1–8 numeric `y` columns; optional `title`, `dataset_id`, `static`, `y_labels`, `colors`, `horizontal`, `stacked`, `show_legend`, `show_labels`, `y_format`, finite `y_min`/`y_max`, `height`, `header_context`, `result_presentation`. A bound, unstacked bar chart can specify 1–8 `ratios` with numeric `numerator` and `denominator` columns and a unique `label`. The chart divides the filtered sums. |
 | `StackedBar` | Actual `df`, `x`, `series` or 1–8 `y` columns (plus `value` when long-format); optional `title`, `dataset_id`, `static`, `colors`, `normalize_toggle`, `show_legend`, `show_labels`, `y_format`, `height`, `header_context`, `result_presentation` |
 | `ComboChart` | Actual `df`, `x`, `bar_y`, `line_y`; optional `title`, `dataset_id`, `static`, `bar_label`, `line_label`, `bar_color`, `line_color`, `bar_format`, `line_format`, `show_legend`, `height`, `header_context`, `result_presentation` |
 | `DoughnutChart` | Actual `df`, `labels`, `values`; optional `title`, `dataset_id`, `static`, `colors`, `show_legend`, `value_format`, `cutout`, `height`, `header_context`, `result_presentation` |
@@ -79,7 +79,7 @@ components or headers, KpiCard objects inside a KpiRow, metric claims, custom
 output, scopes, chunks, LiveDataSource/live queries,
 cascading or custom filter plugins, numeric/boolean dropdowns, supplied filter
 options/placeholders/presets,
-chart ratios/splits/annotations/trends, table drill-down, table format/style
+ratio options on other chart types, chart splits/annotations/trends, table drill-down, table format/style
 maps and authored CSS or callbacks. This profile does not support every Trellum
 component or every ordinary component option.
 

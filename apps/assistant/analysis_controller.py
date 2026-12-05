@@ -102,11 +102,13 @@ def _revision_request(fresh, revision, identity, config, query_ids, context):
         pk__in=[p['id'] for p in query_pins], studio=current, org_id=current.org_id, user=user, session=conversation)}
     from . import table_reports
     table = table_reports.mount(source, pins, conversation)
+    dataset = table_reports.mount_dataset(source, pins, studio=current, actor=user, session=conversation)
+    report_snapshots = [snapshot for snapshot in (table, dataset) if snapshot is not None]
     total = 0
-    if table is not None:
-        path, data = table
-        total = len(data)
-        require(len(query_pins) < MAX_SNAPSHOTS and total <= MAX_SNAPSHOT_BYTES, Code.LIMIT)
+    require(len(query_pins) + len(report_snapshots) <= MAX_SNAPSHOTS, Code.LIMIT)
+    for path, data in report_snapshots:
+        total += len(data)
+        require(total <= MAX_SNAPSHOT_BYTES, Code.LIMIT)
         files.append(InputFile(path, hashlib.sha256(data).hexdigest(), data))
     for pin in query_pins:
         row = rows.get(pin['id'])

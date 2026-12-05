@@ -215,6 +215,92 @@ def test_private_snapshot_uses_projected_cells_and_rechecks_generation(box, repo
         tools.mutate(box, table_reports.NAME, identity)
 
 
+def test_built_report_dataset_builds_filterable_ratio_from_complete_rows(box, report_row, settings, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from apps.assistant import table_reports
+    from apps.assistant.analysis_controller import _revision_request
+    from apps.runner.analysis_backend import Identity, Limits
+    from trellum.preview.build import build_preview
+
+    settings.TRELLUM_GROUNDED_CHAT_ORGS = [str(box.studio.org_id)]
+    artifact = box.studio.output_dir / report_row.slug / "data.json"
+    artifact.parent.mkdir(parents=True, exist_ok=True)
+    dataset = {"_cols": ["category", "channel", "returned", "orders_n", "extra"],
+               "_dict": {"category": ["Footwear", "Tops"], "channel": ["Direct", "Email"]},
+               "_data": [[0, 0, 1, 1, "unused"]] * 200 + [[1, 1, 0, 1, "unused"]] * 41}
+    artifact.write_text(json.dumps({"_ds_orders": dataset}), encoding="utf-8")
+    generator = """import pandas as pd
+from trellum import BaseReport
+from trellum.components import BarChart, DataSource, FilterBar
+from .report_input import load_snapshot
+
+class ExampleReport(BaseReport):
+    def generate(self, ctx):
+        snapshot = load_snapshot()
+        frame = pd.DataFrame(snapshot["rows"], columns=snapshot["columns"])
+        ctx.add_section("Returns", [
+            DataSource("orders", frame),
+            FilterBar("orders", frame, filters=[{"column": "channel"}]),
+            BarChart(frame, x="category", y="returned", title="Return Rate by Category", dataset_id="orders",
+                     ratios=[{"numerator": "returned", "denominator": "orders_n", "label": "Return Rate"}],
+                     y_format="percent"),
+        ])
+"""
+    args = {"files": [{**FILES[0], "content": generator}, FILES[1]],
+            "report_dataset": {"slug": report_row.slug, "dataset_id": "orders", "columns": dataset["_cols"][:-1]}}
+    saved = json.loads(box.execute("create_private_source", args))
+    files = work.read_revision(saved["work_id"], saved["revision_id"], **ctx(box))["files"]
+    assert "Footwear" not in str(files)
+    renamed = edit(box, saved, [{**f, "content": f["content"].replace("name: Example", "name: Returns")} for f in files])
+    rev = WorkRevision.objects.get(pk=renamed["revision_id"])
+    fresh = SimpleNamespace(work_id=rev.work_id, input_revision_id=rev.pk, kind="report")
+    profile = SimpleNamespace(limits=Limits(), image="trellum@sha256:" + "a" * 64, profile_id="test")
+    config = SimpleNamespace(profile=profile)
+    identity = Identity(uuid.uuid4(), uuid.uuid4(), 1)
+    _, request, _ = _revision_request(fresh, rev, identity, config, (), ctx(box))
+    for item in request.files:
+        path = tmp_path / item.path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(item.data)
+    monkeypatch.setenv("TRELLUM_SNAPSHOTS_DIR", str(tmp_path / "snapshots"))
+    document = json.loads(build_preview(tmp_path / "reports" / "example"))
+    assert document["title"] == "Returns"
+    assert document["datasets"][0]["rows"] == [["Footwear", "Direct", 1, 1]] * 200 + [["Tops", "Email", 0, 1]] * 41
+    source, filters, chart = document["sections"][0]["components"]
+    assert filters["options"]["dataset_id"] == chart["options"]["dataset_id"] == source["options"]["id"]
+    assert chart["options"]["ratios"] == [{"numerator": "returned", "denominator": "orders_n", "label": "Return Rate"}]
+    with pytest.raises(work.WorkError, match="cannot be published"):
+        table_reports.private_only(rev)
+    with pytest.raises(PermissionDenied):
+        table_reports.mount_dataset(rev.content, [], **ctx(box))
+
+    artifact.write_text(json.dumps({"_ds_orders": dataset, "_chunk_manifests": {"orders": {}}}), encoding="utf-8")
+    with pytest.raises(work.WorkError, match="dataset is chunked"):
+        table_reports.mount_dataset(rev.content, rev.provenance, **ctx(box))
+    Report.objects.filter(pk=report_row.pk).update(last_built_at=timezone.now())
+    with pytest.raises(PermissionDenied):
+        _revision_request(fresh, rev, identity, config, (), ctx(box))
+
+
+def test_built_report_dataset_requires_visible_current_report_and_report_turn(box, report_row, settings):
+    settings.TRELLUM_GROUNDED_CHAT_ORGS = [str(box.studio.org_id)]
+    args = {"files": FILES, "report_dataset": {"slug": report_row.slug, "dataset_id": "orders", "columns": ["category"]}}
+    box.workspace_source_first = True
+    schema = next(s for s in box.schemas if s["name"] == "create_private_source")
+    assert "report_dataset" not in schema["input_schema"]["properties"]
+    with pytest.raises(PermissionDenied, match="report-backed"):
+        tools.mutate(box, "create_private_source", args)
+    box.workspace_source_first = False
+    schema = next(s for s in box.schemas if s["name"] == "create_private_source")
+    assert "report_dataset" in schema["input_schema"]["properties"]
+    Report.objects.filter(pk=report_row.pk).update(audience=Report.AUDIENCE_PRIVATE)
+    settings.TRELLUM_REPORT_SCOPED_ACCESS_READY = False
+    with pytest.raises(PermissionDenied):
+        tools.mutate(box, "create_private_source", args)
+    assert not WorkRevision.objects.exists()
+
+
 @pytest.mark.parametrize("change, message", [
     ("filter", "Preserve"), ("date", "Preserve"), ("measure", "Preserve"),
     ("undeclared", "declared"), ("missing_keys", "complete"), ("truncated", "complete"),

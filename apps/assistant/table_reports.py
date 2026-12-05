@@ -1,7 +1,9 @@
-"""Private report inputs from an exact reviewed query. No cell values in saved source."""
+"""Private report inputs from reviewed results and built datasets."""
 import json
+import re
 import uuid
 from decimal import Decimal
+from pathlib import PurePosixPath
 
 from django.conf import settings
 from django.core.exceptions import PermissionDenied
@@ -14,6 +16,10 @@ ROOT = "reports/query-result/"
 INPUT = ROOT + "result_input.py"
 MARKER = "# Trellum private table input: "
 SQL_MARKER = "# Trellum private PostgreSQL table input: "
+DATASET_MARKER = "# Trellum private report dataset input: "
+DATASET_INPUT = "report_input.py"
+MAX_DATASET_BYTES = 2 * 1024 * 1024
+MAX_DATASET_ROWS = 20_000
 SOURCE = """import pandas as pd
 from trellum import BaseReport
 from trellum.components import DataTable
@@ -56,6 +62,101 @@ def report_version(studio, slug):
 def snapshot_pin(recipe):
     return {"id": f"table:{recipe['report']['id']}:{work.digest(recipe)[:32]}",
             "policy": recipe["report"]["version"]}
+
+
+def dataset_available(toolbox):
+    return enabled(toolbox) and not getattr(toolbox, "workspace_source_first", False)
+
+
+def bind_dataset(toolbox, selection, files, context):
+    """Save a metadata-only binding to the same report build the actor can read."""
+    if not dataset_available(toolbox):
+        raise PermissionDenied("Built report inputs require a report-backed workspace turn.")
+    if type(selection) is not dict or set(selection) != {"slug", "dataset_id", "columns"}:
+        raise work.WorkError("Select a built report, dataset, and its required columns.")
+    slug, dataset_id, columns = (selection[k] for k in ("slug", "dataset_id", "columns"))
+    if (type(slug) is not str or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,99}", slug)
+            or type(dataset_id) is not str or not 1 <= len(dataset_id) <= 200
+            or type(columns) is not list or not 1 <= len(columns) <= 16
+            or any(type(c) is not str or not 1 <= len(c) <= 200 for c in columns)
+            or len(set(columns)) != len(columns)):
+        raise work.WorkError("Select up to sixteen named columns from one built report dataset.")
+    paths = {PurePosixPath(f["path"]) for f in files}
+    generators = [p for p in paths if p.name == "generator.py"]
+    if (work.source_kind(files) != "report" or len(generators) != 1
+            or generators[0].with_name("report.yaml") not in paths
+            or any(p.name == DATASET_INPUT for p in paths)):
+        raise work.WorkError("Provide one private report with generator.py and report.yaml. The server provides report_input.py.")
+    version = report_version(context["studio"], slug)
+    if not version:
+        raise work.WorkError("The source report output is unavailable.")
+    recipe = {**selection, "report": version}
+    pin = snapshot_pin(recipe)
+    authoring_access.authorize([pin], **context)
+    key = uuid.UUID(work.digest(recipe)[:32])
+    loader = (DATASET_MARKER + answer_review.encoded(recipe) + "\n"
+              "import json\nimport os\nfrom pathlib import Path\n\n\n"
+              "def load_snapshot():\n"
+              f'    path = Path(os.environ["TRELLUM_SNAPSHOTS_DIR"]) / "{key}.json"\n'
+              '    return json.loads(path.read_text(encoding="utf-8"))\n')
+    return [*files, {"path": str(generators[0].with_name(DATASET_INPUT)), "content": loader}], pin
+
+
+def mount_dataset(source, pins, *, studio, actor, session):
+    """Resolve the pinned projection using the authorized, complete served artifact."""
+    items = [f["content"] for f in source if PurePosixPath(f["path"]).name == DATASET_INPUT
+             and f["content"].startswith(DATASET_MARKER)]
+    if not items:
+        return None
+    try:
+        header = items[0].partition("\n")[0]
+        if len(items) != 1 or len(header) > 24_000:
+            raise ValueError
+        recipe = json.loads(header[len(DATASET_MARKER):])
+        pin = snapshot_pin(recipe)
+    except (TypeError, ValueError, KeyError, RecursionError):
+        raise work.WorkError("Restore the server-generated report input from the original draft.") from None
+    if pin not in pins:
+        raise PermissionDenied("This revision has no access to the selected report dataset.")
+    context = dict(studio=studio, actor=actor, session=session)
+    authoring_access.authorize([pin], **context)
+    from apps.core import storage
+    from apps.reports.quarantine import deny
+    from .tools import AssistantToolbox
+    slug = recipe["slug"]
+    deny(studio, slug)
+    build = storage.summary_build_identity(studio, slug)
+    try:
+        raw = storage.read_summary_artifact(studio, slug, "data.json", build=build,
+                                            max_bytes=MAX_DATASET_BYTES, scope=True)
+    except (OSError, ValueError):
+        raise work.WorkError("The built report snapshot is unavailable or exceeds the 2 MiB input limit.") from None
+    try:
+        data = json.loads(raw)
+        if recipe["dataset_id"] in data.get("_chunk_manifests", {}):
+            raise work.WorkError("This report dataset is chunked. A private snapshot requires the complete dataset in data.json.")
+        payload = data["_ds_" + recipe["dataset_id"]]
+        if len(payload["_data"]) > MAX_DATASET_ROWS:
+            raise work.WorkError("The built report dataset exceeds the private input row limit.")
+        frame = AssistantToolbox._decode_dataset(payload)
+        if not frame.columns.is_unique:
+            raise work.WorkError("Select a built dataset with unique column names.")
+        frame = frame[recipe["columns"]]
+        rows = frame.astype(object).where(frame.notna(), None).values.tolist()
+        if any(isinstance(v, (list, dict)) for row in rows for v in row):
+            raise work.WorkError("Select scalar value columns for the private report.")
+        blob = answer_review.encoded({"columns": recipe["columns"], "rows": rows}).encode()
+    except work.WorkError:
+        raise
+    except (KeyError, AttributeError, ValueError, TypeError, RecursionError, IndexError):
+        raise work.WorkError("The selected dataset or columns are unavailable in the built report's data.json.") from None
+    if len(blob) > MAX_DATASET_BYTES:
+        raise work.WorkError("The selected columns exceed the private snapshot size limit.")
+    if build != storage.summary_build_identity(studio, slug):
+        raise work.WorkError("The source report changed while reading it. Open its latest build.")
+    deny(studio, slug)
+    authoring_access.authorize([pin], **context)
+    return f"snapshots/{uuid.UUID(work.digest(recipe)[:32])}.json", blob
 
 
 def private_only(revision):

@@ -85,6 +85,8 @@ _REPORT_FOLLOWUP = re.compile(
     r"\b(?:it|its|them|those|instead)\b|\b(?:this|that|same) (?:one|view|table|chart|result|breakdown)\b|"
     r"\b(?:this|that)\s*(?:[.?!]|$)|\b(?:this|that) (?:into|a)\b|"
     r"^(?:and |what about |how about |split |break (?:down|out) |add |remove |filter |group |sort )", re.I)
+_REPORT_CONFIRMATION = re.compile(
+    r"(?:yes|yeah|sure|okay|ok)(?:[,.!]?\s+(?:good idea|please|go ahead|do that|that works))?[.!]?", re.I)
 
 
 def workspace_route(toolbox, message, refs):
@@ -103,7 +105,7 @@ def workspace_route(toolbox, message, refs):
                 entry.get("role") == "tool" and entry.get("tool_use_id") in ids
                 and (entry.get("provenance") or {}).get("kind") in {"report_query", "metric_query"}
                 for entry in state.get("transcript", [])[-200:])
-        followup = bool(previous and _REPORT_FOLLOWUP.search(text))
+        followup = bool(previous and (_REPORT_FOLLOWUP.search(text) or _REPORT_CONFIRMATION.fullmatch(text)))
         state.pop("_private_edit_work_id", None)
         if re.match(r"^(?:(?:please|can you|could you)\s+)*(?:add|remove|change|edit|rename|replace|move)\b", text, re.I):
             transcript = state.get("transcript", [])

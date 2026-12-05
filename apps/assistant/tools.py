@@ -609,13 +609,17 @@ class AssistantToolbox:
 
     @property
     def schemas(self) -> list[dict]:
-        from . import private_runtime
+        from . import private_runtime, table_reports
         runtime_active = private_runtime.get_runtime() is not None
         out = []
         for s in TOOL_SCHEMAS + [schema for schema, _ in self._extra.values()]:
             if not self.allowed(s):
                 continue
             item = {k: s[k] for k in _SCHEMA_KEYS}
+            if item["name"] == "create_private_source" and not table_reports.dataset_available(self):
+                schema = item["input_schema"]
+                item["input_schema"] = {**schema, "properties": {
+                    key: value for key, value in schema["properties"].items() if key != "report_dataset"}}
             if runtime_active and item["name"] == "run_private_source":
                 item["description"] = (
                     "Execute an exact saved private source revision in the isolated sandbox. "

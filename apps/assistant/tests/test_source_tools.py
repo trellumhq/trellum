@@ -541,6 +541,19 @@ def test_workspace_report_selection_and_scope(source_context):
     assert resumed.workspace_source_first
 
 
+def test_workspace_report_confirmation_keeps_report_routing(source_context):
+    from apps.reports.models import Report
+
+    box = toolbox(source_context)
+    Report.objects.create(studio=box.studio, slug="store-health", name="Store Health", present_in_scan=True)
+    for message in ("I want to edit the sales report and add another chart", "store health", "yes good idea"):
+        source_tools.workspace_route(box, message, [])
+        assert not box.workspace_source_first
+        assert "get_report_details" in {tool["name"] for tool in box.schemas}
+    source_tools.workspace_route(box, "How are sales this week?", [])
+    assert box.workspace_source_first
+
+
 @pytest.mark.parametrize("pilot", [True, False])
 def test_workspace_source_tools_with_no_grant_and_no_report_fallback(source_context, fake_llm, login, settings, pilot):
     studio, actor, session, grant = source_context
