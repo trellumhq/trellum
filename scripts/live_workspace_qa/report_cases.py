@@ -287,23 +287,29 @@ async def tab_isolation(h):
     preservation(h, data, prior)
     rules = defaults(h)
     cp = h.checkpoint("A08")
-    tabs = h.locate("#privateReportTabs")
-    old_tab = tabs.get_by_role("tab", name=cp["title"], exact=True)
-    if not await old_tab.is_visible():
+
+    async def select_report(checkpoint):
         await h.sidebar()
-        await h.locate(f'#privateWorkList button[data-work="{cp["work"]}"]').click()
-    else:
-        await old_tab.click()
+        await h.locate(f'#privateWorkList button[data-work="{checkpoint["work"]}"]').click()
+        await expect(h.locate("#privateReportVersion")).to_contain_text(
+            re.compile(rf"\bPreview v{checkpoint['number']}\b"))
+        await rendered(h)
+        require(conversation_identity(h.page.url) == (checkpoint["sid"], checkpoint["work"]),
+                "Selected the wrong private report")
+
+    await select_report(cp)
+    await select_filter(h, "device", "All")
     await chart_matches(h, rules, split=True)
     await select_filter(h, "device", "Mobile")
     await chart_matches(h, {**rules, "device": "Mobile"}, split=True)
-    await tabs.get_by_role("tab", name=latest["title"], exact=True).click()
+    await select_report(latest)
+    await select_filter(h, "device", "All")
     await chart_matches(h, rules, split=True)
     await select_filter(h, "device", "Desktop")
     await chart_matches(h, {**rules, "device": "Desktop"}, split=True)
-    await old_tab.click()
+    await select_report(cp)
     await chart_matches(h, {**rules, "device": "Mobile"}, split=True)
-    await tabs.get_by_role("tab", name=latest["title"], exact=True).click()
+    await select_report(latest)
     await chart_matches(h, {**rules, "device": "Desktop"}, split=True)
 
 

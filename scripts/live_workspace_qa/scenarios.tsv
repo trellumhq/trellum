@@ -29,7 +29,7 @@ F04	Adjust numeric discount slider	Chart matches filtered numeric bounds and ope
 F05	Change date range	Exact requested inclusive dates and correct visible weighted rates
 F06	Combine device/channel/category/date filters	Intersection applied; no fanout or stale totals
 F07	Reset all filters	Original values and category set restored
-F08	Compare filters across two report tabs	Per-report state isolated; switching restores each selection
+F08	Compare filters across two sidebar reports	Per-report state isolated; switching restores each selection
 L01	Navigate away while real model reply is active	No leave warning; accepted work continues; return restores final answer
 L02	Reload while a source read is pending	Same query/result resumed; original prompt occurs once
 L03	Navigate away while private build is pending	Same run and revision finish; preview restored without duplicate build
