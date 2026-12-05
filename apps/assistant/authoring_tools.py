@@ -487,12 +487,13 @@ def execute(toolbox, name, args):
                     "Private report previews use the native preview profile. "
                     "Use ONLY these 14 native components with these exact keyword names:\n"
                     "- DataSource(id='...', df=df)  # must precede its consumers in tree order\n"
-                    "- FilterBar(dataset_id='...', df=df, filters=[{'column':'...','type':'date_range'|'dropdown'|'toggle','label':'...'}], propagate_to={'other_ds': {'src_col': 'dst_col'}})\n"
+                    "- FilterBar(dataset_id='...', df=df, filters=[{'column':'...','type':'date_range'|'dropdown'|'toggle'|'slider','label':'...'}], propagate_to={'other_ds': {'src_col': 'dst_col'}})  # slider needs a varying numeric column; optional format='number'|'currency'|'percent'\n"
                     "- KpiRow(kpis=[{'label':'...','column':'...','agg':'sum'|'abssum'|'count','format':'currency'|'number'|'percent','precision':0,'sub':'...'} "
                     "or {'label':'...','agg':'ratio','numerator':'...','denominator':'...','format':'percent','precision':2,'sub':'...'} "
                     "or {'label':'...','value':123,'format':'...','sub':'...'}], dataset_id='...', static=False)  # parameter is kpis=, NOT metrics=; dicts only, NOT KpiCard\n"
                     "- LineChart(df=df, x='...', y=['col'], y_labels=['Label'], title='...', dataset_id='...', colors=['#RRGGBB'], y_format='currency'|'percent'|'number', height='compact'|'balanced'|'roomy', header_context='...')  # y_labels is a list of strings matching y, NOT a dict\n"
                     "- BarChart(df=df, x='...', y='col', title='...', y_cols=[...], y_labels=[...], horizontal=False, stacked=False, net_color=False, dataset_id='...', y_format='number'|'currency'|'percent', sort='desc'|'asc', top_n=10, show_labels=False, show_values=True, header_context='...')\n"
+                    "  For ratios of filtered sums use dataset_id and ratios=[{'numerator':'numeric_col','denominator':'numeric_col','label':'...'}] on an unstacked BarChart.\n"
                     "- StackedBar(df=df, x='...', y_cols=['col'], title='...', dataset_id='...', stack_by='dim_col', stack_by_options={'Label':'col'}, normalize_toggle=True, value_format='number'|'currency'|'percent', show_totals=False, header_context='...')\n"
                     "- ComboChart(df=df, x='...', bar_cols=['col1'], line_cols=['col2'], title='...', bar_labels=['...'], line_labels=['...'], bar_format='number', line_format='percent', left_axis_label='...', right_axis_label='...', dataset_id='...', header_context='...')\n"
                     "- AreaChart(df=df, x='...', y=['col'], title='...', y_labels=['...'], stacked=True, dataset_id='...', y_format='number'|'currency'|'percent', header_context='...')\n"
@@ -505,7 +506,7 @@ def execute(toolbox, name, args):
                     "Set report subtitle via ctx.header_meta['subtitle'] = '...' (report title comes from report.yaml name). "
                     "Currency formatting: format='currency' / y_format='currency' ALWAYS prefixes '$' (USD). For EUR, GBP, or other non-USD currencies, use format='number' / y_format='number' and put the currency code (e.g. 'EUR') in the KPI label/sub and chart header_context. "
                     "Date columns: FilterBar date_range REQUIRES typed Python date objects (df['day'] = pd.to_datetime(df['day']).dt.date), NOT plain strings. "
-                    "Unsupported in native preview: RawHTML, header_summary, category_colors, annotations, trend_line, ratios on LineChart/BarChart, custom themes."
+                    "Unsupported in native preview: RawHTML, header_summary, category_colors, annotations, trend_line, ratios on LineChart, custom themes."
                 )
                 parts = []
                 for sub in ("analyst", "design", "generator", "components", "report-yaml"):
