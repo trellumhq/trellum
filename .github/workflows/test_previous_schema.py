@@ -124,7 +124,7 @@ def test_frozen_flakes_still_apply_with_runtime_routing(monkeypatch, lane):
 def test_frozen_ui_exception_requires_same_failure_and_passing_current_case(tmp_path):
     import xml.etree.ElementTree as ET
 
-    import frozen_ui_assertions as ui
+    import frozen_assertions as ui
 
     node = next(iter(ui.KNOWN["v0.13.0"]))
     path, name = node.split("::")

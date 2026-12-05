@@ -1,9 +1,9 @@
-"""Recognize exact UI assertions reproduced on both schemas by an untouched tag."""
+"""Recognize exact non-schema assertions reproduced on both schemas by an untouched tag."""
 import sys
 import xml.etree.ElementTree as ET
 
 
-def frozen_browser_cases():
+def release_cases():
     native = "apps/core/tests/test_native_page_feedback.py"
     navigation = "apps/core/tests/test_navigation_foundation.py"
     cases = {
@@ -11,6 +11,11 @@ def frozen_browser_cases():
             101, "Locator expected to have count '0'", "Actual value: 1", '[data-console-native-pending]',
         )
     }
+    # Import cost only: the frozen subprocess has already passed Django and
+    # worker system checks by the time it reports these two loaded packages.
+    cases["apps/core/tests/test_startup_imports.py::test_web_and_worker_startup_do_not_load_pandas"] = (
+        43, "loaded at startup: pandas,numpy", "assert 'pandas,numpy' == ''",
+    )
     for width in (390, 1440):
         for engine in ("chromium", "webkit"):
             cases[f"{navigation}::test_rendered_navigation_delay_guard_history_and_native_feedback[{width}-{engine}]"] = (
@@ -27,7 +32,7 @@ def frozen_browser_cases():
     return cases
 
 
-KNOWN = {"v0.13.0": frozen_browser_cases()}
+KNOWN = {"v0.13.0": release_cases()}
 
 
 def cases(report):

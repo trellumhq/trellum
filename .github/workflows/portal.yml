@@ -624,7 +624,7 @@ jobs:
           fi
           # Reproduce every failure on the frozen tag's own schema. Only a
           # recognized assertion reproduced on both schemas can proceed.
-          check="$GITHUB_WORKSPACE/.github/workflows/frozen_ui_assertions.py"
+          check="$GITHUB_WORKSPACE/.github/workflows/frozen_assertions.py"
           python "$check" --failed /tmp/upgraded.xml >/tmp/frozen-failed-cases
           TRELLUM_TEST_DB_NAME=test_previous_baseline \
           TRELLUM_PREVIOUS_SCHEMA_TEST_DB=test_previous_baseline \
