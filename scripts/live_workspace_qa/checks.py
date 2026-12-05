@@ -16,6 +16,7 @@ from playwright.async_api import expect
 from browser import Blocked, require, save
 
 REQUIRED = {"event_date", "channel", "device", "country", "category", "discount_pct", "returned", "orders_n"}
+REPORT_FRAME = "#privateReportPane:not(.is-opening) #privateReportFrame iframe:only-of-type"
 
 
 def unpack(payload, dataset):
@@ -109,7 +110,7 @@ def defaults(h):
 
 
 def report_frame(h):
-    return h.page.frame_locator("#privateReportFrame iframe")
+    return h.page.frame_locator(REPORT_FRAME)
 
 
 async def rendered(h):
@@ -286,10 +287,10 @@ async def open_revision(h, checkpoint, *, current_page=False, kept=False):
         await h.navigate(h.link(checkpoint["sid"], **query))
     await expect(h.locate("#privateReportPane")).to_be_visible(timeout=45000)
     await expect(h.locate("#privateReportVersion")).to_contain_text(re.compile(rf"\bPreview v{checkpoint['number']}\b"))
-    await expect(h.locate("#privateReportFrame iframe")).to_be_visible(timeout=45000)
+    await expect(h.locate(REPORT_FRAME)).to_be_visible(timeout=45000)
     require(conversation_identity(h.page.url) == (checkpoint["sid"], checkpoint["work"]),
             "Wrong conversation or work rendered")
-    src = await h.locate("#privateReportFrame iframe").get_attribute("src")
+    src = await h.locate(REPORT_FRAME).get_attribute("src")
     # Preview is rendered from a blob or srcdoc in some versions. The work URL and version label bind it.
     if src and "/previews/" in src:
         require(checkpoint["preparation"] in src, "Wrong prepared output rendered")
