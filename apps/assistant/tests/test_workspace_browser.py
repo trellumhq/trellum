@@ -1606,6 +1606,37 @@ def test_report_overlay_persistence_height_minimize_scroll_and_live_refresh(work
 
 
 @pytest.mark.django_db(transaction=True)
+def test_double_click_send_preserves_turn_and_separate_stop(workspace_browser):
+    page, base, chat, turns, errors = workspace_browser
+    held, cancelled = [], []
+
+    def hold_turn(route):
+        if (route.request.post_data_json or {}).get('cancel_turn'):
+            cancelled.append(route.request.post_data_json)
+            route.fulfill(json={'cancelled': True})
+        else:
+            held.append(route)
+
+    page.route(f'**/sessions/{chat.pk}/message', hold_turn)
+    page.goto(base + f'/chat?conversation={chat.pk}')
+    page.locator('#assistantInput').fill('Keep this reply running')
+    page.locator('#assistantSend').dblclick()
+    expect(page.locator('#assistantSend')).to_have_text('Stop')
+    expect(page.locator('.assistant-msg.user').filter(has_text='Keep this reply running')).to_have_count(1)
+    assert len(held) == 1
+    assert cancelled == []
+    with page.expect_response(lambda response: response.url.endswith(f'/sessions/{chat.pk}/message')
+                              and (response.request.post_data_json or {}).get('cancel_turn')) as stopped:
+        page.locator('#assistantSend').click()
+    assert stopped.value.status == 200
+    expect(page.locator('#assistantSend')).to_have_text('Send')
+    # The explicit subsequent click still invokes the real cancellation endpoint.
+    assert cancelled == [{'cancel_turn': True, 'purpose': 'workspace'}]
+    page.unroute(f'**/sessions/{chat.pk}/message')
+    assert errors == []
+
+
+@pytest.mark.django_db(transaction=True)
 def test_clicking_active_chat_mid_stream_keeps_stream_alive(workspace_browser):
     page, base, chat, turns, errors = workspace_browser
     held = []

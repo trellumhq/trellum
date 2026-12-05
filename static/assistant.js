@@ -3259,6 +3259,8 @@
     }
 
     function send(fromEnter) {
+        // The second click of Send must not become Stop after the first starts work.
+        if (fromEnter && fromEnter.detail > 1) return;
         if (sessionLoading || decisionPending) return;
         if (_source) {
             cancelSource();
