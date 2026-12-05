@@ -569,7 +569,7 @@ def build_system_prompt(toolbox, now=None) -> list:
                 "For a refreshable report based on those, use an equivalent authorized source query, "
                 "verify it matches, or explain which input is missing. Never invent a binding. "
                 "For an edit such as 'add a chart to that report', prefer the selected draft; "
-                "otherwise use the most recent report draft when the request refers to it. "
+                "otherwise use the previous turn's unambiguous draft result, or ask which draft. "
                 "For a title change use rename_private_report(work_id, expected_revision, title) directly, then "
                 "run_private_source on its returned revision. Preserve its slug, source files, charts and data. "
                 "For other edits, if the target is ambiguous, ask which draft. Read its exact private revision, "

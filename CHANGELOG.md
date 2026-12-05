@@ -24,6 +24,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed
 
+- Follow-up report edits retain the selected private work and append revisions, including when a chart needs more columns from its original report dataset.
+
 - Workspace Chat continues accepted turns when you navigate away. Reopening the workspace restores the conversation, selected work, and unsent draft. Sending queued report requests never stops a running reply.
 - Short confirmations retain the selected report during private chart authoring. Complete built-report datasets can supply private interactive snapshots with filtered ratio bars and numeric sliders.
 
