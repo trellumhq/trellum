@@ -1,5 +1,12 @@
 # The AI assistant
 
+The assistant focuses on business analysis, data, reports and Trellum workflows.
+It can respond to greetings and a brief requested joke. Its instructions direct
+unrelated substantive questions back to analysis and reporting. For example,
+analyzing a veterinary practice's revenue fits that role, while advice about
+treating a pet falls outside it. This guidance depends on the model following
+its instructions. Source access and tool permissions are enforced separately.
+
 Open **Chat** in the studio navigation to ask questions about your connected
 data sources. For example, “How is revenue?” uses the sources you have
 permission to query. Ask about a particular report or attach it to work with
