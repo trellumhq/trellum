@@ -84,7 +84,7 @@ def _install_fake_llm(monkeypatch, *responses):
     monkeypatch.setattr(llm, "_anthropic_client", lambda config, c=client: c)
 
 
-def _post_and_drain(client, prefix, session, message="SECRET_PROMPT_REVENUE_CHECK"):
+def _post_and_drain(client, prefix, session, message="Show the published player-overview report. SECRET_PROMPT_REVENUE_CHECK"):
     payload = {"message": message}
     if session.purpose:
         payload["purpose"] = session.purpose
@@ -168,7 +168,7 @@ class TestTurnRecording:
             _Resp([_ToolBlock("tu_1", "list_reports", {"q": "revenue"})], "tool_use"),
             _Resp([_TextBlock("SECRET_DRAFT_PROSE"), _ToolBlock("fin", "submit_answer", {"mode": "limitation"})], "tool_use"),
         )
-        _post_and_drain(login(workspace_user), prefix, session, message="SECRET_USER_PROMPT_TEXT")
+        _post_and_drain(login(workspace_user), prefix, session, message="List the published reports. SECRET_USER_PROMPT_TEXT")
 
         row = AssistantTurnLog.objects.get(session=session)
         assert not any(r.getMessage().startswith("grounded_chat.") for r in caplog.records)
