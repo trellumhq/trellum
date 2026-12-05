@@ -20,7 +20,7 @@ from apps.assistant.source_access import policy_fingerprint
 from apps.assistant.tools import AssistantToolbox, _MUTATING
 from apps.assistant.tests.test_source_access import source_context  # noqa: F401
 from apps.assistant.tests.test_metric_tools import canonical  # noqa: F401
-from apps.assistant.tests.test_message_sse import frames
+from apps.assistant.tests.test_message_sse import fake_llm, frames  # noqa: F401
 from apps.core.retention import purge_assistant_sessions
 from apps.orgs.models import OrgAssistantConfig, OrgMembership
 from apps.reports.models import Report
@@ -102,10 +102,17 @@ def test_same_invocation_recovers_committed_write_without_ack(box):
 
 
 def test_followup_prefers_selected_draft_and_detects_stale_revision(box):
-    from apps.assistant import context_refs
+    from apps.assistant import context_refs, source_tools
     first = create(box)
     box.call_identity = "another-draft"
     second = create(box)
+    assert "most_recent_report_draft" not in tools.followup_context(box)
+    box.session.state["transcript"] = [
+        {"role": "user", "content": "Build the report"},
+        {"role": "tool", "name": "run_private_source",
+         "private_result": {"kind": "report", "work": second["work_id"]}},
+    ]
+    source_tools.workspace_route(box, "Add a chart", [])
     data = tools.followup_context(box)
     assert data["most_recent_report_draft"] == {
         "work_id": second["work_id"], "revision_id": second["revision_id"], "kind": "report",
@@ -113,6 +120,7 @@ def test_followup_prefers_selected_draft_and_detects_stale_revision(box):
     selected = next(row for row in context_refs.choices(kind="work", query="", **ctx(box))["results"]
                     if row["work_id"] == first["work_id"])
     box.context_refs = [{key: selected[key] for key in ("id", "kind", "revision")}]
+    source_tools.workspace_route(box, "Add a chart", [selected])
     assert tools.followup_context(box) == {"selected_drafts": [
         {"work_id": first["work_id"], "revision_id": first["revision_id"], "kind": "report"},
     ]}
@@ -122,6 +130,82 @@ def test_followup_prefers_selected_draft_and_detects_stale_revision(box):
     box.context_refs = stale
     with pytest.raises(PermissionDenied):
         tools.followup_context(box)
+
+
+def test_chart_prefixed_message_edits_selected_older_report(box, login, fake_llm):
+    from apps.assistant import context_refs
+    from apps.assistant.tests.test_message_sse import FakeResponse, ToolUseBlock
+
+    first = create(box)
+    box.call_identity = "another-draft"
+    second = create(box)
+    selected = context_refs.choices(kind="work", query=first["work_id"], **ctx(box))["results"][0]
+    ref = {key: selected[key] for key in ("id", "kind", "revision")}
+    studio, session = box.studio, box.session
+    turns.release(session)
+    calls = fake_llm(
+        FakeResponse([ToolUseBlock("edit", "append_private_source", {
+            "work_id": first["work_id"], "expected_revision": first["revision_id"], "files": FILES,
+        })], "tool_use"),
+        FakeResponse([ToolUseBlock("finish", "submit_answer", {
+            "mode": "help", "text": "The private source revision was saved. It has not been run.",
+        })], "tool_use"),
+    )
+    client = login(box.actor)
+    endpoint = f"/s/{studio.org.slug}/{studio.slug}/api/assistant/sessions/{session.pk}/message"
+    events = frames(client.post(endpoint, {
+        "message": "Store Health ·chart: can you split by country, horizontal and sales stacked by revenue",
+        "context_refs": [ref],
+    }, content_type="application/json"))
+    assert not any(event == "error" for event, _ in events), events
+    offered = {tool["name"]: tool["input_schema"] for tool in calls[0]["tools"]}
+    assert "create_private_source" not in offered
+    assert offered["append_private_source"]["properties"]["work_id"]["enum"] == [first["work_id"]]
+    assert PrivateWork.objects.count() == 2
+    assert WorkRevision.objects.get(work_id=first["work_id"], number=2).parent_id == uuid.UUID(first["revision_id"])
+    assert WorkRevision.objects.filter(work_id=second["work_id"]).count() == 1
+
+
+def test_private_edit_requires_unambiguous_work_and_allows_explicit_new_report(box):
+    from apps.assistant import context_refs, source_tools
+
+    first = create(box)
+    box.call_identity = "second-draft"
+    second = create(box)
+    refs = context_refs.choices(kind="work", query="", **ctx(box))["results"]
+    older = next(ref for ref in refs if ref["work_id"] == first["work_id"])
+    state = box.session.state
+    for attached in ([], refs):
+        source_tools.workspace_route(box, "Split by country", attached)
+        assert box.private_edit_needs_target
+        assert tools.PRIVATE_WRITES.isdisjoint({item["name"] for item in box.schemas})
+        assert "draft_selection_needed" in tools.followup_context(box)
+
+    source_tools.workspace_route(box, "Can you make it horizontal?", [older])
+    for message in (None, "yes, go ahead", "ok, country horizontal and sales stacked by revenue"):
+        source_tools.workspace_route(box, message, [])
+        assert box.private_edit_work_id == first["work_id"]
+        assert not box.workspace_source_first
+    assert "selected private report" in box.execute("append_private_source", {
+        "work_id": second["work_id"], "expected_revision": second["revision_id"], "files": FILES,
+    })
+    assert "selected private report" in box.execute("run_private_source", {
+        "work_id": second["work_id"], "revision_id": second["revision_id"], "kind": "report",
+    })
+    assert "create_private_source" not in {item["name"] for item in box.schemas}
+    source_tools.workspace_route(box, "Create a separate new report", [older])
+    assert box.private_edit_work_id is None
+    box.call_identity = "explicit-new"
+    new = json.loads(box.execute("create_private_source", {"files": FILES}))
+    assert new["work_id"] not in (first["work_id"], second["work_id"])
+
+    state["transcript"] = [
+        {"role": "user", "content": "Build both draft reports"},
+        *[{"role": "tool", "name": "run_private_source", "private_result": {"kind": "report", "work": saved["work_id"]}}
+          for saved in (first, second)],
+    ]
+    source_tools.workspace_route(box, "Split the chart by country", [])
+    assert box.private_edit_needs_target and box.private_edit_work_id is None
 
 
 def test_followup_accepted_evidence_requires_usable_same_chat_snapshot(source_context, assistant_config, settings):
@@ -299,6 +383,70 @@ def test_built_report_dataset_requires_visible_current_report_and_report_turn(bo
     with pytest.raises(PermissionDenied):
         tools.mutate(box, "create_private_source", args)
     assert not WorkRevision.objects.exists()
+
+
+def test_expand_private_report_dataset_keeps_revision_lineage_and_mounts_only_new_projection(
+    source_context, assistant_config, report_row, settings,
+):
+    from apps.assistant import table_reports
+
+    studio, user, session, grant = source_context
+    source_report = Report.objects.create(studio=studio, slug="store-health", name="Store Health", present_in_scan=True)
+    OrgAssistantConfig.objects.filter(pk=assistant_config.pk).update(actions_enabled=True)
+    settings.TRELLUM_GROUNDED_CHAT_ORGS = [str(studio.org_id)]
+    box = make_box(studio, user, session)
+    access.remember(box, [{"id": f"grant:{grant.pk}", "policy": policy_fingerprint(grant)}])
+    path = studio.output_dir / source_report.slug / "data.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"_ds_sales": {
+        "_cols": ["store", "sales", "channel", "country", "gross_revenue"],
+        "_data": [["Downtown", 2, "Direct", "NL", 120]],
+    }}), encoding="utf-8")
+    helper = {"path": "reports/example/chart_helpers.py", "content": "UNIT = 'sales'\n"}
+    original = {"slug": source_report.slug, "dataset_id": "sales", "columns": ["store", "sales", "channel"]}
+    saved = json.loads(box.execute("create_private_source", {"files": FILES + [helper], "report_dataset": original}))
+    old = WorkRevision.objects.get(pk=saved["revision_id"])
+    old_path, _ = table_reports.mount_dataset(old.content, old.provenance, **ctx(box))
+    args = {
+        "work_id": saved["work_id"], "expected_revision": saved["revision_id"], "files": FILES,
+        "report_dataset": {**original, "columns": ["country", *original["columns"], "gross_revenue"]},
+    }
+    box.call_identity = "expanded-dataset"
+    schema = next(item for item in box.schemas if item["name"] == "append_private_source")
+    assert "report_dataset" in schema["input_schema"]["properties"]
+    for selection, error in [
+        ({**args["report_dataset"], "slug": report_row.slug}, "original report and dataset"),
+        ({**args["report_dataset"], "dataset_id": "other"}, "original report and dataset"),
+        ({**args["report_dataset"], "columns": ["store", "sales", "country"]}, "original dataset columns"),
+        ({**args["report_dataset"], "columns": [*original["columns"], "planet"]}, "planet"),
+    ]:
+        assert error in box.execute("append_private_source", {**args, "report_dataset": selection})
+    assert WorkRevision.objects.count() == 1
+    result = json.loads(box.execute("append_private_source", args))
+    assert json.loads(box.execute("append_private_source", args)) == result
+    rev = WorkRevision.objects.get(pk=result["revision_id"])
+    assert rev.work_id == old.work_id and rev.parent_id == old.pk
+    assert all(pin in rev.provenance for pin in old.provenance)
+    assert len(rev.provenance) == len(old.provenance) + 1
+    assert helper in rev.content and FILES[1] in rev.content
+    assert len([item for item in rev.content if item["path"].endswith("/report_input.py")]) == 1
+    new_path, blob = table_reports.mount_dataset(rev.content, rev.provenance, **ctx(box))
+    assert new_path != old_path and old_path.rsplit("/", 1)[-1] not in str(rev.content)
+    assert json.loads(blob) == {
+        "columns": [*original["columns"], "country", "gross_revenue"],
+        "rows": [["Downtown", 2, "Direct", "NL", 120]],
+    }
+    box.call_identity = "stale-expansion"
+    assert "latest revision" in box.execute("append_private_source", args)
+    args["expected_revision"] = str(rev.pk)
+    grant.users.clear()
+    with pytest.raises(PermissionDenied):
+        tools.mutate(box, "append_private_source", args)
+    grant.users.add(user)
+    Report.objects.filter(pk=source_report.pk).update(last_built_at=timezone.now())
+    with pytest.raises(PermissionDenied):
+        tools.mutate(box, "append_private_source", args)
+    assert PrivateWork.objects.count() == 1 and WorkRevision.objects.count() == 2
 
 
 @pytest.mark.parametrize("change, message", [

@@ -30,7 +30,8 @@ FILES = {"type": "array", "items": {"type": "object", "properties": {
 REPORT_DATASET = {"type": "object", "description": (
     "Use this for an authorized built report dataset. Import load_snapshot from .report_input in generator.py. "
     "The server supplies that helper and mounts the complete selected columns as {'columns': [...], 'rows': [...]} "
-    "in the sandbox. Preserve report_input.py when editing the draft."
+    "in the sandbox. On append, supply the original slug and dataset with all original columns plus any needed fields. "
+    "The server regenerates report_input.py. Preserve existing source and omit report_dataset for ordinary edits."
 ), "properties": {
     "slug": {"type": "string", "description": "Existing built report slug"},
     "dataset_id": {"type": "string", "description": "Dataset from get_report_details"},
@@ -65,7 +66,8 @@ AUTHORING_SCHEMAS = [
              "title": {"type": "string", "minLength": 1, "maxLength": 200}},
             ["work_id", "expected_revision", "title"], write=True),
     _schema("append_private_source", "Save a complete replacement file set as the next private revision when the user requests an edit. Supply the exact expected latest revision. Omit source_query_ids or capture_ids to inherit from the parent revision; [] selects none. Saving an Analysis document queues an isolated preview automatically.",
-            {"work_id": {"type": "string"}, "expected_revision": {"type": "string"}, "files": FILES, "source_query_ids": QUERY_IDS, "capture_ids": CAPTURE_IDS},
+            {"work_id": {"type": "string"}, "expected_revision": {"type": "string"}, "files": FILES,
+             "source_query_ids": QUERY_IDS, "capture_ids": CAPTURE_IDS, "report_dataset": REPORT_DATASET},
             ["work_id", "expected_revision", "files"], write=True),
     _schema("save_private_table_report", "Save an editable private snapshot report from the latest accepted PostgreSQL or report-query table. Call with empty arguments to create it from that exact result. Supply work_id and expected_revision to update the same report draft with the accepted table or a freshly re-queried grouping of its source report. Call run_private_source with the returned IDs to build it.",
             {"tool_result_id": {"type": "string", "maxLength": 200}, "evidence_hash": {"type": "string", "maxLength": 64},
@@ -151,19 +153,23 @@ def followup_context(toolbox):
     context = _context(toolbox, write=True)
     access.inherited(toolbox)
     result = {}
-    if selected:
+    target = getattr(toolbox, "private_edit_work_id", None)
+    if getattr(toolbox, "private_edit_needs_target", False):
+        result["draft_selection_needed"] = "Ask the user to select the report draft to edit."
+    elif selected:
         # Explicit pins win even if the user attached more than one candidate.
         drafts = context_refs.resolve(selected, **context)
         result["selected_drafts"] = [
             {"work_id": row["work_id"], "revision_id": row["revision"], "kind": row["output_kind"]}
             for row in drafts
         ]
-    else:
+    elif target:
         latest = WorkRevision.objects.filter(
+            work_id=target,
             work__session=context["session"], work__studio=context["studio"],
             work__org_id=context["studio"].org_id, work__user=context["actor"],
             source_kind="report",
-        ).order_by("-created_at", "-pk").values("work_id", "pk", "provenance").first()
+        ).order_by("-number").values("work_id", "pk", "provenance").first()
         if latest:
             access.authorize(latest["provenance"], **context)
             result["most_recent_report_draft"] = {
@@ -259,9 +265,10 @@ def mutate(toolbox, name, args):
             or type(call) is not str or not 1 <= len(call) <= 200):
         raise work.WorkError("Private writes require a durable provider response and call identity.")
     from . import table_reports
-    edit_target = getattr(toolbox, "private_edit_work_id", None)
-    if edit_target and args.get("work_id") != edit_target:
-        raise work.WorkError("Edit the current private report using its work ID and expected revision.")
+    _check_work_target(toolbox, args)
+    expected = uuid.UUID(args["expected_revision"]) if "expected_revision" in args else None
+    parent = None
+    expanding_dataset = name == "append_private_source" and "report_dataset" in args
     table_query_ids = None
     if name == "rename_private_report":
         files = _rename_report(args, context)
@@ -271,10 +278,12 @@ def mutate(toolbox, name, args):
             pins = access.merge(pins, [snapshot])
     else:
         files = _ordinary(args["files"])
-        if name == "create_private_source" and "report_dataset" in args:
-            files, snapshot = table_reports.bind_dataset(toolbox, args["report_dataset"], files, context)
+        if "report_dataset" in args:
+            if expanding_dataset:
+                parent_work = work._work(args["work_id"], context["studio"], context["actor"], context["session"])
+                parent = work._revision(expected, parent_work)
+            files, snapshot = table_reports.bind_dataset(toolbox, args["report_dataset"], files, context, previous=parent)
             pins = access.merge(pins, [snapshot])
-    expected = uuid.UUID(args["expected_revision"]) if "expected_revision" in args else None
     kind = work.source_kind(files)
     if "capture_ids" in args and kind != "analysis_document":
         raise work.WorkError("capture_ids can only be passed when saving an Analysis document (kind: analysis).")
@@ -323,14 +332,19 @@ def mutate(toolbox, name, args):
     if (PrivateInvocation.objects.filter(session=toolbox.session).count() >= 512
             or PrivateInvocation.objects.filter(session__org_id=toolbox.studio.org_id).count() >= 8192):
         raise work.WorkLimitReached("Private invocation history is full; start a new conversation or discard unneeded conversations.")
-    parent = None
     if expected:
-        parent_work = work._work(normalized['work_id'], context['studio'], context['actor'], context['session'])
-        parent = work._revision(expected, parent_work)
+        if parent is None:
+            parent_work = work._work(normalized['work_id'], context['studio'], context['actor'], context['session'])
+            parent = work._revision(expected, parent_work)
         pins = access.merge(parent.provenance, pins)
         work.provenance_for((), inherited=pins, **context)
         if parent.source_kind and parent.source_kind != kind:
             raise work.WorkError("Keep analysis documents, Python analysis, and report source in separate private work.")
+    if expanding_dataset:
+        from .work_models import WorkRevision
+        if WorkRevision.objects.filter(work_id=parent.work_id, number__gt=parent.number).exists():
+            raise work.WorkError("The work changed; use its latest revision as the parent.")
+        table_reports.mount_dataset(files, pins, **context)
 
     capture_bindings = ()
     doc_meta = None
@@ -417,6 +431,14 @@ def mutate(toolbox, name, args):
     return result
 
 
+def _check_work_target(toolbox, args):
+    if getattr(toolbox, "private_edit_needs_target", False):
+        raise work.WorkError("Select the report draft you want to edit.")
+    target = getattr(toolbox, "private_edit_work_id", None)
+    if target and args.get("work_id") != target:
+        raise work.WorkError("Use the selected private report's work ID and revision.")
+
+
 def execute(toolbox, name, args):
     try:
         schema = next(s for s in AUTHORING_SCHEMAS if s["name"] == name)["input_schema"]
@@ -427,6 +449,7 @@ def execute(toolbox, name, args):
         context = _context(toolbox, write=name in PRIVATE_WRITES)
         if name == "run_private_source":
             from .private_runs import admit
+            _check_work_target(toolbox, args)
             payload = admit(toolbox, args)
         elif name in PRIVATE_WRITES:
             payload = mutate(toolbox, name, args)

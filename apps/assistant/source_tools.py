@@ -87,6 +87,57 @@ _REPORT_FOLLOWUP = re.compile(
     r"^(?:and |what about |how about |split |break (?:down|out) |add |remove |filter |group |sort )", re.I)
 _REPORT_CONFIRMATION = re.compile(
     r"(?:yes|yeah|sure|okay|ok)(?:[,.!]?\s+(?:good idea|please|go ahead|do that|that works))?[.!]?", re.I)
+_SEPARATE_REPORT = re.compile(
+    r"^(?:(?:please|can you|could you)\s+)*(?:create|make|build|generate|draft|start)\s+"
+    r"(?:me\s+)?(?:a\s+)?(?:another|separate(?:\s+new)?|new(?:\s+separate)?)\s+"
+    r"(?:report|dashboard)(?=\s*(?:[.?!,;:]|$)|\s+(?:about|based on|called|for|from|instead|on|using|with)\b)", re.I)
+_PRIVATE_EDIT = re.compile(
+    r"^(?:(?:please|can you|could you)\s+|(?:ok(?:ay)?|yes)[,.!]?\s+)*"
+    r"(?:add|remove|change|edit|rename|replace|move|split|break down|reorder|stack|"
+    r"filter|group|sort|make (?:it|(?:the|this|that) (?:chart|report|dashboard)))\b", re.I)
+_CHART_CHANGE = re.compile(r"\b(?:horizontal|vertical|stacked)\b", re.I)
+
+
+def _private_edit_route(toolbox, text, refs):
+    """Return a trusted work identifier or require explicit draft selection."""
+    state = toolbox.session.state
+    text = re.sub(r"^[^:\n]{1,200} ·\s*[^:\n]{1,200}:\s*", "", text)
+    if _SEPARATE_REPORT.match(text):
+        return None, False
+    selected = {ref["work_id"] for ref in refs if ref["kind"] == "work"
+                and ref.get("output_kind") == "report" and ref.get("work_id")}
+    if selected:
+        return (next(iter(selected)), False) if len(selected) == 1 else (None, True)
+    if refs:
+        return None, False
+
+    transcript = state.get("transcript", [])
+    review_start = (state.get("_answer_review") or {}).get("start", 0)
+    entries = transcript[max(review_start, len(transcript) - 200):]
+    start = next((i for i in range(len(entries) - 1, -1, -1) if entries[i].get("role") == "user"), len(entries))
+    recent = {entry["private_result"]["work"] for entry in entries[start:]
+              if entry.get("name") == "run_private_source" and entry.get("role") == "tool"
+              and (entry.get("private_result") or {}).get("kind") == "report"
+              and entry["private_result"].get("work")}
+    previous = state.get("_private_edit_work_id")
+    ambiguous = state.get("_private_edit_needs_target", False)
+    edit = bool(_PRIVATE_EDIT.match(text) or _CHART_CHANGE.search(text) and not _NEW_REPORT.search(text))
+    if not (edit or _REPORT_CONFIRMATION.fullmatch(text)):
+        return None, False
+    if len(recent) == 1:
+        return next(iter(recent)), False
+    if len(recent) > 1 or ambiguous:
+        return None, True
+    if previous:
+        return previous, False
+    if edit:
+        from .work_models import PrivateWork
+        needs_target = PrivateWork.objects.filter(
+            session=toolbox.session, studio=toolbox.studio, org_id=toolbox.studio.org_id,
+            user=toolbox.actor, revisions__source_kind="report",
+        ).exists()
+        return None, needs_target
+    return None, False
 
 
 def workspace_route(toolbox, message, refs):
@@ -106,21 +157,9 @@ def workspace_route(toolbox, message, refs):
                 and (entry.get("provenance") or {}).get("kind") in {"report_query", "metric_query"}
                 for entry in state.get("transcript", [])[-200:])
         followup = bool(previous and (_REPORT_FOLLOWUP.search(text) or _REPORT_CONFIRMATION.fullmatch(text)))
-        state.pop("_private_edit_work_id", None)
-        if re.match(r"^(?:(?:please|can you|could you)\s+)*(?:add|remove|change|edit|rename|replace|move)\b", text, re.I):
-            transcript = state.get("transcript", [])
-            start = (state.get("_answer_review") or {}).get("start", len(transcript))
-            # The prior turn's resolved result or a selected draft identifies the work; prose cannot.
-            recent = next((entry["private_result"] for entry in reversed(transcript[max(start, len(transcript) - 200):])
-                           if entry.get("name") == "run_private_source" and entry.get("role") == "tool"
-                           and (entry.get("private_result") or {}).get("kind") == "report"), None)
-            if refs:
-                target = refs[0].get("work_id") if len(refs) == 1 and refs[0].get("output_kind") == "report" else None
-            else:
-                target = recent.get("work") if recent else None
-                followup |= bool(recent)
-            if target:
-                state["_private_edit_work_id"] = target
+        target, needs_target = _private_edit_route(toolbox, text, refs)
+        state["_private_edit_work_id"] = target
+        state["_private_edit_needs_target"] = needs_target
         source_requested = re.search(
             r"\b(?:from|using|use|query|check) (?:the |our |a )?(?:database|warehouse|data sources?|connected source)\b"
             r"|\b(?:without|ignore|avoid|do not use|don't use|instead of) (?:the |a |any )?(?:reports?|dashboards?)\b", text, re.I)
@@ -128,7 +167,7 @@ def workspace_route(toolbox, message, refs):
                          ref["kind"] == "work" and ref.get("output_kind") == "report" for ref in refs)
         if source_requested:
             use_report = False
-        elif report_ref:
+        elif report_ref or target or needs_target:
             use_report = True
         elif _NEW_REPORT.search(text):
             # Creation uses source data unless an existing report is its input.
@@ -141,6 +180,7 @@ def workspace_route(toolbox, message, refs):
             use_report = bool(followup and not refs) or _named_report(toolbox, text)
         state["_workspace_report_turn"] = use_report
     toolbox.private_edit_work_id = state.get("_private_edit_work_id")
+    toolbox.private_edit_needs_target = state.get("_private_edit_needs_target", False)
     toolbox.workspace_source_first = not state.get("_workspace_report_turn", False)
 
 

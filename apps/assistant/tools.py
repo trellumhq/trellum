@@ -580,9 +580,11 @@ class AssistantToolbox:
         from .purposes import tool_allowed
         if not tool_allowed(self, schema):
             return False
-        from apps.assistant.authoring_tools import AUTHORING_NAMES, available as authoring_available
+        from apps.assistant.authoring_tools import AUTHORING_NAMES, PRIVATE_WRITES, available as authoring_available
         from . import table_reports
         if schema.get("name") in AUTHORING_NAMES and not authoring_available(self):
+            return False
+        if schema.get("name") in PRIVATE_WRITES and getattr(self, "private_edit_needs_target", False):
             return False
         if schema.get("name") == "create_private_source" and getattr(self, "private_edit_work_id", None):
             return False
@@ -609,17 +611,27 @@ class AssistantToolbox:
 
     @property
     def schemas(self) -> list[dict]:
-        from . import private_runtime, table_reports
+        from . import authoring_tools, private_runtime, table_reports
         runtime_active = private_runtime.get_runtime() is not None
+        target = getattr(self, "private_edit_work_id", None)
+        needs_target = getattr(self, "private_edit_needs_target", False)
         out = []
         for s in TOOL_SCHEMAS + [schema for schema, _ in self._extra.values()]:
             if not self.allowed(s):
                 continue
             item = {k: s[k] for k in _SCHEMA_KEYS}
-            if item["name"] == "create_private_source" and not table_reports.dataset_available(self):
+            if item["name"] in ("create_private_source", "append_private_source") and not table_reports.dataset_available(self):
                 schema = item["input_schema"]
                 item["input_schema"] = {**schema, "properties": {
                     key: value for key, value in schema["properties"].items() if key != "report_dataset"}}
+            if target and item["name"] in authoring_tools.PRIVATE_WRITES:
+                schema = item["input_schema"]
+                props = schema["properties"]
+                item["input_schema"] = {**schema, "properties": {**props, "work_id": {**props["work_id"], "enum": [target]}}}
+                if item["name"] == table_reports.NAME:
+                    item["input_schema"]["required"] = ["work_id", "expected_revision"]
+            if needs_target and item["name"] == "list_private_work":
+                item["description"] += " Ask the user to select a report draft before making this edit."
             if runtime_active and item["name"] == "run_private_source":
                 item["description"] = (
                     "Execute an exact saved private source revision in the isolated sandbox. "

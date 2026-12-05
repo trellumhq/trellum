@@ -68,7 +68,7 @@ def dataset_available(toolbox):
     return enabled(toolbox) and not getattr(toolbox, "workspace_source_first", False)
 
 
-def bind_dataset(toolbox, selection, files, context):
+def bind_dataset(toolbox, selection, files, context, *, previous=None):
     """Save a metadata-only binding to the same report build the actor can read."""
     if not dataset_available(toolbox):
         raise PermissionDenied("Built report inputs require a report-backed workspace turn.")
@@ -81,6 +81,24 @@ def bind_dataset(toolbox, selection, files, context):
             or any(type(c) is not str or not 1 <= len(c) <= 200 for c in columns)
             or len(set(columns)) != len(columns)):
         raise work.WorkError("Select up to sixteen named columns from one built report dataset.")
+    if previous is not None:
+        authoring_access.authorize(previous.provenance, **context)
+        previous_files = previous.content
+        old_input, original = _dataset_input(previous_files)
+        if original is None:
+            raise work.WorkError("This draft has no built report dataset to expand.")
+        if snapshot_pin(original) not in previous.provenance:
+            raise PermissionDenied("This revision has no access to the selected report dataset.")
+        if slug != original["slug"] or dataset_id != original["dataset_id"]:
+            raise work.WorkError("Expand the draft's original report and dataset.")
+        if not set(original["columns"]) <= set(columns):
+            raise work.WorkError("Keep the original dataset columns for existing charts and filters.")
+        # Preserve omitted package files and replace only the original server-owned loader.
+        by_path = {f["path"]: f for f in previous_files}
+        by_path.update((f["path"], f) for f in files)
+        if by_path.pop(old_input["path"]) != old_input:
+            raise work.WorkError("Omit the generated report_input.py or leave it unchanged.")
+        files = list(by_path.values())
     paths = {PurePosixPath(f["path"]) for f in files}
     generators = [p for p in paths if p.name == "generator.py"]
     if (work.source_kind(files) != "report" or len(generators) != 1
@@ -90,7 +108,13 @@ def bind_dataset(toolbox, selection, files, context):
     version = report_version(context["studio"], slug)
     if not version:
         raise work.WorkError("The source report output is unavailable.")
-    recipe = {**selection, "report": version}
+    if previous is not None:
+        if original["report"] != version:
+            raise work.WorkError("The source report changed. Its original build is required to expand this draft.")
+        if str(generators[0].with_name(DATASET_INPUT)) != old_input["path"]:
+            raise work.WorkError("Keep the draft's original report package.")
+        columns = original["columns"] + [column for column in columns if column not in original["columns"]]
+    recipe = {**selection, "columns": columns, "report": version}
     pin = snapshot_pin(recipe)
     authoring_access.authorize([pin], **context)
     key = uuid.UUID(work.digest(recipe)[:32])
@@ -99,23 +123,37 @@ def bind_dataset(toolbox, selection, files, context):
               "def load_snapshot():\n"
               f'    path = Path(os.environ["TRELLUM_SNAPSHOTS_DIR"]) / "{key}.json"\n'
               '    return json.loads(path.read_text(encoding="utf-8"))\n')
-    return [*files, {"path": str(generators[0].with_name(DATASET_INPUT)), "content": loader}], pin
+    files = [*files, {"path": str(generators[0].with_name(DATASET_INPUT)), "content": loader}]
+    return work.validate_files(files)[0], pin
+
+
+def _dataset_input(source):
+    items = [f for f in source if PurePosixPath(f["path"]).name == DATASET_INPUT
+             and f["content"].startswith(DATASET_MARKER)]
+    if not items:
+        return None, None
+    try:
+        header = items[0]["content"].partition("\n")[0]
+        if len(items) != 1 or len(header) > 24_000:
+            raise ValueError
+        recipe = json.loads(header[len(DATASET_MARKER):])
+        if (type(recipe) is not dict or set(recipe) != {"slug", "dataset_id", "columns", "report"}
+                or not all(type(recipe[key]) is str for key in ("slug", "dataset_id"))
+                or type(recipe["columns"]) is not list
+                or not all(type(column) is str for column in recipe["columns"])):
+            raise ValueError
+        snapshot_pin(recipe)
+    except (TypeError, ValueError, KeyError, RecursionError):
+        raise work.WorkError("Restore the server-generated report input from the original draft.") from None
+    return items[0], recipe
 
 
 def mount_dataset(source, pins, *, studio, actor, session):
     """Resolve the pinned projection using the authorized, complete served artifact."""
-    items = [f["content"] for f in source if PurePosixPath(f["path"]).name == DATASET_INPUT
-             and f["content"].startswith(DATASET_MARKER)]
-    if not items:
+    _, recipe = _dataset_input(source)
+    if recipe is None:
         return None
-    try:
-        header = items[0].partition("\n")[0]
-        if len(items) != 1 or len(header) > 24_000:
-            raise ValueError
-        recipe = json.loads(header[len(DATASET_MARKER):])
-        pin = snapshot_pin(recipe)
-    except (TypeError, ValueError, KeyError, RecursionError):
-        raise work.WorkError("Restore the server-generated report input from the original draft.") from None
+    pin = snapshot_pin(recipe)
     if pin not in pins:
         raise PermissionDenied("This revision has no access to the selected report dataset.")
     context = dict(studio=studio, actor=actor, session=session)
@@ -141,6 +179,9 @@ def mount_dataset(source, pins, *, studio, actor, session):
         frame = AssistantToolbox._decode_dataset(payload)
         if not frame.columns.is_unique:
             raise work.WorkError("Select a built dataset with unique column names.")
+        missing = [column for column in recipe["columns"] if column not in frame.columns]
+        if missing:
+            raise work.WorkError("Columns unavailable in the built report dataset: " + answer_review.encoded(missing))
         frame = frame[recipe["columns"]]
         rows = frame.astype(object).where(frame.notna(), None).values.tolist()
         if any(isinstance(v, (list, dict)) for row in rows for v in row):
