@@ -116,6 +116,29 @@ def test_snapshot_assistance_and_current_source_authority(source_context, backen
         read_candidate(candidate, **ctx, max_bytes=2**20)
 
 
+def test_snapshot_presentation_is_bound_to_candidate_as_an_extra_input(ctx, backend, monkeypatch):
+    from apps.assistant import table_reports
+    from trellum.validation.private_preview import PRESENTATION_FILE
+
+    snapshot = f"snapshots/{uuid.uuid4()}.json"
+    monkeypatch.setattr(table_reports, 'mount_dataset', lambda *args, **kwargs: (
+        snapshot, b'{"columns":["orders"],"rows":[[5]]}', b'{"events":[],"metrics":{}}',
+    ))
+    _, _, candidate = executed(ctx, backend)
+    receipt = decode(Record.objects.get(pk=candidate.run_id).receipt)
+    value = candidate.content['build_request']
+    evidence = verify(value, receipt, FILES)
+    assert evidence['build'] == 'native_preview_snapshot_assisted'
+    assert evidence['extra_inputs'] == 2
+    assert [f[0] for f in value['files'] if f[0].endswith('.json')] == [
+        f'reports/fresh/{PRESENTATION_FILE}', snapshot,
+    ]
+    changed = copy.deepcopy(value)
+    next(entry for entry in changed['files'] if entry[0].endswith(PRESENTATION_FILE))[1] = 'f' * 64
+    with pytest.raises(AnalysisError):
+        verify(changed, receipt, FILES)
+
+
 def test_legacy_candidate_and_confirmed_review_cannot_upgrade(ctx, backend):
     w, r = work.create_work(files=FILES, **ctx)
     _, _, legacy = synthetic_candidate(ctx, revision=r, value=

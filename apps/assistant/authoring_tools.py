@@ -31,7 +31,8 @@ REPORT_DATASET = {"type": "object", "description": (
     "Use this for an authorized built report dataset. Import load_snapshot from .report_input in generator.py. "
     "The server supplies that helper and mounts the complete selected columns as {'columns': [...], 'rows': [...]} "
     "in the sandbox. On append, supply the original slug and dataset with all original columns plus any needed fields. "
-    "The server regenerates report_input.py. Preserve existing source and omit report_dataset for ordinary edits."
+    "The server regenerates report_input.py when expanding the dataset. For ordinary edits omit report_dataset "
+    "and keep the same report package. The server carries forward its generated report_input.py."
 ), "properties": {
     "slug": {"type": "string", "description": "Existing built report slug"},
     "dataset_id": {"type": "string", "description": "Dataset from get_report_details"},
@@ -278,12 +279,14 @@ def mutate(toolbox, name, args):
             pins = access.merge(pins, [snapshot])
     else:
         files = _ordinary(args["files"])
+        if name == "append_private_source":
+            parent_work = work._work(args["work_id"], context["studio"], context["actor"], context["session"])
+            parent = work._revision(expected, parent_work)
         if "report_dataset" in args:
-            if expanding_dataset:
-                parent_work = work._work(args["work_id"], context["studio"], context["actor"], context["session"])
-                parent = work._revision(expected, parent_work)
             files, snapshot = table_reports.bind_dataset(toolbox, args["report_dataset"], files, context, previous=parent)
             pins = access.merge(pins, [snapshot])
+        elif parent is not None:
+            files = table_reports.preserve_dataset_input(parent, files, context)
     kind = work.source_kind(files)
     if "capture_ids" in args and kind != "analysis_document":
         raise work.WorkError("capture_ids can only be passed when saving an Analysis document (kind: analysis).")
@@ -516,7 +519,7 @@ def execute(toolbox, name, args):
                     "or {'label':'...','value':123,'format':'...','sub':'...'}], dataset_id='...', static=False)  # parameter is kpis=, NOT metrics=; dicts only, NOT KpiCard\n"
                     "- LineChart(df=df, x='...', y=['col'], y_labels=['Label'], title='...', dataset_id='...', colors=['#RRGGBB'], y_format='currency'|'percent'|'number', height='compact'|'balanced'|'roomy', header_context='...')  # y_labels is a list of strings matching y, NOT a dict\n"
                     "- BarChart(df=df, x='...', y='col', title='...', y_cols=[...], y_labels=[...], horizontal=False, stacked=False, net_color=False, dataset_id='...', y_format='number'|'currency'|'percent', sort='desc'|'asc', top_n=10, show_labels=False, show_values=True, header_context='...')\n"
-                    "  For ratios of filtered sums use dataset_id and ratios=[{'numerator':'numeric_col','denominator':'numeric_col','label':'...'}] on an unstacked BarChart.\n"
+                    "  For ratios of filtered sums omit y and use dataset_id and ratios=[{'numerator':'numeric_col','denominator':'numeric_col','label':'...'}] on an unstacked BarChart.\n"
                     "- StackedBar(df=df, x='...', y_cols=['col'], title='...', dataset_id='...', stack_by='dim_col', stack_by_options={'Label':'col'}, normalize_toggle=True, value_format='number'|'currency'|'percent', show_totals=False, header_context='...')\n"
                     "- ComboChart(df=df, x='...', bar_cols=['col1'], line_cols=['col2'], title='...', bar_labels=['...'], line_labels=['...'], bar_format='number', line_format='percent', left_axis_label='...', right_axis_label='...', dataset_id='...', header_context='...')\n"
                     "- AreaChart(df=df, x='...', y=['col'], title='...', y_labels=['...'], stacked=True, dataset_id='...', y_format='number'|'currency'|'percent', header_context='...')\n"

@@ -117,14 +117,18 @@ def bind_dataset(toolbox, selection, files, context, *, previous=None):
     recipe = {**selection, "columns": columns, "report": version}
     pin = snapshot_pin(recipe)
     authoring_access.authorize([pin], **context)
+    files = [*files, _dataset_loader(str(generators[0].with_name(DATASET_INPUT)), recipe)]
+    return work.validate_files(files)[0], pin
+
+
+def _dataset_loader(path, recipe):
     key = uuid.UUID(work.digest(recipe)[:32])
     loader = (DATASET_MARKER + answer_review.encoded(recipe) + "\n"
               "import json\nimport os\nfrom pathlib import Path\n\n\n"
               "def load_snapshot():\n"
               f'    path = Path(os.environ["TRELLUM_SNAPSHOTS_DIR"]) / "{key}.json"\n'
               '    return json.loads(path.read_text(encoding="utf-8"))\n')
-    files = [*files, {"path": str(generators[0].with_name(DATASET_INPUT)), "content": loader}]
-    return work.validate_files(files)[0], pin
+    return {"path": path, "content": loader}
 
 
 def _dataset_input(source):
@@ -146,6 +150,28 @@ def _dataset_input(source):
     except (TypeError, ValueError, KeyError, RecursionError):
         raise work.WorkError("Restore the server-generated report input from the original draft.") from None
     return items[0], recipe
+
+
+def preserve_dataset_input(previous, files, context):
+    if not any(pin["id"].startswith("table:") for pin in previous.provenance):
+        return files
+    authoring_access.authorize(previous.provenance, **context)
+    loader, recipe = _dataset_input(previous.content)
+    if loader is None:
+        return files
+    path = PurePosixPath(loader["path"])
+    paths = {PurePosixPath(item["path"]) for item in files}
+    if ({p for p in paths if p.name == "generator.py"} != {path.with_name("generator.py")}
+            or path.with_name("report.yaml") not in paths
+            or any(not p.is_relative_to(path.parent) for p in paths)):
+        raise work.WorkError("Keep the draft's original report package.")
+    if snapshot_pin(recipe) not in previous.provenance or loader != _dataset_loader(str(path), recipe):
+        raise work.WorkError("Restore the server-generated report input from the original draft.")
+    if any(item != loader for item in files if PurePosixPath(item["path"]).name == DATASET_INPUT):
+        raise work.WorkError("Omit the generated report_input.py or leave it unchanged.")
+    if path in paths:
+        return files
+    return work.validate_files([*files, loader])[0]
 
 
 def mount_dataset(source, pins, *, studio, actor, session):

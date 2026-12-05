@@ -12,6 +12,7 @@ from django.core.exceptions import ImproperlyConfigured, PermissionDenied
 
 from apps.runner.analysis_backend import AnalysisError, Code, Limits, Operation, digest, is_hash, require
 from apps.runner.analysis_artifacts import _paths, relative_path, validate_request
+from trellum.validation.private_preview import PRESENTATION_FILE
 
 CONTRACT = Operation.TRELLUM_BUILD_LAYOUT_V1.value
 # Profile-specific bounds are enforced by the adapter; witnesses use the hard
@@ -79,12 +80,16 @@ def verify(value, receipt, files):
     require(manifest == sorted(manifest) and sum(f[2] for f in manifest) <= limits.total_bytes, Code.STALE)
     source = sorted([[f['path'], hashlib.sha256(f['content'].encode()).hexdigest(),
                       len(f['content'].encode())] for f in files])
-    selected = [f for f in manifest if f[0].startswith(root + '/')]
-    extras = [f for f in manifest if not f[0].startswith(root + '/')]
+    presentation_path = root + '/' + PRESENTATION_FILE
+    presentation = [f for f in manifest if f[0] == presentation_path]
+    selected = [f for f in manifest if f[0].startswith(root + '/') and f[0] != presentation_path]
+    snapshots = [f for f in manifest if not f[0].startswith(root + '/')]
     require(selected == source and {root + '/generator.py', root + '/report.yaml'} <= {f[0] for f in source}, Code.STALE)
     from .analysis_controller import MAX_SNAPSHOTS, MAX_SNAPSHOT_BYTES
-    require(all(re.fullmatch(r'snapshots/[a-f0-9-]{36}\.json', f[0]) for f in extras), Code.STALE)
-    require(len(extras) <= MAX_SNAPSHOTS and sum(f[2] for f in extras) <= MAX_SNAPSHOT_BYTES, Code.STALE)
+    require(all(re.fullmatch(r'snapshots/[a-f0-9-]{36}\.json', f[0]) for f in snapshots), Code.STALE)
+    require(not presentation or (snapshots and 0 < presentation[0][2] <= 64 * 1024), Code.STALE)
+    extras = snapshots + presentation
+    require(len(snapshots) <= MAX_SNAPSHOTS and sum(f[2] for f in extras) <= MAX_SNAPSHOT_BYTES, Code.STALE)
     require(digest(manifest) == receipt.content_hash, Code.STALE)
     identity = {'execution': str(receipt.identity.execution_id), 'attempt': str(receipt.identity.attempt_id),
                 'fence': receipt.identity.fence, 'revision': str(receipt.input_revision),

@@ -233,8 +233,11 @@ def _line(opts, cols, bound_cols, p):
 
 def _bar(opts, cols, bound_cols, p):
     _column(cols, bound_cols, opts['x'], p+'.x')
-    ys = opts.get('y_cols') if opts.get('y_cols') is not None else [opts['y']]
-    if opts.get('y_cols') is None:
+    ys = opts.get('y_cols')
+    if ys is None and opts.get('ratios') is not None and opts['y'] == '':
+        ys = []
+    elif ys is None:
+        ys = [opts['y']]
         _column(cols, bound_cols, opts['y'], p+'.y', True)
     else:
         for y in array(ys, p+'.y_cols', 8, 1):

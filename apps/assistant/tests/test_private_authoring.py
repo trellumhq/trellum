@@ -336,8 +336,16 @@ class ExampleReport(BaseReport):
     saved = json.loads(box.execute("create_private_source", args))
     files = work.read_revision(saved["work_id"], saved["revision_id"], **ctx(box))["files"]
     assert "Footwear" not in str(files)
-    renamed = edit(box, saved, [{**f, "content": f["content"].replace("name: Example", "name: Returns")} for f in files])
+    loader = next(f for f in files if f["path"].endswith("/report_input.py"))
+    with pytest.raises(work.WorkError, match="leave it unchanged"):
+        edit(box, saved, [*args["files"], {**loader, "content": loader["content"] + "# changed\n"}])
+    with pytest.raises(work.WorkError, match="original report package"):
+        edit(box, saved, [{**f, "path": f["path"].replace("/example/", "/other/")} for f in args["files"]])
+    assert WorkRevision.objects.count() == 1
+    renamed = edit(box, saved, [args["files"][0], {**FILES[1], "content": "name: Returns\nslug: example\n"}])
     rev = WorkRevision.objects.get(pk=renamed["revision_id"])
+    assert loader in rev.content
+    assert rev.provenance == rev.parent.provenance
     fresh = SimpleNamespace(work_id=rev.work_id, input_revision_id=rev.pk, kind="report")
     profile = SimpleNamespace(limits=Limits(), image="trellum@sha256:" + "a" * 64, profile_id="test")
     config = SimpleNamespace(profile=profile)
@@ -420,11 +428,11 @@ class StoreHealthEdit(original.StoreHealthReport):
         original.query_df = lambda *args, **kwargs: frame
         super().generate(ctx)
 """
-    addition = """        ctx.sections[-1]["components"].append(BarChart(
-            frame, x="category", y="returned", title="Return Rate by Product Category",
-            dataset_id="orders", horizontal=True, y_format="percent",
-            ratios=[{"numerator": "returned", "denominator": "orders_n", "label": "Return Rate"}],
-        ))
+    addition = """        rate = [{"numerator": "returned", "denominator": "orders_n", "label": "Return Rate"}]
+        ctx.sections[-1]["components"].append(
+            BarChart(frame, x='category', ratios=rate, title='QA Return Rate by Product Category',
+                     dataset_id='orders', y_format='percent', horizontal=True)
+        )
 """
     saved = tools.mutate(
         box, "create_private_source", {
@@ -437,7 +445,7 @@ class StoreHealthEdit(original.StoreHealthReport):
     files = work.read_revision(saved["work_id"], saved["revision_id"], **ctx(box))["files"]
     revised = edit(box, saved, [
         {**file, "content": generator + addition} if file["path"] == f"{root}/generator.py" else file
-        for file in files
+        for file in files if not file["path"].endswith("/report_input.py")
     ])
     rev = WorkRevision.objects.get(pk=revised["revision_id"])
     config = SimpleNamespace(profile=SimpleNamespace(limits=Limits(), image="trellum@sha256:" + "a" * 64,

@@ -59,7 +59,7 @@ def ratio_context():
             {'column': 'channel'},
             {'column': 'discount', 'type': 'slider', 'format': 'percent', 'label': 'Discount %'},
         ]),
-        BarChart(frame, 'category', 'returned', title='Return rate', dataset_id='orders',
+        BarChart(frame, 'category', title='Return rate', dataset_id='orders',
                  ratios=[{'numerator': 'returned', 'denominator': 'orders', 'label': 'Return rate'}],
                  y_format='percent'),
     ])
@@ -99,6 +99,10 @@ def test_native_ratio_requires_denominator_and_bound_source():
     ratio['denominator'] = 'orders'
     chart['dataset_id'] = None
     with pytest.raises(PreviewError, match='require a bound'):
+        validate_preview(doc)
+    chart['dataset_id'] = 's1'
+    chart['ratios'] = None
+    with pytest.raises(PreviewError, match=r'options\.y: column must exist'):
         validate_preview(doc)
 
 
