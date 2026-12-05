@@ -313,6 +313,9 @@ def recheck(toolbox, references=()):
     if getattr(toolbox, "session", None) is not None:
         from .source_tools import check_history
         check_history(toolbox.session, actor=toolbox.actor, studio=toolbox.studio)
+        if toolbox.session.state.get("_answer_review", {}).get("mode") == "reconcile":
+            from .source_reconciliation import recheck as recheck_reconciliation
+            recheck_reconciliation(toolbox)
     for ref in references:
         if (ref["context"].get("kind") == "source_query" and getattr(toolbox, "session", None)
                 and toolbox.session.state.get("_answer_review", {}).get("mode") == "table"):
@@ -1349,7 +1352,11 @@ def submit(args, state, toolbox):
     review = state["_answer_review"]
     session_id = getattr(getattr(toolbox, "session", None), "pk", None)
     try:
-        if isinstance(args, dict) and args.get("mode") == "table":
+        if (isinstance(args, dict) and args.get("mode") == "reconcile" and review.get("grounded_chat")
+                and getattr(toolbox, "workspace_source_first", False)):
+            from .source_reconciliation import submission
+            text, refs, checks = submission(args, state, toolbox)
+        elif isinstance(args, dict) and args.get("mode") == "table":
             if review.get("grounded_chat"):
                 selected = current_report_table(state)
                 if selected:

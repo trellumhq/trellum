@@ -1,5 +1,5 @@
 """Portal-only tool projections for the opt-in single-query answer path."""
-from . import answer_review
+from . import answer_review, source_reconciliation
 
 QUERIES = {"query_report_data", "query_metric"}
 INSTRUCTION = (
@@ -34,7 +34,7 @@ def repair_schema(*, can_present=False):
                 " If its scope cannot answer the question, use clarification or limitation.")
 
 
-def schemas(tools, *, has_evidence, can_present=False, source_first=False, explicit_report=False):
+def schemas(tools, *, has_evidence, can_present=False, source_first=False, explicit_report=False, reconcile=False):
     """Offer direct presentation only on existing authorized query tools."""
     compact = answer_review.TABLE_SCHEMA["input_schema"]["properties"]
     submit = answer_review.SCHEMA
@@ -59,6 +59,10 @@ def schemas(tools, *, has_evidence, can_present=False, source_first=False, expli
         "required": ["columns"],
         "additionalProperties": False,
     }
+    if reconcile:
+        combined["mode"] = {**combined["mode"], "enum": [*combined["mode"]["enum"], "reconcile"]}
+        combined.update(actual=source_reconciliation.INPUT, target=source_reconciliation.INPUT)
+        description = source_reconciliation.INSTRUCTION + " " + description
     projected = []
     for tool in tools:
         if tool["name"] == "query_source":
