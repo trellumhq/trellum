@@ -12018,9 +12018,9 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "8a28e6bf6fddec79441ee1cabb98f4b66268444406b4365748c19a3ba7ec3a93",
+      "source_sha256": "92b9f95be4dd9503e9636927b71ff5322ac263f72788c9cbed9529ed4bbf8ab3",
       "request_conditions": [],
-      "adapter_sha256": "865cab229ef014e3845147871710a1ebde0916523b41612d0c9d0a03f8e35a5f",
+      "adapter_sha256": "7366611442a9eb0c1dc6ec446199b621e406b5967af5204cf8fdfbb20108b9a5",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -26246,12 +26246,12 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "440d7febacf883c16e57af7b09d5cd4145d8a7e11a9da118645699f05daa40b9",
+      "source_sha256": "baef6befd5af9619916f0f33bf422d1111c7e6fd1384a47443872473d9a1d1b3",
       "request_conditions": [
         "Cookie session, CSRF for POST, current full-studio role, owned conversation and no impersonation. Current source/action/access and expected receipt evidence are rechecked by native services.",
         "Read handlers never dispatch, recover or retry mutations. Import admits only bounded read-only repository source; no execution, model, query or Git write. Replacement requires fresh schema-4 exact-file consent and separate browser approval."
       ],
-      "adapter_sha256": "440d7febacf883c16e57af7b09d5cd4145d8a7e11a9da118645699f05daa40b9",
+      "adapter_sha256": "baef6befd5af9619916f0f33bf422d1111c7e6fd1384a47443872473d9a1d1b3",
       "principal_parameter_overrides": {},
       "conditional_roles": {}
     },
