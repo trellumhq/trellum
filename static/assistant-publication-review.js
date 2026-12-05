@@ -823,6 +823,7 @@
                 try { if (sessionStorage.getItem(key('compact-review')) === id) sessionStorage.removeItem(key('compact-review')); } catch (_) {}
                 preparation = null;
                 status.textContent = e.message || 'The report could not be checked.';
+                el('Notice').textContent = status.textContent;
                 el('Check').hidden = false;
             });
         }

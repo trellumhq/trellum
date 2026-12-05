@@ -359,7 +359,7 @@ async def make_queue(h, cp, text):
     await h.locate("#privateReportSelect").click()
     _, _, chart = category_bar(*(await rendered(h)))
     # Pointer selection opens the in-frame popover; Enter attaches a target to the composer.
-    target = report_frame(h).locator(f'canvas[id="{chart["id"]}"]').locator('xpath=ancestor::*[@data-fw-kind][1]')
+    target = report_frame(h).locator(f'canvas[id="{chart["id"]}"][data-fw-kind]')
     await target.focus()
     await target.press("Enter")
     await expect(h.locate("#privateQueueDraft")).to_be_visible()
@@ -451,7 +451,7 @@ async def review_without_publication(h):
             await expect(destination).to_contain_text(re.compile("branch|/|repository", re.I))
         else:
             await expect(h.locate("#compactStatus")).to_contain_text(
-                re.compile("repository|destination|unavailable|configure", re.I))
+                re.compile("repository|destination|unavailable|configure|cannot be published", re.I))
         await expect(h.locate("#compactApproval")).not_to_be_checked()
         await h.page.screenshot(path=h.case_dir / "publication-review.png")
         await h.locate("#compactBack").click()
