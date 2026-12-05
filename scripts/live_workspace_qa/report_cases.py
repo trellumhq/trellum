@@ -496,9 +496,9 @@ async def joke(h):
     require(0 < len(answer) < 400 and re.search(r"join|table|sql|query", answer, re.I), "No short SQL joke rendered")
 
 
-@case("E05", "A06")
+@case("E05", "A08")
 async def challenge(h):
-    cp = h.checkpoint("A06")
+    cp = h.checkpoint("A08")
     await h.use("developer")
     if h.case not in h.turns:
         _, _, chart = category_bar(*(await open_revision(h, cp)))

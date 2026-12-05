@@ -365,10 +365,10 @@ async def pending_reload(h):
     verify_total(h, await h.answer())
 
 
-@case("L03", "A08")
+@case("L03", "F08")
 async def pending_build(h):
     live_transport(h)
-    cp = h.checkpoint("A08")
+    cp = h.checkpoint("F08")
     await h.use("developer")
     if "L03" in h.turns:
         await h.navigate(h.link(cp["sid"]))
@@ -384,8 +384,11 @@ async def pending_build(h):
         await h.return_ui()
         h.record("L03.departed", pending)
     snapshot = await h.finish("L03")
-    require(sum(r["id"] == pending["id"] and r["state"] == "succeeded" for r in snapshot["runs"]) == 1,
+    new_runs = snapshot["runs"][len(h.turns["L03"]["before"]["runs"]):]
+    require(sum(r["id"] == pending["id"] and r["state"] == "succeeded" for r in new_runs) == 1,
             "The original private build failed or did not resume")
+    require(len({(r["work_id"], r["input_revision_id"]) for r in new_runs}) == len(new_runs),
+            "Private build submitted the same work and source revision more than once")
     await revision(h, "author", snapshot, old=cp, title="Workspace QA Recovery", open_card=False)
 
 
