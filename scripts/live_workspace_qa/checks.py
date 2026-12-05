@@ -220,6 +220,14 @@ async def revision(h, alias, snapshot, *, old=None, title=None, open_card=True):
     require(current["source_kind"] == "report" and current["source_hash"], f"Wrong source: {current}")
     ready = [p for p in snapshot["previews"] if p["state"] == "ready" and
              p["output__revision_id"] == current["id"] and p["output__content_digest"]]
+    if not ready:
+        async def prepared():
+            observed = await h.inspect(sid)
+            return [p for p in observed["previews"] if p["state"] == "ready" and
+                    p["output__revision_id"] == current["id"] and p["output__content_digest"]] or None
+
+        # Model completion and asynchronous preview preparation have separate lifetimes.
+        ready = await h.wait(prepared, f"ready preview for exact revision {current['id']}", timeout=60)
     require(ready, f"No ready output for exact revision {current['id']}")
     preview = ready[-1]
     if old:
