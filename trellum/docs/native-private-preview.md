@@ -55,7 +55,7 @@ Default options outside the profile retain their ordinary default semantics.
 | `KpiRow` | 1–12 dictionary specs; optional `dataset_id`, `static`, `mobile_collapse` (0–12), `live_context`. Specs: `label`, optional `format`, `alignment="left"\|"center"`, `full_number`, `precision` (0–6), `sub`; either numeric/null `value`, or bound `agg="sum"\|"abssum"\|"count"\|"ratio"` with `column` for sums or `numerator`/`denominator` for ratios. Default aggregation is sum. |
 | `LineChart` | Actual `df`, `x`, 1–8 numeric `y` columns; optional `title`, `dataset_id`, `static`, `y_labels`, `colors`, `show_legend`, `show_labels`, `y_format`, finite `y_min`/`y_max`, `tension` (0–1), `height="compact"\|"balanced"\|"roomy"`, `header_context`, `result_presentation`. A bound line can use the typed ratio list with an empty `y` and no separate labels. |
 | `AreaChart` | Actual `df`, `x`, 1–8 numeric `y` columns; optional `title`, `dataset_id`, `static`, `y_labels`, `colors`, `stacked`, `show_legend`, `show_labels`, `y_format`, finite `y_min`/`y_max`, `tension` (0–1), `height`, `header_context`, `result_presentation` |
-| `BarChart` | Actual `df`, `x`, 1–8 numeric `y` columns; optional `title`, `dataset_id`, `static`, `y_labels`, `colors`, `horizontal`, `stacked`, `show_legend`, `show_labels`, `y_format`, finite `y_min`/`y_max`, `height`, `header_context`, `result_presentation`. A bound, unstacked bar chart can specify 1–8 `ratios` with numeric `numerator` and `denominator` columns and a unique `label`. The chart divides the filtered sums. |
+| `BarChart` | Actual `df`, `x`, numeric `y`, `title`; optional `y_cols`, `y_labels`, `dataset_id`, `static`, `horizontal`, `stacked`, `net_color`, `sort`, `show_labels`, `show_values`, `top_n`, `top_n_show_other`, `y_format`, finite `y_min`/`y_max`, and `header_context`. There is no `height` option. A bound, unstacked bar chart can specify 1–8 `ratios` with numeric `numerator` and `denominator` columns and a unique `label`. The chart divides the filtered sums. |
 | `StackedBar` | Actual `df`, `x`, `series` or 1–8 `y` columns (plus `value` when long-format); optional `title`, `dataset_id`, `static`, `colors`, `normalize_toggle`, `show_legend`, `show_labels`, `y_format`, `height`, `header_context`, `result_presentation` |
 | `ComboChart` | Actual `df`, `x`, `bar_y`, `line_y`; optional `title`, `dataset_id`, `static`, `bar_label`, `line_label`, `bar_color`, `line_color`, `bar_format`, `line_format`, `show_legend`, `height`, `header_context`, `result_presentation` |
 | `DoughnutChart` | Actual `df`, `labels`, `values`; optional `title`, `dataset_id`, `static`, `colors`, `show_legend`, `value_format`, `cutout`, `height`, `header_context`, `result_presentation`. Native `cross_filter` uses a matching bound dropdown. |
@@ -67,9 +67,12 @@ Default options outside the profile retain their ordinary default semantics.
 Report-level sections retain their title, component order and native collapse
 settings. A DataSource must precede its consumers in tree order. Referenced
 columns must exist with the required type in the actual component frame and
-bound source. The fixed profile uses the built-in Trellum dark theme and default
-container width, with system font fallback. Custom themes, nondefault report
-layout and annotation declarations are unsupported.
+bound source. The profile supports the built-in `trellum dark` and `ocean`
+palettes with default container width and system font fallback. Other themes
+and nondefault report layouts are unsupported. Bounded native event annotations
+and materialized metric definitions can come from the same authorized,
+version-pinned report snapshot as its dataset. Native metric identifiers are
+metadata; rendering does not resolve them against the host metric catalog.
 
 Formats are `number`, `currency`, `chips`, `percent`, `ratio`, `plain`.
 Explicit colors use six-digit hex `#RRGGBB`. Native filtering, aggregation,
