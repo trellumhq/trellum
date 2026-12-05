@@ -134,6 +134,15 @@ totals and the difference. Percentage change is shown when the earlier
 total is positive. Unless you supply an end date, the comparison ends on
 the latest date in the source.
 
+For example, ask “Compare actual net sales by channel in the warehouse with
+the targets in the connected spreadsheet for the same week.” In the pilot,
+Chat can compare a PostgreSQL result with a separately authorized tabular
+result. Each needs one row per key, matching dates and compatible additive
+measures and units. The workspace matches the returned keys and calculates
+actual minus target. A matching set of returned keys does not establish that
+an upstream filter includes the entire business. Register a local data file
+as a governed source and grant access before referring to it in workspace Chat.
+
 To ask about a particular PostgreSQL connection, select it under **Add context**
 in workspace Chat. When the connection is the only attachment, report and
 metric queries are hidden and PostgreSQL reads use that connection for the
@@ -154,6 +163,22 @@ on a published report retains its reviewed snapshot. Source permissions and
 data retention still apply when opening or building the draft.
 Publishing a report requires an eligible source that can be shared with the
 intended audience.
+
+### Editing an existing report
+
+Choose the starting point that matches the change:
+
+| Starting point | What Chat edits |
+|---|---|
+| A report already built in your private workspace | Ask for the change in its conversation or attach the draft. A successful edit builds a new revision of the same private work. |
+| A published native report offering **Edit in Chat** | Import its verified source into a private draft, choose **Open in Chat**, then **Attach private draft**. Ask for the change and inspect the new preview. The published report remains available to its readers throughout. |
+| A table returned from a published report | “Turn that table into a report” creates a private snapshot of the returned values. It starts with the table, not the original report layout. |
+| A repository-managed report without a verified source import | Edit its project files using your coding agent, review the changes in Git, and use your studio’s normal publication workflow. |
+
+Editing a private copy and updating a published report are separate operations.
+To change repository-backed source for readers, review and integrate the source
+changes in the studio repository. Recovery of an expired native report has its
+own regeneration and approval flow.
 
 ## Approved metric calculations
 
