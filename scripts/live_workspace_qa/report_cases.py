@@ -358,7 +358,10 @@ async def make_queue(h, cp, text):
     await open_revision(h, cp)
     await h.locate("#privateReportSelect").click()
     _, _, chart = category_bar(*(await rendered(h)))
-    await report_frame(h).locator(f'canvas[id="{chart["id"]}"]').click()
+    # Pointer selection opens the in-frame popover; Enter attaches a target to the composer.
+    target = report_frame(h).locator(f'canvas[id="{chart["id"]}"]').locator('xpath=ancestor::*[@data-fw-kind][1]')
+    await target.focus()
+    await target.press("Enter")
     await expect(h.locate("#privateQueueDraft")).to_be_visible()
     await h.locate("#assistantInput").fill(text)
     await h.locate("#privateQueueDraft").click()
