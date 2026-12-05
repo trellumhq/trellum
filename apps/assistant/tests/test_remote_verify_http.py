@@ -10,9 +10,14 @@ import pytest
 from apps.assistant import remote_verify_http as http
 
 SHA, ROOT, REPORTS = 'a' * 40, 'b' * 40, 'c' * 40
-REQUEST = {'url': 'https://github.com/owner/repository.git', 'branch': 'feature/next', 'slug': 'fresh', 'token': 'synthetic-token', 'deadline': time.time() + 3600}
+REPOSITORY_URL = 'https://github.com/owner/repository.git'
 REPOSITORY = {'id': 12, 'node_id': 'R_12', 'name': 'repository', 'full_name': 'owner/repository',
               'owner': {'id': 3, 'login': 'owner'}, 'temp_clone_token': 'must-never-survive'}
+
+
+def observation_request(**overrides):
+    return {'url': REPOSITORY_URL, 'branch': 'feature/next', 'slug': 'fresh',
+            'token': 'synthetic-token', 'deadline': time.time() + 60, **overrides}
 
 
 def reference(sha=SHA):
@@ -64,9 +69,9 @@ def transport(monkeypatch):
         assert connection.address == '140.82.112.6'
         connection.sock = Socket(queue.pop(0), sent)
     monkeypatch.setattr(http.PinnedHTTPS, 'connect', connect)
-    def run(values, request=REQUEST):
+    def run(values, request=None):
         queue.extend(wire(v) for v in values)
-        return http.observe(request)
+        return http.observe(observation_request() if request is None else request)
     return run, sent, queue
 
 
@@ -89,7 +94,7 @@ def test_full_immutable_observation_and_exact_routes(transport, monkeypatch):
 
 def test_complete_root_absence_and_public_no_auth(transport):
     run, sent, _ = transport
-    proof = run(responses(True), REQUEST | {'token': ''})
+    proof = run(responses(True), observation_request(token=''))
     assert proof['absence'] == 'complete_root_without_reports' and proof['reports_tree'] is None
     assert len(sent) == 7 and b'Authorization' not in b''.join(sent)
 
@@ -150,7 +155,7 @@ def test_non_200_is_never_absence(transport, status):
     _, _, queue = transport
     queue.append(wire({}, status=status))
     with pytest.raises(http.Refused):
-        http.observe(REQUEST)
+        http.observe(observation_request())
 
 
 @pytest.mark.parametrize('headers', [
@@ -162,7 +167,7 @@ def test_non_200_is_never_absence(transport, status):
 def test_encoding_and_header_bounds(transport, headers):
     transport[2].append(wire({}, headers=headers))
     with pytest.raises(http.Refused):
-        http.observe(REQUEST)
+        http.observe(observation_request())
 
 
 @pytest.mark.parametrize('url', ['https://user@github.com/a/b', 'https://github.com:443/a/b',
@@ -179,7 +184,7 @@ def test_canonical_configuration(url):
     'main%2fextra', 'main#x', 'main\n', 'main@{1}', 'main/../other'])
 def test_branch_cannot_change_route(branch):
     with pytest.raises(http.Refused):
-        http.configuration(REQUEST['url'], branch)
+        http.configuration(REPOSITORY_URL, branch)
 
 
 def test_mixed_private_reserved_dns_is_rejected():
