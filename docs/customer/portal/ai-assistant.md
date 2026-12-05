@@ -239,6 +239,11 @@ on application tables. PostgreSQL row-level security remains applicable to the
 source login. A shared login does not automatically implement per-portal-user
 row policies; use suitably restricted sources and grants for those audiences.
 
+When Chat finds a discoverable source you cannot read, choose **Configure AI access**
+if you can manage its access policy, or **Request access** to ask an administrator.
+Administrator roles still require explicit AI access grants. Shared sources require
+both organization policy coverage and a studio grant.
+
 Grant explicit `schema.table` relations and named users or groups in source
 access settings. Enabling this access authorizes sending those relations' schema
 and result data to the configured model provider. Review views before granting

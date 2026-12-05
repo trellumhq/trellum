@@ -3,7 +3,7 @@ from io import BytesIO
 
 from django.core.exceptions import PermissionDenied
 from django.db import IntegrityError, transaction
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from django.http import JsonResponse
 from django.urls import reverse
 from django.utils import timezone
@@ -11,7 +11,13 @@ from django.views.decorators.http import require_http_methods, require_POST
 
 from apps.assistant import source_queries, storage
 from apps.assistant.models import AssistantSession, OrgSourcePolicy, SourceAccessRequest, SourceQuery, SourceReadGrant
-from apps.assistant.source_access import actor_has_source_grant, supported_sources_queryset
+from apps.assistant.source_access import (
+    _grants_base_qs,
+    actor_has_source_grant,
+    org_covered_source_ids,
+    source_configure_url,
+    supported_sources_queryset,
+)
 from apps.assistant.source_models import is_source_eligible
 from apps.assistant.source_tools import evidence
 from apps.assistant.views import _get_session, _session_only
@@ -19,6 +25,8 @@ from apps.core import roles
 from apps.core.audit import audit
 from apps.core.http import json_body
 from apps.core.permissions import require_studio_role
+from apps.core.request_access import actor_studio_access
+from apps.datasources.catalog import effective_bindings
 from apps.datasources.models import RepoDataSource, SSH_FIELDS
 from apps.orgs.models import OrgAssistantConfig
 
@@ -76,21 +84,34 @@ def hydrate_source_access_cards(studio, actor, transcript: list) -> None:
         .order_by("-created_at")[:100]
     ):
         latest_by_name.setdefault(req.datasource.name, req)
-    grant_ds_by_name: dict[str, object] = {}
-    for g in (
-        SourceReadGrant.objects.filter(studio=studio, enabled=True, datasource__name__in=names)
-        .filter(Q(users=actor) | Q(groups__memberships__user=actor))
-        .select_related("datasource")
-    ):
-        grant_ds_by_name[g.datasource.name] = g.datasource
+    access = actor_studio_access(actor, studio)
+    sources = effective_bindings(studio).filter(name__in=names).select_related("org", "studio__org")
+    if access.role and access.full and OrgAssistantConfig.objects.filter(org_id=studio.org_id, enabled=True).exists():
+        grants = _grants_base_qs(studio, actor).filter(datasource_id=OuterRef("pk"))
+        sources = sources.annotate(has_grant=Exists(grants))
+    declarations = {
+        row.name: row for row in RepoDataSource.objects.filter(studio=studio, present=True, name__in=names)
+    }
+    sources_by_name = {
+        ds.name: ds for ds in sources if is_source_eligible(ds, studio=studio, declaration=declarations.get(ds.name))
+    }
+    covered_ids = org_covered_source_ids(studio, actor, [ds.pk for ds in sources_by_name.values() if ds.studio_id is None])
     for card in cards:
         name = card.get("datasource_name")
-        if name in grant_ds_by_name and actor_has_source_grant(studio, actor, grant_ds_by_name[name]):
+        ds = sources_by_name.get(name)
+        card["configure_url"] = ""
+        if ds and card.get("scope", ds.scope) != ds.scope:
+            ds = None
+        if ds and getattr(ds, "has_grant", False):
             card["already_authorized"] = True
             card["request_status"] = "approved"
             card["pending_request_id"] = None
             card["cancel_url"] = ""
             continue
+        if ds and ds.is_ai_discoverable:
+            approver_role = "studio_admin" if ds.studio_id is not None or ds.pk in covered_ids else "organization_admin"
+            card["approver_role"] = approver_role
+            card["configure_url"] = source_configure_url(studio, ds, access, approver_role)
         req = latest_by_name.get(name)
         card["already_authorized"] = False
         if req is None or req.status == SourceAccessRequest.APPROVED:

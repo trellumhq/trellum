@@ -200,7 +200,7 @@
         '  </div>' +
         '  <div class="assistant-capture-chips" id="assistantCaptureChips" aria-label="Attached analysis evidence" hidden></div>' +
         '  <div class="assistant-context-chips" id="assistantContextChips" aria-label="Context for your next message"></div>' +
-        '  <textarea id="assistantInput" rows="1" aria-label="Your question"></textarea>' +
+        '  <textarea id="assistantInput" rows="1" aria-label="Your question" placeholder="Type your message…"></textarea>' +
         '  <div class="assistant-composer-actions"><div class="assistant-composer-left"><button type="button" id="assistantAddContext" aria-expanded="false" aria-controls="assistantContextPicker" title="Add context"><svg class="assistant-context-plus" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg><span>Add context</span><span class="assistant-context-count" aria-hidden="true" hidden></span></button>' +
         (workspace && workspace.dataset.regenerationAuthor === '1'
             ? '<button type="button" id="assistantAttachEvidence" class="assistant-attach-btn" title="Attach .trellum-capture.json evidence"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5"/><circle cx="5.5" cy="6.5" r="1"/><path d="M3 11.5 6.5 8l2.5 2.5L11 8.5l2 3"/></svg><span>Attach evidence</span></button><input type="file" id="assistantCaptureFile" accept=".json,application/json" hidden>'
@@ -1803,6 +1803,20 @@
 
         if (card.description) {
             d.appendChild(el('div', 'assistant-source-access-desc', card.description));
+        }
+        if (!card.already_authorized && card.configure_url && sameOrigin(card.configure_url)) {
+            d.dataset.status = 'configure';
+            d.appendChild(el('div', 'assistant-source-access-role',
+                'AI access is not enabled for your account. As an administrator, you can configure it.'));
+            var actions = el('div', 'assistant-source-access-actions');
+            var configure = el('a', 'ui-btn primary', 'Configure AI access');
+            configure.href = card.configure_url;
+            configure.setAttribute('data-console-nav', '');
+            actions.appendChild(configure);
+            d.appendChild(actions);
+            messages().appendChild(d);
+            scrollDown();
+            return d;
         }
         d.appendChild(el('div', 'assistant-source-access-role', approverText));
 

@@ -9,6 +9,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db.models import Exists, OuterRef, Prefetch, Q
+from django.urls import reverse
 
 from apps.assistant.models import AssistantSession, OrgSourcePolicy, SourceAccessRequest, SourceReadGrant
 from apps.assistant.source_models import (
@@ -19,6 +20,7 @@ from apps.assistant.source_models import (
     source_wildcard_targets,
     validate_source_eligible,
 )
+from apps.core import roles
 from apps.core.request_access import actor_studio_access
 from apps.datasources.catalog import effective_bindings
 from apps.datasources.models import SSH_FIELDS
@@ -289,6 +291,30 @@ def actor_has_source_grant(studio, actor, datasource) -> bool:
     return True
 
 
+def org_covered_source_ids(studio, actor, datasource_ids) -> set[int]:
+    if not datasource_ids:
+        return set()
+    return set(
+        OrgSourcePolicy.objects.filter(org_id=studio.org_id, datasource_id__in=datasource_ids, enabled=True)
+        .filter(Q(users=actor) | Q(groups__memberships__user=actor))
+        .values_list("datasource_id", flat=True)
+    )
+
+
+def source_configure_url(studio, datasource, access, approver_role: str) -> str:
+    if access.role != roles.ADMIN or not access.full:
+        return ""
+    org_kwargs = {"org_slug": studio.org.slug}
+    if datasource.studio_id is None and access.is_org_admin:
+        return reverse("org-datasource-edit", kwargs={**org_kwargs, "name": datasource.name}) + "#ai-access"
+    studio_kwargs = {**org_kwargs, "studio_slug": studio.slug}
+    if datasource.studio_id == studio.pk:
+        return reverse("studio-datasource-edit", kwargs={**studio_kwargs, "name": datasource.name}) + "#ai-access"
+    if approver_role == "studio_admin":
+        return reverse("studio-assistant-source-grants", kwargs=studio_kwargs) + f"?source={datasource.pk}"
+    return ""
+
+
 def discoverable_restricted_sources(studio, actor, *, session=None, search="", authorized_ds_ids=None, exact_name=None, limit=25):
     """Return strict safe metadata for AI-discoverable sources the actor cannot currently read."""
     from apps.datasources.models import RepoDataSource
@@ -334,13 +360,8 @@ def discoverable_restricted_sources(studio, actor, *, session=None, search="", a
 
     row_ids = [ds.pk for ds in rows]
     org_ds_ids = [ds.pk for ds in rows if ds.studio_id is None]
-    org_covered_ids: set[int] = set()
-    if org_ds_ids:
-        org_covered_ids = set(
-            OrgSourcePolicy.objects.filter(org_id=studio.org_id, datasource_id__in=org_ds_ids, enabled=True)
-            .filter(Q(users=actor) | Q(groups__memberships__user=actor))
-            .values_list("datasource_id", flat=True)
-        )
+    org_covered_ids = org_covered_source_ids(studio, actor, org_ds_ids)
+    access = actor_studio_access(actor, studio) if exact_name is not None else None
     pending_by_ds = {
         ds_id: str(req_id)
         for ds_id, req_id in SourceAccessRequest.objects.filter(
@@ -357,7 +378,7 @@ def discoverable_restricted_sources(studio, actor, *, session=None, search="", a
         else:
             access_status, approver_role = "access_required", "studio_admin"
         pending_id = pending_by_ds.get(ds.pk)
-        items.append({
+        item = {
             "name": ds.name,
             "type": ds.type,
             "scope": ds.scope,
@@ -366,5 +387,8 @@ def discoverable_restricted_sources(studio, actor, *, session=None, search="", a
             "approver_role": approver_role,
             "request_status": "pending" if pending_id else "none",
             "pending_request_id": pending_id,
-        })
+        }
+        if access is not None:
+            item["configure_url"] = source_configure_url(studio, ds, access, approver_role)
+        items.append(item)
     return items, truncated

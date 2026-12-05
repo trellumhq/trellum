@@ -40,7 +40,7 @@ SOURCE_SCHEMAS = [
             {"source_id": {"type": "integer"}, "sheet": {"type": "string"},
              "columns": {"type": "array", "items": {"type": "string"}},
              "limit": {"type": "integer"}, "offset": {"type": "integer"}}, ["source_id"]),
-    _schema("suggest_source_access_request", "Present an interactive Request access card in chat for a restricted discoverable data source so the user can review and submit an access request to administrators. Read-only: never creates a request or grants access directly.",
+    _schema("suggest_source_access_request", "Present an interactive chat card to configure or request AI access for a restricted discoverable data source. Read-only: never creates a request or grants access directly.",
             {"datasource_name": {"type": "string"}, "reason": {"type": "string"}}, ["datasource_name"]),
 ]
 SOURCE_NAMES = frozenset(s["name"] for s in SOURCE_SCHEMAS)
@@ -419,15 +419,19 @@ def execute(toolbox, name, args):
                 "pending_request_id": item.get("pending_request_id"),
                 "suggested_reason": reason,
                 "request_url": request_url,
+                "configure_url": item["configure_url"],
                 "cancel_url": cancel_url,
                 "session_id": toolbox.session.pk,
             }
-            return json.dumps({
+            result = {
                 "offered": True,
                 "datasource_name": item["name"],
                 "approver_role": item["approver_role"],
                 "request_status": item["request_status"],
-            })
+            }
+            if item["configure_url"]:
+                result["guidance"] = "The user is an administrator and can use Configure AI access on the card. An explicit grant is still required."
+            return json.dumps(result)
         if toolbox.session.state.get("_source_steps", 0) >= 12:
             return "Error: This question reached its source-read limit. Explain the evidence collected and ask the user to narrow the remaining question."
         if toolbox.session.state.get('_private_run_pending'):
