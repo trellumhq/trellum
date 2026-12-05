@@ -10,7 +10,6 @@ from django.db import connection
 from apps.assistant import llm
 from apps.assistant.models import AssistantSession
 from apps.assistant.tests.private_preview_fixtures import fast_renderer, installed_package, trusted_install  # noqa: F401
-from apps.assistant.tests.test_message_sse import FakeResponse, ToolUseBlock, fake_llm  # noqa: F401
 from apps.assistant.tests.test_source_queries import executor  # noqa: F401
 
 ARTIFACTS = Path(os.environ.get('TRELLUM_UI_ARTIFACTS', '/tmp/trellum-chat-slice-review'))
