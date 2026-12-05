@@ -137,7 +137,7 @@ def admit(candidate, *, idempotency_key, studio, actor, session, replace_prepara
 
 
 @transaction.atomic
-def _admit(candidate, *, idempotency_key, renderer, studio, actor, session, replace_preparation):
+def _admit(candidate, *, idempotency_key, renderer, studio, actor, session, replace_preparation=None):
     work.lock_scope()
     candidate, revision, source, binding, _ = _candidate(candidate, studio=studio, actor=actor, session=session)
     if type(idempotency_key) is not str or not re.fullmatch(r'[A-Za-z0-9_.:-]{1,80}', idempotency_key):
