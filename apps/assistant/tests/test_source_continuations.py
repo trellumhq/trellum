@@ -72,6 +72,11 @@ def test_repeated_reads_finish_without_browser(source_context, executor, setting
             ids.add(pending["id"])
     assert not source_continuations.process_next()
     assert len(calls) == 4
+    from apps.assistant.insights_models import AssistantTurnLog
+    resumed = AssistantTurnLog.objects.filter(session=session, trigger="source_resume")
+    assert resumed.count() == 3
+    assert len(set(resumed.values_list("request_id", flat=True))) == 3
+    assert all(value.startswith("source-resume:") for value in resumed.values_list("request_id", flat=True))
     assert executor.describe_source.call_count == 1
     assert executor.execute_query.call_count == 2
     assert session.state["_answer_review"]["status"] == "accepted"

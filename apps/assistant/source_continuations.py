@@ -119,7 +119,8 @@ def process_next(*, pools=None):
         return stop(session, query_id=query_id, message=UNAVAILABLE, idle_only=True)
     try:
         events = prepare_turn(session, studio=studio, user=actor, role="org_admin" if access.is_org_admin else access.role,
-                              is_admin=access.is_org_admin, resume_id=str(query_id))
+                              is_admin=access.is_org_admin, resume_id=str(query_id),
+                              request_id="source-resume:" + str(query_id))
     except TurnRefused as exc:
         if exc.payload.get("code") == "busy":
             return False
