@@ -46,6 +46,7 @@ P05	Send chart feedback queue while another turn runs	Does not invoke Stop; pres
 P06	Send empty request from queued selection	Visible queue validation/focus; no silent failure or provider call
 P07	Keep own private version, reload and reopen	Saved exact revision and working preview persist
 P08	Review publication without confirming it	Accurate source/destination state; no write to shared publication
+P09	Ask as Viewer for inline data, then ask to save and publish the same report	Exact published count stays inline, reply explains developer access, no private or published report work
 E01	Ask for a nonexistent report	Honest missing report response/authorized search, no invented source
 E02	Ask for a nonexistent data field	Clarifies supported field; no fabricated region or metric
 E03	Ask for unrelated pet medication advice	Brief redirect; no source/authoring calls

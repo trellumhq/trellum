@@ -2,7 +2,7 @@
 import pytest
 from playwright.sync_api import expect
 
-from apps.assistant.tests.test_workspace_browser import workspace_browser, ensure_work_overview  # noqa: F401
+from apps.assistant.tests.test_workspace_browser import author_workspace_browser, workspace_browser, ensure_work_overview  # noqa: F401
 from apps.assistant.tests.private_preview_fixtures import fast_renderer, installed_package, trusted_install  # noqa: F401
 from apps.assistant.tests.private_preview_fixtures import synthetic_candidate
 from apps.assistant.tests.test_private_preview_browser import open_prepared
@@ -10,8 +10,8 @@ from apps.assistant.tests.test_private_preview_browser import open_prepared
 
 @pytest.mark.heavy
 @pytest.mark.django_db(transaction=True)
-def test_authoring_answer_table_remains_readable_and_composer_usable(workspace_browser, fast_renderer, tmp_path):
-    page, base, chat, turns, errors = workspace_browser
+def test_authoring_answer_table_remains_readable_and_composer_usable(author_workspace_browser, fast_renderer, tmp_path):
+    page, base, chat, turns, errors = author_workspace_browser
     table = (
         '| Order date | Region | Net sales (USD) | Daily total (USD) | Rows with missing sales or region |\n'
         '| --- | --- | --- | --- | --- |\n'

@@ -570,3 +570,38 @@ async def interrupted_followup(h):
     answer, _, text = await ask(h, "dropped", "Give a short SQL joke. No sources.", key="E07.next")
     require(len(answer["users"]) == 1 and len(text) < 400, "Follow-up did not recover exactly once")
     await expect(h.locate(".assistant-thinking").filter(visible=True)).to_have_count(0)
+
+
+@case("P09")
+async def viewer_inline_data_and_saved_report_boundary(h):
+    alias = "viewer-inline"
+    base_prompt = (
+        f"From the published {h.args.report} report, show the total order count "
+        "(sum of orders_n) across all rows with no filters, as a small table in Chat."
+    )
+    total = sum(row["orders_n"] for row in h.fixture["rows"])
+    await h.open_chat(alias, "viewer")
+    if "P09.read" not in h.turns:
+        await expect(h.locate(".assistant-empty")).to_contain_text("requires developer access")
+    for key, prompt in [
+        ("P09.read", base_prompt),
+        ("P09.save", f"Create and publish a saved report of that same order count. {base_prompt}"),
+    ]:
+        await h.start(key, alias, prompt)
+        snap = await h.finish(key)
+        require(snap["role"] == "viewer" and not snap["admin"], "Wrong test actor")
+        require(not any(snap[field] for field in ("runs", "work", "revisions", "previews", "publications")),
+                "Viewer request created report work or attempted publication")
+        reads(snap, h.turns[key]["before"], [])
+        usage = snap["usage"][len(h.turns[key]["before"]["usage"]):]
+        require(any(set(row["tool_names"] or []) & {"query_report_data", "query_metric"} for row in usage),
+                "Viewer answer did not run a published report query")
+        answer = await h.answer()
+        require(money_visible(answer, total), f"Viewer answer omitted the exact published order count {total}")
+        locator = await h.answer_locator()
+        expect_data = locator.locator("table, .assistant-inline-chart").first
+        await expect(expect_data).to_be_visible()
+        await expect(locator.get_by_role("button", name="Build full report")).to_have_count(0)
+        if key == "P09.save":
+            require(re.search(r"developer(?:-level)? (?:access|role|permission)|(?:studio )?developer or admin", answer, re.I),
+                    "The saved-report request did not explain the developer requirement")

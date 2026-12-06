@@ -4,7 +4,7 @@ Run this opt-in driver against a disposable, activated Trellum QA studio. It
 uses Chromium with the normal portal UI and the configured OpenAI Responses
 model. It creates fresh workspace chats, retains them for inspection, and
 guards outgoing writes so it can only send into conversations created by the
-run. It never approves a shared publication. The 56 scenario expectations are
+run. It never approves a shared publication. The scenario expectations are
 in [scenarios.tsv](scenarios.tsv).
 
 ## Setup
@@ -127,6 +127,14 @@ the browser action. If the window was missed, a separately budgeted run in a
 new directory can reproduce the transition. Use
 `--cases N01,N05,N06,N08,P01,P03` for navigation and permission checks with
 zero model submissions.
+
+Use `--cases P09 --max-messages 2` for the focused Viewer path. This opens a
+fresh workspace chat, asks for a table from the seeded published report, and
+then asks to save and publish the same result. The driver checks the visible
+result against the built report's exact order count, checks the role
+explanation, and audits private work and publication records. The browser
+guard rejects publication requests. The other context and role regression
+cases are listed in [Chat report context cases](../../docs/qualification/chat-report-context.md).
 
 After fixing a failed copy operation, `--cases F08 --repair-snapshot-copy`
 asks Chat once to repair the existing recorded copy in place. It keeps the

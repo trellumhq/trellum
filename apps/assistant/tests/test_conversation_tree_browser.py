@@ -10,7 +10,7 @@ from playwright.sync_api import expect
 
 from apps.assistant import private_preview as previews
 from apps.assistant.models import AssistantSession
-from apps.assistant.tests.test_workspace_browser import workspace_browser  # noqa: F401
+from apps.assistant.tests.test_workspace_browser import author_workspace_browser, workspace_browser  # noqa: F401
 from apps.assistant.tests.test_private_preview_browser import setup_reports
 from apps.assistant.tests.private_preview_fixtures import installed_package, trusted_install, fast_renderer  # noqa: F401
 
@@ -43,8 +43,8 @@ def prepare_reports(old):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_tree_two_reports_overlay_queue_keep_and_back(workspace_browser, fast_renderer):
-    page, base, old, turns, errors = workspace_browser
+def test_tree_two_reports_overlay_queue_keep_and_back(author_workspace_browser, fast_renderer):
+    page, base, old, turns, errors = author_workspace_browser
     ctx, one, two = prepare_reports(old)
     page.goto(base + f'/chat?conversation={old.pk}')
     expect(page.locator('#assistantWorkOutputs .assistant-output-card')).to_have_count(2)
@@ -189,8 +189,8 @@ def test_new_context_session_reopens_and_submits_same_signed_reference(workspace
 
 @pytest.mark.heavy
 @pytest.mark.django_db(transaction=True)
-def test_mobile_chat_two_outputs_full_report_overlay_and_portal_form(workspace_browser, fast_renderer, login, org_admin):
-    page, base, old, turns, errors = workspace_browser
+def test_mobile_chat_two_outputs_full_report_overlay_and_portal_form(author_workspace_browser, fast_renderer, login, org_admin):
+    page, base, old, turns, errors = author_workspace_browser
     ctx, one, two = prepare_reports(old)
     page.set_viewport_size({'width': 390, 'height': 844})
     page.goto(base + f'/chat?conversation={old.pk}')
@@ -226,8 +226,8 @@ def test_mobile_chat_two_outputs_full_report_overlay_and_portal_form(workspace_b
 
 @pytest.mark.heavy
 @pytest.mark.django_db(transaction=True)
-def test_late_selection_context_cannot_change_another_report_draft(workspace_browser, fast_renderer):
-    page, base, old, turns, errors = workspace_browser
+def test_late_selection_context_cannot_change_another_report_draft(author_workspace_browser, fast_renderer):
+    page, base, old, turns, errors = author_workspace_browser
     ctx, one, two = prepare_reports(old)
     held = []
     page.route('**/assistant/context?*', lambda route: held.append(route))
@@ -253,13 +253,13 @@ def test_late_selection_context_cannot_change_another_report_draft(workspace_bro
 
 @pytest.mark.django_db(transaction=True)
 def test_report_questions_real_handoff_is_empty_and_reissues_context(
-    workspace_browser, report_row, fast_renderer,
+    author_workspace_browser, report_row, fast_renderer,
 ):
     from apps.assistant import context_refs, work
     from apps.assistant.models import PreparedPreview
     from apps.reports.native_models import NativeReportArtifact
 
-    page, base, old, turns, errors = workspace_browser
+    page, base, old, turns, errors = author_workspace_browser
     ctx, one, _two = prepare_reports(old)
     output = PreparedPreview.objects.get(candidate=one[2])
     # Seed a frozen published artifact from the installed test renderer. Every
@@ -433,11 +433,11 @@ def test_compact_tree_icons_actions_focus_and_refresh(workspace_browser, fast_re
 
 
 @pytest.mark.django_db(transaction=True)
-def test_quiet_status_exact_output_pin_and_detail_lifecycle(workspace_browser, fast_renderer):
+def test_quiet_status_exact_output_pin_and_detail_lifecycle(author_workspace_browser, fast_renderer):
     from apps.assistant import work
     from apps.assistant.tests.private_preview_fixtures import synthetic_candidate
 
-    page, base, old, turns, errors = workspace_browser
+    page, base, old, turns, errors = author_workspace_browser
     ctx = {'studio': old.studio, 'actor': old.user, 'session': old}
     one = synthetic_candidate(ctx)
     first = previews.admit(str(one[2].pk), idempotency_key=str(uuid.uuid4()), **ctx)

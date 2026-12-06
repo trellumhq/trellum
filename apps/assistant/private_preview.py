@@ -14,6 +14,9 @@ from django.db import close_old_connections, transaction
 from django.db.models import Exists, OuterRef, Q, Subquery
 from django.utils import timezone
 
+from apps.core import roles
+from apps.core.request_access import actor_studio_access
+
 from . import preview_process as process
 from . import work
 from .analysis_models import AnalysisCandidate
@@ -35,9 +38,18 @@ class RendererChanged(work.WorkError):
     pass
 
 
+class DeveloperRequired(PermissionDenied):
+    pass
+
+
 def _check(condition):
     if not condition:
         raise PermissionDenied(ERROR)
+
+
+def _require_developer(studio, actor):
+    if not roles.at_least(actor_studio_access(actor, studio).role, roles.DEVELOPER):
+        raise DeveloperRequired("Preparing or keeping a report requires developer access.")
 
 
 def _audit_job(job, event):
@@ -129,6 +141,7 @@ def recover():
 
 
 def admit(candidate, *, idempotency_key, studio, actor, session, replace_preparation=None):
+    _require_developer(studio, actor)
     recover()  # never roll recovery back with a rejected admission
     _candidate(candidate, studio=studio, actor=actor, session=session)
     installed = process.installation()  # filesystem IO outside DB locks
@@ -139,6 +152,7 @@ def admit(candidate, *, idempotency_key, studio, actor, session, replace_prepara
 @transaction.atomic
 def _admit(candidate, *, idempotency_key, renderer, studio, actor, session, replace_preparation=None):
     work.lock_scope()
+    _require_developer(studio, actor)
     candidate, revision, source, binding, _ = _candidate(candidate, studio=studio, actor=actor, session=session)
     if type(idempotency_key) is not str or not re.fullmatch(r'[A-Za-z0-9_.:-]{1,80}', idempotency_key):
         raise work.WorkError('Provide a valid preparation request key.')
@@ -178,6 +192,7 @@ def _claim(identifier):
     if job is None or job.state != 'accepted' or job.accepted_at <= timezone.now() - PENDING_TTL:
         return None
     run = job.candidate.run
+    _require_developer(run.studio, run.user)
     context = {'studio': run.studio, 'actor': run.user, 'session': run.session}
     _, _, _, binding, payload = _candidate(job.candidate_id, content=True, **context)
     _check(binding == job.binding)
@@ -196,6 +211,7 @@ def _live(job, context):
                                lease_expires_at__gt=timezone.now()).first()
     if fresh is None:
         return False
+    _require_developer(context['studio'], context['actor'])
     _, _, _, binding, _ = _candidate(fresh.candidate_id, **context)
     return fresh.binding == binding
 
@@ -216,6 +232,7 @@ def _finish_prepared(job, context, result, message, size, digest):
                                lease_expires_at__gt=timezone.now()).first()
     if fresh is None:
         return False
+    _require_developer(context['studio'], context['actor'])
     candidate, revision, source, binding, _ = _candidate(fresh.candidate_id, **context)
     _check(binding == fresh.binding)
     if result is not None:
@@ -328,6 +345,7 @@ def deliver(identifier, **context):
 
 def keep(identifier, **context):
     # Authorization/tombstones precede installation IO; mutation rechecks them.
+    _require_developer(context['studio'], context['actor'])
     _job(identifier, context)
     renderer = process.installation().fingerprint
     return _keep(identifier, renderer, context)
@@ -336,6 +354,7 @@ def keep(identifier, **context):
 @transaction.atomic
 def _keep(identifier, renderer, context):
     work.lock_scope()
+    _require_developer(context['studio'], context['actor'])
     job = _job(identifier, context)
     _check(job.state == 'ready' and job.renderer == renderer)
     row = Output.objects.defer('content').get(preparation=job)

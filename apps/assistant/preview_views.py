@@ -22,6 +22,8 @@ def _private(view):
             response = view(request, *args, **kwargs)
         except Http404:
             response = JsonResponse({'error': 'Private report not found.'}, status=404)
+        except previews.DeveloperRequired as exc:
+            response = JsonResponse({'error': str(exc), 'code': 'developer_required'}, status=403)
         except PermissionDenied:
             response = JsonResponse({'error': previews.ERROR}, status=403)
         except work.WorkLimitReached as exc:

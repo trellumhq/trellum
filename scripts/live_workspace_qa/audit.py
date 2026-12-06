@@ -13,6 +13,7 @@ from apps.assistant import context_refs, llm
 from apps.assistant.insights_models import AssistantTurnLog
 from apps.assistant.models import AssistantSession
 from apps.assistant.preview_models import PreviewPreparation
+from apps.assistant.publication_operation_models import PublicationOperation
 from apps.assistant.run_models import AgentRun
 from apps.assistant.source_models import SourceQuery
 from apps.assistant.work_models import PrivateWork, WorkRevision
@@ -101,6 +102,7 @@ with transaction.atomic(), connection.cursor() as cursor:
                                  .order_by("accepted_at").values(
                     "id", "state", "message", "output__revision_id", "output__content_digest", "output__title"
                 )),
+                "publications": PublicationOperation.objects.filter(work__in=work).count(),
                 "session_usage": session.usage,
                 "usage": list(AssistantTurnLog.objects.filter(session_id=sid).order_by("id").values(
                     "id", "provider", "model", "trigger", "outcome", "request_id", "input_tokens",

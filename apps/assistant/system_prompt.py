@@ -21,6 +21,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from apps.assistant.catalog import build_catalog
+from apps.core import roles
 
 ASSISTANT_SCOPE = """\
 Stay focused on business analysis, data, reports, dashboards, SQL, and the
@@ -349,6 +350,15 @@ def build_system_prompt(toolbox, now=None) -> list:
     from . import private_runtime
     available_tools = {s["name"] for s in toolbox.schemas}
     private_writes = bool(available_tools & PRIVATE_WRITES)
+    if toolbox.actor is not None and toolbox.role == roles.VIEWER:
+        header += (
+            "\nFor a request to create, edit, copy, build, keep, or publish a saved report, explain that "
+            "saved report authoring and publication require developer access. Also help with the analytical "
+            "part of the request in chat. Use data the viewer can access in this conversation and present "
+            "the result inline as a table or, when supported by the evidence, a chart. Treat the data read as "
+            "intermediate when the final reply needs the developer-access explanation. If the necessary data "
+            "is unavailable, explain what access or context is needed.\n"
+        )
     if COPY_REPORT in available_tools:
         header += "\n" + COPY_GUIDANCE + "\n"
     if private_writes and not source_first:

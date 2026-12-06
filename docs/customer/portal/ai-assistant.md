@@ -15,6 +15,14 @@ full studio access. The contextual AI assistant panel remains available on
 other studio pages and reports; people with access to selected reports keep
 their report-bound assistant.
 
+**Viewers** can ask about reports and source data they are authorized to read
+and see tables and charts inline in Chat. Full studio access opens the
+workspace. Direct data-source queries still require an explicit source grant.
+Creating, editing, copying, building, keeping, or publishing a saved report
+requires developer access or higher. If you ask for a saved report as a Viewer,
+Chat can still answer the data question inline and explain the role needed to
+save or publish it.
+
 Conversations are private to the person who started them. The conversation list
 shows 25 chats per page and searches titles as you type. Choose **New chat** to
 start a separate conversation, or reopen an earlier chat from the list. The
@@ -47,8 +55,9 @@ to use their report's published data.
 
 **It reads published reports on request.** Ask what a particular report
 shows or select it under **Add context**. The assistant can filter and
-aggregate the data published with that report. You can also ask to create
-a report from source results or edit an existing private draft.
+aggregate the data published with that report. Developers with authoring
+access can also create a report from source results or edit an existing
+private draft.
 
 Source results include the executed SQL, execution time, returned table and
 truncation indicator. They are labeled exploratory: a successful query does not
@@ -56,12 +65,10 @@ prove that its calculation matches the business meaning of your question.
 Changes to a grant or its source configuration invalidate earlier source evidence
 in a conversation. Start a new conversation with the current permissions.
 
-**It cannot change anything on its own.** Its read operations inspect built
-reports, report documentation and accessible alerts: no creating reports, no
-editing them, no changing settings, no running builds. An organization admin can let it
-*propose* a short list of portal actions — configure or test a data source,
-build a report, publish repository changes, set up an alert — and each one
-waits for a person to approve it in the panel. It never edits the repository. See
+**Shared portal actions require approval.** An organization admin can let the
+assistant propose actions such as configuring or testing a data source, building
+a shared report, publishing repository changes, or setting up an alert. Each
+proposal waits for a person to approve it in the panel. See
 [Actions and approval](#actions-and-approval).
 
 Ask it to find an alert by report name, report slug or rule name. It returns

@@ -17,6 +17,7 @@
         var licence = byId('privateReportLicence'), source = byId('privateReportSource');
         var conversation = null, generation = 0, reportGeneration = 0, workGeneration = 0, page = 1;
         var workAbort = null, reportAbort = null, regenAbort = null, writeAbort = null, captureAbort = null, pollTimer = null, workTimer = null;
+        function canAuthor() { return root.dataset.regenerationAuthor === '1'; }
         var open = new Map(), active = null, displayed = null, disposed = false, writing = false, flushingQueue = false;
         var mobile = window.matchMedia('(max-width: 1023px)');
         var workQueued = false, reconcileUntil = 0, failureUntil = 0, postDiscardCheck = false;
@@ -362,6 +363,11 @@
                 reportStatus.textContent = 'Saved.'; success(j);
             }).catch(function (e) {
                 if (disposed || generation !== serial || (!conversationScoped && reportGeneration !== reportSerial)) return;
+                if (e.code === 'developer_required') {
+                    assistant.downgradeAuthoring();
+                    reportStatus.textContent = e.message;
+                    return;
+                }
                 if (e.status === 401 || e.status === 403 || e.status === 404) { denied(); return; }
                 reportStatus.textContent = e.status ? e.message : 'Outcome unconfirmed. Reopen this work to check before trying again.';
             }).finally(function () {
@@ -376,6 +382,13 @@
             restore: function (preserveFrame) {
                 if (!active) return;
                 if (!preserveFrame) { activate(active); return; }
+                var entry = selection();
+                if (entry && entry.preparation) loadStatus(entry.preparation);
+            }
+        });
+        root.addEventListener('trellum:workspace-read-only', function () {
+            if (publication.isOpen()) {
+                publication.close();
                 var entry = selection();
                 if (entry && entry.preparation) loadStatus(entry.preparation);
             }
@@ -517,8 +530,8 @@
             var closeBtn = byId('privateReportClose');
             if (closeBtn) closeBtn.textContent = doc ? 'Close analysis' : 'Close report';
             if (entry.preparation) { beginOpening(previousHeight); loadStatus(entry.preparation); }
-            else if (doc) { showReport(true); paintTabs(); window.scrollTo(0, 0); reportStatus.textContent = entry.row.capture_expired ? 'Attached evidence capture expired; source remains saved.' : 'Prepare a validated preview of this analysis.'; prepare.hidden = !!entry.row.capture_expired || !entry.row.latest_revision; regenerate.hidden = true; }
-            else { showReport(true); paintTabs(); window.scrollTo(0, 0); reportStatus.textContent = entry.row.candidate_expired_at ? 'Generated data expired. Your source is saved.' : 'Prepare a validated native preview of this private report.'; prepare.hidden = !!entry.row.candidate_expired_at || !entry.row.candidate; regenerate.hidden = !entry.row.candidate_expired_at || root.dataset.regenerationAuthor !== '1'; }
+            else if (doc) { showReport(true); paintTabs(); window.scrollTo(0, 0); reportStatus.textContent = !canAuthor() ? 'Preparing a preview requires developer access.' : entry.row.capture_expired ? 'Attached evidence capture expired; source remains saved.' : 'Prepare a validated preview of this analysis.'; prepare.hidden = !canAuthor() || !!entry.row.capture_expired || !entry.row.latest_revision; regenerate.hidden = true; }
+            else { showReport(true); paintTabs(); window.scrollTo(0, 0); reportStatus.textContent = !canAuthor() ? 'Preparing a preview requires developer access.' : entry.row.candidate_expired_at ? 'Generated data expired. Your source is saved.' : 'Prepare a validated native preview of this private report.'; prepare.hidden = !canAuthor() || !!entry.row.candidate_expired_at || !entry.row.candidate; regenerate.hidden = !entry.row.candidate_expired_at || root.dataset.regenerationAuthor !== '1'; }
         }
         function reopen(row, kept, fresh, exactPreparation, restoring) {
             restored = true;
@@ -656,7 +669,7 @@
                         if (!opening) byId('chatViewTitle').textContent = payload.title;
                         byId('privateReportVersion').textContent = revisionLabel(entry);
                         var isKept = isVersionKept(entry.row, displayed);
-                        keep.hidden = false; keep.textContent = isKept ? 'Kept this version' : 'Keep this version';
+                        keep.hidden = !canAuthor(); keep.textContent = isKept ? 'Kept this version' : 'Keep this version';
                         keep.disabled = isKept;
                         paintWorkSelection();
                         source.href = payload.source_url; byId('privateReportLicenceText').textContent = payload.licence_text; licence.hidden = false;
@@ -673,13 +686,13 @@
                     cancel.hidden = false; prepare.hidden = true; reportStatus.textContent = displayed ? 'Updating native report…' : 'Preparing native report…';
                     finishOpening();
                     pollTimer = setTimeout(function () { loadStatus(id); }, 1000);
-                } else { clearFrame(); reportStatus.textContent = j.message || 'Preparation ' + j.state + '.'; prepare.hidden = false; finishOpening(); }
+                } else { clearFrame(); reportStatus.textContent = j.message || 'Preparation ' + j.state + '.'; prepare.hidden = !canAuthor(); finishOpening(); }
             }).catch(function (e) {
                 if (serial !== reportGeneration || chatSerial !== generation || reportAbort !== controller) return;
                 clearFrame();
                 if (e.status === 401 || e.status === 403 || e.status === 404) { denied(); return; }
                 var entry = selection(), row = entry && entry.row;
-                if (e.status === 409 && e.code === 'renderer_changed' && !isDoc && !document.hidden && !pane.hidden
+                if (canAuthor() && e.status === 409 && e.code === 'renderer_changed' && !isDoc && !document.hidden && !pane.hidden
                         && !publication.isOpen() && !writing && entry && entry === currentEntry && entry.preparation === id
                         && !entry.kept && !entry.exact && row.preparation === id && row.kept_preparation !== id
                         && row.latest_revision && row.preview_revision === row.latest_revision
@@ -689,7 +702,7 @@
                     prepareReport(entry, id);
                     return;
                 }
-                if (e.status === 409) { reportStatus.textContent = e.message; prepare.hidden = false; }
+                if (e.status === 409) { reportStatus.textContent = e.message; prepare.hidden = !canAuthor(); }
                 else { reportStatus.textContent = 'Reconnecting to private report…'; pollTimer = setTimeout(function () { loadStatus(id); }, 2000); }
                 finishOpening();
             }).finally(function () { if (reportAbort === controller) reportAbort = null; });
@@ -882,9 +895,9 @@
                     if (r.preparation) button('Open preview v' + r.preview_number, function () { reopen(r, false, false, r.preparation); });
                     else if (isDoc && r.latest_revision) button('Open draft', function () { reopen(r, false); });
                     else if (r.candidate && !analysis) button('Open report', function () { reopen(r, false); });
-                    if (isDoc && r.latest_revision && r.preparation && !r.pending_preparation && r.preview_revision !== r.latest_revision)
+                    if (canAuthor() && isDoc && r.latest_revision && r.preparation && !r.pending_preparation && r.preview_revision !== r.latest_revision)
                         button('Prepare latest preview', function () { reopen(r, false, true); });
-                    else if (r.candidate && r.preparation && !r.pending_preparation && r.preview_candidate !== r.candidate)
+                    else if (canAuthor() && r.candidate && r.preparation && !r.pending_preparation && r.preview_candidate !== r.candidate)
                         button('Prepare latest result', function () { reopen(r, false, true); });
                     if (r.kept_preparation && r.kept_preparation !== r.preparation)
                         button('Open kept v' + r.kept_number, function () { reopen(r, true); });
@@ -1012,7 +1025,7 @@
         root.addEventListener('trellum:regenerate-work', function (e) { regenerateWork(e.detail); });
         regenerate.addEventListener('click', function () { var entry = selection(); if (entry) regenerateWork(entry.row, entry.preparation); });
         keep.addEventListener('click', function () {
-            if (!displayed || writing) return;
+            if (!canAuthor() || !displayed || writing) return;
             var pin = displayed, entry = selection(), doc = isDocWork(entry && entry.row);
             var keepPath = prefix() + (doc ? '/document-preparations/' : '/previews/') + pin.preparation + '/keep';
             action(keepPath, {}, function (j) {
@@ -1039,6 +1052,7 @@
             });
         });
         function prepareReport(entry, replacePreparation) {
+            if (!canAuthor()) return;
             var doc = isDocWork(entry.row);
             var candidate = entry.row.candidate, revision = entry.row.latest_revision;
             var prepPath = doc
@@ -1065,7 +1079,7 @@
             stopReport();
             var cancelPath = prefix() + (isDocWork(entry.row) ? '/document-preparations/' : '/previews/') + entry.preparation + '/cancel';
             action(cancelPath, {}, function () {
-                reportStatus.textContent = 'Preparation cancelled.'; prepare.hidden = false;
+                reportStatus.textContent = 'Preparation cancelled.'; prepare.hidden = !canAuthor();
             });
         });
         byId('privateReportClose').addEventListener('click', function () { showReport(false); viewURL(null); chatView.focus({ preventScroll: true }); });

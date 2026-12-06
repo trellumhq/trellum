@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 from playwright.sync_api import expect
 
-from apps.assistant.tests.test_workspace_browser import workspace_browser, ensure_work_overview  # noqa: F401
+from apps.assistant.tests.test_workspace_browser import author_workspace_browser, workspace_browser, ensure_work_overview  # noqa: F401
 from apps.assistant.tests.private_preview_fixtures import synthetic_candidate, fast_renderer, installed_package, trusted_install  # noqa: F401
 from apps.assistant.tests.test_private_preview_browser import open_prepared
 from apps.assistant import private_preview as previews
@@ -29,8 +29,8 @@ def wait_for(page, expression, arg=None):
 
 @pytest.mark.heavy
 @pytest.mark.django_db(transaction=True)
-def test_report_opening_keeps_chat_until_the_frame_is_sized(workspace_browser, fast_renderer, settings):
-    page, base, chat, turns, errors = workspace_browser
+def test_report_opening_keeps_chat_until_the_frame_is_sized(author_workspace_browser, fast_renderer, settings):
+    page, base, chat, turns, errors = author_workspace_browser
     settings.CSP_REPORT_ONLY = False
     context = {'studio': chat.studio, 'actor': chat.user, 'session': chat}
     item = synthetic_candidate(context)
@@ -81,8 +81,8 @@ def test_report_opening_keeps_chat_until_the_frame_is_sized(workspace_browser, f
 
 @pytest.mark.parametrize('phone', [False, pytest.param(True, marks=pytest.mark.heavy)])
 @pytest.mark.django_db(transaction=True)
-def test_page_scroll_resize_overlay_and_restore(workspace_browser, fast_renderer, settings, phone):
-    page, base, chat, turns, errors = workspace_browser
+def test_page_scroll_resize_overlay_and_restore(author_workspace_browser, fast_renderer, settings, phone):
+    page, base, chat, turns, errors = author_workspace_browser
     settings.CSP_REPORT_ONLY = False
     page.set_viewport_size({'width': 390 if phone else 1600, 'height': 844 if phone else 900})
     report = synthetic_context()
@@ -144,8 +144,8 @@ def test_page_scroll_resize_overlay_and_restore(workspace_browser, fast_renderer
 
 
 @pytest.mark.django_db(transaction=True)
-def test_private_report_switching_restores_toggle_filters(workspace_browser, fast_renderer, settings):
-    page, base, chat, turns, errors = workspace_browser
+def test_private_report_switching_restores_toggle_filters(author_workspace_browser, fast_renderer, settings):
+    page, base, chat, turns, errors = author_workspace_browser
     settings.CSP_REPORT_ONLY = False
     context = {'studio': chat.studio, 'actor': chat.user, 'session': chat}
     data = pd.DataFrame({'device': ['Mobile', 'Desktop'], 'value': [25, 75]})
@@ -213,6 +213,8 @@ def test_report_opens_with_isolated_sandboxed_oopif_throttling(
     monkeypatch.setenv('DJANGO_ALLOW_ASYNC_UNSAFE', 'true')
     monkeypatch.setitem(connection.settings_dict, 'CONN_MAX_AGE', 0)
     settings.CSP_REPORT_ONLY = False
+    from apps.studios.models import StudioMembership
+    StudioMembership.objects.filter(user=viewer, studio=studio_tree).update(role='developer')
     chat = AssistantSession.objects.create(
         user=viewer, org=org, studio=studio_tree, purpose='workspace', title='OOPIF test',
         state={'transcript': [{'role': 'assistant', 'content': 'Ready.'}]},
@@ -254,8 +256,8 @@ def test_report_opens_with_isolated_sandboxed_oopif_throttling(
 
 
 @pytest.mark.django_db(transaction=True)
-def test_framework_review_select_popover_pins_chart_point_and_send(workspace_browser, fast_renderer, settings):
-    page, base, chat, turns, errors = workspace_browser
+def test_framework_review_select_popover_pins_chart_point_and_send(author_workspace_browser, fast_renderer, settings):
+    page, base, chat, turns, errors = author_workspace_browser
     settings.CSP_REPORT_ONLY = False
     item = synthetic_candidate({'studio': chat.studio, 'actor': chat.user, 'session': chat})
     page.goto(base + f'/chat?conversation={chat.pk}')
@@ -357,8 +359,8 @@ def test_framework_review_select_popover_pins_chart_point_and_send(workspace_bro
 
 
 @pytest.mark.django_db(transaction=True)
-def test_prepare_report_starts_at_top_instead_of_scrolling_to_bottom(workspace_browser, fast_renderer, settings):
-    page, base, chat, turns, errors = workspace_browser
+def test_prepare_report_starts_at_top_instead_of_scrolling_to_bottom(author_workspace_browser, fast_renderer, settings):
+    page, base, chat, turns, errors = author_workspace_browser
     settings.CSP_REPORT_ONLY = False
     page.set_viewport_size({'width': 1600, 'height': 900})
     report = synthetic_context()

@@ -734,7 +734,7 @@
             workspace.querySelector('[data-assistant-mount]').appendChild(panel);
             mountContextPicker();
             bindReplyBar();
-            if (workspaceIntent() === 'analysis') {
+            if (canAuthorWorkspace && workspaceIntent() === 'analysis') {
                 input().placeholder = 'Describe the finding or analysis you want to build…';
             }
             var attachBtn = byId('assistantAttachEvidence');
@@ -934,7 +934,10 @@
                 availabilityView = view;
                 if (setupFocused) (link || input()).focus({ preventScroll: true });
             }
-            if (workspace) return;
+            if (workspace) {
+                if (j.can_author_workspace === false) downgradeWorkspace();
+                return;
+            }
             setStudioLabel(j);
             ask.title = available ? 'Ask the AI assistant (Ctrl+/)' : j.reason || 'AI is unavailable; open your saved conversation';
             // History and the editable composer remain reachable during outages.
@@ -985,9 +988,25 @@
         availabilityPoller.start();
         if (document.hidden) availabilityPoller.pause();
     }
+    function downgradeWorkspace() {
+        if (!canAuthorWorkspace) return;
+        canAuthorWorkspace = false;
+        workspace.dataset.regenerationAuthor = '0';
+        input().placeholder = 'Type your message…';
+        var hint = messages().querySelector('.assistant-empty');
+        if (hint) { hint.remove(); appendEmptyHint(); }
+        workspace.dispatchEvent(new CustomEvent('trellum:workspace-read-only'));
+    }
     function appendEmptyHint(intro) {
         var hint = el('div', 'assistant-empty');
         if (workspace) {
+            if (!canAuthorWorkspace) {
+                hint.textContent = intro || 'Ask about reports and data you can access.';
+                hint.appendChild(el('p', 'assistant-empty-capabilities',
+                    'Chat can show tables and charts. Creating, editing, and publishing saved reports requires developer access.'));
+                messages().appendChild(hint);
+                return;
+            }
             hint.textContent = intro || (workspaceIntent() === 'analysis'
                 ? 'Attach captured charts or ask the assistant to create an analysis article or presentation.'
                 : 'What would you like to do?');
@@ -1375,6 +1394,7 @@
                 setReplyTo(idx, msgEl.dataset.md || '', detail || {});
             },
             onBuildReport: function (chart) {
+                if (!canAuthorWorkspace) return;
                 var title = chart && chart.title ? String(chart.title) : 'this chart';
                 input().value = 'Build an interactive report from this chart: ' + title;
                 input().dispatchEvent(new Event('input'));
@@ -4495,6 +4515,7 @@
                 hasWorking: function () { return _bgStreams.size > 0 || _bgPending.size > 0 || !!busy || !!_source; },
                 configure: function (j) { available = !!j.available; _deadline = j.deadline_s; setSessionLoading(sessionLoading); },
                 sendDraft: sendDraft,
+                downgradeAuthoring: downgradeWorkspace,
                 unsent: function () { return _abort && _abort.unsentMessage; },
                 clarification: clarificationDraft,
                 restoreClarification: restoreClarification,

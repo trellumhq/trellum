@@ -8,15 +8,15 @@ from playwright.sync_api import expect
 
 from apps.assistant import private_preview as previews
 from apps.assistant.preview_models import PreviewPreparation, PreparedPreview
-from apps.assistant.tests.test_workspace_browser import workspace_browser  # noqa: F401
+from apps.assistant.tests.test_workspace_browser import author_workspace_browser, workspace_browser  # noqa: F401
 from apps.assistant.tests.private_preview_fixtures import synthetic_candidate, installed_package, trusted_install, fast_renderer  # noqa: F401
 
 
 @pytest.mark.heavy
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize('phone', [False, True])
-def test_delayed_completion_reconciles_without_write_or_navigation(workspace_browser, fast_renderer, phone):
-    page, base, old, turns, errors = workspace_browser
+def test_delayed_completion_reconciles_without_write_or_navigation(author_workspace_browser, fast_renderer, phone):
+    page, base, old, turns, errors = author_workspace_browser
     if phone:
         page.set_viewport_size({'width': 390, 'height': 844})
     ctx = dict(studio=old.studio, actor=old.user, session=old)
@@ -57,10 +57,10 @@ def test_delayed_completion_reconciles_without_write_or_navigation(workspace_bro
 
 
 @pytest.mark.django_db(transaction=True)
-def test_synthetic_stream_admission_reconciles_at_normal_worker_boundary(workspace_browser, fast_renderer, monkeypatch):
+def test_synthetic_stream_admission_reconciles_at_normal_worker_boundary(author_workspace_browser, fast_renderer, monkeypatch):
     from apps.core.demo_chat import scenario
     from apps.assistant import llm, analysis_receipts, analysis_candidates, analysis_controller, candidate_access
-    page, base, old, turns, errors = workspace_browser
+    page, base, old, turns, errors = author_workspace_browser
     # Only the disposable-profile guards and marked receipt decoder are test
     # adapters. Use the actual synthetic stream/candidate and normal worker.
     monkeypatch.setattr(scenario, 'guard', lambda: None)
@@ -96,9 +96,9 @@ def test_synthetic_stream_admission_reconciles_at_normal_worker_boundary(workspa
 
 @pytest.mark.heavy
 @pytest.mark.django_db(transaction=True)
-def test_pending_metadata_visibility_switch_stale_and_revocation(workspace_browser, fast_renderer):
+def test_pending_metadata_visibility_switch_stale_and_revocation(author_workspace_browser, fast_renderer):
     from apps.orgs.models import OrgMembership
-    page, base, old, turns, errors = workspace_browser
+    page, base, old, turns, errors = author_workspace_browser
     ctx = dict(studio=old.studio, actor=old.user, session=old)
     item = synthetic_candidate(ctx)
     previews.admit(item[2], idempotency_key=uuid.uuid4().hex, **ctx)
@@ -133,8 +133,8 @@ def test_pending_metadata_visibility_switch_stale_and_revocation(workspace_brows
 
 
 @pytest.mark.django_db(transaction=True)
-def test_open_admitted_preview_waits_without_repeat_prepare(workspace_browser, fast_renderer):
-    page, base, old, turns, errors = workspace_browser
+def test_open_admitted_preview_waits_without_repeat_prepare(author_workspace_browser, fast_renderer):
+    page, base, old, turns, errors = author_workspace_browser
     ctx = dict(studio=old.studio, actor=old.user, session=old)
     item = synthetic_candidate(ctx)
     previews.admit(item[2], idempotency_key=uuid.uuid4().hex, **ctx)

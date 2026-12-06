@@ -24,6 +24,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed
 
+- Viewer Chat explains which saved-report actions require developer access and can still answer permitted data questions inline. Preparing or keeping a private report preview rechecks developer access after a role change.
+
 - Chat follow-ups about the open private report edit that report, including after switching between reports. Other attached drafts can supply reference material.
 
 - Chat follow-ups can recover from a table submission by citing earlier query cells in a reviewed answer. Table answers still require a query from the current question.

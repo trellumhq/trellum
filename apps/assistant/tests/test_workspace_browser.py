@@ -79,10 +79,18 @@ def workspace_browser(live_server, viewer, org, studio_tree, login, assistant_co
         browser.close()
 
 
+@pytest.fixture
+def author_workspace_browser(viewer, studio_tree, request):
+    from apps.studios.models import StudioMembership
+
+    StudioMembership.objects.filter(user=viewer, studio=studio_tree).update(role='developer')
+    return request.getfixturevalue('workspace_browser')
+
+
 @pytest.mark.django_db(transaction=True)
 def test_new_send_inline_evidence_reopen_reload_back_and_widget(workspace_browser):
     page, base, old, turns, errors = workspace_browser
-    expect(page.locator('.assistant-empty')).to_have_text('What would you like to do?')
+    expect(page.locator('.assistant-empty')).to_contain_text('Ask about reports and data you can access.')
     assert AssistantSession.objects.count() == 1  # Loading did not POST an empty chat.
     assert page.locator('#assistantPanel').get_attribute('role') == 'region'
     assert page.locator('#assistantAsk, #assistantPill, #assistantClose').count() == 0
@@ -106,7 +114,7 @@ def test_new_send_inline_evidence_reopen_reload_back_and_widget(workspace_browse
     page.go_forward()
     expect(page.locator('#assistantMessages')).to_contain_text('Earlier private answer')
     page.locator('#chatNew').click()
-    expect(page.locator('.assistant-empty')).to_have_text('What would you like to do?')
+    expect(page.locator('.assistant-empty')).to_contain_text('Ask about reports and data you can access.')
     assert 'conversation=' not in page.url
     assert AssistantSession.objects.count() == 2
     page.locator(f'#chatHistoryList a[data-conversation="{current.pk}"]').click()
@@ -265,7 +273,7 @@ def test_stale_session_read_revocation_and_scope_are_fenced(workspace_browser, d
     expect(page.locator('#assistantInput')).to_be_disabled()
     assert page.locator('.assistant-msg').count() == 0
     page.locator('#chatNew').click()
-    expect(page.locator('.assistant-empty')).to_have_text('What would you like to do?')
+    expect(page.locator('.assistant-empty')).to_contain_text('Ask about reports and data you can access.')
     assert held
     held.pop().fulfill(json={'id': old.pk, 'scope': 'full', 'transcript': [{'role': 'assistant', 'content': 'OBSOLETE PRIVATE ANSWER'}]})
     page.locator('#assistantInput').fill('A new draft')
