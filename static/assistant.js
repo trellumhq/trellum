@@ -224,7 +224,7 @@
         var chips = byId('assistantContextChips'); chips.replaceChildren();
         contextRefs.forEach(function (ref, i) {
             var name = ref.label || ref.id;
-            var chip = el('button', 'assistant-context-chip'); chip.type = 'button'; chip.dataset.kind = ref.kind; chip.title = name;
+            var chip = el('button', 'assistant-context-chip'); chip.type = 'button'; chip.dataset.kind = ref.kind; chip.title = name; chip.disabled = sessionLoading;
             chip.setAttribute('aria-label', 'Remove context: ' + name);
             var remove = el('span', 'assistant-context-chip-x'); remove.setAttribute('aria-hidden', 'true'); remove.innerHTML = CTX_X;
             chip.append(contextIcon(ref.kind, 'assistant-context-chip-icon'), el('span', 'assistant-context-chip-label', name.slice(0, 200)), remove);
@@ -342,6 +342,7 @@
             }).finally(function () { clearTimeout(timer); if (contextAbort === controller) contextAbort = null; });
         }
         openContextPicker = function (trigger, onReport) {
+            if (sessionLoading) return;
             var wasOpen = contextTrigger === trigger;
             invalidateContext();
             if (wasOpen) return;
@@ -2248,6 +2249,9 @@
     function setSessionLoading(on) {
         sessionLoading = on;
         input().disabled = on;
+        byId('assistantAddContext').disabled = on;
+        var attach = byId('assistantAttachEvidence'); if (attach) attach.disabled = on;
+        byId('assistantContextChips').querySelectorAll('button').forEach(function (chip) { chip.disabled = on; });
         byId('assistantSend').disabled = on || !!activeReportSend || (!available && !busy && !_source);
         panel.setAttribute('aria-busy', on ? 'true' : 'false');
     }

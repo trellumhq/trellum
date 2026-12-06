@@ -1067,6 +1067,7 @@
                 if (replacePreparation && (selection() !== entry || entry.preparation !== replacePreparation
                         || entry.row.candidate !== candidate || entry.row.latest_revision !== revision || publication.isOpen())) return;
                 entry.preparation = j.id; entry.kept = false; entry.freshPrepare = true; prepare.hidden = true;
+                if (selection() === entry) viewURL(entry.row.id, false, entry.exact ? j.id : null);
                 if (!replacePreparation) window.scrollTo(0, 0);
                 loadStatus(j.id);
             });

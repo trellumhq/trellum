@@ -85,6 +85,17 @@ def test_renderer_upgrade_on_work_reopen(author_workspace_browser, fast_renderer
             assert not writes
             assert previews.Job.objects.filter(candidate=item[2]).count() == 1
             expect(page.locator('#privateReportFrame iframe')).to_have_count(0)
+            if mode == 'exact':
+                with page.expect_response(lambda response: response.request.method == 'POST'
+                                          and response.url.endswith('/prepare')) as prepared:
+                    page.locator('#privateReportPrepare').click()
+                replacement_id = prepared.value.json()['id']
+                page.wait_for_function("id => new URL(location.href).searchParams.get('preparation') === id", arg=replacement_id)
+                assert previews.run_once()
+                expect(page.frame_locator('#privateReportFrame iframe').locator('.fw-kpi-value')).to_have_text('100')
+                page.reload()
+                expect(page.frame_locator('#privateReportFrame iframe').locator('.fw-kpi-value')).to_have_text('100')
+                assert len(writes) == 1
             return
         expect(page.locator('#privateReportCancel')).to_be_visible(timeout=15000)
         replacement = previews.Job.objects.get(candidate=item[2], state='accepted')

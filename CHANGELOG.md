@@ -28,6 +28,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed
 
+- Replacing an exact private preview updates its saved link. Chat attachment controls wait for conversation restoration before accepting changes.
+
 - If AI availability changes during an open-report lookup, Chat preserves the unsent draft.
 
 - Failed queued edits retain their original target and preserve newer reply drafts. Uncertain gateway failures do not offer another submission; disabled-assistant refusals retain configuration guidance.

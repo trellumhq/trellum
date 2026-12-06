@@ -65,8 +65,11 @@ def test_cached_page_restore_disables_composer_until_saved_draft_is_restored(wor
         page.evaluate("window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}))")
     # Native disabled state prevents the proposed typing race during revalidation.
     expect(draft).to_be_disabled()
+    expect(page.locator('#assistantAddContext')).to_be_disabled()
+    expect(page.locator('#assistantAttachEvidence')).to_be_disabled()
     held.pop().continue_()
     expect(draft).to_be_enabled()
+    expect(page.locator('#assistantAddContext')).to_be_enabled()
     expect(draft).to_have_value('My saved draft')
     expect(page.locator('#assistantContextChips button')).to_have_count(1)
     assert page.evaluate('window.__releaseAssistant.refs()') == [ref]
