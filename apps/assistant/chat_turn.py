@@ -160,9 +160,8 @@ def prepare_turn(session, *, studio, user, role, is_admin, message="", resume_id
     ) else None
 
     def authorize_dispatch():
-        check_workspace_access()
-        if session.purpose != "workspace":
-            context_refs.resolve(refs, studio=studio, actor=user, session=session)
+        if toolbox._access_error(force=True):
+            raise PermissionDenied("Conversation access changed.")
         current = llm.LLMConfig.for_org(org)
         if current is None or llm._connection_identity(current) != dispatch_identity:
             raise PermissionDenied("AI settings changed.")

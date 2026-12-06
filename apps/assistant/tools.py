@@ -485,14 +485,23 @@ class AssistantToolbox:
         """Re-resolve access at each data boundary so revocation takes effect."""
         from .purposes import check_toolbox
         from django.core.exceptions import PermissionDenied
+        prechecked = self._executing_prechecked and not force
+        actor = self.actor
+        if actor is not None and not prechecked:
+            from django.contrib.auth import get_user_model
+
+            actor = get_user_model().objects.filter(pk=actor.pk, is_active=True).first()
+            if actor is None:
+                return "This account can no longer access the assistant."
+            self.actor = actor
         try:
             check_toolbox(self)
             if getattr(self, 'context_refs', None):
                 from .context_refs import resolve
-                resolve(self.context_refs, studio=self.studio, actor=self.actor, session=self.session)
+                resolve(self.context_refs, studio=self.studio, actor=actor, session=self.session)
         except PermissionDenied:
             return "Conversation context is no longer available."
-        if self.actor is not None and self.scope == "full" and slug:
+        if actor is not None and self.scope == "full" and slug:
             from apps.core.report_access import (
                 expiry_enforcement_block_reason, report_administrator,
                 selected_report_access_block_reason,
@@ -506,23 +515,17 @@ class AssistantToolbox:
                 # content cutoff; keep the manual setting's scope unchanged.
                 if report.expires_at is not None and (
                     expiry_enforcement_block_reason()
-                    or report.is_expired and not report_administrator(self.actor, report)
+                    or report.is_expired and not report_administrator(actor, report)
                 ):
                     return "Report access is temporarily unavailable."
                 if report.audience == Report.AUDIENCE_PRIVATE and selected_report_access_block_reason():
                     return "Private report access is temporarily unavailable."
-        if self._executing_prechecked and not force:
+        if prechecked:
             return None
-        if self.actor is None:  # Trusted internal callers and existing unit tests.
+        if actor is None:  # Trusted internal callers and existing unit tests.
             if self.is_report_bound and (not self.report_id or slug not in (None, self.report_slug)):
                 return "This conversation cannot access that report."
             return None
-
-        from django.contrib.auth import get_user_model
-
-        actor = get_user_model().objects.filter(pk=self.actor.pk, is_active=True).first()
-        if actor is None:
-            return "This account can no longer access the assistant."
 
         from apps.core.request_access import actor_studio_access
         from apps.core.report_access import (

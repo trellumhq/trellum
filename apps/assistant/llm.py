@@ -424,8 +424,8 @@ def stream_turn(
     yielded while they work, and no new tool iteration starts with less than
     :data:`MIN_REMAINING_S` left. Without it the turn is unbounded.
 
-    ``authorize_dispatch`` checks the caller's current access and connection
-    before the adapter receives the prompt, including on retries.
+    ``authorize_dispatch`` refreshes the toolbox actor and checks current
+    access and connection before history authorization and each adapter call.
 
     Mutates ``state`` (transcript + usage). Persisting it, recording spend and
     writing SSE frames are the view's job, same contract as the legacy portal.
@@ -607,10 +607,10 @@ def stream_turn(
         response, delay = None, RETRY_BASE_DELAY
         for attempt in range(RETRY_MAX_ATTEMPTS):
             boundary(toolbox)
-            if session is not None:
-                check_history(session, actor=toolbox.actor, studio=toolbox.studio)
             if authorize_dispatch is not None:
                 authorize_dispatch()
+            if session is not None:
+                check_history(session, actor=toolbox.actor, studio=toolbox.studio)
             if session is not None or authorize_dispatch is not None:
                 boundary(toolbox)
             if clock.remaining() <= 0:
