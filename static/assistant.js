@@ -3954,7 +3954,7 @@
             }
             pending.reconcile = true;
             pending.cancelSent = true;
-            sourceStatus('Cancellation requested. Checking its saved state…'); pollSourceSoon(); return;
+            sourceStatus('Stopping…'); pollSourceSoon(); return;
         }
         pauseSource(); pending.cancelSent = true;
         sourceStatus('Cancellation requested. Waiting for the source to confirm…');
