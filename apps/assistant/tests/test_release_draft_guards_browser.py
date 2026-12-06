@@ -46,8 +46,9 @@ def test_availability_change_during_report_lookup_preserves_draft(author_workspa
     assert posts == [] and turns == [] and errors == []
 
 
-def test_cached_page_restore_disables_composer_until_saved_draft_is_restored(workspace_browser, report_row):
-    page, base, chat, turns, errors = workspace_browser
+@pytest.mark.parametrize("role_fixture", ["workspace_browser", "author_workspace_browser"], ids=["viewer", "developer"])
+def test_cached_page_restore_disables_composer_until_saved_draft_is_restored(request, role_fixture, report_row):
+    page, base, chat, turns, errors = request.getfixturevalue(role_fixture)
     expose_assistant(page)
     page.goto(base + f'/chat?conversation={chat.pk}')
     expect(page.locator('#assistantInput')).to_be_enabled()
@@ -66,7 +67,10 @@ def test_cached_page_restore_disables_composer_until_saved_draft_is_restored(wor
     # Native disabled state prevents the proposed typing race during revalidation.
     expect(draft).to_be_disabled()
     expect(page.locator('#assistantAddContext')).to_be_disabled()
-    expect(page.locator('#assistantAttachEvidence')).to_be_disabled()
+    if role_fixture == 'author_workspace_browser':
+        expect(page.locator('#assistantAttachEvidence')).to_be_disabled()
+    else:
+        expect(page.locator('#assistantAttachEvidence')).to_have_count(0)
     held.pop().continue_()
     expect(draft).to_be_enabled()
     expect(page.locator('#assistantAddContext')).to_be_enabled()
