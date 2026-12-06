@@ -25,7 +25,7 @@ SOURCE_SCHEMAS = [
     _schema("compare_source_periods", "Compare two adjacent equal-length calendar periods from one authorized PostgreSQL "
             "relation. Use a documented additive numeric measure and DATE column, summing all rows without filters. "
             "End at the latest source date unless an explicit end date is requested. Returns dates, totals, change "
-            "and percentage change together as the final answer. For filtered, joined or differently defined metrics use query_source.",
+            "and percentage change as evidence. For filtered, joined or differently defined metrics use query_source.",
             {"source_id": {"type": "integer"}, "relation": {"type": "string", "description": "schema.table"},
              "date_column": {"type": "string"}, "value_column": {"type": "string"},
              "days": {"type": "integer", "minimum": 1, "maximum": 366}, "end_date": {"type": "string"}},

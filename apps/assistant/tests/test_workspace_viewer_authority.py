@@ -63,7 +63,8 @@ def test_saved_report_guidance_and_tool_schemas_follow_current_role(author, role
     instruction = build_system_prompt(box)[0]["text"]
     if role == roles.VIEWER:
         assert "saved report authoring and publication require developer access" in instruction
-        assert "result inline as a table" in instruction and "a chart" in instruction
+        assert "Summarize the result" in instruction and "table or chart when helpful" in instruction
+        assert "when the final reply needs the developer-access explanation" in instruction
     else:
         assert "saved report authoring and publication require developer access" not in instruction
     if actions and role == roles.DEVELOPER:

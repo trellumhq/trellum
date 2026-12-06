@@ -24,6 +24,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed
 
+- Source-backed questions in the Chat pilot lead with a concise, evidence-backed explanation, including dates, values and change for a comparison. Explicit table or raw data requests can still display query results directly.
+
 - Viewer Chat explains which saved-report actions require developer access and can still answer permitted data questions inline. Preparing or keeping a private report preview rechecks developer access after a role change.
 
 - Chat follow-ups about the open private report edit that report, including after switching between reports. Other attached drafts can supply reference material.

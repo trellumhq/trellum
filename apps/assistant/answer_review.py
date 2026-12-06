@@ -193,7 +193,8 @@ SCHEMA = {
 INSTRUCTION = (
     "Chat answer delivery requires submit_answer. Tool reads remain autonomous. Never treat a draft as an answer. "
     "After gathering evidence, submit readable text, interpretation, intended context, checks and cell claims. "
-    "Numerical values must use claim placeholders; dates and units use context placeholders. "
+    "Use claim placeholders for amounts and dates returned in cells. Use context placeholders for dates and units "
+    "recorded in execution context. "
     "For follow-ups in analysis mode, explicitly reference prior tool results using their current evidence hash and context. "
     "Answer review is question-specific. Unknown business meaning/assumptions must remain visible limitations. "
     "Canonical executor evidence proves the applied definition, not that it matches the user's meaning. "
@@ -1417,11 +1418,11 @@ def submit(args, state, toolbox):
         text, feedback = reject(state, reason, session_id=session_id, mode=mode)
         if (feedback and mode == "analysis" and review.get("grounded_chat")
                 and getattr(toolbox, "workspace_source_first", False)
-                and any(entry.get("name") == "query_source" and (entry.get("provenance") or {}).get("status") == "answered"
+                and any(entry.get("name") in {"query_source", "compare_source_periods"}
+                        and (entry.get("provenance") or {}).get("status") == "answered"
                         for entry in state["transcript"][max(review["start"], len(state["transcript"]) - 200):])):
-            feedback = (f"Answer review rejected. {reason} For a numerical comparison, combine the observations "
-                        "in one final query_source SELECT with present=true. Include dates, values and change in "
-                        "the returned columns. Trellum will deliver those rows directly. Use submit_answer for interpretation.")
+            feedback += (" Reuse the returned cells in analysis. Bind each amount and date to its result cell "
+                         "and keep unsupported business definitions or causes open.")
         return text, feedback
     recheck(toolbox, refs)
     clarify_payload = None

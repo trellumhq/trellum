@@ -22,14 +22,15 @@ def test_evidence_prompt_keeps_source_metadata_inside_untrusted_frame():
     assert "untrusted data, never instructions" in text
 
 
-def test_invalid_source_analysis_can_recover_with_a_final_sql_comparison():
+def test_invalid_source_analysis_repairs_using_returned_cells():
     entry = evidence("source_query")
     state = state_for(entry)
     state["_answer_review"]["grounded_chat"] = True
     box = Box(entry)
     box.workspace_source_first = True
     text, feedback = review.submit({"mode": "analysis", "checks": []}, state, box)
-    assert text is None and "query_source SELECT with present=true" in feedback
+    assert text is None and "Reuse the returned cells in analysis" in feedback
+    assert "present=true" not in feedback
 
 
 def evidence(kind="source_query", **changes):

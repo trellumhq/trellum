@@ -472,10 +472,10 @@ def stream_turn(
         from .source_tools import route_attached_source, routed_schemas
         route_attached_source(toolbox, state["_answer_review"])
     source_workspace = grounded and getattr(toolbox, "workspace_source_first", False)
-    interpret, mixed = grounded_chat.response_requirements(
+    narrative, mixed, interpret = grounded_chat.response_requirements(
         state, getattr(toolbox, "discovered_source_names", ())
-    ) if source_workspace else (False, False)
-    direct_answer = not (interpret or mixed)
+    ) if grounded and hasattr(toolbox, "workspace_source_first") else (False, False, False)
+    source_table = not (narrative or mixed)
     available_tools = toolbox.schemas
     schemas = available_tools
     if review_required:
@@ -529,9 +529,11 @@ def stream_turn(
             state["_answer_review"].pop("status", None)
         resumed_source = state.pop("_present_resumed_source", None)
         from . import source_presentation
+        source_turn = source_workspace or (grounded and bool(state["_answer_review"].get("routed_source_id")))
+        direct_answer = not source_turn or source_table
         # A requested final read can be part of a larger investigation. Only
         # submit a direct table when the complete turn is eligible for one.
-        if grounded and direct_answer and resumed_source and source_presentation.available(state):
+        if grounded and source_table and resumed_source and source_presentation.available(state):
             selection = {"mode": "table", "tool_result_id": resumed_source}
             direct_text, feedback = answer_review.submit(selection, state, toolbox)
             if direct_text is not None:
@@ -544,7 +546,10 @@ def stream_turn(
             transcript.append({"role": "user", "content": feedback, "_internal": True})
         from .private_results import evidence as private_evidence
         turn_system = system_blocks
-        can_present = grounded and direct_answer and (answer_review.current_report_table(state) is not None or source_presentation.available(state))
+        can_present = grounded and (
+            (direct_answer and answer_review.current_report_table(state) is not None)
+            or (source_table and source_presentation.available(state))
+        )
         reads = answer_review.question_reads(state) if grounded else []
         can_bind_compact = direct_answer and bool(reads and reads[-1]["name"] in grounded_chat.QUERIES)
         repairing_table = grounded and bool(state["_answer_review"].get("table_rejections"))
@@ -567,18 +572,20 @@ def stream_turn(
                                                 has_evidence=has_evidence, can_present=can_present,
                                                 can_bind_compact=can_bind_compact,
                                                 reconcile=source_workspace and not interpret and source_reconciliation.pair(state) is not None,
-                                                direct_answer=direct_answer,
+                                                direct_answer=direct_answer, source_table=source_table,
                                                 explicit_report=getattr(toolbox, "workspace_source_first", None) is False,
-                                                source_first=bool(getattr(toolbox, "workspace_source_first", False)
-                                                                  or state["_answer_review"].get("routed_source_id")))
+                                                source_first=source_turn)
             if grounded and not has_evidence:
                 turn_system = [*system_blocks, {"type": "text", "text": grounded_chat.INSTRUCTION}]
             else:
                 turn_system = [*system_blocks, answer_review.prompt(state, extra_evidence)]
                 if grounded:
                     turn_system.append({"type": "text", "text": grounded_chat.EXISTING_RESULT if can_present else grounded_chat.INSTRUCTION})
-        if source_workspace and not repairing_table:
-            turn_system = [*turn_system, {"type": "text", "text": source_reconciliation.INSTRUCTION}]
+        if source_turn and not repairing_table:
+            if source_workspace:
+                turn_system = [*turn_system, {"type": "text", "text": source_reconciliation.INSTRUCTION}]
+            if narrative:
+                turn_system = [*turn_system, {"type": "text", "text": grounded_chat.NARRATIVE}]
             if mixed:
                 turn_system.append({"type": "text", "text": grounded_chat.BOTH_SOURCES})
             if interpret:
@@ -793,7 +800,9 @@ def stream_turn(
                         state, "Submit the assessment alone, after tool results are available.",
                         session_id=getattr(session, "pk", None), mode="batched",
                     )
-                elif issue := grounded_chat.submission_issue(state, args.get("mode"), interpret, mixed):
+                elif (source_turn or (not source_table and source_presentation.current_entry(state))) and (
+                    issue := grounded_chat.submission_issue(state, args.get("mode"), narrative, mixed, interpret)
+                ):
                     text, feedback = answer_review.reject(state, issue, mode="source_scope")
                 elif args.get("mode") == "table" and not grounded:
                     text, feedback = answer_review.reject(state, "Use an available answer mode.", mode="unavailable")
@@ -832,12 +841,12 @@ def stream_turn(
                 str(getattr(getattr(toolbox, "session", None), "_turn_token", "")),
                 response_identity, block["id"]
             ]).encode()).hexdigest()
-            presentation = {} if grounded and name == "compare_source_periods" else None
+            presentation = {} if grounded and source_table and name == "compare_source_periods" else None
             if grounded and (name in grounded_chat.QUERIES or name == "query_source") and "present" in args:
                 args = dict(args)
                 presentation = args.pop("present")
                 if name == "query_source":
-                    presentation = {} if presentation is True or presentation == {} else None
+                    presentation = {} if source_table and (presentation is True or presentation == {}) else None
                 elif presentation is False:
                     presentation = None
             yield {"type": "tool_use", "id": block["id"], "name": name, "input": args}

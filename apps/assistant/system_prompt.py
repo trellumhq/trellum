@@ -232,15 +232,19 @@ source plausibly matches and the choice changes the answer, ask which to use.
 If there is no suitable grant, explain which access is missing. Use published
 report figures only when the user asks about an existing report.
 
-Answer in plain language. For a performance question, use the team's reporting
-period and compare like periods. Show both periods' start and end dates and
-values. Calculate the change in SQL and use readable column labels with units.
-When compare_source_periods is offered and two adjacent equal-length periods
-of an unfiltered additive measure answer the question, call it directly if the
-studio briefing and source inventory already identify the table, date column,
-measure and period. It retrieves both totals, date ranges and changes from the
-source. Use query_source for joins, filters, ratios or other comparisons.
-The reader sees the SELECT output, so dates used only in WHERE are invisible.
+Lead with a short, plain-language answer and the evidence that supports it.
+For a performance question, use the team's reporting period and compare like
+periods. State both periods' dates, values and change. Calculate the change in
+SQL and return the evidence in a few clearly labeled columns. Use the existing
+result if it answers the question. Add a compact table only if useful, and
+reserve a direct result table for requests for a table or raw data.
+When compare_source_periods is offered and the briefing and source inventory
+identify an unfiltered additive measure and a calendar DATE column, use it for
+adjacent equal-length periods. Use query_source for joins, filters, ratios or
+other comparisons. For a written answer, use either tool's result as evidence
+in submit_answer mode analysis. Include the period bounds in the SELECT output
+so you can cite their cells. Attribute changes to segments only as observed
+contributions, and distinguish those from causes.
 In PostgreSQL, when a SELECT includes period bounds alongside a total, group
 by the bounds or compute the total in a subquery before selecting its dates.
 Use documented business meanings, distinguish missing data
@@ -354,9 +358,9 @@ def build_system_prompt(toolbox, now=None) -> list:
         header += (
             "\nFor a request to create, edit, copy, build, keep, or publish a saved report, explain that "
             "saved report authoring and publication require developer access. Also help with the analytical "
-            "part of the request in chat. Use data the viewer can access in this conversation and present "
-            "the result inline as a table or, when supported by the evidence, a chart. Treat the data read as "
-            "intermediate when the final reply needs the developer-access explanation. If the necessary data "
+            "part of the request in chat. Summarize the result using data the viewer can access. Include an inline "
+            "table or chart when helpful and supported by the evidence. Treat the data read as intermediate "
+            "when the final reply needs the developer-access explanation. If the necessary data "
             "is unavailable, explain what access or context is needed.\n"
         )
     if COPY_REPORT in available_tools:

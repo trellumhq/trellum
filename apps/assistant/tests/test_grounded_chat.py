@@ -219,18 +219,24 @@ def test_interpretive_and_multi_source_questions_keep_raw_reads_intermediate():
 
     for legacy in (None, {}, {"transcript": [], "_answer_review": {"start": 2}},
                    {"transcript": [None], "_answer_review": {"start": "0"}}):
-        assert grounded_chat.response_requirements(legacy) == (False, False)
-    assert requirements("Compare order_book against plan records.") == (False, True)
-    assert requirements("How is the revenue?") == (False, False)
-    assert requirements("What are sales in the spreadsheet?") == (False, False)
-    assert requirements("Compare the warehouse with the target sheet.") == (False, True)
-    assert requirements("What would sales be if Online were flat? Tell me what it assumes.") == (True, False)
-    assert requirements("What data would test the cause using our order book and target sheet?") == (True, True)
+        assert grounded_chat.response_requirements(legacy) == (True, False, False)
+    assert requirements("How is the revenuue ?") == (True, False, False)
+    assert requirements("What are sales in the spreadsheet?") == (True, False, False)
+    assert requirements("Show me revenue by channel.") == (True, False, False)
+    assert requirements("Show daily revenue as a table.") == (False, False, False)
+    assert requirements("Return the raw query results.") == (False, False, False)
+    assert requirements("Return the raw rows.") == (False, False, False)
+    assert requirements("Create a saved report showing revenue as a table.") == (True, False, False)
+    assert requirements("Compare order_book against plan records.") == (True, True, False)
+    assert requirements("Compare the warehouse with the target sheet.") == (True, True, False)
+    assert requirements("What would sales be if Online were flat? Tell me what it assumes.") == (True, False, True)
+    assert requirements("What data would test the cause using our order book and target sheet?") == (True, True, True)
+    assert requirements("Show a table and explain why it changed.") == (True, False, True)
     state = {"_answer_review":{"start":0}, "transcript":[{"role":"tool","name":"compare_source_periods","provenance":{"status":"answered"}}]}
-    assert grounded_chat.submission_issue(state, "table", True, True)
-    assert grounded_chat.submission_issue(state, "analysis", True, True) == grounded_chat.BOTH_SOURCES
+    assert grounded_chat.submission_issue(state, "table", True, True, True)
+    assert grounded_chat.submission_issue(state, "analysis", True, True, True) == grounded_chat.BOTH_SOURCES
     state["transcript"].append({"role":"tool","name":"read_tabular_source","provenance":{"status":"answered"}})
-    assert grounded_chat.submission_issue(state, "analysis", True, True) is None
+    assert grounded_chat.submission_issue(state, "analysis", True, True, True) is None
 
 
 @pytest.mark.parametrize("repair_mode", ["analysis", "table"])
@@ -288,7 +294,7 @@ def test_region_correction_after_country_reuses_evidence_only_in_analysis(settin
 
     replies = [journey.submit_response(draft, id="first"), journey.submit_response(repair, id="correction")]
     events, state, calls, _ = journey.run(monkeypatch, replies, state=state, box=Workspace(prior),
-                                         message="I mean the region")
+                                         message="I mean the region. Show a table.")
     assert len(calls) == 2 and not any(e["type"] == "tool_use" for e in events)
     initial = next(schema for schema in calls[0][2] if schema["name"] == "submit_answer")
     offered, = calls[1][2]

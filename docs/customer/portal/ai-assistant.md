@@ -9,8 +9,10 @@ its instructions. Source access and tool permissions are enforced separately.
 
 Open **Chat** in the studio navigation to ask questions about your connected
 data sources. For example, “How is revenue?” uses the sources you have
-permission to query. Ask about a particular report or attach it to work with
-its published figures. Chat is available to users with
+permission to query. In the Chat pilot, source-backed answers lead with a short
+explanation. A period comparison gives the date ranges, values and change.
+Ask for a table or raw query results to see the returned rows directly. Ask
+about a particular report or attach it to work with its published figures. Chat is available to users with
 full studio access. The contextual AI assistant panel remains available on
 other studio pages and reports; people with access to selected reports keep
 their report-bound assistant.

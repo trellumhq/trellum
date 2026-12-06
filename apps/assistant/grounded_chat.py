@@ -7,8 +7,9 @@ QUERIES = {"query_report_data", "query_metric"}
 INSTRUCTION = (
     "Use the selected source or the team's documented source for this question. "
     "For a PostgreSQL connection, pass its numeric source_id to describe_source for schema or "
-    "query_source for SQL. Call query_source alone and mark the final SELECT for presentation using its schema. "
-    "When compare_source_periods is offered, use it for adjacent equal-day sums. Call it alone to deliver the comparison. "
+    "query_source for SQL. Call source reads alone and wait for the results. "
+    "Use direct source presentation only for an explicit table or raw data request. "
+    "When compare_source_periods is offered, use it for adjacent equal-day sums. "
     "For a built report or a metric bound to one, use the report catalog slug and dataset with the "
     "corresponding query tool. Call it alone and mark the final report query for presentation using its schema. "
     "Use intermediate reads while exploring or building a draft. Ask about material ambiguity before querying. "
@@ -23,8 +24,13 @@ EXISTING_RESULT = (
     "If this was a probe, inspect its returned cells, then run the remaining calculation with a final query. "
     "Clarify unresolved ambiguity, or use analysis for a supported interpretation."
 )
-# Direct rows can answer a numerical question, but cannot supply a requested
-# explanation or establish a cause. Keep such reads as intermediate evidence.
+# A request for figures alone does not specify how to present them.
+_TABLE_REQUEST = re.compile(
+    r"\b(?:as|in) (?:a |the )?(?:table|tabular form|csv)\b|\b(?:tabulate|table only|just the table)\b|"
+    r"\b(?:show|give|return|display|list|provide|output) (?:me )?(?:(?:the|a|only|just) )*"
+    r"(?:tables?|raw (?:data|(?:query )?results|rows|output)|(?:query |result )?rows|(?:query )?results|data)\b", re.I)
+
+# An explicit request for a table can still require an explanation.
 _INTERPRETATION = re.compile(
     r"\b(?:why|caus(?:e|es|ed|al|ality)|attribut(?:e|ed|ion)|driv(?:er|ers|ing)|drove|hypothetical|"
     r"explain(?:s|ed)?|explanation|assum(?:e|es|ing|ption|ptions)|what if|counterfactual|"
@@ -35,15 +41,18 @@ _CONNECTOR = re.compile(r"\b(?:and|with|against|versus|vs|plus|compare)\b", re.I
 
 
 def response_requirements(state, authorized_sources=()):
+    """Return whether the source reply needs prose, both inputs, or interpretation."""
+    from .source_tools import _NEW_REPORT
+
     if not isinstance(state, dict) or not isinstance(state.get("_answer_review"), dict):
-        return False, False
+        return True, False, False
     entries = state.get("transcript")
     start = state["_answer_review"].get("start")
     if not isinstance(entries, list) or type(start) is not int or not 0 <= start < len(entries):
-        return False, False
+        return True, False, False
     entry = entries[start]
     if not isinstance(entry, dict) or entry.get("role") != "user" or not isinstance(entry.get("content"), str):
-        return False, False
+        return True, False, False
     prompt = entry["content"]
     sheet = list(_SHEET.finditer(prompt))
     database = list(_DATABASE.finditer(prompt))
@@ -60,9 +69,18 @@ def response_requirements(state, authorized_sources=()):
         before_database = prompt[min(m.end() for m in sheet):max(m.start() for m in database)]
         before_sheet = prompt[min(m.end() for m in database):max(m.start() for m in sheet)]
         mixed = bool(_CONNECTOR.search(before_database) or _CONNECTOR.search(before_sheet))
-    return bool(_INTERPRETATION.search(prompt)), mixed
+    interpret = bool(_INTERPRETATION.search(prompt))
+    explicit_table = _TABLE_REQUEST.search(prompt) and not _NEW_REPORT.search(prompt)
+    return interpret or not explicit_table, mixed, interpret
 
 
+NARRATIVE = (
+    "Use each source read as evidence. Answer the main question first in concise plain language, then give "
+    "the key evidence, including the periods, values and change for a comparison. For a written data answer, "
+    "use submit_answer mode analysis with cell claims for figures and dates returned by SQL. "
+    "For a numeric percentage cell, use phrasing such as 'a percentage change of {{claim_id}}'. "
+    "Include only a compact supporting table if helpful. Keep detailed check notes in the structured review fields."
+)
 INTERPRETATION = (
     "This question requests interpretation. Every data read is intermediate. Finish with submit_answer mode "
     "analysis, addressing every requested explanation, assumption or unavailable cause. Keep observations "
@@ -73,9 +91,11 @@ BOTH_SOURCES = (
     "If one is inaccessible, use limitation and identify the missing input. Never infer one source from the other."
 )
 
-def submission_issue(state, mode, interpret, mixed):
+def submission_issue(state, mode, narrative, mixed, interpret):
     if interpret and mode in {"table", "reconcile"}:
         return INTERPRETATION
+    if narrative and mode == "table":
+        return NARRATIVE
     if mixed and mode in {"analysis", "table"}:
         entries = state["transcript"][state["_answer_review"]["start"]:]
         reads = {e.get("name") for e in entries if (e.get("provenance") or {}).get("status") == "answered"}
@@ -116,7 +136,7 @@ def repair_schema(*, can_present=False, can_bind_compact=False, can_analyze=Fals
 
 
 def schemas(tools, *, has_evidence, can_present=False, can_bind_compact=False, source_first=False,
-            explicit_report=False, reconcile=False, direct_answer=True):
+            explicit_report=False, reconcile=False, direct_answer=True, source_table=True):
     """Offer direct presentation only on existing authorized query tools."""
     compact = answer_review.TABLE_SCHEMA["input_schema"]["properties"]
     submit = answer_review.SCHEMA
@@ -154,17 +174,27 @@ def schemas(tools, *, has_evidence, can_present=False, can_bind_compact=False, s
             query = tool["input_schema"]
             source_present = {"type": "object", "properties": {}, "additionalProperties": False,
                               "description": "Deliver all returned columns as exploratory PostgreSQL results."}
-            if source_first:
-                source_present = {"type": "boolean", "description": "True to deliver these rows as the answer. False for an intermediate read."}
+            if source_first or not source_table:
+                presentation_help = (
+                    "Call alone with present=true to display these rows for an explicit table or raw data request. "
+                    "Use present=false for a probe or a read needed to build a report."
+                    if source_table else
+                    "Use present=false. Wait for the result, then use its evidence in submit_answer mode analysis "
+                    "or continue the requested report work."
+                )
+                source_present = {"type": "boolean", "description": presentation_help}
                 tool = dict(tool, description=(
                     "Run one read-only PostgreSQL SELECT or CTE against the authorized source, using schema-qualified "
                     "relations and scalar columns. Inspect prior schema and probe results before querying again. "
                     "For a comparison, SELECT both date ranges and values as visible output columns, together with "
-                    "the change in amount or percent. Call it alone with present=true to display those rows. Use present=false for a probe "
-                    "or a read needed to build a report. Wait for the worker result."
+                    "the change in amount or percent. " + presentation_help + " Wait for the worker result."
                 ))
                 query = dict(query, required=[*query["required"], "present"])
             tool = dict(tool, input_schema=dict(query, properties={**query["properties"], "present": source_present}))
+        elif tool["name"] == "compare_source_periods":
+            guidance = ("Call it alone to show the comparison." if source_table else
+                        "Call it alone, wait for the result, then cite its cells in submit_answer mode analysis.")
+            tool = dict(tool, description=tool["description"] + " " + guidance)
         elif tool["name"] in QUERIES:
             query = tool["input_schema"]
             report_present = presentation
