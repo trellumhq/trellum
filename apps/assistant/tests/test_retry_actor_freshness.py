@@ -58,7 +58,7 @@ def test_report_qa_retry_rechecks_scope_without_attachments(
         assert any(event["type"] == "done" for event in events)
     else:
         assert len(calls) == 1
-        assert any(event.get("code") == "access_changed" for event in events)
+        assert any(event.get("code") == "access_changed" for event in events), events
 
 
 def test_workspace_retry_rechecks_private_attachment_after_superuser_demotion(
@@ -90,4 +90,4 @@ def test_workspace_retry_rechecks_private_attachment_after_superuser_demotion(
     )
     assert len(calls) == 1
     assert any(ref["id"] in message.get("content", "") for message in calls[0][0])
-    assert any(event.get("code") == "access_changed" for event in events)
+    assert any(event.get("code") == "access_changed" for event in events), events
