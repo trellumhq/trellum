@@ -78,16 +78,26 @@ def test_workspace_retry_rechecks_private_attachment_after_superuser_demotion(
     )["results"]
     ref = {key: item[key] for key in ("kind", "id", "revision")}
 
+    resolved_superuser = []
+    resolve = context_refs.resolve
+
+    def observe_actor(*args, **kwargs):
+        resolved_superuser.append(kwargs["actor"].is_superuser)
+        return resolve(*args, **kwargs)
+
+    monkeypatch.setattr(context_refs, "resolve", observe_actor)
+
     def during_backoff(seconds):
         users = type(viewer).objects
         users.filter(pk=viewer.pk).update(is_superuser=False)
         actor = users.get(pk=viewer.pk)
-        assert actor_studio_access(actor, studio).full
+        assert actor_studio_access(actor, studio).role == roles.VIEWER
         assert not can_view_report(actor, report_row)
 
     calls, events = _rate_limited_turn(
         monkeypatch, session, viewer, during_backoff, context={"context_refs": [ref]},
     )
     assert len(calls) == 1
+    assert resolved_superuser[0] is True and resolved_superuser[-1] is False
     assert any(ref["id"] in message.get("content", "") for message in calls[0][0])
     assert any(event.get("code") == "access_changed" for event in events), events
