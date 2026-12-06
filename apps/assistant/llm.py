@@ -405,6 +405,7 @@ def stream_turn(
     force_tool: str | None = None,
     purpose: str = "chat",
     recorder=None,
+    authorize_dispatch: Callable[[], None] | None = None,
 ) -> Generator[dict, None, None]:
     """Run one user turn including internal tool-use iterations.
 
@@ -422,6 +423,9 @@ def stream_turn(
     gets it as its timeout, tools run off-thread with ``keepalive`` events
     yielded while they work, and no new tool iteration starts with less than
     :data:`MIN_REMAINING_S` left. Without it the turn is unbounded.
+
+    ``authorize_dispatch`` checks the caller's current access and connection
+    before the adapter receives the prompt, including on retries.
 
     Mutates ``state`` (transcript + usage). Persisting it, recording spend and
     writing SSE frames are the view's job, same contract as the legacy portal.
@@ -484,6 +488,7 @@ def stream_turn(
     checkpoint()
     clock = _Clock(remaining, deadline_s)
     from .transport import TransportError, normalize_error, event_size
+    from .source_tools import check_history
     try:
         adapter = _adapter(config.provider)
         if grounded and recorder is not None:
@@ -492,11 +497,11 @@ def stream_turn(
         yield _provider_error(error)
         return
     transcript = transcript_of(state)
+    session = getattr(toolbox, "session", None)
     for turn in range(max_turns):
         boundary(toolbox)
-        if getattr(toolbox, "session", None) is not None:
-            from apps.assistant.source_tools import check_history
-            check_history(toolbox.session, actor=toolbox.actor, studio=toolbox.studio)
+        if session is not None:
+            check_history(session, actor=toolbox.actor, studio=toolbox.studio)
         from .private_results import build_confirmation
         if review_required and turn == 0:
             confirmation = build_confirmation(toolbox)
@@ -596,13 +601,18 @@ def stream_turn(
             if int(index) < len(messages):
                 messages[int(index)]["_provider"] = metadata
         storage.serialized({'messages': messages, 'system': turn_system, 'tools': schemas}, maximum=storage.INPUT_BYTES)
-        session = getattr(toolbox, 'session', None)
         if getattr(session, 'pk', None):
             storage.reserve(session, key='provider:' + str(session._turn_token) + ':' + str(turn),
                 binding=[identity, turn], ordinary=storage.FRAME_BYTES + 131072)
         response, delay = None, RETRY_BASE_DELAY
         for attempt in range(RETRY_MAX_ATTEMPTS):
             boundary(toolbox)
+            if session is not None:
+                check_history(session, actor=toolbox.actor, studio=toolbox.studio)
+            if authorize_dispatch is not None:
+                authorize_dispatch()
+            if session is not None or authorize_dispatch is not None:
+                boundary(toolbox)
             if clock.remaining() <= 0:
                 yield clock.expired_event()
                 return

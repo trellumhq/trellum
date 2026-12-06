@@ -154,9 +154,18 @@ def prepare_turn(session, *, studio, user, role, is_admin, message="", resume_id
     toolbox.context_refs = refs
     if len(resolved) == 1 and resolved[0]["kind"] == "source":
         toolbox.attached_source_id = resolved[0]["source_id"]
-    provider_identity = llm._connection_identity(config) if resume_id or (
+    dispatch_identity = llm._connection_identity(config)
+    provider_identity = dispatch_identity if resume_id or (
         server_source and session.purpose == "workspace"
     ) else None
+
+    def authorize_dispatch():
+        check_workspace_access()
+        if session.purpose != "workspace":
+            context_refs.resolve(refs, studio=studio, actor=user, session=session)
+        current = llm.LLMConfig.for_org(org)
+        if current is None or llm._connection_identity(current) != dispatch_identity:
+            raise PermissionDenied("AI settings changed.")
 
     def checkpoint(*, release=False):
         turns.checkpoint(session, release=release,
@@ -186,7 +195,7 @@ def prepare_turn(session, *, studio, user, role, is_admin, message="", resume_id
         from .private_runs import resume as resume_private
         try:
             if not resume_private(session, actor=user, studio=studio,
-                    run_uuid=private_resume, provider_identity=llm._connection_identity(config)):
+                    run_uuid=private_resume, provider_identity=dispatch_identity):
                 raise TurnRefused({'error': 'The private run is still running.'}, status=409)
             message = None
             toolbox.private_resume = True
@@ -281,6 +290,7 @@ def prepare_turn(session, *, studio, user, role, is_admin, message="", resume_id
                 remaining=remaining,
                 deadline_s=deadline_s,
                 recorder=recorder,
+                authorize_dispatch=authorize_dispatch,
             ):
                 # Draft text is buffered, and keepalives disclose no content.
                 # Bound progress checks by time, while checking every delivery
@@ -341,7 +351,7 @@ def prepare_turn(session, *, studio, user, role, is_admin, message="", resume_id
             recorder.record_error("turn_cancelled", msg)
             yield {"type": "error", "code": "turn_cancelled", "message": msg}
         except PermissionDenied:
-            msg = "Source access changed. Start a new conversation with your current permissions."
+            msg = "Conversation access or AI settings changed. Start a new conversation with your current permissions."
             failure = msg
             recorder.record_error("access_changed", msg)
             yield {"type": "error", "code": "access_changed", "message": msg}

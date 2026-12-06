@@ -64,7 +64,7 @@ class Discard(ValueError):
 
 
 @transaction.atomic
-def stop(session, *, query_id=None, message=CANCELLED, idle_only=False):
+def stop(session, *, query_id=None, message=CANCELLED, queued_at=None):
     """Close exactly the indicated waiting reply, or fence its active generation."""
     work.lock_scope()
     row = AssistantSession.objects.filter(**turns.identity(session)).first()
@@ -73,10 +73,17 @@ def stop(session, *, query_id=None, message=CANCELLED, idle_only=False):
     pending = row.state.get("_source_pending") or {}
     waiting = pending.get("id") if pending.get("server_owned") else None
     continuing = row.state.get("_source_continuing")
+    if queued_at is not None:
+        if row.in_flight_until and row.in_flight_until > timezone.now():
+            return False
+        mark = SourceQuery.objects.filter(pk=query_id, session=row, chat_resume_at=queued_at)
+        if str(query_id) not in (pending.get("id"), continuing):
+            # Older web processes can consume the pending read without retiring its queue mark.
+            return bool(mark.update(chat_resume_at=None))
+        if waiting != str(query_id) or continuing == str(query_id) or not mark.exists():
+            return False
     target = waiting or continuing
     if not target or (query_id is not None and target != str(query_id)):
-        return False
-    if idle_only and (not waiting or row.in_flight_until and row.in_flight_until > timezone.now()):
         return False
     if waiting:
         for entry in reversed(row.transcript):
@@ -106,17 +113,19 @@ def process_next(*, pools=None):
     )
     if pools:
         rows = rows.filter(studio__pool__in=pools)
-    candidate = rows.order_by("chat_resume_at", "pk").values_list("pk", "session_id").first()
+    candidate = rows.order_by("chat_resume_at", "pk").values_list("pk", "session_id", "chat_resume_at").first()
     if candidate is None:
         return False
-    query_id, session_id = candidate
+    query_id, session_id, queued_at = candidate
     session = AssistantSession.objects.select_related("studio__org", "user", "report").filter(pk=session_id).first()
     if session is None:
         return False
+    if (session.state.get("_source_pending") or {}).get("id") != str(query_id):
+        return stop(session, query_id=query_id, message=UNAVAILABLE, queued_at=queued_at)
     studio, actor = session.studio, session.user
     access = actor_studio_access(actor, studio)
     if not actor.is_active or not access.role or not access.full:
-        return stop(session, query_id=query_id, message=UNAVAILABLE, idle_only=True)
+        return stop(session, query_id=query_id, message=UNAVAILABLE, queued_at=queued_at)
     try:
         events = prepare_turn(session, studio=studio, user=actor, role="org_admin" if access.is_org_admin else access.role,
                               is_admin=access.is_org_admin, resume_id=str(query_id),
@@ -126,9 +135,9 @@ def process_next(*, pools=None):
             return False
         if exc.payload.get("code") == "source_stopped":
             return True
-        return stop(session, query_id=query_id, message=UNAVAILABLE, idle_only=True)
+        return stop(session, query_id=query_id, message=UNAVAILABLE, queued_at=queued_at)
     except storage.StorageError:
-        return stop(session, query_id=query_id, message=UNAVAILABLE, idle_only=True)
+        return stop(session, query_id=query_id, message=UNAVAILABLE, queued_at=queued_at)
     for _ in events:
         pass
     return True
