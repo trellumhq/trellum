@@ -243,7 +243,9 @@
     }
     function addContext(ref) {
         if (!validRef(ref)) return false;
-        var existing = contextRefs.find(function (r) { return r.kind === ref.kind && r.id === ref.id; });
+        var existing = contextRefs.find(function (r) {
+            return r.kind === ref.kind && r.id === ref.id && (!r.queuedOrigin || r.revision === ref.revision);
+        });
         if (existing) { existing.revision = ref.revision; existing.label = ref.label; existing.chart = ref.chart || null; if (!ref.chart) _chart = null; } else {
             if (contextRefs.length >= 8) {
                 var msg = 'Up to eight references per message. Remove one to add another.';
@@ -2379,13 +2381,18 @@
                 var privatePending = !s.in_flight && s.private_run_pending;
                 if (sourcePending) { clearIncompleteTurnNotices(); stopInFlightPoll(); waitForSource(sourcePending); pollSourceSoon(); }
                 if (privatePending) { clearIncompleteTurnNotices(); stopInFlightPoll(); waitForSource(Object.assign({}, privatePending, { kind: 'private' })); pollSourceSoon(); }
+                if (s.source_continuation) {
+                    clearIncompleteTurnNotices(); stopInFlightPoll();
+                    waitForSource(Object.assign({}, s.source_continuation, { continuing: true, reconcile: true }));
+                    sourceStatus('Preparing your answer…'); pollSourceSoon();
+                }
                 if (s.private_continuation) {
                     clearIncompleteTurnNotices();
                     stopInFlightPoll();
                     waitForSource(Object.assign({}, s.private_continuation, { kind: 'private', continuing: true }));
                     _source.reconcile = true; sourceStatus('Preparing your answer…'); pollSourceSoon();
                 }
-                if (!sourcePending && !privatePending && !s.private_continuation) {
+                if (!sourcePending && !privatePending && !s.private_continuation && !s.source_continuation) {
                     var activeInFlight = !!(s.in_flight || _bgStreams.has(String(s.id)));
                     var bgErrorShown = false;
                     if (activeInFlight) {
@@ -2411,7 +2418,11 @@
                                 var bgMsg = workspace && !bgErr.status && !bgErr.fromServer
                                     ? 'Reply outcome unconfirmed. Check conversation history before trying again.'
                                     : bgErr.message;
-                                if (!input().value.trim() && pendingBg.draftMessage) { input().value = pendingBg.draftMessage; autosize(); }
+                                if (!input().value.trim() && pendingBg.draftMessage) {
+                                    restoreQueuedOrigins(pendingBg.queuedRefs);
+                                    input().value = pendingBg.draftMessage;
+                                    input().dispatchEvent(new Event('input'));
+                                }
                                 appendErrorBanner(bgMsg);
                             }
                         }
@@ -3324,18 +3335,37 @@
         sendDraft(fromEnter === true);
     }
 
+    function restoreQueuedOrigins(refs) {
+        if (!refs || !refs.length) return;
+        contextRefs = contextRefs.map(function (ref) {
+            return refs.find(function (item) {
+                return item.kind === ref.kind && item.id === ref.id && item.revision === ref.revision;
+            }) || ref;
+        });
+        paintContext();
+    }
+
     function sendDraft(fromEnter) {
         if (sessionLoading || decisionPending || busy || _source || activeReportSend || !available) return false;
         if (_clarifyState && !_clarifyState.needsReport) { sendClarification(fromEnter === true); return; }
         var text = input().value.trim();
         if (!text) return false;
-        var queued = contextRefs.some(function (ref) { return ref.queuedRequest && text.includes(ref.queuedRequest); });
+        var queuedRefs = contextRefs.filter(function (ref) { return ref.queuedOrigin; });
+        var queued = queuedRefs.length > 0;
         var report = !queued && workspaceUI && workspaceUI.reportContext();
         function submit(ref) {
+            if (queued) {
+                contextRefs = contextRefs.map(function (item) {
+                    if (!item.queuedOrigin) return item;
+                    var plain = Object.assign({}, item);
+                    delete plain.queuedOrigin;
+                    return plain;
+                });
+            }
             input().value = '';
             input().dispatchEvent(new Event('input'));
             autosize();
-            sendText(text, { useReply: true, activeReport: ref });
+            sendText(text, { useReply: true, activeReport: ref, queuedRefs: queuedRefs });
         }
         if (!report) { submit(); return true; }
         if (!report.revision) {
@@ -3349,7 +3379,7 @@
                 input().value.trim() !== text || JSON.stringify(contextRefs) !== refs) return;
             // The authorized open report supersedes plain chips for the same work.
             var nextRefs = contextRefs.map(function (item) {
-                if (item.kind !== ref.kind || item.id !== ref.id || item.chart || item.queuedRequest ||
+                if (item.kind !== ref.kind || item.id !== ref.id || item.chart || item.queuedOrigin ||
                     item.revision === ref.revision) return item;
                 return Object.assign({}, item, { revision: ref.revision });
             });
@@ -3406,7 +3436,9 @@
             if (typeof activeReply.pointIndex === 'number') turnBody.reply_to.point_index = activeReply.pointIndex;
             if (typeof activeReply.seriesIndex === 'number') turnBody.reply_to.series_index = activeReply.seriesIndex;
         }
+        var queuedRefs = opts && opts.queuedRefs;
         runTurn(turnBody, function (e) {
+            if (!input().value) restoreQueuedOrigins(queuedRefs);
             if (!_gotText && activeReply) {
                 _replyTo = activeReply;
                 var rb = byId('assistantReplyBar'), re = byId('assistantReplyExcerpt');
@@ -3420,7 +3452,7 @@
             else failTurn(text, userEl, workspace && !e.status && !e.fromServer
                 ? 'Reply outcome unconfirmed. Check conversation history before trying again.'
                 : e.message || String(e), e.detail, workspace && !e.status && !e.fromServer ? 'reply_unconfirmed' : e.code);
-        });
+        }, queuedRefs);
     }
 
     function pumpSseResponse(resp, hooks) {
@@ -3448,7 +3480,7 @@
             status: ev.code === 'access_changed' ? 403 : undefined, fromServer: true
         };
     }
-    function runTurn(body, failed) {
+    function runTurn(body, failed, queuedRefs) {
         body.purpose = purpose();
         setBusy(true);
         var serial = ++_turnSerial;
@@ -3579,12 +3611,16 @@
                             var errText = workspace && !detachedError.status && !detachedError.fromServer
                                 ? 'Reply outcome unconfirmed. Check conversation history before trying again.'
                                 : detachedError.message;
-                            if (!input().value.trim() && body.message) { input().value = body.message; autosize(); }
+                            if (!input().value.trim() && body.message) {
+                                restoreQueuedOrigins(queuedRefs);
+                                input().value = body.message;
+                                input().dispatchEvent(new Event('input'));
+                            }
                             appendErrorBanner(errText);
                         }
                     } else {
                         _bgErrors.delete(turnSid);
-                        _bgErrors.set(turnSid, { error: detachedError, draftMessage: body.message || '' });
+                        _bgErrors.set(turnSid, { error: detachedError, draftMessage: body.message || '', queuedRefs: queuedRefs });
                         while (_bgErrors.size > 25) _bgErrors.delete(_bgErrors.keys().next().value);
                     }
                 }
@@ -3732,26 +3768,25 @@
         if (!entry || entry.cancelled || entry.abort || document.hidden || String(sessionId) === key) return;
         var controller = entry.abort = new AbortController();
         var timeout = setTimeout(function () { controller.abort(); }, 15000);
-        var pollUrl = entry.reconcile ? (API_BASE + '/sessions/' + encodeURIComponent(key)) : entry.status_url;
+        var pollUrl = entry.reconcile ? (API_BASE + '/sessions/' + encodeURIComponent(key) + '?status=1') : entry.status_url;
         _fetch(pollUrl, { signal: controller.signal, cache: 'no-store' }).then(function (r) {
             if (!r.ok) { var error = new Error('Source status is unavailable (' + r.status + ').'); error.status = r.status; throw error; }
             return r.json();
         }).then(function (j) {
-            if (entry.cancelled || _bgPending.get(key) !== entry || controller.signal.aborted || document.hidden) return;
+            if (entry.cancelled || _bgPending.get(key) !== entry || controller.signal.aborted || document.hidden || String(sessionId) === key) return;
             if (entry.reconcile) {
+                if (String(j.id) !== key || typeof j.in_flight !== 'boolean') throw new Error('Conversation status did not match this read.');
+                entry.delay = Math.min(5000, Math.round(entry.delay * 1.25));
                 var pending = entry.kind === 'private' ? j.private_run_pending : j.source_pending;
-                if (entry.kind === 'private' && j.private_continuation) {
-                    entry.delay = Math.min(5000, Math.round(entry.delay * 1.25));
-                    return;
-                }
+                if (entry.kind === 'private' && j.private_continuation && j.in_flight) return;
                 if (pending && pending.id === entry.id) {
                     if (!entry.server_owned) { entry.reconcile = false; entry.delay = 1000; }
                     return;
                 }
                 if (entry.server_owned && j.in_flight) return;
                 clearBgPending(key);
-                if (j.private_run_pending || j.source_pending || j.private_continuation) {
-                    var nxt = j.source_pending || Object.assign({}, j.private_run_pending || j.private_continuation, { kind: 'private', continuing: !j.private_run_pending && !!j.private_continuation });
+                if (j.private_run_pending || j.source_pending) {
+                    var nxt = j.source_pending || Object.assign({}, j.private_run_pending, { kind: 'private' });
                     startBgPending(key, nxt);
                     return;
                 }
@@ -3777,8 +3812,8 @@
                 }
             } else throw new Error('Unknown source read state.');
         }).catch(function (e) {
-            if (entry.cancelled || _bgPending.get(key) !== entry) return;
-            if (controller.signal.aborted && document.hidden) return;
+            if (entry.cancelled || _bgPending.get(key) !== entry || entry.abort !== controller ||
+                document.hidden || String(sessionId) === key) return;
             if (e.status && e.status < 500 && e.status !== 429) {
                 clearBgPending(key);
                 _bgErrors.delete(key);
@@ -3886,46 +3921,72 @@
         pending.reconcile = true;
         var serial = _sourceSerial, controller = _sourceAbort = new AbortController();
         var timeout = setTimeout(function () { controller.abort(); }, 15000);
-        _fetch(API_BASE + '/sessions/' + pending.session, { signal: controller.signal, cache: 'no-store' })
-            .then(function (r) { if (!r.ok) { var error = new Error('This conversation is no longer accessible. Start a new conversation.'); error.status = r.status; throw error; } return r.json(); })
-            .then(function (s) {
-                if (serial !== _sourceSerial || _source !== pending) return;
-                if (pending.kind === 'private' && s.private_continuation) {
-                    if (s.private_continuation.state === 'in_flight') { pending.continuing = true; pending.reconcile = true; sourceStatus('Preparing your answer…'); return; }
-                    clearSource(); sourceStatus('The explanation outcome is unconfirmed. It cannot be safely repeated.'); return;
+        var sessionUrl = API_BASE + '/sessions/' + encodeURIComponent(pending.session);
+        var statusOnly = !!workspace;
+        function current() {
+            return serial === _sourceSerial && _source === pending && sessionId === pending.session && sourceVisible();
+        }
+        function read(url) {
+            return _fetch(url, { signal: controller.signal, cache: 'no-store' }).then(function (r) {
+                if (!r.ok) {
+                    var error = new Error('This conversation is no longer accessible. Start a new conversation.');
+                    error.status = r.status;
+                    throw error;
                 }
-                var outstanding = pending.kind === 'private' ? s.private_run_pending : s.source_pending;
-                if (outstanding && outstanding.id === pending.id) {
-                    if (pending.error) { var error = pending.error; clearSource(); sourceStatus(error); return; }
-                    if (pending.server_owned) return;
-                    pending.reconcile = false; _sourceDelay = Math.min(10000, _sourceDelay * 1.5); return;
-                }
-                if (s.in_flight) {
-                    pending.continuing = true;
-                    pending.reconcile = true;
-                    sourceStatus('Preparing your answer…');
-                    return;
-                }
-                clearSource();
-                // A complete stream already rendered this continuation. Keep
-                // its live tables, keyboard focus and inner scroll positions.
-                if (!pending.delivered || s.source_pending || s.private_run_pending) {
-                    messages().innerHTML = ''; renderTranscript(s.transcript || []);
-                }
-                renderPins();
-                syncReplyButtons();
-                if (s.source_continuation_error) appendErrorBanner(s.source_continuation_error);
-                else if (pending.server_owned && s.continuation_interrupted && !s.source_pending && !s.private_run_pending && !s.private_continuation) {
-                    appendIncompleteTurnNotice({ interrupted: true });
-                }
-                if (s.source_pending) { waitForSource(s.source_pending); pollSourceSoon(); }
-                if (s.private_run_pending) { waitForSource(Object.assign({}, s.private_run_pending, { kind: 'private' })); pollSourceSoon(); }
-                if (s.private_continuation) {
-                    waitForSource(Object.assign({}, s.private_continuation, { kind: 'private', continuing: true }));
-                    _source.reconcile = true; sourceStatus('Preparing your answer…'); pollSourceSoon();
-                }
-            }).catch(function (e) {
-                if (serial === _sourceSerial && _source === pending) {
+                return r.json();
+            });
+        }
+        function observe(s, hasTranscript) {
+            if (!current() || controller.signal.aborted) return;
+            if (String(s.id) !== String(pending.session) || (!hasTranscript && typeof s.in_flight !== 'boolean')) {
+                throw new Error('Conversation status did not match this read.');
+            }
+            if (pending.kind === 'private' && s.private_continuation && !s.in_flight) {
+                clearSource(); sourceStatus('The explanation outcome is unconfirmed. It cannot be safely repeated.'); return;
+            }
+            var outstanding = pending.kind === 'private' ? s.private_run_pending : s.source_pending;
+            if (outstanding && outstanding.id === pending.id) {
+                if (pending.error) { var error = pending.error; clearSource(); sourceStatus(error); return; }
+                if (pending.server_owned) return;
+                pending.reconcile = false; _sourceDelay = Math.min(10000, _sourceDelay * 1.5); return;
+            }
+            if (s.in_flight) {
+                pending.continuing = true;
+                sourceStatus('Preparing your answer…');
+                return;
+            }
+            // Follow chained server-owned reads without loading intermediate history.
+            if (s.source_pending && s.source_pending.server_owned) {
+                waitForSource(s.source_pending); pollSourceSoon(); return;
+            }
+            // A complete stream already rendered this continuation. Keep
+            // its live tables, keyboard focus and inner scroll positions.
+            var render = !pending.delivered || s.source_pending || s.private_run_pending;
+            if (render && !hasTranscript) {
+                return read(sessionUrl).then(function (full) { return observe(full, true); });
+            }
+            clearSource();
+            if (render) {
+                messages().innerHTML = ''; renderTranscript(s.transcript || []);
+            }
+            renderPins();
+            syncReplyButtons();
+            if (s.source_continuation_error) appendErrorBanner(s.source_continuation_error);
+            else if (pending.server_owned && s.continuation_interrupted && !s.source_pending && !s.private_run_pending && !s.private_continuation) {
+                appendIncompleteTurnNotice({ interrupted: true });
+            }
+            if (s.source_pending) { waitForSource(s.source_pending); pollSourceSoon(); }
+            if (s.private_run_pending) { waitForSource(Object.assign({}, s.private_run_pending, { kind: 'private' })); pollSourceSoon(); }
+            if (s.private_continuation) {
+                waitForSource(Object.assign({}, s.private_continuation, { kind: 'private', continuing: true, reconcile: true }));
+                sourceStatus('Preparing your answer…'); pollSourceSoon();
+            }
+            if (!_source && workspaceUI && workspaceUI.onTurnEnd) workspaceUI.onTurnEnd(pending.session, {});
+        }
+        read(sessionUrl + (statusOnly ? '?status=1' : ''))
+            .then(function (s) { return observe(s, !statusOnly); })
+            .catch(function (e) {
+                if (current()) {
                     if (e.status && e.status < 500 && e.status !== 429) { if (workspace) revokeVisible(); clearSource(); sourceStatus(e.message); return; }
                     pending.reconcile = true;
                     sourceStatus('Reconnecting to the conversation automatically…');
@@ -3934,6 +3995,7 @@
                 clearTimeout(timeout);
                 if (serial !== _sourceSerial || _source !== pending) return;
                 _sourceAbort = null;
+                if (!current()) return;
                 if (pending.reconcile) {
                     var reconcileDelay = pending.continuing && !pending.error ? _sourceDelay : 5000;
                     if (pending.continuing && !pending.error) _sourceDelay = Math.min(5000, Math.round(_sourceDelay * 1.25));
@@ -4546,7 +4608,19 @@
                 restoreClarification: restoreClarification,
                 draft: function (value) { if (value !== undefined) { input().value = value; autosize(); } return input().value; },
                 analysis: openAnalysis, closeAnalysis: closeAnalysis, outputs: workOutputs,
-                refs: function (value) { if (value !== undefined) { contextRefs = (Array.isArray(value) ? value : []).filter(validRef).slice(0, 8); _chart = (contextRefs.find(function (ref) { return ref.chart; }) || {}).chart || null; paintContext(); } return contextRefs; },
+                refs: function (value) {
+                    if (value !== undefined) {
+                        contextRefs = (Array.isArray(value) ? value : []).filter(validRef).slice(0, 8).map(function (ref) {
+                            if (!ref.queuedRequest) return ref;
+                            var pinned = Object.assign({}, ref, { queuedOrigin: true });
+                            delete pinned.queuedRequest;
+                            return pinned;
+                        });
+                        _chart = (contextRefs.find(function (ref) { return ref.chart; }) || {}).chart || null;
+                        paintContext();
+                    }
+                    return contextRefs;
+                },
                 contextWork: workReference, cancelContext: invalidateContext,
                 context: function (ref, chart) { addContext(ref); if (chart) _chart = chart; },
                 refreshCaptures: function () { if (canAuthorWorkspace && sessionId) loadCaptures(sessionId); },

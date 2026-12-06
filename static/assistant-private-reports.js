@@ -180,12 +180,10 @@
                     return;
                 }
                 refs = refs.map(function (ref) {
-                    var item = queue.find(function (q) {
+                    var item = ref.kind === 'work' && queue.find(function (q) {
                         return q.revision === ref.revision && (q.ref ? q.ref.id === ref.id : q.work === ref.work_id);
                     });
-                    return item ? Object.assign({}, ref, { chart: null, label: item.title,
-                        queuedRequest: queuedRequest(item)
-                    }) : ref;
+                    return item ? Object.assign({}, ref, { chart: null, label: item.title, queuedOrigin: true }) : ref;
                 });
                 assistant.refs(refs); assistant.draft(combined.trim()); byId('assistantInput').dispatchEvent(new Event('input'));
                 queue = []; saveQueue(); paintQueue(); syncFrameQueue(); toggleQueue(false); overlay(true);
@@ -789,7 +787,7 @@
                     if (r.latest_revision) {
                         var currentRefs = assistant.refs(), refsChanged = false;
                         currentRefs.forEach(function (ref) {
-                            if (ref.kind === 'work' && ref.work_id === r.id && !ref.chart && !ref.queuedRequest &&
+                            if (ref.kind === 'work' && ref.work_id === r.id && !ref.chart && !ref.queuedOrigin &&
                                 ref.revision !== r.latest_revision) {
                                 ref.revision = r.latest_revision; refsChanged = true;
                             }
@@ -1005,7 +1003,10 @@
             request(prefix() + '/work/' + row.id + '/regeneration' + (preparation ? '?preparation=' + encodeURIComponent(preparation) : ''), controller).then(function (j) {
                 if (controller.signal.aborted || serial !== generation || disposed) return;
                 var refs = assistant.refs().slice(), draft = assistant.draft();
-                var matchIdx = refs.findIndex(function (ref) { return ref.kind === j.context.kind && ref.id === j.context.id; });
+                var matchIdx = refs.findIndex(function (ref) {
+                    return ref.kind === j.context.kind && ref.id === j.context.id &&
+                        (!ref.queuedOrigin || ref.revision === j.context.revision);
+                });
                 if (matchIdx >= 0) {
                     refs[matchIdx] = Object.assign({}, refs[matchIdx], { revision: j.context.revision, label: j.context.label });
                 } else {

@@ -426,10 +426,82 @@ def from_alert(request, org_slug, studio_slug, run_id):
     return redirect(f"/s/{org_slug}/{studio_slug}/r/{run.rule.report.slug}/?assistant={session.pk}")
 
 
+def _source_continuation(session, studio, in_flight):
+    query_id = session.state.get("_source_continuing")
+    if query_id and in_flight:
+        from .source_tools import status_url
+        return {"id": query_id, "status_url": status_url(studio, session, query_id), "server_owned": True}
+    return None
+
+
+def _session_status(request, session_id):
+    from django.db.models.fields.json import KeyTransform
+    from django.db.models.functions import JSONObject
+    from . import agent_runs, context_refs, private_runs, source_queries, source_tools
+
+    keys = (
+        "_private_results", "_metric_reports", "_source_policies", "_turn_context_refs",
+        "_source_pending", "_source_continuing", "_private_run_pending", "_private_run_continuing",
+        "_continuation_error", "_source_continuation_error",
+    )
+    # Project the authorization and status records in SQL so transcript size
+    # does not affect the amount of data Django reads on each poll.
+    rows = _session_rows(request).defer("state").annotate(
+        poll_state=JSONObject(**{key: KeyTransform(key, "state") for key in keys})
+    )
+    session = get_object_or_404(rows, pk=session_id)
+    session.state = {key: value for key, value in session.poll_state.items() if value is not None}
+    state = session.state
+    ctx = dict(studio=request.studio, actor=request.user, session=session)
+    source_pending = state.get("_source_pending")
+    private_pending = state.get("_private_run_pending")
+    private_id = (private_pending or {}).get("id") or state.get("_private_run_continuing")
+    try:
+        source_tools.check_history(session, actor=request.user, studio=request.studio)
+        context_refs.resolve(state.get("_turn_context_refs", []), **ctx)
+        query_id = (source_pending or {}).get("id") or state.get("_source_continuing")
+        if query_id:
+            source_queries._authorized_job(query_id, **ctx)
+        if private_id:
+            studio, actor, current = private_runs.authority(**ctx)
+            from .models import AgentRun
+            run = AgentRun.objects.only("work_id", "input_revision_id", "input_hash").filter(
+                pk=private_id, studio=studio, org_id=studio.org_id, user=actor, session=current
+            ).first()
+            if run is None:
+                raise PermissionDenied
+            agent_runs._input(run, studio, actor, current)
+    except (PermissionDenied, ValueError):
+        response = JsonResponse({"error": "Source access changed. Start a new conversation with your current permissions."}, status=403)
+    else:
+        in_flight = bool(session.in_flight_until and session.in_flight_until > timezone.now())
+        private_continuation = None
+        if state.get("_private_run_continuing"):
+            private_continuation = {
+                **private_runs.descriptor(state["_private_run_continuing"], request.studio, session),
+                "state": "in_flight" if in_flight else "unconfirmed",
+            }
+        response = JsonResponse({
+            "id": session.pk,
+            "updated_at": session.updated_at.timestamp(),
+            "in_flight": in_flight,
+            "source_pending": source_pending,
+            "source_continuation": _source_continuation(session, request.studio, in_flight),
+            "private_run_pending": private_pending,
+            "private_continuation": private_continuation,
+            "continuation_interrupted": bool(state.get("_continuation_error") or state.get("_source_continuing")),
+            "source_continuation_error": state.get("_source_continuation_error"),
+        })
+    response["Cache-Control"] = "no-store"
+    return response
+
+
 @require_studio_role(roles.VIEWER)
 @require_http_methods(["GET", "DELETE"])
 @_session_only
 def session_detail(request, org_slug, studio_slug, session_id):  # noqa: ARG001
+    if request.method == "GET" and request.GET.get("status") == "1":
+        return _session_status(request, session_id)
     session = _get_session(request, session_id)
     if request.method == "DELETE":
         from apps.core.audit import audit
@@ -460,6 +532,7 @@ def session_detail(request, org_slug, studio_slug, session_id):  # noqa: ARG001
     except PermissionDenied:
         return JsonResponse({"error": "Source access changed. Start a new conversation with your current permissions."}, status=403)
     full = session.to_full()
+    full["source_continuation"] = _source_continuation(session, request.studio, full["in_flight"])
     hydrate_source_access_cards(request.studio, request.user, full["transcript"])
     response = JsonResponse(full)
     response["Cache-Control"] = "no-store"

@@ -11952,9 +11952,9 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "8ec1e8ced832fc5bc75634a36f0b89b9c0af191208ef69cd5fc0091867b548f4",
+      "source_sha256": "3d4b259c3fcc493425954955f4d8d2f4cdb3dd03ebecf91e6a37337c8d5d7ee8",
       "request_conditions": [],
-      "adapter_sha256": "c8666a07d473f34d4e2a2ff0fe5a107fa5385ec465962056275e048ba63efbc6",
+      "adapter_sha256": "abfe7f32cf12970c4679af8449d98093d4b23f0f72c88bd506424e783b6df6a7",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
