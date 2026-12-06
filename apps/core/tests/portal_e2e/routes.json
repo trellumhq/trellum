@@ -12020,7 +12020,7 @@
       "verified_node_ids": [],
       "source_sha256": "cd715547fd22c9cac888eb2bf4211737dd080e2e5864ab699d6accb252745259",
       "request_conditions": [],
-      "adapter_sha256": "c68c69d679e21627d3066b5789a3ee426f3adf9b5a794bee72daf2874661157e",
+      "adapter_sha256": "aafd4ec5f53181819fe3a52aaa1ca720fd8eac773a55dd329b59b82559fcac31",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -23537,9 +23537,9 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "9a09d38ac835c48e347f219987467528b0efd5fa9ebb271ed504896ab2bd0fe1",
+      "source_sha256": "8285f07259f5857fe3c66ebc0a9b11bfde2e80200dab4ed364a66b17407b8f10",
       "request_conditions": [],
-      "adapter_sha256": "9a09d38ac835c48e347f219987467528b0efd5fa9ebb271ed504896ab2bd0fe1",
+      "adapter_sha256": "8285f07259f5857fe3c66ebc0a9b11bfde2e80200dab4ed364a66b17407b8f10",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"

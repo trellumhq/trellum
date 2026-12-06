@@ -661,7 +661,8 @@ def stream_turn(
                 if isinstance(error, PermissionDenied):
                     raise
                 safe = normalize_error(error)
-                if received_progress or safe.kind in ("connection", "protocol"):
+                if (received_progress or safe.kind in ("connection", "protocol")
+                        or (safe.kind == "server" and getattr(toolbox, "durable_source_resume", False))):
                     add_usage(state, None, None)
                     _invalidate_metering(config)
                     yield (clock.expired_event() if clock.remaining() <= 0 else

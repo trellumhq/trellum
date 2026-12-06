@@ -463,3 +463,39 @@ def test_clarification_prompt_dock_supports_options_and_custom_answer(source_bro
         assert 'Period: Last 14 complete days' in sent_messages[1]
     finally:
         page.close()
+
+
+def test_worker_owned_reads_reconcile_saved_answer_without_resume_post(source_browser):
+    page, posts, _, _ = mount(source_browser)
+    second = "22222222-2222-2222-2222-222222222222"
+    second_status = STATUS.replace(JOB, second)
+    history_reads = []
+
+    def message(route):
+        posts.append(route.request.post_data_json)
+        route.fulfill(content_type="text/event-stream", body=stream(
+            {"type": "source_wait", "id": JOB, "status_url": STATUS, "server_owned": True}, {"type": "turn_end"}))
+
+    def history(route):
+        history_reads.append(True)
+        ready = len(history_reads) >= 3
+        route.fulfill(json={
+            "id": 7, "scope": "full", "in_flight": len(history_reads) == 1,
+            "source_pending": None if len(history_reads) != 2 else {
+                "id": second, "status_url": second_status, "server_owned": True},
+            "transcript": [{"role": "user", "content": "Totals?"}] + (
+                [{"role": "assistant", "content": "The finished reply."}] if ready else []),
+        })
+
+    page.route("**/message", message)
+    page.route("**/sessions/7", history)
+    page.route("**" + second_status, lambda route: route.fulfill(json={"id": second, "state": "succeeded"}))
+    try:
+        page.locator("#assistantInput").fill("Totals?")
+        page.locator("#assistantSend").click()
+        expect(page.locator(".assistant-msg.assistant")).to_contain_text("The finished reply.")
+        assert len(history_reads) == 3
+        assert [post.get("message") for post in posts] == ["Totals?"]
+        assert page.locator(".assistant-msg.user").count() == 1
+    finally:
+        page.close()

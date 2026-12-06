@@ -2418,6 +2418,10 @@
                     }
                     var sysStatus = byId('assistantSystemStatus');
                     var hasErrorBanner = !!(sysStatus && !sysStatus.hidden && sysStatus.querySelector('.assistant-error-banner'));
+                    if (!activeInFlight && s.source_continuation_error && !hasErrorBanner) {
+                        appendErrorBanner(s.source_continuation_error);
+                        hasErrorBanner = true;
+                    }
                     var incomplete = (!activeInFlight && !bgErrorShown && !hasErrorBanner)
                         ? s.continuation_interrupted ? { interrupted: true } : unansweredUserTurn(s.transcript || [])
                         : null;
@@ -3623,7 +3627,7 @@
             var expected = API_BASE + '/sessions/' + sid + (pending.kind === 'private' ? '/private-runs/' : '/source-queries/') + pending.id;
             if (url.origin !== location.origin || url.pathname !== expected || url.search || url.hash ||
                 !/^[0-9a-f-]{36}$/i.test(pending.id) || url.username || url.password) return null;
-            return { id: pending.id, status_url: url.pathname, session: sid, kind: pending.kind, continuing: !!pending.continuing, reconcile: !!pending.reconcile, cancelSent: !!pending.cancelSent };
+            return { id: pending.id, status_url: url.pathname, session: sid, kind: pending.kind, server_owned: pending.server_owned === true, continuing: !!pending.continuing, reconcile: !!pending.reconcile, cancelSent: !!pending.cancelSent };
         } catch (e) { return null; }
     }
     function validSource(pending) {
@@ -3711,7 +3715,7 @@
         var existing = _bgPending.get(key);
         if (existing && existing.id === next.id && !!existing.reconcile === !!next.reconcile) return;
         clearBgPending(key);
-        var entry = { id: next.id, status_url: next.status_url, session: key, kind: next.kind, continuing: !!next.continuing, reconcile: !!next.reconcile, delay: 1000, timer: null, abort: null, cancelled: false };
+        var entry = { id: next.id, status_url: next.status_url, session: key, kind: next.kind, server_owned: next.server_owned, continuing: !!next.continuing, reconcile: !!next.reconcile, delay: 1000, timer: null, abort: null, cancelled: false };
         _bgPending.set(key, entry);
         if (workspaceUI && workspaceUI.onTurnStart) workspaceUI.onTurnStart(key);
         pollBgPendingSoon(key);
@@ -3741,10 +3745,10 @@
                     return;
                 }
                 if (pending && pending.id === entry.id) {
-                    entry.reconcile = false;
-                    entry.delay = 1000;
+                    if (!entry.server_owned) { entry.reconcile = false; entry.delay = 1000; }
                     return;
                 }
+                if (entry.server_owned && j.in_flight) return;
                 clearBgPending(key);
                 if (j.private_run_pending || j.source_pending || j.private_continuation) {
                     var nxt = j.source_pending || Object.assign({}, j.private_run_pending || j.private_continuation, { kind: 'private', continuing: !j.private_run_pending && !!j.private_continuation });
@@ -3762,6 +3766,7 @@
             entry.delay = Math.min(5000, Math.round(entry.delay * 1.25));
             if (j.state === 'accepted' || j.state === 'running') return;
             if (['succeeded', 'failed', 'cancelled', 'unconfirmed'].indexOf(j.state) >= 0) {
+                if (entry.server_owned) { entry.reconcile = true; return; }
                 clearBgPending(key);
                 if (entry.continuing) {
                     if (workspaceUI && workspaceUI.onTurnEnd) workspaceUI.onTurnEnd(key, {});
@@ -3830,8 +3835,13 @@
             if (j.state === 'accepted' || j.state === 'running') {
                 sourceStatus(j.cancel_requested ? 'Cancellation requested. Waiting for confirmation…' : pending.kind === 'private' ? (j.state === 'accepted' ? 'Private work queued…' : 'Building private work…') : j.state === 'accepted' ? 'Source read queued…' : 'Reading source data…');
             } else if (['succeeded', 'failed', 'cancelled', 'unconfirmed'].indexOf(j.state) >= 0) {
-                clearTimeout(timeout); _sourceAbort = null;
-                resumeSource(pending);
+                if (pending.server_owned) {
+                    pending.reconcile = true;
+                    sourceStatus('The source read finished. Checking the saved reply…');
+                } else {
+                    clearTimeout(timeout); _sourceAbort = null;
+                    resumeSource(pending);
+                }
             } else throw new Error('Unknown source read state.');
         }).catch(function (e) {
             if (!current()) return;
@@ -3887,6 +3897,7 @@
                 var outstanding = pending.kind === 'private' ? s.private_run_pending : s.source_pending;
                 if (outstanding && outstanding.id === pending.id) {
                     if (pending.error) { var error = pending.error; clearSource(); sourceStatus(error); return; }
+                    if (pending.server_owned) return;
                     pending.reconcile = false; _sourceDelay = Math.min(10000, _sourceDelay * 1.5); return;
                 }
                 if (s.in_flight) {
@@ -3903,6 +3914,10 @@
                 }
                 renderPins();
                 syncReplyButtons();
+                if (s.source_continuation_error) appendErrorBanner(s.source_continuation_error);
+                else if (pending.server_owned && s.continuation_interrupted && !s.source_pending && !s.private_run_pending && !s.private_continuation) {
+                    appendIncompleteTurnNotice({ interrupted: true });
+                }
                 if (s.source_pending) { waitForSource(s.source_pending); pollSourceSoon(); }
                 if (s.private_run_pending) { waitForSource(Object.assign({}, s.private_run_pending, { kind: 'private' })); pollSourceSoon(); }
                 if (s.private_continuation) {

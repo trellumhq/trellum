@@ -356,6 +356,7 @@ class SourceQuery(models.Model):
     result_byte_count = models.PositiveIntegerField(null=True)
     message = models.CharField(max_length=200, blank=True)
     accepted_at = models.DateTimeField(default=timezone.now)
+    chat_resume_at = models.DateTimeField(null=True)
     started_at = models.DateTimeField(null=True, blank=True)
     finished_at = models.DateTimeField(null=True, blank=True)
     lease_expires_at = models.DateTimeField(null=True, blank=True)
@@ -415,6 +416,8 @@ class SourceQuery(models.Model):
         indexes = [
             models.Index(fields=['org', 'finished_at', 'id'],
                 condition=models.Q(state='succeeded', result_expired_at__isnull=True), name='assistant_query_result_age_idx'),
+            models.Index(fields=["chat_resume_at", "id"],
+                condition=models.Q(chat_resume_at__isnull=False), name="assistant_source_resume_idx"),
             models.Index(fields=["state", "accepted_at"], name="assistant_source_pending_idx"),
             models.Index(fields=["state", "lease_expires_at"], name="assistant_source_lease_idx"),
             models.Index(fields=["accepted_at"], condition=~models.Q(idempotency_key=""), name="assistant_source_key_age_idx"),

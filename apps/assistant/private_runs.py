@@ -146,6 +146,7 @@ def _admit(toolbox, args):
             'result': json.dumps(result) if is_target else 'Not executed: deferred until the private run completes; request again if needed.',
             'is_error': not is_target})
     state.pop('_continuation_error', None)
+    state.pop('_source_continuing', None)
     state['_private_run_pending'] = descriptor(run, toolbox.studio, toolbox.session)
     saved.state = state
     saved._turn_token = toolbox.session._turn_token

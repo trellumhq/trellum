@@ -138,8 +138,11 @@ def hydrate_source_access_cards(studio, actor, transcript: list) -> None:
 def query_status(request, org_slug, studio_slug, session_id, query_id):
     session = _get_session(request, session_id)
     try:
-        fn = source_queries.request_cancel if request.method == "POST" else source_queries.public_result
-        payload = fn(query_id, actor=request.user, studio=request.studio, session=session)
+        context = dict(actor=request.user, studio=request.studio, session=session)
+        if request.method == "POST":
+            payload = source_queries.request_cancel(query_id, **context)
+        else:
+            payload = source_queries.public_result(query_id, observe=True, **context)
         if payload.get("result"):
             job = SourceQuery.objects.get(pk=query_id, session=session, user=request.user)
             payload["evidence"] = evidence(job, payload)

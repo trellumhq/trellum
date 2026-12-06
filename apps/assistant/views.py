@@ -21,6 +21,7 @@ import re
 import threading
 import time
 import uuid
+from contextlib import closing
 from functools import wraps
 
 from django.conf import settings
@@ -36,8 +37,7 @@ from apps.assistant import actions
 from apps.assistant import budget as budget_mod
 from apps.assistant import llm
 from apps.assistant.storage import StorageError
-from apps.assistant.models import AssistantSession, ProposedAction, infer_title
-from apps.assistant.system_prompt import build_system_prompt
+from apps.assistant.models import AssistantSession, ProposedAction
 from apps.assistant.tools import AssistantToolbox
 from apps.core import roles
 from apps.core.audit import audit
@@ -625,60 +625,10 @@ def session_message(request, org_slug, studio_slug, session_id):  # noqa: ARG001
 
 
 def _message_events(request, session, body, request_started):
-    from . import storage
-    from . import context_refs
-    continuing = bool(body.get('resume_source_query') or body.get('resume_private_run'))
-    active_ref = session.state.get('_turn_active_report_ref') if continuing else None
-    try:
-        supplied_refs = context_refs.validate(body.get('context_refs', []))
-        if continuing and (supplied_refs or 'active_report' in body):
-            return JsonResponse({'error': 'Continuations cannot replace their context.'}, status=400)
-        refs = session.state.get('_turn_context_refs', []) if continuing else supplied_refs
-        if not continuing and 'active_report' in body:
-            active, = context_refs.validate([body['active_report']])
-            if active['kind'] != 'work' or 'revision' not in active:
-                raise ValueError('The open report needs a versioned work reference.')
-            active_ref = active['id']
-            if active not in refs:
-                refs = [*refs, active]
-        resolved = context_refs.resolve(refs, studio=request.studio, actor=request.user, session=session)
-        active_report = next((item for item in resolved if item['id'] == active_ref), None)
-        if active_ref and (not active_report or active_report.get('output_kind') != 'report'):
-            raise PermissionDenied
-        # Missing client revisions mean "pin now", never "follow latest" at
-        # later tool/delivery boundaries or a durable continuation.
-        refs = [{key: item[key] for key in ('kind', 'id', 'revision')} for item in resolved]
-    except ValueError as exc:
-        return JsonResponse({'error': str(exc)}, status=400)
-    except PermissionDenied:
-        if active_ref and not continuing:
-            return JsonResponse({'code': 'active_report_changed',
-                'error': 'The open report or an attachment is unavailable or changed. Open the current report version and check your attachments.'},
-                status=403)
-        return JsonResponse({'error': 'Conversation context is unavailable or changed.'}, status=403)
-    if session.purpose != 'workspace' and continuing:
-        return JsonResponse({'error': 'Continue admitted private work from its workspace conversation.'}, status=403)
-    message = (body.get("message") or "").strip()
-    resume_id = body.get("resume_source_query")
-    private_resume = body.get('resume_private_run')
-    if not message and not resume_id and not private_resume:
-        return JsonResponse({'error': "missing 'message'"}, status=400)
-    if sum(bool(v) for v in (message, resume_id, private_resume)) != 1:
-        return JsonResponse({'error': 'Supply exactly one message or continuation identity.'}, status=400)
-    if session.state.get('_private_run_continuing'):
-        return JsonResponse({'error': 'The provider continuation has an unconfirmed outcome; it cannot be replayed.',
-            'code': 'continuation_unconfirmed'}, status=409)
-    if session.state.get('_private_run_pending') and not private_resume:
-        return JsonResponse({'error': 'A private run continuation is outstanding.',
-            'private_run_pending': session.state['_private_run_pending']}, status=409)
-    from apps.assistant.source_tools import check_history, resume
-    try:
-        check_history(session, actor=request.user, studio=request.studio)
-    except PermissionDenied:
-        return JsonResponse({"error": "Source access changed. Start a new conversation with your current permissions."}, status=403)
-    if session.state.get("_source_pending") and not resume_id:
-        return JsonResponse({"error": "A source read is still in progress.", "source_pending": session.state["_source_pending"]}, status=409)
+    from apps.core.impersonation import is_impersonating
+    from .chat_turn import TurnRefused, prepare_turn
 
+    message = (body.get("message") or "").strip()
     page = body.get("page") or {}
     reply_to = _resolve_reply_to(body.get("reply_to"), session) if message else None
     if session.scope == AssistantSession.SCOPE_REPORT and isinstance(page, dict):
@@ -689,267 +639,29 @@ def _message_events(request, session, body, request_started):
                 status=409,
             )
     page_context = _page_context(page)
-    if resolved:
-        # Labels and IDs are quoted data, never caller-authored evidence/instructions.
-        page_context = (page_context or '') + '\nAttached context references (metadata only): ' + json.dumps(resolved)
-
-    ok, reason = llm.is_available(request.org)
-    if not ok:
-        return JsonResponse({"error": _availability_reason(reason, can_configure=request.org_roles.is_org_admin)}, status=503)
-
-    allowed, reason = budget_mod.precheck(request.org, request.user)
-    if not allowed:
-        return JsonResponse({"error": reason}, status=402)
-
-    config = llm.LLMConfig.for_org(request.org)
-    if config is None:  # raced with an admin disabling assistant
-        return JsonResponse({"error": "The AI assistant is disabled for this organization."}, status=503)
-
-    toolbox = AssistantToolbox(
-        request.studio,
-        share_report_source=config.share_report_source,
-        actor=request.user,
-        scope=session.scope,
-        report=session.report,
-        role=caller_role(request), may_write=config.actions_enabled, session=session,
-    )
-
-    from . import table_reports
-    table_reports.pin_turn(toolbox, continuing=continuing)
-
-    if not session.transcript:
-        session.title = infer_title(message)
-    org, user = request.org, request.user
-    deadline_s = settings.ASSISTANT_TURN_DEADLINE_S
-    deadline = time.monotonic() + deadline_s
-
-    def remaining() -> float:
-        return deadline - time.monotonic()
-
-    # A provider failure carries a technical ``detail`` line; only someone who
-    # can fix the configuration gets to see it.
-    is_admin = request.org_roles.is_org_admin
-    studio = request.studio
-
-    def check_workspace_access():
-        if session.purpose == "workspace" and toolbox._access_error(force=True):
-            raise PermissionDenied("Workspace access changed.")
-
-    # One reply at a time per conversation. A conditional UPDATE is the
-    # whole lock: it succeeds only when no other turn holds the row, and the
-    # claim expires with the deadline so a dead worker cannot wedge it.
-    from . import turns
-    from .authoring_access import remember
     try:
-        claimed = turns.claim(session, deadline_s + 10)
-    except storage.StorageError as exc:
-        return JsonResponse({'code': exc.code, 'error': str(exc)}, status=409)
-    if not claimed:
-        if session.proposals.filter(status=ProposedAction.APPROVED).exists():
-            return JsonResponse(
-                {"error": "An approved action on this conversation has an unconfirmed outcome. Start a new conversation.",
-                 "code": "action_unconfirmed"},
-                status=409,
-            )
-        return JsonResponse(
-            {"error": "A reply is still streaming in another tab.", "code": "busy"}, status=409
+        events = prepare_turn(
+            session, studio=request.studio, user=request.user, role=caller_role(request),
+            is_admin=request.org_roles.is_org_admin, message=message,
+            resume_id=body.get("resume_source_query"), private_resume=body.get("resume_private_run"),
+            context=body, page_context=page_context, reply_to=reply_to,
+            request_started=request_started, request_id=getattr(request, "request_id", "") or "",
+            server_source=not is_impersonating(request),
         )
-    if not continuing:
-        session.state['_turn_context_refs'] = refs
-        if active_ref:
-            session.state['_turn_active_report_ref'] = active_ref
-        else:
-            session.state.pop('_turn_active_report_ref', None)
-    toolbox.context_refs = refs
-    if len(resolved) == 1 and resolved[0]["kind"] == "source":
-        toolbox.attached_source_id = resolved[0]["source_id"]
-    toolbox.checkpoint = lambda: turns.checkpoint(session)
-    try:
-        # Attachments become durable authorization dependencies before disclosure.
-        context_refs.remember(toolbox, refs)
-        remember(toolbox)
-        check_history(session, actor=user, studio=request.studio)
-    except storage.StorageError as exc:
-        turns.release(session)
+    except StorageError as exc:
         return exc.response()
-    except PermissionDenied:
-        turns.release(session)
-        return JsonResponse({"error": "Source access changed. Start a new conversation."}, status=403)
-    if session.state.get('_private_run_continuing'):
-        turns.release(session)
-        return JsonResponse({'error': 'The provider continuation cannot be replayed.',
-            'code': 'continuation_unconfirmed'}, status=409)
-    if session.state.get('_private_run_pending') and not private_resume:
-        turns.release(session)
-        return JsonResponse({'error': 'A private run continuation is outstanding.'}, status=409)
-    if private_resume:
-        from .private_runs import resume as resume_private
-        try:
-            if not resume_private(session, actor=user, studio=request.studio,
-                    run_uuid=private_resume, provider_identity=llm._connection_identity(config)):
-                turns.release(session)
-                return JsonResponse({'error': 'The private run is still running.'}, status=409)
-            message = None
-            toolbox.private_resume = True
-        except Exception as exc:
-            turns.release(session)
-            return JsonResponse({'error': 'This private run cannot resume this conversation.'},
-                status=403 if isinstance(exc, PermissionDenied) else 400)
-    if not resume_id and not private_resume:
-        if session.state.get("_source_pending"):
-            turns.release(session)
-            return JsonResponse({"error": "A source read is still in progress.", "source_pending": session.state["_source_pending"]}, status=409)
-        session.state["_source_steps"] = 0
-        session.state["_question_clock"] = timezone.now().isoformat()
-        if not session.transcript:
-            session.title = infer_title(message)
-    resumed_evidence = None
-    if resume_id:
-        try:
-            if not resume(session, actor=user, studio=request.studio, query_id=resume_id):
-                turns.release(session)
-                return JsonResponse({"error": "The source read is still running."}, status=409)
-            message = None
-            resumed_evidence = next((e.get("provenance") for e in reversed(session.transcript)
-                                     if e.get("role") == "tool" and (e.get("provenance") or {}).get("query_id") == str(resume_id)), None)
-        except Exception as exc:
-            turns.release(session)
-            # Never expose UUID parsing, SQL, or driver exceptions.
-            return JsonResponse({"error": "This source read cannot resume this conversation."}, status=403 if isinstance(exc, PermissionDenied) else 400)
+    except TurnRefused as exc:
+        payload = exc.payload
+        if exc.availability:
+            payload = {"error": _availability_reason(str(exc), can_configure=request.org_roles.is_org_admin)}
+        return JsonResponse(payload, status=exc.status)
 
-    from apps.assistant.insights import TurnRecorder
+    def frames():
+        with closing(events):
+            for event in events:
+                yield b": keepalive\n\n" if event.get("type") == "keepalive" else _frame(event)
 
-    trigger = "private_resume" if private_resume else ("source_resume" if resume_id else "message")
-    recorder = TurnRecorder(
-        org=org,
-        studio=request.studio,
-        user=user,
-        session=session,
-        purpose=session.purpose or "legacy",
-        trigger=trigger,
-        provider=config.provider,
-        model=config.model,
-        request_id=getattr(request, "request_id", "") or "",
-    )
-
-    def events():
-        # turn_start goes out BEFORE the prompt is assembled. Building it walks
-        # every built report in the studio to refresh the data catalog, and
-        # doing that above this generator meant the browser waited on it with
-        # an idle connection and no way to show that anything was happening.
-        yield _frame({"type": "turn_start", "session_id": session.pk, "model": config.model})
-        try:
-            turns.check(session)
-            check_workspace_access()
-            if private_resume:
-                check_history(session, actor=user, studio=studio)
-                result = getattr(session, '_private_result_delivery', None)
-                if result:
-                    yield _frame({'type': 'private_result', **result})
-            if resumed_evidence:
-                check_history(session, actor=user, studio=studio)
-                yield _frame({"type": "source_evidence", "evidence": resumed_evidence})
-            answer_text = []
-            answer_bytes = 0
-            from datetime import datetime
-            question_clock = session.state.get("_question_clock")
-            from .source_tools import workspace_route
-            workspace_route(toolbox, message, resolved, active_report=active_report)
-            system_blocks = build_system_prompt(toolbox, now=datetime.fromisoformat(question_clock) if question_clock else None)
-            turns.check(session)
-            next_turn_check = time.monotonic() + 1.0
-            for event in llm.stream_turn(
-                config,
-                session.state,
-                message,
-                toolbox=toolbox,
-                system_blocks=system_blocks,
-                page_context=page_context,
-                reply_to=reply_to,
-                max_tokens=settings.ASSISTANT_MAX_OUTPUT_TOKENS,
-                remaining=remaining,
-                deadline_s=deadline_s,
-                recorder=recorder,
-            ):
-                # Draft text is buffered, and keepalives disclose no content.
-                # Bound progress checks by time, while checking every delivery
-                # or tool boundary immediately. Tools and saves also fence
-                # independently against the persisted generation.
-                now = time.monotonic()
-                if event.get("type") not in ("text_delta", "keepalive") or now >= next_turn_check:
-                    turns.check(session)
-                    context_refs.resolve(refs, studio=studio, actor=user, session=session)
-                    next_turn_check = now + 1.0
-                # Publish a complete server-rendered answer only at done.
-                # Usage, source pauses and errors cannot flush partial text.
-                if event.get("type") == "text_delta":
-                    answer_bytes += len(event.get("text", "").encode())
-                    if answer_bytes > 65536:
-                        raise ValueError("Answer exceeds the delivery bound.")
-                    answer_text.append(event)
-                    continue
-                if event.get("type") in ("usage", "done", "tool_use", "tool_result", "source_wait", "private_run_wait"):
-                    check_workspace_access()
-                    check_history(session, actor=user, studio=studio)
-                if event.get("type") == "done":
-                    if answer_text:
-                        recorder.first_table_ready(session.state.get("_answer_review") or {}, request_started)
-                    for buffered in answer_text:
-                        yield _frame(buffered)
-                    answer_text.clear()
-                    answer_bytes = 0
-                elif event.get("type") in ("error", "source_wait", "private_run_wait", "tool_use", "tool_result"):
-                    answer_text.clear()
-                    answer_bytes = 0
-                if event.get("type") == "keepalive":
-                    # An SSE comment, not an event: keeps the connection warm
-                    # through a long tool call without the client parsing it.
-                    yield b": keepalive\n\n"
-                    continue
-                if event.get("type") == "usage":
-                    if event.get("cost_delta_usd") is not None:
-                        budget_mod.record(org, user, event["cost_delta_usd"])
-                recorder.observe(event)
-                if event.get("type") == "error" and not is_admin:
-                    event.pop("detail", None)
-                yield _frame(event)
-                # Enforce the cap between tool-use iterations too: a single
-                # user message can drive many API calls.
-                if event.get("type") == "usage":
-                    still_ok, why = budget_mod.precheck(org, user)
-                    if not still_ok:
-                        recorder.record_error("budget", why)
-                        yield _frame({"type": "error", "code": "budget", "message": why})
-                        break
-        except storage.StorageError as exc:
-            recorder.record_error(exc.code, str(exc))
-            yield _frame({'type': 'error', 'code': exc.code, 'message': str(exc)})
-        except turns.StaleTurnError:
-            msg = "This reply was stopped or superseded in another tab."
-            recorder.record_error("turn_cancelled", msg)
-            yield _frame({"type": "error", "code": "turn_cancelled", "message": msg})
-        except PermissionDenied:
-            msg = "Source access changed. Start a new conversation with your current permissions."
-            recorder.record_error("access_changed", msg)
-            yield _frame({"type": "error", "code": "access_changed", "message": msg})
-        except Exception:  # provider exceptions can contain credentials or prompts
-            logger.warning("assistant: turn failed (session %s)", session.pk)
-            msg = "The assistant hit an unexpected error. Try again."
-            recorder.record_error("unavailable", msg)
-            yield _frame({"type": "error", "code": "unavailable", "message": msg})
-        finally:
-            try:
-                turns.checkpoint(session, release=True)
-            except Exception:
-                turns.release(session)
-            recorder.finish(session_state=session.state)
-        yield _frame({
-            "type": "turn_end",
-            "session_id": session.pk,
-            "updated_at": session.updated_at.timestamp() if session.updated_at else None,
-        })
-
-    return events()
+    return frames()
 
 
 # ── Proposed actions: the user's decision ───────────────────────────────────
