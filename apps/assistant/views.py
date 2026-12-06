@@ -513,20 +513,10 @@ def _resolve_reply_to(raw, session) -> dict | None:
     idx = raw.get("index")
     if type(idx) is not int or idx < 0:
         return None
-    assistant_items = []
-    for entry in session.visible_transcript:
-        if entry.get("role") != "assistant":
-            continue
-        content = entry.get("content")
-        blocks = content if isinstance(content, list) else [{"type": "text", "text": str(content or "")}]
-        charts = entry.get("charts") if isinstance(entry.get("charts"), list) else []
-        text_indices = [bi for bi, b in enumerate(blocks) if isinstance(b, dict) and b.get("type") == "text" and b.get("text")]
-        last_ti = text_indices[-1] if text_indices else None
-        for bi in text_indices:
-            assistant_items.append((str(blocks[bi]["text"]), charts if bi == last_ti else []))
-    if idx >= len(assistant_items):
+    target = llm.assistant_reply_target(session.visible_transcript, idx)
+    if target is None:
         return None
-    text_body, charts = assistant_items[idx]
+    text_body, charts = target
     chart_idx = raw.get("chart_index")
     if chart_idx is not None:
         if type(chart_idx) is not int or not 0 <= chart_idx < len(charts):

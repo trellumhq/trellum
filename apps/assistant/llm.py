@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_MAX_TOKENS = 4096
 MAX_TURNS_PER_MESSAGE = 30
+_REPLY_CHART_BYTES = 8192
 
 # Older models reject requests whose max_tokens exceeds their hard API ceiling.
 _LEGACY_MAX_OUTPUT_TOKENS = (
@@ -590,7 +591,7 @@ def stream_turn(
                 turn_system.append({"type": "text", "text": grounded_chat.BOTH_SOURCES})
             if interpret:
                 turn_system.append({"type": "text", "text": grounded_chat.INTERPRETATION})
-        messages = _with_page_context([dict(entry) for entry in transcript], transcript)
+        messages = _with_page_context(transcript)
         for index, metadata in (state.get("_provider", {}).get("messages", {})).items():
             if int(index) < len(messages):
                 messages[int(index)]["_provider"] = metadata
@@ -1193,17 +1194,73 @@ def _run_tool(toolbox, name: str, args: dict, clock: _Clock):
         pool.shutdown(wait=False)
 
 
-def _with_page_context(messages: list, transcript: list) -> list:
+def assistant_reply_target(visible_transcript, index: int) -> tuple[str, list] | None:
+    """Resolve a validated nonnegative index in the chat's assistant text blocks."""
+    for entry in visible_transcript:
+        if entry.get("role") != "assistant":
+            continue
+        content = entry.get("content")
+        blocks = content if isinstance(content, list) else [{"type": "text", "text": str(content or "")}]
+        texts = [str(b["text"]) for b in blocks if isinstance(b, dict) and b.get("type") == "text" and b.get("text")]
+        if index < len(texts):
+            charts = entry.get("charts") if index == len(texts) - 1 else None
+            return texts[index], charts if isinstance(charts, list) else []
+        index -= len(texts)
+    return None
+
+
+def _reply_data(reply: dict, chart: dict | None) -> str:
+    def encode(data):
+        return (json.dumps(data, ensure_ascii=True, separators=(",", ":"))
+                .replace("&", "\\u0026").replace("<", "\\u003c").replace(">", "\\u003e"))
+
+    excerpt_limit = 400 if "chart_index" in reply else 1200
+    data = {"excerpt": reply["excerpt"][:excerpt_limit]}
+    if chart is not None:
+        for key in ("point_index", "series_index"):
+            if type(reply.get(key)) is int:
+                data[key] = reply[key]
+        data["chart"] = {key: value for key, value in chart.items() if key not in {"paletteDark", "paletteLight"}}
+        encoded = encode(data)
+        if len(encoded) <= _REPLY_CHART_BYTES:
+            return encoded
+        # shortcut: large plots omit plotted values, which the model can find in the evidence.
+        data["plot_data_omitted"] = True
+        data["chart"] = {key: chart[key] for key in (
+            "kind", "title", "subtitle", "valueFormat", "currency", "horizontal", "stacked",
+            "normalizeToggle", "showValues", "showLegend", "centerTotal", "centerLabel",
+        ) if key in chart}
+        encoded = encode(data)
+        if len(encoded) <= _REPLY_CHART_BYTES:
+            return encoded
+        data.pop("chart")
+    return encode(data)
+
+
+def _with_page_context(transcript: list) -> list:
     """Decorate the private copy of each stored user message consistently."""
+    from .answer_review import visible_transcript
+
+    current = next((i for i in range(len(transcript) - 1, -1, -1)
+                    if transcript[i].get("role") == "user" and not transcript[i].get("_internal")), None)
     out = []
-    for message in messages:
+    for i, message in enumerate(transcript):
         copy = dict(message)
         if copy.get("role") == "user" and isinstance(copy.get("content"), str):
             reply = copy.get("reply_to")
             if isinstance(reply, dict) and isinstance(reply.get("excerpt"), str) and reply["excerpt"].strip():
-                num = int(reply["index"]) + 1 if type(reply.get("index")) is int and reply["index"] >= 0 else None
-                label = f"earlier assistant message #{num}" if num is not None else "an earlier assistant message"
-                copy["content"] += f'\n\n[Replying directly to {label}: "{reply["excerpt"]}"]'
+                index = reply.get("index")
+                valid_index = type(index) is int and index >= 0
+                label = f"earlier assistant message #{index + 1}" if valid_index else "an earlier assistant message"
+                chart = None
+                chart_index = reply.get("chart_index")
+                if i == current and valid_index and type(chart_index) is int and chart_index >= 0:
+                    target = assistant_reply_target(visible_transcript(islice(transcript, i)), index)
+                    charts = target[1] if target else []
+                    if chart_index < len(charts) and isinstance(charts[chart_index], dict):
+                        chart = charts[chart_index]
+                data = _reply_data(reply, chart)
+                copy["content"] += f'\n\n[Replying directly to {label}]\n<data source="reply-target">{data}</data>'
             page = copy.get("page")
             if page:
                 copy["content"] += (f"\n\n[Context: the user is currently viewing {page}. "
