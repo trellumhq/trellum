@@ -1634,11 +1634,13 @@
         d.appendChild(el('span', null, message));
         if (detail) {
             // Org admins only (the server strips it for everyone else): the
-            // technical line plus the way to the settings that caused it.
+            // technical line; malformed model arguments are not a settings issue.
             var dt = el('div', 'assistant-error-detail', detail + ' ');
-            var fix = el('a', null, 'Check the assistant settings \u2192');
-            fix.href = '/orgs/' + _ctx[1] + '/settings/assistant';
-            dt.appendChild(fix);
+            if (!/^tool_arguments:/.test(detail)) {
+                var fix = el('a', null, 'Check the assistant settings \u2192');
+                fix.href = '/orgs/' + _ctx[1] + '/settings/assistant';
+                dt.appendChild(fix);
+            }
             d.appendChild(dt);
         }
         if (!code || NO_RETRY_CODES.indexOf(code) < 0) {
