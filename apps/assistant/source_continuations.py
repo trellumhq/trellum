@@ -124,6 +124,8 @@ def process_next(*, pools=None):
     except TurnRefused as exc:
         if exc.payload.get("code") == "busy":
             return False
+        if exc.payload.get("code") == "source_stopped":
+            return True
         return stop(session, query_id=query_id, message=UNAVAILABLE, idle_only=True)
     except storage.StorageError:
         return stop(session, query_id=query_id, message=UNAVAILABLE, idle_only=True)
