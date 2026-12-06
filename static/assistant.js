@@ -1651,7 +1651,7 @@
         'identity_changed', 'continuation_unconfirmed', 'chat_action_receipt_unavailable',
         'turn_cancelled', 'turn_limit', 'budget', 'metering', 'unavailable', 'reply_unconfirmed'
     ];
-    function failTurn(text, userEl, message, detail, code) {
+    function failTurn(text, userEl, message, detail, code, retryTurn) {
         if (!_gotText && userEl) userEl.remove();
         if (!workspace || !input().value) {
             input().value = text;
@@ -1676,7 +1676,12 @@
             var retry = el('button', 'assistant-retry', 'Retry');
             retry.type = 'button';
             retry.addEventListener('click', function () {
+                if (!d.isConnected || sessionLoading || decisionPending || busy || _source || activeReportSend || !available) return;
                 d.remove();
+                if (retryTurn) {
+                    retryTurn();
+                    return;
+                }
                 input().value = text;
                 send();
             });
@@ -3345,6 +3350,20 @@
         paintContext();
     }
 
+    function clearSentDraft(queued) {
+        if (queued) {
+            contextRefs = contextRefs.map(function (item) {
+                if (!item.queuedOrigin) return item;
+                var plain = Object.assign({}, item);
+                delete plain.queuedOrigin;
+                return plain;
+            });
+        }
+        input().value = '';
+        input().dispatchEvent(new Event('input'));
+        autosize();
+    }
+
     function sendDraft(fromEnter) {
         if (sessionLoading || decisionPending || busy || _source || activeReportSend || !available) return false;
         if (_clarifyState && !_clarifyState.needsReport) { sendClarification(fromEnter === true); return; }
@@ -3354,17 +3373,7 @@
         var queued = queuedRefs.length > 0;
         var report = !queued && workspaceUI && workspaceUI.reportContext();
         function submit(ref) {
-            if (queued) {
-                contextRefs = contextRefs.map(function (item) {
-                    if (!item.queuedOrigin) return item;
-                    var plain = Object.assign({}, item);
-                    delete plain.queuedOrigin;
-                    return plain;
-                });
-            }
-            input().value = '';
-            input().dispatchEvent(new Event('input'));
-            autosize();
+            clearSentDraft(queued);
             sendText(text, { useReply: true, activeReport: ref, queuedRefs: queuedRefs });
         }
         if (!report) { submit(); return true; }
@@ -3408,18 +3417,8 @@
     var _turnSerial = 0, _turnStartedAt = null;
     function sendText(text, opts) {
         if (busy || _source || sessionLoading || !available) return;
-        if (sessionId) _bgErrors.delete(String(sessionId));
-        clearClarify();
-        clearIncompleteTurnNotices();
-        finishTurnWork();
-        _turnStartedAt = Date.now();
         var activeReply = (opts && opts.useReply && _replyTo) ? Object.assign({}, _replyTo) : null;
         if (activeReply) clearReplyTo();
-        var userEl = appendUser(text, activeReply);
-        closeAssistant();
-        _gotText = false;
-        byId('assistantSystemStatus').hidden = true;
-        _prov = [];
         var page = { path: contextPath(), title: (_hostedDocument && _hostedDocument.title) || document.title || '' };
         var activeReport = opts && opts.activeReport;
         var referenceChart = contextRefs.find(function (ref) { return ref.chart; });
@@ -3437,21 +3436,52 @@
             if (typeof activeReply.seriesIndex === 'number') turnBody.reply_to.series_index = activeReply.seriesIndex;
         }
         var queuedRefs = opts && opts.queuedRefs;
+        if (queuedRefs && queuedRefs.length && page.chart) page.chart = JSON.parse(JSON.stringify(page.chart));
+        submitText(turnBody, activeReply, queuedRefs);
+    }
+
+    function submitText(turnBody, activeReply, queuedRefs) {
+        if (sessionId) _bgErrors.delete(String(sessionId));
+        clearClarify();
+        clearIncompleteTurnNotices();
+        finishTurnWork();
+        _turnStartedAt = Date.now();
+        var text = turnBody.message, userEl = appendUser(text, activeReply);
+        closeAssistant();
+        _gotText = false;
+        byId('assistantSystemStatus').hidden = true;
+        _prov = [];
         runTurn(turnBody, function (e) {
-            if (!input().value) restoreQueuedOrigins(queuedRefs);
-            if (!_gotText && activeReply) {
+            var queued = queuedRefs && queuedRefs.length;
+            var restoreDraft = !input().value && !_replyTo;
+            if (restoreDraft) restoreQueuedOrigins(queuedRefs);
+            if (!_gotText && activeReply && (!queued || restoreDraft)) {
                 _replyTo = activeReply;
                 var rb = byId('assistantReplyBar'), re = byId('assistantReplyExcerpt');
                 if (re) re.textContent = activeReply.excerpt;
                 if (rb) rb.hidden = false;
                 syncReplyButtons();
             }
+            var retryTurn;
+            if (queued) {
+                var restoredRefs = restoreDraft && JSON.stringify(contextRefs);
+                var restoredReply = _replyTo, restoredChart = _chart;
+                retryTurn = function () {
+                    // Clear only the untouched draft that this failure refilled.
+                    if (restoreDraft && input().value === text && _replyTo === restoredReply && _chart === restoredChart &&
+                        JSON.stringify(contextRefs) === restoredRefs) {
+                        clearSentDraft(true);
+                        if (restoredReply) clearReplyTo();
+                    }
+                    submitText(turnBody, activeReply, queuedRefs);
+                };
+            }
             if (e.code === 'active_report_changed') failTurn(text, userEl, e.message, e.detail, e.code);
             else if (workspace && (e.isAuth || e.status === 403 || e.status === 404)) { revokeVisible(); appendErrorBanner(e.message); }
             else if (e && e.isAuth) appendLoginPrompt();
             else failTurn(text, userEl, workspace && !e.status && !e.fromServer
                 ? 'Reply outcome unconfirmed. Check conversation history before trying again.'
-                : e.message || String(e), e.detail, workspace && !e.status && !e.fromServer ? 'reply_unconfirmed' : e.code);
+                : e.message || String(e), e.detail, workspace && !e.status && !e.fromServer ? 'reply_unconfirmed' : e.code, retryTurn);
         }, queuedRefs);
     }
 
