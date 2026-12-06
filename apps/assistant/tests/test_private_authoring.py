@@ -174,6 +174,8 @@ def test_open_report_edit_uses_reference_inputs_and_rejects_stale_or_revoked_pin
     from apps.assistant.tests.test_private_work import succeeded_query
 
     studio, actor, session, grant = source_context
+    session.authoring_context = {"version": 1, "pins": []}
+    session.save(update_fields=["authoring_context"])
     OrgAssistantConfig.objects.filter(pk=assistant_config.pk).update(actions_enabled=True)
     context = dict(studio=studio, actor=actor, session=session)
 
@@ -241,6 +243,11 @@ def test_open_report_edit_uses_reference_inputs_and_rejects_stale_or_revoked_pin
     assert "create_private_source" not in offered
     assert "read_private_revision" in offered
     assert any(f"work {a}, revision {a1.pk}" in block["text"] for block in calls[0]["system"])
+    session.refresh_from_db()
+    assert WorkRevision.objects.filter(work_id=a, number=2).exists(), [
+        (row.get('name'), row.get('result')) for row in session.state.get('transcript', [])
+        if row.get('role') == 'tool'
+    ]
     a2 = WorkRevision.objects.get(work_id=a, number=2)
     assert a2.parent_id == a1.pk
     assert a2.content == merged

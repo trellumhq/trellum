@@ -1422,6 +1422,8 @@ def test_open_report_chat_captures_visible_revision_after_a_b_a(
     from apps.studios.models import StudioMembership
 
     page, base, old, _, errors = workspace_browser
+    old.authoring_context = {"version": 1, "pins": []}
+    old.save(update_fields=["authoring_context"])
     StudioMembership.objects.filter(user=old.user, studio=old.studio).update(role='developer')
     OrgAssistantConfig.objects.filter(pk=assistant_config.pk).update(actions_enabled=True)
     ctx = dict(studio=old.studio, actor=old.user, session=old)
