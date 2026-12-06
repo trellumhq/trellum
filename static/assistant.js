@@ -2383,7 +2383,7 @@
                     clearIncompleteTurnNotices();
                     stopInFlightPoll();
                     waitForSource(Object.assign({}, s.private_continuation, { kind: 'private', continuing: true }));
-                    _source.reconcile = true; sourceStatus('The explanation is continuing. Checking its saved state…'); pollSourceSoon();
+                    _source.reconcile = true; sourceStatus('Preparing your answer…'); pollSourceSoon();
                 }
                 if (!sourcePending && !privatePending && !s.private_continuation) {
                     var activeInFlight = !!(s.in_flight || _bgStreams.has(String(s.id)));
@@ -3837,7 +3837,7 @@
             } else if (['succeeded', 'failed', 'cancelled', 'unconfirmed'].indexOf(j.state) >= 0) {
                 if (pending.server_owned) {
                     pending.reconcile = true;
-                    sourceStatus('The source read finished. Checking the saved reply…');
+                    sourceStatus('Preparing your answer…');
                 } else {
                     clearTimeout(timeout); _sourceAbort = null;
                     resumeSource(pending);
@@ -3861,7 +3861,7 @@
     function resumeSource(pending) {
         if (_source !== pending || !sourceVisible()) return;
         _sourceResuming = true;
-        sourceStatus(pending.kind === 'private' ? 'Private work finished. Preparing the explanation…' : 'Source read finished. Preparing the explanation…');
+        sourceStatus('Preparing your answer…');
         var serial = _sourceSerial;
         // A response may be lost after the server resumed. Reconcile the persisted
         // session before another resume attempt; never send the original question.
@@ -3891,7 +3891,7 @@
             .then(function (s) {
                 if (serial !== _sourceSerial || _source !== pending) return;
                 if (pending.kind === 'private' && s.private_continuation) {
-                    if (s.private_continuation.state === 'in_flight') { pending.continuing = true; pending.reconcile = true; sourceStatus('The explanation is continuing in another request…'); return; }
+                    if (s.private_continuation.state === 'in_flight') { pending.continuing = true; pending.reconcile = true; sourceStatus('Preparing your answer…'); return; }
                     clearSource(); sourceStatus('The explanation outcome is unconfirmed. It cannot be safely repeated.'); return;
                 }
                 var outstanding = pending.kind === 'private' ? s.private_run_pending : s.source_pending;
@@ -3903,7 +3903,7 @@
                 if (s.in_flight) {
                     pending.continuing = true;
                     pending.reconcile = true;
-                    sourceStatus('The explanation is finishing on the server. Checking its saved state…');
+                    sourceStatus('Preparing your answer…');
                     return;
                 }
                 clearSource();
@@ -3922,7 +3922,7 @@
                 if (s.private_run_pending) { waitForSource(Object.assign({}, s.private_run_pending, { kind: 'private' })); pollSourceSoon(); }
                 if (s.private_continuation) {
                     waitForSource(Object.assign({}, s.private_continuation, { kind: 'private', continuing: true }));
-                    _source.reconcile = true; sourceStatus('The explanation is continuing. Checking its saved state…'); pollSourceSoon();
+                    _source.reconcile = true; sourceStatus('Preparing your answer…'); pollSourceSoon();
                 }
             }).catch(function (e) {
                 if (serial === _sourceSerial && _source === pending) {
