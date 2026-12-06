@@ -24,6 +24,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed
 
+- Chat follow-ups can recover from a table submission by citing earlier query cells in a reviewed answer. Table answers still require a query from the current question.
+- When the model omits a required tool argument, Chat identifies the missing field and stops before running any tools in that response.
+
 - Wide Chat answer tables scroll horizontally instead of compressing dates and labels into single-character columns.
 
 - Chat links eligible administrators to AI access settings for restricted sources and shows a typing hint in the message composer.

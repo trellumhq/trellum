@@ -12,11 +12,14 @@ INSTRUCTION = (
     "For a built report or a metric bound to one, use the report catalog slug and dataset with the "
     "corresponding query tool. Call it alone and mark the final report query for presentation using its schema. "
     "Use intermediate reads while exploring or building a draft. Ask about material ambiguity before querying. "
-    "To present an existing result, use submit_answer mode table."
+    "Table mode requires a query from this question. For a follow-up that the earlier evidence answers, "
+    "use submit_answer mode analysis with the exact result ID, evidence hash and cell claims. "
+    "Run a fresh authorized query if the earlier evidence does not answer the requested scope or you need a table."
 )
 EXISTING_RESULT = (
     "One current query result is available. To show its observed cells, call submit_answer alone with "
     '{"mode":"table"}. Trellum supplies the actual columns, rows and recorded execution details. PostgreSQL rows are exploratory. '
+    "Omit text, captions, context, result IDs, columns and chart fields from this observed-table submission. "
     "If this was a probe, inspect its returned cells, then run the remaining calculation with a final query. "
     "Clarify unresolved ambiguity, or use analysis for a supported interpretation."
 )
@@ -83,43 +86,57 @@ def submission_issue(state, mode, interpret, mixed):
     return None
 
 
-REPAIR_MODES = ["table", "clarification", "limitation"]
-
-
-def repair_schema(*, can_present=False):
-    """The one repair can present the existing result or explain what is missing."""
+def repair_schema(*, can_present=False, can_bind_compact=False, can_analyze=False):
+    """Offer one correction using the evidence already gathered."""
     spec = answer_review.TABLE_SCHEMA["input_schema"]
-    fields = dict(spec["properties"], mode={"type": "string", "enum": REPAIR_MODES})
     ordinary = answer_review.SCHEMA["input_schema"]["properties"]
-    fields.update({key: ordinary[key] for key in ("text", "questions", "clarify")})
+    modes = ["clarification", "limitation"]
+    fields = {key: ordinary[key] for key in ("text", "questions", "clarify")}
     if can_present:
-        fields = {k: fields[k] for k in ("mode", "questions", "clarify", "text")}
+        modes.append("table")
+        description = EXISTING_RESULT
+    elif can_bind_compact:
+        modes.append("table")
+        fields.update({key: value for key, value in spec["properties"].items() if key != "mode"})
+        description = answer_review.TABLE_SCHEMA["description"]
+    elif can_analyze:
+        modes.append("analysis")
+        fields.update({key: ordinary[key] for key in ("interpretation", "intended", "checks", "claims", "charts")})
+        description = (
+            "Table mode requires a query from this question. In this correction use analysis if earlier evidence "
+            "answers the follow-up. Cite the exact tool_result_id and evidence_hash in intended, checks and claims. "
+            "Use {{claim_id}} for each value and {{context:claim_id:field}} for available metadata in text."
+        )
+    else:
+        description = "Table mode requires a query from this question."
+    fields["mode"] = {"type": "string", "enum": modes}
     return dict(answer_review.TABLE_SCHEMA, input_schema=dict(spec, properties=fields, required=["mode"]),
-                description=(EXISTING_RESULT if can_present else answer_review.TABLE_SCHEMA["description"]) +
-                " If its scope cannot answer the question, use clarification or limitation. " +
+                description=description + " Call submit_answer alone. Use clarification or limitation only if a material input is missing. " +
                 answer_review.REPORT_CLARIFICATION)
 
 
-def schemas(tools, *, has_evidence, can_present=False, source_first=False, explicit_report=False, reconcile=False, direct_answer=True):
+def schemas(tools, *, has_evidence, can_present=False, can_bind_compact=False, source_first=False,
+            explicit_report=False, reconcile=False, direct_answer=True):
     """Offer direct presentation only on existing authorized query tools."""
     compact = answer_review.TABLE_SCHEMA["input_schema"]["properties"]
     submit = answer_review.SCHEMA
     spec = submit["input_schema"]
     if has_evidence:
-        combined = {**spec["properties"], **compact}
-        combined["mode"] = {"type": "string", "enum": [*spec["properties"]["mode"]["enum"], "table"]}
-        if can_present:
-            combined.pop("tool_result_id")
-            combined.pop("context")
-        description = (EXISTING_RESULT if can_present else answer_review.TABLE_SCHEMA["description"]) + " " + submit["description"]
+        combined = dict(spec["properties"])
+        description = submit["description"]
+        if direct_answer and (can_present or can_bind_compact):
+            combined["mode"] = {"type": "string", "enum": [*spec["properties"]["mode"]["enum"], "table"]}
+            if can_present:
+                description = EXISTING_RESULT + " " + description
+            else:
+                combined.update({key: value for key, value in compact.items() if key != "mode"})
+                description = answer_review.TABLE_SCHEMA["description"] + " " + description
     else:
         combined = {name: spec["properties"][name] for name in ("text", "questions", "clarify", "proposal_id")}
         combined["mode"] = {"type": "string", "enum": ["clarification", "help", "greeting", "limitation", "action"]}
         description = ("Finish an ordinary reply or ask for clarification. Call this tool alone. "
                        "Use a data query for answers containing figures. Additional answer formats "
                        "become available after a successful query. " + answer_review.REPORT_CLARIFICATION)
-    if not direct_answer:
-        combined["mode"] = {**combined["mode"], "enum": [m for m in combined["mode"]["enum"] if m != "table"]}
     presentation = {
         "type": "object",
         "description": "Deliver this query as the final answer when called alone.",

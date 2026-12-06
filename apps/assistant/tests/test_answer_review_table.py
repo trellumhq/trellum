@@ -57,13 +57,13 @@ def test_table_valid_chart_uses_cells_and_marks_truncation():
 
 def test_table_rejects_all_scope_errors_then_limits():
     entry, args = report_table()
-    args["context"].update(date_range=None, filters={}, aggregate=[])
+    args["context"].update(date_range=None, filters={}, aggregate=[], currency="USD")
     del args["context"]["group_by"]
     args["columns"] = ["bogus"]
     state = state_for(entry)
     text, feedback = review.submit(args, state, Box())
     assert text is None
-    for field in ("filters", "date_range", "aggregate", "group_by", "columns"):
+    for field in ("filters", "date_range", "aggregate", "group_by", "context.currency", "columns"):
         assert field in feedback
     assert review.submit(args, state, Box()) == (review.LIMITATION, None)
     assert state["_answer_review"]["attempts"] == 2

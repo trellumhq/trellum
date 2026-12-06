@@ -1,6 +1,8 @@
 """Private pilot through the same provider/tool loop that serves portal chat."""
 from dataclasses import replace
 
+import pytest
+
 from apps.assistant import answer_review
 from apps.assistant.tests import test_answer_review as journey
 from apps.assistant.tests.test_provider_runtime import response, tool
@@ -229,3 +231,84 @@ def test_interpretive_and_multi_source_questions_keep_raw_reads_intermediate():
     assert grounded_chat.submission_issue(state, "analysis", True, True) == grounded_chat.BOTH_SOURCES
     state["transcript"].append({"role":"tool","name":"read_tabular_source","provenance":{"status":"answered"}})
     assert grounded_chat.submission_issue(state, "analysis", True, True) is None
+
+
+@pytest.mark.parametrize("repair_mode", ["analysis", "table"])
+def test_region_correction_after_country_reuses_evidence_only_in_analysis(settings, monkeypatch, repair_mode):
+    from apps.assistant.source_tools import SOURCE_SCHEMAS
+
+    settings.TRELLUM_GROUNDED_CHAT_ORGS = ["88"]
+    monkeypatch.setattr(journey, "CONFIG", replace(journey.CONFIG, org_id="88"))
+
+    class Workspace(journey.Box):
+        workspace_source_first = True
+        schemas = [schema for schema in SOURCE_SCHEMAS if schema["name"] == "query_source"]
+
+    day = "2026-11-27"
+    columns = ["Order date", "Region", "Net sales (USD)", "Daily total (USD)", "Rows with missing sales or region"]
+    regional = [("East", "2190.25"), ("West", "1770.26"), ("North", "1680.75"), ("South", "1510.84")]
+    sql = (
+        "SELECT order_date, region, SUM(net_sales_usd), SUM(SUM(net_sales_usd)) OVER (), "
+        "COUNT(*) FILTER (WHERE net_sales_usd IS NULL OR region IS NULL) "
+        "FROM analytics.sales WHERE order_date = '2026-11-27' GROUP BY order_date, region"
+    )
+    prior = journey.evidence(query=sql, columns=columns,
+                             rows=[[day, region, amount, "7152.10", 0] for region, amount in regional])
+    prior["input"] = {"source_id": prior["provenance"]["source_id"], "sql": prior["provenance"]["query"]}
+    state = {"transcript": [
+        {"role": "user", "content": "Show net sales by region for the selected date."},
+        prior,
+        {"role": "user", "content": "What about by country?"},
+        {"role": "assistant", "content": "Country is unavailable in this source."},
+    ]}
+    scope = {"date_range": {"column": "order_date", "from": day, "to": day},
+             "group_by": ["region"], "currency": "USD", "timezone": "UTC"}
+    table = {"mode": "table", "tool_result_id": prior["tool_use_id"], "columns": columns[:3]}
+    draft = {**table, "context": scope, "text": "Draft caption for the regional split."}
+
+    if repair_mode == "analysis":
+        repair = journey.submission(prior)
+        identity = repair["checks"]["reconciliation"]["evidence"][0]
+        repair["claims"] = [
+            {**identity, "id": claim, "row": row, "column": column, "scope": "cell"}
+            for row, (region, _) in enumerate(regional)
+            for claim, column in ((region + "Label", columns[1]), (region, columns[2]))
+        ] + [
+            {**identity, "id": "day", "row": 0, "column": columns[0], "scope": "cell"},
+            {**identity, "id": "total", "row": 0, "column": columns[3], "scope": "cell"},
+        ]
+        lines = ["Net sales by region for {{day}} (USD)", *[
+            "{{" + region + "Label}}: {{" + region + "}}" for region, _ in regional
+        ], "Daily total: {{total}}"]
+        repair["text"] = "\n".join(lines)
+        repair["interpretation"]["question"] = "Read the previously returned sales observations grouped by region for the selected day."
+    else:
+        repair = {**table, "context": {**scope, "dataset": "analytics.sales", "filters": {},
+                                      "aggregate": [{"column": "net_sales_usd", "agg": "sum"}]}}
+
+    replies = [journey.submit_response(draft, id="first"), journey.submit_response(repair, id="correction")]
+    events, state, calls, _ = journey.run(monkeypatch, replies, state=state, box=Workspace(prior),
+                                         message="I mean the region")
+    assert len(calls) == 2 and not any(e["type"] == "tool_use" for e in events)
+    initial = next(schema for schema in calls[0][2] if schema["name"] == "submit_answer")
+    offered, = calls[1][2]
+    for schema in (initial, offered):
+        properties = schema["input_schema"]["properties"]
+        assert "analysis" in properties["mode"]["enum"] and "table" not in properties["mode"]["enum"]
+        assert {"context", "columns", "tool_result_id", "chart"}.isdisjoint(properties)
+    feedback = state["_answer_review"]["rejections"][0]
+    assert "Remove unsupported table fields: text." in feedback
+    assert "Table mode requires a query from this question." in feedback
+    assert answer_review.digest(prior["provenance"]) in calls[1][1][-1]["text"]
+    assert "Draft caption" not in journey.rendered(events)
+    if repair_mode == "analysis":
+        assert state["_answer_review"]["status"] == "accepted"
+        assert state["_answer_review"]["mode"] == "analysis"
+        assert state["_answer_review"]["evidence"] == [identity]
+        rendered = journey.rendered(events)
+        assert all(region in rendered for region, _ in regional)
+        assert all(value in rendered for value in (r"2,190\.25", r"1,770\.26", r"1,680\.75", r"1,510\.84", r"7,152\.10"))
+    else:
+        assert state["_answer_review"]["status"] == "limited"
+        assert journey.rendered(events) == answer_review.LIMITATION
+        assert "narrow" not in journey.rendered(events)

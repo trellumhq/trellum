@@ -545,12 +545,16 @@ def stream_turn(
         from .private_results import evidence as private_evidence
         turn_system = system_blocks
         can_present = grounded and direct_answer and (answer_review.current_report_table(state) is not None or source_presentation.available(state))
+        reads = answer_review.question_reads(state) if grounded else []
+        can_bind_compact = direct_answer and bool(reads and reads[-1]["name"] in grounded_chat.QUERIES)
         repairing_table = grounded and bool(state["_answer_review"].get("table_rejections"))
         if repairing_table:
-            schemas = [grounded_chat.repair_schema(can_present=can_present)]
-            turn_system = [*system_blocks, {"type": "text", "text":
-                grounded_chat.EXISTING_RESULT if can_present else
-                "One correction remains. Use submit_answer with the existing result, or explain what is missing."}]
+            can_analyze = not reads and any(answer_review.reference(entry) for entry in transcript[-200:])
+            repair = grounded_chat.repair_schema(can_present=can_present, can_bind_compact=can_bind_compact,
+                                                 can_analyze=can_analyze)
+            schemas = [repair]
+            if can_analyze:
+                turn_system = [*system_blocks, answer_review.prompt(state)]
         elif review_required:
             extra_evidence = private_evidence(toolbox)
             has_evidence = grounded and (bool(extra_evidence) or any(
@@ -561,6 +565,7 @@ def stream_turn(
             if grounded:
                 schemas = grounded_chat.schemas(routed_schemas(available_tools, state["_answer_review"]),
                                                 has_evidence=has_evidence, can_present=can_present,
+                                                can_bind_compact=can_bind_compact,
                                                 reconcile=source_workspace and not interpret and source_reconciliation.pair(state) is not None,
                                                 direct_answer=direct_answer,
                                                 explicit_report=getattr(toolbox, "workspace_source_first", None) is False,
@@ -792,8 +797,8 @@ def stream_turn(
                     text, feedback = answer_review.reject(state, issue, mode="source_scope")
                 elif args.get("mode") == "table" and not grounded:
                     text, feedback = answer_review.reject(state, "Use an available answer mode.", mode="unavailable")
-                elif repairing_table and args.get("mode") not in grounded_chat.REPAIR_MODES:
-                    text, feedback = answer_review.reject(state, "Use table, clarification or limitation for a table repair.",
+                elif repairing_table and args.get("mode") not in repair["input_schema"]["properties"]["mode"]["enum"]:
+                    text, feedback = answer_review.reject(state, "Use a mode offered in the answer repair schema.",
                                                           session_id=getattr(session, "pk", None), mode="table")
                 else:
                     text, feedback = answer_review.submit(args, state, toolbox)
@@ -1039,7 +1044,7 @@ def _validate_response(response, schemas, force_tool=None):
         tool_id, name, args = block.get("id"), block.get("name"), block.get("input")
         if not isinstance(tool_id, str) or not tool_id or tool_id in ids or len(tool_id) > 200 or not isinstance(name, str) or len(name) > 64 or name not in known or not isinstance(args, dict):
             raise TransportError("protocol", "The model returned an invalid tool call.")
-        _validate_arguments(args, known[name])
+        _validate_arguments(args, known[name], path=name)
         ids.add(tool_id)
         names.append(name)
     if "compare_source_periods" in names and len(names) != 1:
@@ -1057,7 +1062,7 @@ def _valid_usage(usage):
     return usage
 
 
-def _validate_arguments(value, schema):
+def _validate_arguments(value, schema, *, path=""):
     """Validate the JSON-schema subset used by our static tool definitions."""
     from .transport import TransportError
     kind = schema.get("type")
@@ -1074,18 +1079,21 @@ def _validate_arguments(value, schema):
         raise TransportError("protocol", "The model returned tool arguments that do not match the tool schema.")
     if isinstance(value, dict):
         properties = schema.get("properties", {})
-        if any(key not in value for key in schema.get("required", [])):
-            raise TransportError("protocol", "The model omitted required tool arguments.")
+        missing = [key for key in schema.get("required", []) if key not in value]
+        if missing:
+            prefix = path + "." if path else ""
+            fields = ", ".join(prefix + key for key in missing)
+            raise TransportError("tool_arguments", "The model omitted required fields: " + fields + ".")
         for key, item in value.items():
             if key in properties:
-                _validate_arguments(item, properties[key])
+                _validate_arguments(item, properties[key], path=f"{path}.{key}" if path else key)
             elif schema.get("additionalProperties") is False:
                 raise TransportError("protocol", "The model returned unexpected tool arguments.")
             elif isinstance(schema.get("additionalProperties"), dict):
-                _validate_arguments(item, schema["additionalProperties"])
+                _validate_arguments(item, schema["additionalProperties"], path=f"{path}.*")
     elif isinstance(value, list) and "items" in schema:
-        for item in value:
-            _validate_arguments(item, schema["items"])
+        for index, item in enumerate(value):
+            _validate_arguments(item, schema["items"], path=f"{path}[{index}]")
     elif isinstance(value, (int, float)) and not isinstance(value, bool):
         if ("minimum" in schema and value < schema["minimum"]) or ("maximum" in schema and value > schema["maximum"]):
             raise TransportError("protocol", "The model returned out-of-range tool arguments.")
@@ -1265,6 +1273,7 @@ def _provider_error(e: Exception, base_url: str = "", *, exc_name: str = "") -> 
             "unsupported": "The model provider could not accept this request. Contact your administrator to check the configured endpoint and model.",
             "connection": "Chat could not confirm a response from the model provider because the connection failed. Try again later; contact your administrator if this continues.",
             "protocol": "Chat stopped because the model provider returned an incomplete or invalid response. Contact your administrator if this continues.",
+            "tool_arguments": "Chat stopped before running the tools in this response because the model left out required information.",
             "rate_limit": "The model provider is temporarily limiting requests. Try again in a moment.",
             "server": "The model provider is temporarily unavailable. Try again in a moment.",
         }.get(safe.kind, "Chat stopped because the model provider could not complete the request. Contact your administrator if this continues."),
