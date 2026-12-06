@@ -638,6 +638,7 @@
                     if (!selected && !assistant.draft()) assistant.draft(drafts.get('').text);
                 }
             },
+            reportContext: reports.reportContext,
             openResult: function (result) { reports.openResult(result); },
             onReportResult: function (result) { reports.onReportResult(result); },
             openWork: function (row) { reports.openWork(row); },

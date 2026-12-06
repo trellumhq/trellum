@@ -399,6 +399,13 @@ def mutate(toolbox, name, args):
             from . import context_refs
             context_refs.advance_work(toolbox, source.pk, expected, revision.pk)
         return old.result
+    active_report = getattr(toolbox, "active_report", None)
+    if active_report and getattr(toolbox, "private_edit_work_id", None):
+        # The turn can advance its own pin after a save. It cannot adopt a revision
+        # that arrived from a different turn between the authorization check and this lock.
+        pin = next((ref for ref in toolbox.context_refs if ref["id"] == active_report["id"]), None)
+        if pin is None or pin["revision"] != str(expected):
+            raise work.WorkError("Use the open report's exact revision as the parent.")
     if (copying and copy_source.kept_revision_id != copy_revision.pk
             and WorkRevision.objects.filter(work=copy_source, number__gt=copy_revision.number).exists()):
         raise work.WorkError("The source report changed. Use its latest or kept revision.")
@@ -671,6 +678,8 @@ def execute(toolbox, name, args):
             source = work._work(args["work_id"], context["studio"], context["actor"], context["session"])
             row = work._revision(args["revision_id"], source)
             access.remember(toolbox, row.provenance)
+            if name == "read_private_revision":
+                payload["snapshot_query_ids"] = row.snapshot_query_ids
         turns.check(toolbox.session)
         return json.dumps(payload, cls=DjangoJSONEncoder)
     except (PermissionDenied, work.WorkError) as exc:

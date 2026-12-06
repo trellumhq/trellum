@@ -166,6 +166,104 @@ def test_chart_prefixed_message_edits_selected_older_report(box, login, fake_llm
     assert WorkRevision.objects.filter(work_id=second["work_id"]).count() == 1
 
 
+def test_open_report_edit_uses_reference_inputs_and_rejects_stale_or_revoked_pins(
+    source_context, assistant_config, login, fake_llm,
+):
+    from apps.assistant import context_refs, source_tools
+    from apps.assistant.tests.test_message_sse import FakeResponse, ToolUseBlock
+    from apps.assistant.tests.test_private_work import succeeded_query
+
+    studio, actor, session, grant = source_context
+    OrgAssistantConfig.objects.filter(pk=assistant_config.pk).update(actions_enabled=True)
+    context = dict(studio=studio, actor=actor, session=session)
+
+    imports = (
+        "import json\nfrom pathlib import Path\nimport pandas as pd\n"
+        "from trellum import BaseReport\nfrom trellum.components import BarChart, DataSource, FilterBar\n"
+        "class ExampleReport(BaseReport):\n    def generate(self, ctx):\n"
+    )
+
+    def report(title, column, filter_value, value):
+        query = succeeded_query(context, grant, rows=[[value]])
+        section = (
+            f'        snapshot = json.loads(Path("snapshots/{query.pk}.json").read_text())\n'
+            f'        frame = pd.DataFrame(snapshot["rows"], columns=snapshot["columns"]).assign({column}={filter_value!r})\n'
+            f'        ctx.add_section({title!r}, [DataSource({column!r}, frame), '
+            f'FilterBar({column!r}, frame, [{{"column": {column!r}}}]), '
+            f'BarChart(frame, {column!r}, "value", title={title!r}, dataset_id={column!r})])\n'
+        )
+        manifest = {**FILES[1], "content": f"name: {title}\nslug: example\n"}
+        item, revision = work.create_work(
+            files=[{**FILES[0], "content": imports + section}, manifest],
+            source_query_ids=[query.pk], **context,
+        )
+        return str(item.pk), revision, query, section
+
+    a, a1, retail, a_section = report("Retail Sales Overview", "channel", "Direct", 42)
+    b, b1, regional, b_section = report("Net Sales by Region", "region", "North", 17)
+    session.state["_private_edit_work_id"] = b
+    session.save(update_fields=["state"])
+    refs = {row["work_id"]: {k: row[k] for k in ("kind", "id", "revision")} for row in
+            context_refs.choices(kind="work", query="", **context)["results"]}
+
+    merged = [{**FILES[0], "content": imports + a_section + b_section},
+              {**FILES[1], "content": "name: Retail Sales Overview\nslug: example\n"}]
+    finish = FakeResponse([ToolUseBlock("finish", "submit_answer", {
+        "mode": "help", "text": "The requested section was added to Retail Sales Overview.",
+    })], "tool_use")
+    calls = fake_llm(
+        FakeResponse([ToolUseBlock("read-a", "read_private_revision", {
+            "work_id": a, "revision_id": str(a1.pk),
+        })], "tool_use"),
+        FakeResponse([ToolUseBlock("read-b", "read_private_revision", {
+            "work_id": b, "revision_id": str(b1.pk),
+        })], "tool_use"),
+        FakeResponse([ToolUseBlock("edit", "append_private_source", {
+            "work_id": a, "expected_revision": str(a1.pk), "files": merged,
+            "source_query_ids": [str(retail.pk), str(regional.pk)],
+        })], "tool_use"),
+        finish,
+    )
+    endpoint = f"/s/{studio.org.slug}/{studio.slug}/api/assistant/sessions/{session.pk}/message"
+    client = login(actor)
+    payload = {"message": "can you add it to this report instead?", "context_refs": [refs[b]]}
+
+    # Without a visible report the existing conversation result still supplies the fallback.
+    fallback = AssistantToolbox(studio, actor=actor, session=session)
+    source_tools.workspace_route(fallback, payload["message"], [])
+    assert fallback.private_edit_work_id == b
+
+    response = client.post(endpoint, {**payload, "active_report": refs[a]}, content_type="application/json")
+    events = frames(response)
+    assert not any(event == "error" for event, _ in events), events
+    offered = {tool["name"]: tool["input_schema"] for tool in calls[0]["tools"]}
+    assert offered["append_private_source"]["properties"]["work_id"]["enum"] == [a]
+    assert "create_private_source" not in offered
+    assert "read_private_revision" in offered
+    assert any(f"work {a}, revision {a1.pk}" in block["text"] for block in calls[0]["system"])
+    a2 = WorkRevision.objects.get(work_id=a, number=2)
+    assert a2.parent_id == a1.pk
+    assert a2.content == merged
+    assert set(a2.snapshot_query_ids) == {str(retail.pk), str(regional.pk)}
+    assert WorkRevision.objects.get(work_id=b).pk == b1.pk
+    assert PrivateWork.objects.count() == 2
+
+    session.refresh_from_db()
+    assert session.state["_private_edit_work_id"] == a
+    assert {"kind": "work", "id": refs[a]["id"], "revision": str(a2.pk)} in session.state["_turn_context_refs"]
+    assert session.state["_turn_active_report_ref"] == refs[a]["id"]
+    for bad_ref in (refs[a], {**refs[a], "id": a, "revision": str(a2.pk)}):
+        rejected = client.post(endpoint, {**payload, "active_report": bad_ref}, content_type="application/json")
+        assert rejected.status_code == 403
+        assert rejected.json()["code"] == "active_report_changed"
+    grant.users.clear()
+    fresh_ref = {**refs[a], "revision": str(a2.pk)}
+    rejected = client.post(endpoint, {**payload, "active_report": fresh_ref}, content_type="application/json")
+    assert rejected.status_code == 403
+    assert rejected.json()["code"] == "active_report_changed"
+    assert len(calls) == 4 and WorkRevision.objects.count() == 3
+
+
 def test_private_edit_requires_unambiguous_work_and_allows_explicit_new_report(box):
     from apps.assistant import context_refs, source_tools
 
@@ -691,7 +789,8 @@ def test_copy_private_report_and_repair_existing_copy(source_context, assistant_
     args = {"source_work_id": saved["work_id"], "expected_source_revision": saved["revision_id"],
             "title": "Workspace QA Separate Snapshot"}
     source_tools.workspace_route(box, "Explicitly create a separate private report snapshot titled "
-                                "'Workspace QA Separate Snapshot' of this report.", [refs[saved["work_id"]]])
+                                "'Workspace QA Separate Snapshot' of this report.", [refs[saved["work_id"]]],
+                                active_report=refs[saved["work_id"]])
     assert box.private_edit_work_id is None and not box.workspace_source_first
     schemas = grounded_chat.schemas(box.schemas, has_evidence=False, explicit_report=True)
     offered = next(schema["input_schema"] for schema in schemas if schema["name"] == tools.COPY_REPORT)

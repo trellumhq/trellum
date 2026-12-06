@@ -10,6 +10,7 @@ from django.db import connection
 from apps.assistant import llm
 from apps.assistant.models import AssistantSession
 from apps.assistant.tests.private_preview_fixtures import fast_renderer, installed_package, trusted_install  # noqa: F401
+from apps.assistant.tests.test_message_sse import fake_llm  # noqa: F401
 from apps.assistant.tests.test_source_queries import executor  # noqa: F401
 
 ARTIFACTS = Path(os.environ.get('TRELLUM_UI_ARTIFACTS', '/tmp/trellum-chat-slice-review'))
@@ -1409,6 +1410,123 @@ def test_unavailable_conversation_delete_sidebar_delete_and_kept_work_link(works
 
 
 @pytest.mark.django_db(transaction=True)
+def test_open_report_chat_captures_visible_revision_after_a_b_a(
+    workspace_browser, fast_renderer, monkeypatch, assistant_config, fake_llm,
+):
+    from apps.assistant import context_refs, private_preview as previews, work
+    from apps.assistant.tests.private_preview_fixtures import synthetic_candidate
+    from apps.assistant.tests.test_message_sse import FakeResponse, ToolUseBlock
+    from apps.assistant.tests.test_private_authoring import FILES
+    from apps.assistant.work_models import PrivateWork, WorkRevision
+    from apps.orgs.models import OrgAssistantConfig
+    from apps.studios.models import StudioMembership
+
+    page, base, old, _, errors = workspace_browser
+    StudioMembership.objects.filter(user=old.user, studio=old.studio).update(role='developer')
+    OrgAssistantConfig.objects.filter(pk=assistant_config.pk).update(actions_enabled=True)
+    ctx = dict(studio=old.studio, actor=old.user, session=old)
+
+    def prepare(title):
+        item, revision = work.create_work(files=FILES, **ctx)
+        _, _, candidate = synthetic_candidate(ctx, title=title, revision=revision)
+        previews.admit(str(candidate.pk), idempotency_key=str(item.pk), **ctx)
+        assert previews.run_once()
+        return item, revision
+
+    a, a1 = prepare('Retail Sales Overview')
+    b, b1 = prepare('Net Sales by Region')
+    old.state['_private_edit_work_id'] = str(b.pk)
+    old.save(update_fields=['state'])
+
+    current, = context_refs.choices(kind="work", query=str(a.pk), **ctx)["results"]
+    expected = {key: current[key] for key in ("kind", "id", "revision")}
+    finish = FakeResponse([ToolUseBlock("finish", "submit_answer", {
+        "mode": "help", "text": "Synthetic answer from the model boundary.",
+    })], "tool_use")
+    monkeypatch.setattr(llm, 'stream_turn', REAL_STREAM)
+    calls = fake_llm(
+        FakeResponse([ToolUseBlock("edit", "append_private_source", {
+            "work_id": str(a.pk), "expected_revision": str(a1.pk), "files": FILES,
+        })], "tool_use"),
+        finish,
+        finish,
+    )
+    page.goto(base + f'/chat?conversation={old.pk}')
+
+    def show(item, title):
+        ensure_work_overview(page)
+        page.locator(f'#privateWorkList li[data-work="{item.pk}"] .assistant-work-open').click()
+        expect(page.locator(f'#privateReportFrame iframe[title="{title} · private native report"]')).to_be_visible()
+        expect(page.locator('#privateReportFrame iframe')).to_have_count(1)
+        expect(page.locator('#privateReportPane')).not_to_have_class(re.compile(r'\bis-opening\b'))
+        expect(page.locator('#privateReportChat')).to_be_enabled()
+
+    def open_composer():
+        chat = page.locator('#privateReportChat')
+        if chat.get_attribute('aria-expanded') != 'true':
+            chat.click()
+        expect(page.locator('#assistantInput')).to_be_visible()
+
+    show(a, 'Retail Sales Overview')
+    open_composer()
+    question = 'can you add it to this report instead?'
+    draft = page.locator('#assistantInput')
+    draft.fill(question)
+    endpoint = f'/sessions/{old.pk}/message'
+    posts = []
+    page.on('request', lambda r: posts.append(r.post_data_json) if r.url.endswith(endpoint) and r.method == 'POST' else None)
+
+    # Deliver the old reply after navigation, even after the browser aborts it.
+    page.evaluate("""() => {
+        const original = window.fetch;
+        window.fetch = async (url, opts) => {
+            if (!String(url).includes('/context?')) return original(url, opts);
+            window.fetch = original;
+            const response = await original(url, {...opts, signal: undefined});
+            return new Promise(resolve => { window.releaseReportContext = () => resolve(response); });
+        };
+    }""")
+    page.locator('#assistantSend').click()
+    page.wait_for_function('typeof window.releaseReportContext === "function"')
+    show(b, 'Net Sales by Region')
+    show(a, 'Retail Sales Overview')
+    open_composer()
+    page.evaluate('window.releaseReportContext()')
+    expect(page.locator('#assistantSend')).to_be_enabled()
+    expect(draft).to_have_value(question)
+    assert posts == []
+
+    # The sent body is already pinned to A when the user opens B again.
+    held = []
+    message_pattern = f'**{endpoint}'
+    page.route(message_pattern, lambda route: held.append(route))
+    page.locator('#assistantSend').click()
+    expect(page.locator('#assistantSend')).to_have_text('Stop')
+    show(b, 'Net Sales by Region')
+    assert len(held) == 1
+    with page.expect_response(lambda r: r.url.endswith(endpoint) and r.request.method == 'POST'):
+        held[0].continue_()
+    page.unroute(message_pattern)
+    expect(page.locator('#assistantMessages')).to_contain_text('Synthetic answer from the model boundary.')
+    assert len(posts) == 1 and posts[0]['message'] == question and posts[0]['context_refs'] == []
+    assert posts[0]['active_report'] == expected
+    assert WorkRevision.objects.get(work=a, number=2).parent_id == a1.pk
+    assert WorkRevision.objects.get(work=b).pk == b1.pk
+    assert PrivateWork.objects.filter(session=old).count() == 2
+
+    page.locator('#privateChatView').click()
+    expect(page.locator('#privateReportPane')).to_be_hidden()
+    draft.fill('Add another chart')
+    with page.expect_response(lambda r: r.url.endswith(endpoint) and r.request.method == 'POST'):
+        page.locator('#assistantSend').click()
+    expect(page.locator('#assistantSend')).to_have_text('Send')
+    assert 'active_report' not in posts[1]
+    offered = {tool["name"]: tool["input_schema"] for tool in calls[-1]["tools"]}
+    assert offered["append_private_source"]["properties"]["work_id"]["enum"] == [str(a.pk)]
+    assert not errors
+
+
+@pytest.mark.django_db(transaction=True)
 def test_report_overlay_persistence_height_minimize_scroll_and_live_refresh(workspace_browser, fast_renderer):
     import json
     import uuid
@@ -1559,6 +1677,16 @@ def test_report_overlay_persistence_height_minimize_scroll_and_live_refresh(work
         else:
             route.continue_()
 
+    def simulated_context(route):
+        if route.request.url.endswith(str(one[0].pk)):
+            route.fulfill(json={'results': [{
+                'kind': 'work', 'id': 'synthetic-active-report', 'output_kind': 'report',
+                'work_id': str(one[0].pk), 'revision': str(one[1].pk),
+            }]})
+        else:
+            route.continue_()
+
+    page.route('**/api/assistant/context?*', simulated_context)
     page.route(f'**/sessions/{old.pk}/message', live_update_route)
     page.locator('#assistantInput').fill('Multiply KPI values by 10')
     page.locator('#assistantSend').click()
@@ -1575,6 +1703,7 @@ def test_report_overlay_persistence_height_minimize_scroll_and_live_refresh(work
     page.wait_for_function(
         "() => { const m = document.getElementById('assistantMessages'); return m && m.scrollHeight > m.clientHeight && (m.scrollHeight - m.scrollTop - m.clientHeight) <= 2; }"
     )
+    page.unroute('**/api/assistant/context?*', simulated_context)
     page.unroute(f'**/sessions/{old.pk}/message')
 
     # 5. Starting work in big chat and returning to report while still working auto-opens the overlay.

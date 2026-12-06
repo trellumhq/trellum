@@ -136,6 +136,9 @@
         }
         byId('privateReportQueue').addEventListener('click', function () { paintQueue(); toggleQueue(queuePane.hidden); });
         byId('privateQueueClose').addEventListener('click', function () { toggleQueue(false); byId('privateReportQueue').focus(); });
+        function queuedRequest(item) {
+            return item.title + ' · ' + item.target.title + formatDataTag(item.target.data) + ': ' + item.text.trim();
+        }
         function flushQueueToComposer(sendNow) {
             if (!queue.length || flushingQueue) return;
             var emptyItem = queue.find(function (item) { return !String(item.text || '').trim(); });
@@ -150,7 +153,8 @@
                 showOverlayQueueError('Chat is working. Your requests are still queued.');
                 return;
             }
-            var refs = assistant.refs().slice(), originalDraft = assistant.draft(), combined = originalDraft;
+            var originalRefs = JSON.stringify(assistant.refs()), refs = assistant.refs().slice();
+            var originalDraft = assistant.draft(), combined = originalDraft, originalQueue = JSON.stringify(queue);
             var serial = generation, previewSerial = reportGeneration;
             function current() { return !disposed && generation === serial && reportGeneration === previewSerial; }
             var unresolved = [];
@@ -160,7 +164,7 @@
                 } else if (!item.ref && item.work && item.revision && !unresolved.some(function (u) { return u.work === item.work && u.revision === item.revision; })) {
                     unresolved.push({ work: item.work, revision: item.revision, title: item.title });
                 }
-                combined += '\n\n' + item.title + ' · ' + item.target.title + formatDataTag(item.target && item.target.data) + ': ' + String(item.text).trim();
+                combined += '\n\n' + queuedRequest(item);
             });
             if (refs.length + unresolved.length > 8 || combined.length > 8000) {
                 reportStatus.textContent = 'Reduce the queue to eight work references and 8,000 characters before moving it to the composer.';
@@ -169,11 +173,19 @@
             }
             var finish = function () {
                 if (!current()) return;
-                if (assistant.draft() !== originalDraft || (sendNow && assistant.occupied())) {
+                if (assistant.draft() !== originalDraft || JSON.stringify(assistant.refs()) !== originalRefs ||
+                    JSON.stringify(queue) !== originalQueue || assistant.occupied()) {
                     showOverlayQueueError('Your requests are still queued. Send them when the composer is ready.');
                     return;
                 }
-                refs.forEach(function (ref) { if (queue.some(function (item) { return item.ref && item.ref.id === ref.id; })) { ref.chart = null; ref.label = queue.find(function (item) { return item.ref && item.ref.id === ref.id; }).title; } });
+                refs = refs.map(function (ref) {
+                    var item = queue.find(function (q) {
+                        return q.revision === ref.revision && (q.ref ? q.ref.id === ref.id : q.work === ref.work_id);
+                    });
+                    return item ? Object.assign({}, ref, { chart: null, label: item.title,
+                        queuedRequest: queuedRequest(item)
+                    }) : ref;
+                });
                 assistant.refs(refs); assistant.draft(combined.trim()); byId('assistantInput').dispatchEvent(new Event('input'));
                 queue = []; saveQueue(); paintQueue(); syncFrameQueue(); toggleQueue(false); overlay(true);
                 if (sendNow && assistant.sendDraft() === false) showOverlayQueueError('Your requests are in the composer. Send them when Chat is ready.');
@@ -187,7 +199,7 @@
             unresolved.reduce(function (chain, u) {
                 return chain.then(function () {
                     if (!current()) return;
-                    return assistant.contextWork(u.work, u.revision, u.title, null, current).then(function (ref) {
+                    return assistant.contextWork(u.work, u.revision, u.title, null, current, { attach: false }).then(function (ref) {
                         if (ref && !refs.some(function (r) { return r.kind === 'work' && r.id === ref.id && r.revision === ref.revision; })) {
                             refs.push(Object.assign({}, ref, { label: u.title, chart: null }));
                         }
@@ -764,7 +776,7 @@
                     if (r.latest_revision) {
                         var currentRefs = assistant.refs(), refsChanged = false;
                         currentRefs.forEach(function (ref) {
-                            if (ref.kind === 'work' && ref.work_id === r.id && ref.revision !== r.latest_revision) {
+                            if (ref.kind === 'work' && ref.work_id === r.id && !ref.queuedRequest && ref.revision !== r.latest_revision) {
                                 ref.revision = r.latest_revision; refsChanged = true;
                             }
                         });
@@ -1131,7 +1143,26 @@
         window.addEventListener('pagehide', function () { disposed = true; if (regenAbort) regenAbort.abort(); regenAbort = null; select(null); });
         window.addEventListener('pageshow', function () { disposed = false; });
         mobile.addEventListener('change', function () { root.classList.toggle('show-private-report', !pane.hidden && mobile.matches); });
+        function reportContext() {
+            var entry = selection();
+            if (pane.hidden) {
+                var wanted = new URL(location.href).searchParams.get('work');
+                return !restored && wanted ? { revision: null } : null;
+            }
+            if (!entry || isDocWork(entry.row) || !isPreviewableWork(entry.row)) return null;
+            var serial = reportGeneration, workId = entry.row.id;
+            function revision() {
+                if (displayed) return displayed.revision;
+                return !entry.preparation && entry.row.latest_revision;
+            }
+            var pinned = revision();
+            return { work: workId, revision: pinned, label: entry.row.title, current: function () {
+                return !disposed && !document.hidden && !pane.hidden && !publication.isOpen() &&
+                    serial === reportGeneration && selection() === entry && revision() === pinned;
+            } };
+        }
         return { select: select, refresh: refresh, restore: restoreView, syncTreeVisibility: syncTreeVisibility,
+            reportContext: reportContext,
             showConversation: function () {
                 publication.close(); assistant.closeAnalysis();
                 if (!pane.hidden) { showReport(false); viewURL(null); }

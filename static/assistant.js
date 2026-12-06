@@ -383,7 +383,7 @@
         }, true);
         document.addEventListener('visibilitychange', function () { if (document.hidden) invalidateContext(); });
     }
-    function workReference(workId, revision, label, chart, isCurrent) {
+    function workReference(workId, revision, label, chart, isCurrent, options) {
         invalidateContext();
         var serial = contextSerial, sid = sessionId, controller = contextAbort = new AbortController();
         var timer = setTimeout(function () { controller.abort(); }, 15000);
@@ -392,9 +392,16 @@
             if (!r.ok) throw new Error('Selected work context is unavailable.'); return r.json();
         }).then(function (j) {
             if (serial !== contextSerial || sid !== sessionId || controller.signal.aborted || isCurrent && !isCurrent()) throw new Error('Selection changed.');
-            var row = (j.results || []).find(function (r) { return r.kind === 'work' && r.work_id === workId && (r.revision === revision || r.work_revision === revision); });
-            if (!row || !validRef(row)) throw new Error('This preview is not the current authorized work revision. Open the current version before attaching an element.');
-            var ref = Object.assign(wireRef(row), { label: label, chart: chart, work_id: row.work_id }); if (!addContext(ref)) throw new Error('Remove a context reference before selecting another work item.'); if (chart) _chart = chart;
+            var row = (j.results || []).find(function (r) { return r.kind === 'work' && r.work_id === workId && r.revision === revision; });
+            if (!row || !validRef(row) || options && options.report && row.output_kind !== 'report') {
+                throw new Error(options && options.report
+                    ? 'Open the current report version before sending a request about it.'
+                    : 'This preview is not the current authorized work revision. Open the current version before attaching an element.');
+            }
+            var ref = Object.assign(wireRef(row), { label: label, chart: chart, work_id: row.work_id });
+            if (options && options.attach === false) return ref;
+            if (!addContext(ref)) throw new Error('Remove a context reference before selecting another work item.');
+            if (chart) _chart = chart;
             return ref;
         }).finally(function () { clearTimeout(timer); if (contextAbort === controller) contextAbort = null; });
     }
@@ -1618,7 +1625,7 @@
     // A failed turn hands the question back: composer refilled, a banner
     // with Retry, and the orphaned bubble removed if nothing was answered.
     var NO_RETRY_CODES = [
-        'new_conversation', 'report_context_changed', 'access_changed',
+        'new_conversation', 'report_context_changed', 'active_report_changed', 'access_changed',
         'identity_changed', 'continuation_unconfirmed', 'chat_action_receipt_unavailable',
         'turn_cancelled', 'turn_limit', 'budget', 'metering', 'unavailable', 'reply_unconfirmed'
     ];
@@ -2210,10 +2217,11 @@
     }
 
     var _sessionSerial = 0;
+    var activeReportSend = null;
     function setSessionLoading(on) {
         sessionLoading = on;
         input().disabled = on;
-        byId('assistantSend').disabled = on || (!available && !busy && !_source);
+        byId('assistantSend').disabled = on || !!activeReportSend || (!available && !busy && !_source);
         panel.setAttribute('aria-busy', on ? 'true' : 'false');
     }
     function revokeVisible(opts) {
@@ -3193,7 +3201,7 @@
         var b = byId('assistantSend');
         // Hosted report frames may unload before their assistant mounts.
         if (!b) return;
-        b.disabled = sessionLoading || (!available && !on);
+        b.disabled = sessionLoading || !!activeReportSend || (!available && !on);
         b.textContent = on ? 'Stop' : 'Send';
         b.setAttribute('aria-label', on ? 'Stop the reply' : 'Send');
         b.classList.toggle('assistant-stop', on);
@@ -3293,14 +3301,44 @@
     }
 
     function sendDraft(fromEnter) {
-        if (sessionLoading || decisionPending || busy || _source || !available) return false;
+        if (sessionLoading || decisionPending || busy || _source || activeReportSend || !available) return false;
         if (_clarifyState && !_clarifyState.needsReport) { sendClarification(fromEnter === true); return; }
         var text = input().value.trim();
         if (!text) return false;
-        input().value = '';
-        input().dispatchEvent(new Event('input'));
-        autosize();
-        sendText(text, { useReply: true });
+        var queued = contextRefs.some(function (ref) { return ref.queuedRequest && text.includes(ref.queuedRequest); });
+        var report = !queued && workspaceUI && workspaceUI.reportContext();
+        function submit(ref) {
+            input().value = '';
+            input().dispatchEvent(new Event('input'));
+            autosize();
+            sendText(text, { useReply: true, activeReport: ref });
+        }
+        if (!report) { submit(); return true; }
+        if (!report.revision) {
+            appendErrorBanner('Open the current report version before sending. Your draft is still here.');
+            return false;
+        }
+        var sid = sessionId, refs = JSON.stringify(contextRefs);
+        activeReportSend = workReference(report.work, report.revision, report.label, null, report.current,
+            { attach: false, report: true }).then(function (ref) {
+            if (!report.current() || sid !== sessionId || decisionPending || busy || _source || sessionLoading ||
+                input().value.trim() !== text || JSON.stringify(contextRefs) !== refs) return;
+            if (contextRefs.length >= 8 && !contextRefs.some(function (item) {
+                return item.id === ref.id && item.revision === ref.revision;
+            })) {
+                appendErrorBanner('Remove one attachment to include the open report in this message.');
+                return;
+            }
+            submit(ref);
+        }).catch(function (e) {
+            if (report.current() && sid === sessionId) {
+                appendErrorBanner(e.name === 'AbortError' ? 'The report context lookup was interrupted. Your draft is still here.' : e.message);
+            }
+        }).finally(function () {
+            activeReportSend = null;
+            byId('assistantSend').disabled = sessionLoading || (!available && !busy && !_source);
+        });
+        byId('assistantSend').disabled = true;
         return true;
     }
 
@@ -3322,10 +3360,12 @@
         byId('assistantSystemStatus').hidden = true;
         _prov = [];
         var page = { path: contextPath(), title: (_hostedDocument && _hostedDocument.title) || document.title || '' };
+        var activeReport = opts && opts.activeReport;
         var referenceChart = contextRefs.find(function (ref) { return ref.chart; });
         if (referenceChart) page.chart = referenceChart.chart;
         else if (_chart) { page.chart = _chart; _chart = null; }
         var turnBody = { message: text, page: page, purpose: purpose(), context_refs: contextRefs.map(wireRef) };
+        if (activeReport) turnBody.active_report = wireRef(activeReport);
         if (activeReply) {
             turnBody.reply_to = { index: activeReply.index };
             if (typeof activeReply.chartIndex === 'number') turnBody.reply_to.chart_index = activeReply.chartIndex;
@@ -3340,7 +3380,8 @@
                 if (rb) rb.hidden = false;
                 syncReplyButtons();
             }
-            if (workspace && (e.isAuth || e.status === 403 || e.status === 404)) { revokeVisible(); appendErrorBanner(e.message); }
+            if (e.code === 'active_report_changed') failTurn(text, userEl, e.message, e.detail, e.code);
+            else if (workspace && (e.isAuth || e.status === 403 || e.status === 404)) { revokeVisible(); appendErrorBanner(e.message); }
             else if (e && e.isAuth) appendLoginPrompt();
             else failTurn(text, userEl, workspace && !e.status && !e.fromServer
                 ? 'Reply outcome unconfirmed. Check conversation history before trying again.'
@@ -4446,7 +4487,7 @@
                         stop(false);
                     }
                 },
-                occupied: function () { return busy || decisionPending; },
+                occupied: function () { return busy || decisionPending || !!activeReportSend; },
                 isWorking: function (sid) {
                     var id = String(sid || '');
                     return _bgStreams.has(id) || _bgPending.has(id) || ((!!busy || !!_source) && String(sessionId) === id);

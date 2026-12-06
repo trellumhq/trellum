@@ -89,8 +89,8 @@ _REPORT_CONFIRMATION = re.compile(
     r"(?:yes|yeah|sure|okay|ok)(?:[,.!]?\s+(?:good idea|please|go ahead|do that|that works))?[.!]?", re.I)
 _SEPARATE_REPORT = re.compile(
     r"^(?:(?:please|can you|could you|explicitly)\s+)*(?:create|make|build|generate|draft|start)\s+"
-    r"(?:me\s+)?(?:a\s+)?(?:another|separate(?:\s+new)?|new(?:\s+separate)?)\s+"
-    r"(?:private\s+)?(?:report|dashboard|copy)(?=\s*(?:[.?!,;:]|$)"
+    r"(?:me\s+)?(?:a\s+)?(?:(?:another|separate(?:\s+new)?|new(?:\s+separate)?)\s+"
+    r"(?:private\s+)?(?:report|dashboard|copy)|copy)(?=\s*(?:[.?!,;:]|$)"
     r"|\s+(?:about|based on|called|for|from|instead|on|using|with|snapshot|copy|of|titled)\b)", re.I)
 _COPY_REPORT = re.compile(
     r"^(?:(?:please|can you|could you)\s+)*(?:copy|duplicate) (?:this|that|the|my) "
@@ -103,12 +103,14 @@ _PRIVATE_EDIT = re.compile(
 _CHART_CHANGE = re.compile(r"\b(?:horizontal|vertical|stacked)\b", re.I)
 
 
-def _private_edit_route(toolbox, text, refs):
+def _private_edit_route(toolbox, text, refs, active_report):
     """Return a trusted work identifier or require explicit draft selection."""
     state = toolbox.session.state
     text = re.sub(r"^[^:\n]{1,200} ·\s*[^:\n]{1,200}:\s*", "", text)
     if _SEPARATE_REPORT.match(text) or _COPY_REPORT.match(text):
         return None, False
+    if active_report:
+        return active_report["work_id"], False
     selected = {ref["work_id"] for ref in refs if ref["kind"] == "work"
                 and ref.get("output_kind") == "report" and ref.get("work_id")}
     if selected:
@@ -145,7 +147,7 @@ def _private_edit_route(toolbox, text, refs):
     return None, False
 
 
-def workspace_route(toolbox, message, refs):
+def workspace_route(toolbox, message, refs, *, active_report=None):
     """Select the turn's data tools before prompt assembly; resume its saved choice."""
     if not available(toolbox):
         return
@@ -162,7 +164,7 @@ def workspace_route(toolbox, message, refs):
                 and (entry.get("provenance") or {}).get("kind") in {"report_query", "metric_query"}
                 for entry in state.get("transcript", [])[-200:])
         followup = bool(previous and (_REPORT_FOLLOWUP.search(text) or _REPORT_CONFIRMATION.fullmatch(text)))
-        target, needs_target = _private_edit_route(toolbox, text, refs)
+        target, needs_target = _private_edit_route(toolbox, text, refs, active_report)
         state["_private_edit_work_id"] = target
         state["_private_edit_needs_target"] = needs_target
         source_requested = re.search(
@@ -185,6 +187,7 @@ def workspace_route(toolbox, message, refs):
             use_report = bool(followup and not refs) or _named_report(toolbox, text)
         state["_workspace_report_turn"] = use_report
     toolbox.private_edit_work_id = state.get("_private_edit_work_id")
+    toolbox.active_report = active_report
     toolbox.private_edit_needs_target = state.get("_private_edit_needs_target", False)
     toolbox.workspace_source_first = not state.get("_workspace_report_turn", False)
 

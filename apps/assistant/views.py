@@ -638,18 +638,33 @@ def _message_events(request, session, body, request_started):
     from . import storage
     from . import context_refs
     continuing = bool(body.get('resume_source_query') or body.get('resume_private_run'))
+    active_ref = session.state.get('_turn_active_report_ref') if continuing else None
     try:
         supplied_refs = context_refs.validate(body.get('context_refs', []))
-        if continuing and supplied_refs:
+        if continuing and (supplied_refs or 'active_report' in body):
             return JsonResponse({'error': 'Continuations cannot replace their context.'}, status=400)
         refs = session.state.get('_turn_context_refs', []) if continuing else supplied_refs
+        if not continuing and 'active_report' in body:
+            active, = context_refs.validate([body['active_report']])
+            if active['kind'] != 'work' or 'revision' not in active:
+                raise ValueError('The open report needs a versioned work reference.')
+            active_ref = active['id']
+            if active not in refs:
+                refs = [*refs, active]
         resolved = context_refs.resolve(refs, studio=request.studio, actor=request.user, session=session)
+        active_report = next((item for item in resolved if item['id'] == active_ref), None)
+        if active_ref and (not active_report or active_report.get('output_kind') != 'report'):
+            raise PermissionDenied
         # Missing client revisions mean "pin now", never "follow latest" at
         # later tool/delivery boundaries or a durable continuation.
         refs = [{key: item[key] for key in ('kind', 'id', 'revision')} for item in resolved]
     except ValueError as exc:
         return JsonResponse({'error': str(exc)}, status=400)
     except PermissionDenied:
+        if active_ref and not continuing:
+            return JsonResponse({'code': 'active_report_changed',
+                'error': 'The open report or an attachment is unavailable or changed. Open the current report version and check your attachments.'},
+                status=403)
         return JsonResponse({'error': 'Conversation context is unavailable or changed.'}, status=403)
     if session.purpose != 'workspace' and continuing:
         return JsonResponse({'error': 'Continue admitted private work from its workspace conversation.'}, status=403)
@@ -751,6 +766,10 @@ def _message_events(request, session, body, request_started):
         )
     if not continuing:
         session.state['_turn_context_refs'] = refs
+        if active_ref:
+            session.state['_turn_active_report_ref'] = active_ref
+        else:
+            session.state.pop('_turn_active_report_ref', None)
     toolbox.context_refs = refs
     if len(resolved) == 1 and resolved[0]["kind"] == "source":
         toolbox.attached_source_id = resolved[0]["source_id"]
@@ -845,7 +864,7 @@ def _message_events(request, session, body, request_started):
             from datetime import datetime
             question_clock = session.state.get("_question_clock")
             from .source_tools import workspace_route
-            workspace_route(toolbox, message, resolved)
+            workspace_route(toolbox, message, resolved, active_report=active_report)
             system_blocks = build_system_prompt(toolbox, now=datetime.fromisoformat(question_clock) if question_clock else None)
             turns.check(session)
             next_turn_check = time.monotonic() + 1.0
