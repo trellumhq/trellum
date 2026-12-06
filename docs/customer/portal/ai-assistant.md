@@ -51,8 +51,9 @@ conversation, it can discover permitted tables, inspect their columns, and run
 read-only analytical queries, including joins and aggregations. An administrator
 must first grant named users or groups access to explicit schema-qualified
 relations. Report visibility and administrator status do not grant this access.
-Queries run as durable worker jobs; the panel waits and resumes the conversation
-automatically. You can cancel a pending read. Report-bound conversations continue
+Queries run as durable worker jobs. Accepted source-backed questions continue
+when you leave the page; return to the conversation to see the saved reply.
+You can stop a pending reply. Report-bound conversations continue
 to use their report's published data.
 
 **It reads published reports on request.** Ask what a particular report
