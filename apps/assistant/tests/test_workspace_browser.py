@@ -1423,7 +1423,8 @@ def test_open_report_chat_captures_visible_revision_after_a_b_a(
 
     page, base, old, _, errors = workspace_browser
     old.authoring_context = {"version": 1, "pins": []}
-    old.save(update_fields=["authoring_context"])
+    old.state["transcript"] = [{"role": "assistant", "content": [{"type": "text", "text": "Earlier private answer"}]}]
+    old.save(update_fields=["authoring_context", "state"])
     StudioMembership.objects.filter(user=old.user, studio=old.studio).update(role='developer')
     OrgAssistantConfig.objects.filter(pk=assistant_config.pk).update(actions_enabled=True)
     ctx = dict(studio=old.studio, actor=old.user, session=old)
@@ -1509,6 +1510,7 @@ def test_open_report_chat_captures_visible_revision_after_a_b_a(
     with page.expect_response(lambda r: r.url.endswith(endpoint) and r.request.method == 'POST'):
         held[0].continue_()
     page.unroute(message_pattern)
+    expect(page.locator('#assistantSend')).to_have_text('Send')
     expect(page.locator('#assistantMessages')).to_contain_text('Synthetic answer from the model boundary.')
     assert len(posts) == 1 and posts[0]['message'] == question and posts[0]['context_refs'] == []
     assert posts[0]['active_report'] == expected
