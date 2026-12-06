@@ -6,7 +6,7 @@ import pytest
 from django.core.exceptions import ImproperlyConfigured
 from apps.core.demo_chat import data, scenario
 from apps.assistant.tests.test_publication_admission import (  # noqa: F401
-    ctx, fast_renderer, installed_package, trusted_install,
+    ctx, installed_package, trusted_install,
 )
 
 
@@ -233,10 +233,10 @@ def test_scenario_persists_real_private_results_and_denies_other_user(studio, or
 
 
 @pytest.fixture
-def synthetic_publication_native(ctx, fast_renderer, monkeypatch):
+def synthetic_publication_native(ctx, trusted_install, monkeypatch):
     from apps.assistant import (
         analysis_receipts, analysis_candidates, analysis_controller,
-        candidate_access, private_results, turns,
+        candidate_access, preview_process, turns,
     )
     from apps.assistant.analysis_models import AnalysisCandidate
     from apps.assistant.models import WorkRevision
@@ -247,6 +247,7 @@ def synthetic_publication_native(ctx, fast_renderer, monkeypatch):
                                       provider='openai', model='SIMULATION', api_key=scenario.MARKER)
     monkeypatch.setattr(scenario, 'guard', lambda: None)
     monkeypatch.setattr(scenario, 'profile_guard', lambda: None)
+    monkeypatch.setattr(preview_process, '_command', scenario._preview_command)
     original = analysis_receipts.decode
     for consumer in (analysis_receipts, analysis_candidates, analysis_controller, candidate_access):
         monkeypatch.setattr(consumer, 'decode', original)
@@ -290,8 +291,14 @@ def test_synthetic_external_seams_complete_real_combined_flow(synthetic_publicat
         'revision': str(revision.pk), 'audience': 'private', 'operation_id': str(uuid.uuid4())}, content_type='application/json')
     assert response.status_code == 202, response.content
     command = chat_review.Command()
+    review_url = api + '/review-operations/' + response.json()['operation_id']
+    # The first tick handles the pane preview and verifies the destination.
+    # The next tick renders the distinct preview bound to this review.
     command.publication_tick()
-    review = client.get(api + '/review-operations/' + response.json()['operation_id']).json()
+    waiting = client.get(review_url).json()
+    assert (waiting['state'], waiting['remote_state']) == ('pending', 'success'), waiting
+    command.publication_tick()
+    review = client.get(review_url).json()
     assert review['state'] == 'done', review
     disclosure = client.get(api + '/reviews/' + review['review_id'] + '/disclosure').json()
     assert disclosure['dispatch_available']

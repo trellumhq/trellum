@@ -264,7 +264,11 @@ def test_report_result_can_review_source_without_work_overview(journey, fast_ren
     page.goto(base + f'/chat?conversation={box.session.pk}')
     page.locator('#assistantMessages [data-private-result] button').last.click()
     expect(page.locator('#privateReportPane')).to_be_visible()
-    page.locator('#publicationReviewOpen').click()
+    assert private_preview.run_once()  # Prepare the original report pane output.
+    with page.expect_response(lambda r: r.request.method == 'POST' and r.url.endswith('/review')) as admitted:
+        page.locator('#publicationReviewOpen').click()
+    assert admitted.value.status == 202
+    assert private_preview.run_once()  # Review binds its own native preparation.
     expect(page.locator('#compactPublication')).to_be_visible()
     page.locator('#compactTechnical summary').click()
     expect(page.locator('#compactFiles li')).to_have_count(2, timeout=15000)
