@@ -31,7 +31,8 @@ def test_edited_queued_requests_keep_exact_report_target(author_workspace_browse
     OrgAssistantConfig.objects.filter(org=chat.org).update(actions_enabled=True)
     _, (one, two) = prepare_source_reports(chat, "Revenue preview", "Audience preview")
     chat.authoring_context = {"version": 1, "pins": []}
-    chat.save(update_fields=["authoring_context"])
+    chat.state["transcript"] = [{"role": "assistant", "content": [{"type": "text", "text": "Earlier private answer"}]}]
+    chat.save(update_fields=["authoring_context", "state"])
     monkeypatch.setattr(llm, "stream_turn", REAL_STREAM)
     updated_files = [dict(file, content=file["content"].replace("name: Example", "name: Updated revenue"))
                      for file in FILES]
