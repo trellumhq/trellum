@@ -144,5 +144,7 @@ def test_rendered_settings_forms_fit_and_keep_operational_tables_wide(
             if width in (390, 1440):
                 output = ROOT / ".artifacts" / "portal-settings-layout"
                 output.mkdir(parents=True, exist_ok=True)
+                # Let Chromium present the resized/replaced document before capture.
+                page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
                 page.screenshot(path=output / f"{page_name}-{width}-{theme}.png", full_page=True)
         browser.close()
