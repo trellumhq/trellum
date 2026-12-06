@@ -12020,7 +12020,7 @@
       "verified_node_ids": [],
       "source_sha256": "cd715547fd22c9cac888eb2bf4211737dd080e2e5864ab699d6accb252745259",
       "request_conditions": [],
-      "adapter_sha256": "f9f4e2ef75a990d655440ecf39fcf1eadfc1abd35f1508e5204bd8c7543d127b",
+      "adapter_sha256": "c68c69d679e21627d3066b5789a3ee426f3adf9b5a794bee72daf2874661157e",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
