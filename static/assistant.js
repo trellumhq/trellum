@@ -3384,7 +3384,7 @@
         var sid = sessionId, refs = JSON.stringify(contextRefs);
         activeReportSend = workReference(report.work, report.revision, report.label, null, report.current,
             { attach: false, report: true }).then(function (ref) {
-            if (!report.current() || sid !== sessionId || decisionPending || busy || _source || sessionLoading ||
+            if (!report.current() || sid !== sessionId || decisionPending || busy || _source || sessionLoading || !available ||
                 input().value.trim() !== text || JSON.stringify(contextRefs) !== refs) return;
             // The authorized open report supersedes plain chips for the same work.
             var nextRefs = contextRefs.map(function (item) {

@@ -28,6 +28,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed
 
+- Inline native treemap previews validate their own rows. If AI availability changes during an open-report lookup, Chat preserves the unsent draft.
+
 - Failed queued edits retain their original target and preserve newer reply drafts. Uncertain gateway failures do not offer another submission; disabled-assistant refusals retain configuration guidance.
 
 - Retire stale source-continuation queue markers after mixed-version upgrades so later chats can proceed.

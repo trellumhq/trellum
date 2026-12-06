@@ -1671,3 +1671,22 @@ def test_save_private_sql_table_uses_only_bound_durable_snapshot(source_context,
     expire_query_result(job)
     with pytest.raises(PermissionDenied):
         tools.mutate(box, table_reports.NAME, {})
+
+
+@pytest.mark.parametrize("message", ["Make a copy of this report", "Copy this report", "Duplicate this report"])
+def test_explicit_selected_report_copy_clears_edit_guard(box, message):
+    from apps.assistant import context_refs, source_tools
+    saved = create(box)
+    choice, = context_refs.choices(kind="work", query=saved["work_id"], **ctx(box))["results"]
+    args = {"source_work_id": saved["work_id"], "expected_source_revision": saved["revision_id"],
+            "title": "Separate copy"}
+    box.private_edit_work_id = saved["work_id"]
+    box.call_identity = "unrequested-copy"
+    assert "selected private report" in box.execute(tools.COPY_REPORT, args)
+    assert PrivateWork.objects.count() == 1
+    source_tools.workspace_route(box, message, [choice], active_report=choice)
+    assert box.private_edit_work_id is None
+    box.call_identity = "requested-copy"
+    copied = json.loads(box.execute(tools.COPY_REPORT, args))
+    assert copied["work_id"] != saved["work_id"]
+    assert PrivateWork.objects.count() == WorkRevision.objects.count() == 2

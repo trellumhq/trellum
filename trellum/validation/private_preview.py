@@ -244,7 +244,7 @@ class _TreeValidator:
                 fail(p+'.dataset_id', 'reference must name an earlier DataSource')
             bound_cols, bound_rows = self.sources[ds]
         else:
-            bound_cols = cols
+            bound_cols, bound_rows = cols, rows
         if kind == 'DataSource' or (kind in _DATA_COMPONENTS and ds is None):
             self.rendered_cells += len(cols) * len(rows)
             self.rendered_bytes += len(json.dumps(rows, ensure_ascii=True).encode())

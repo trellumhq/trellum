@@ -536,3 +536,18 @@ def test_native_event_labels_are_text_and_event_types_are_closed():
                     {'date': '2026-19-05'}, {'default_visible': 1}):
         with pytest.raises(PreviewError):
             render_preview({**doc, 'events': [{**doc['events'][0], **changes}]})
+
+
+@pytest.mark.parametrize("bound", [False, True], ids=["inline", "bound"])
+def test_treemap_native_rows_validate_and_render(bound):
+    from trellum.components import TreemapChart
+    frame = pd.DataFrame({"group": ["A", "B"], "value": [10, 20]})
+    report = ReportContext({"name": "Treemap rows"}, "synthetic", "/unused")
+    if bound:
+        report.add_section("", [DataSource("mix", frame)])
+    report.add_section("Mix", [TreemapChart(frame, ["group"], "value", title="Mix",
+                                              dataset_id="mix" if bound else None)])
+    payload = export_preview(report)
+    document = validate_preview(payload)
+    assert document["sections"][-1]["components"][0]["type"] == "TreemapChart"
+    assert "fw-treemap" in render_preview(payload)
