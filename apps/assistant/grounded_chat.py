@@ -29,6 +29,9 @@ _TABLE_REQUEST = re.compile(
     r"\b(?:as|in) (?:a |the )?(?:table|tabular form|csv)\b|\b(?:tabulate|table only|just the table)\b|"
     r"\b(?:show|give|return|display|list|provide|output) (?:me )?(?:(?:the|a|only|just) )*"
     r"(?:tables?|raw (?:data|(?:query )?results|rows|output)|(?:query |result )?rows|(?:query )?results|data)\b", re.I)
+_NARRATIVE_REQUEST = re.compile(
+    r"\b(?:summar(?:y|ize|ise)|overview|narrative|no tables?|without (?:a )?(?:table|csv)|"
+    r"(?:don't|do not) (?:show|use|return|give|include) (?:me )?(?:a |the )?table)\b", re.I)
 
 # An explicit request for a table can still require an explanation.
 _INTERPRETATION = re.compile(
@@ -71,7 +74,7 @@ def response_requirements(state, authorized_sources=()):
         mixed = bool(_CONNECTOR.search(before_database) or _CONNECTOR.search(before_sheet))
     interpret = bool(_INTERPRETATION.search(prompt))
     explicit_table = _TABLE_REQUEST.search(prompt) and not _NEW_REPORT.search(prompt)
-    return interpret or not explicit_table, mixed, interpret
+    return interpret or bool(_NARRATIVE_REQUEST.search(prompt)) or not explicit_table, mixed, interpret
 
 
 NARRATIVE = (
@@ -94,7 +97,7 @@ BOTH_SOURCES = (
 def submission_issue(state, mode, narrative, mixed, interpret):
     if interpret and mode in {"table", "reconcile"}:
         return INTERPRETATION
-    if narrative and mode == "table":
+    if narrative and mode in {"table", "reconcile"}:
         return NARRATIVE
     if mixed and mode in {"analysis", "table"}:
         entries = state["transcript"][state["_answer_review"]["start"]:]

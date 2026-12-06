@@ -571,7 +571,7 @@ def stream_turn(
                 schemas = grounded_chat.schemas(routed_schemas(available_tools, state["_answer_review"]),
                                                 has_evidence=has_evidence, can_present=can_present,
                                                 can_bind_compact=can_bind_compact,
-                                                reconcile=source_workspace and not interpret and source_reconciliation.pair(state) is not None,
+                                                reconcile=source_workspace and not narrative and source_reconciliation.pair(state) is not None,
                                                 direct_answer=direct_answer, source_table=source_table,
                                                 explicit_report=getattr(toolbox, "workspace_source_first", None) is False,
                                                 source_first=source_turn)

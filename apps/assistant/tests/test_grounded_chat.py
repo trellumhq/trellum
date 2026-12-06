@@ -232,8 +232,12 @@ def test_interpretive_and_multi_source_questions_keep_raw_reads_intermediate():
     assert requirements("What would sales be if Online were flat? Tell me what it assumes.") == (True, False, True)
     assert requirements("What data would test the cause using our order book and target sheet?") == (True, True, True)
     assert requirements("Show a table and explain why it changed.") == (True, False, True)
+    assert requirements("Show a table and give me a short summary.") == (True, False, False)
+    assert requirements("Give me a table-free overview, no tables please.") == (True, False, False)
+    assert requirements("Don't show a table, give me revenue as a summary.") == (True, False, False)
     state = {"_answer_review":{"start":0}, "transcript":[{"role":"tool","name":"compare_source_periods","provenance":{"status":"answered"}}]}
     assert grounded_chat.submission_issue(state, "table", True, True, True)
+    assert grounded_chat.submission_issue(state, "reconcile", True, True, False) == grounded_chat.NARRATIVE
     assert grounded_chat.submission_issue(state, "analysis", True, True, True) == grounded_chat.BOTH_SOURCES
     state["transcript"].append({"role":"tool","name":"read_tabular_source","provenance":{"status":"answered"}})
     assert grounded_chat.submission_issue(state, "analysis", True, True, True) is None
