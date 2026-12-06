@@ -29,7 +29,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 ### Fixed
 
 - Retire stale source-continuation queue markers after mixed-version upgrades so later chats can proceed.
-- Recheck source access, attached context and AI settings before each provider retry.
+- Recheck the current actor, report and source access, attached context and AI settings before each provider retry, including after role changes.
 - Bound private report snapshot expansion while encoding rows and preserve nullable large integer identifiers exactly.
 - Queued chart requests retain their original report revision when their text is edited.
 - Continuation progress polls read bounded status metadata and load the selected conversation once when its reply is ready.
