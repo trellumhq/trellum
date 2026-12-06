@@ -539,7 +539,7 @@ def test_native_event_labels_are_text_and_event_types_are_closed():
 
 
 @pytest.mark.parametrize("bound", [False, True], ids=["inline", "bound"])
-def test_treemap_native_rows_validate_and_render(bound):
+def test_treemap_native_rows_require_bound_source_before_rendering(bound):
     from trellum.components import TreemapChart
     frame = pd.DataFrame({"group": ["A", "B"], "value": [10, 20]})
     report = ReportContext({"name": "Treemap rows"}, "synthetic", "/unused")
@@ -547,6 +547,10 @@ def test_treemap_native_rows_validate_and_render(bound):
         report.add_section("", [DataSource("mix", frame)])
     report.add_section("Mix", [TreemapChart(frame, ["group"], "value", title="Mix",
                                               dataset_id="mix" if bound else None)])
+    if not bound:
+        with pytest.raises(PreviewError, match="treemap requires a bound DataSource"):
+            export_preview(report)
+        return
     payload = export_preview(report)
     document = validate_preview(payload)
     assert document["sections"][-1]["components"][0]["type"] == "TreemapChart"

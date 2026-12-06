@@ -7,7 +7,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
-## [0.14.0] — 2026-12-06
+## [0.14.0] — 2026-12-07
 
 ### Added
 
@@ -28,7 +28,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed
 
-- Inline native treemap previews validate their own rows. If AI availability changes during an open-report lookup, Chat preserves the unsent draft.
+- If AI availability changes during an open-report lookup, Chat preserves the unsent draft.
 
 - Failed queued edits retain their original target and preserve newer reply drafts. Uncertain gateway failures do not offer another submission; disabled-assistant refusals retain configuration guidance.
 
