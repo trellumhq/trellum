@@ -7,7 +7,7 @@ import pytest
 from playwright.sync_api import expect, sync_playwright
 from django.db import connection
 
-from apps.assistant import llm
+from apps.assistant import llm, turn_stream
 from apps.assistant.models import AssistantSession
 from apps.assistant.tests.private_preview_fixtures import fast_renderer, installed_package, trusted_install  # noqa: F401
 from apps.assistant.tests.test_message_sse import fake_llm  # noqa: F401
@@ -49,6 +49,16 @@ def open_publication_review(page, row=None):
 def workspace_browser(live_server, viewer, org, studio_tree, login, assistant_config, monkeypatch):
     monkeypatch.setenv('DJANGO_ALLOW_ASYNC_UNSAFE', 'true')
     monkeypatch.setitem(connection.settings_dict, 'CONN_MAX_AGE', 0)
+    streams = []
+    stream_type = turn_stream.TurnStream
+
+    def track_stream(events):
+        stream = stream_type(events)
+        streams.append(stream)
+        return stream
+
+    monkeypatch.setattr(turn_stream, 'TurnStream', track_stream)
+
     turns = []
     def fake_turn(config, state, message, **kwargs):
         turns.append(message)
@@ -73,10 +83,17 @@ def workspace_browser(live_server, viewer, org, studio_tree, login, assistant_co
         errors = []
         page.on('pageerror', lambda e: errors.append(str(e)))
         base = f'{live_server.url}/s/{org.slug}/{studio_tree.slug}'
-        page.goto(base + '/chat')
-        expect(page.locator('#assistantInput')).to_be_enabled()
-        yield page, base, old, turns, errors
-        browser.close()
+        try:
+            page.goto(base + '/chat')
+            expect(page.locator('#assistantInput')).to_be_enabled()
+            yield page, base, old, turns, errors
+        finally:
+            browser.close()
+            # Accepted turns can still write telemetry after the browser disconnects.
+            for stream in streams:
+                with stream._changed:
+                    finished = stream._changed.wait_for(lambda: stream._finished, timeout=20)
+                assert finished, 'Workspace chat turn did not finish before database teardown'
 
 
 @pytest.fixture
