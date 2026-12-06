@@ -150,7 +150,7 @@ def test_submitted_new_chat_draft_is_not_restored_as_another_new_chat(workspace_
 
 @pytest.mark.django_db(transaction=True)
 def test_browser_navigation_preserves_pending_source_and_draft(workspace_browser, executor, monkeypatch):
-    from apps.assistant import source_queries
+    from apps.assistant import source_continuations, source_queries
     from apps.assistant.models import SourceQuery, SourceReadGrant
     from apps.datasources.models import DataSource
     from apps.assistant.tests.test_provider_runtime import response, tool
@@ -184,6 +184,7 @@ def test_browser_navigation_preserves_pending_source_and_draft(workspace_browser
     job = SourceQuery.objects.get(session=chat)
     assert job.state == SourceQuery.ACCEPTED
     assert source_queries.process_next(worker_id='browser-navigation-synthetic')
+    assert source_continuations.process_next()
     page.go_back()
     expect(page.locator('.assistant-source-table td').last).to_have_text('42')
     expect(page.locator('#assistantSend')).to_have_text('Send')
@@ -192,8 +193,7 @@ def test_browser_navigation_preserves_pending_source_and_draft(workspace_browser
     expect(page.locator('#assistantInput')).to_have_value('Draft for later')
     expect(page.locator('#assistantMessages .assistant-msg.user')).to_have_count(1)
     assert len(calls) == 2 and executor.execute_query.call_count == 1
-    assert [body.get('message') for body in posts] == ['Count sales', None]
-    assert posts[1]['resume_source_query'] == str(job.pk)
+    assert [body['message'] for body in posts] == ['Count sales']
     assert not dialogs and not errors
 
 

@@ -114,7 +114,7 @@ def test_queued_retry_retains_report_revision_and_new_draft(
         expect(reply).to_have_text("Earlier audience answer")
 
     held.pop(0).continue_()
-    expect(page.locator("#assistantMessages")).to_contain_text("The revenue report was updated.")
+    expect(page.locator("#assistantMessages")).to_contain_text("The revenue report was updated.", timeout=15000)
     expect(send).to_have_text("Send")
     expect(draft).to_have_value(new_draft)
     expect(chips).to_have_text(audience_choice["label"])

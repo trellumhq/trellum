@@ -166,16 +166,25 @@ def test_report_build_confirmation_from_http_resume(box, backend, fast_renderer,
     box.session.refresh_from_db()
     box.session.state['_answer_review']['grounded_chat'] = True
     box.session.save(update_fields=['state'])
-    response = (FakeResponse([ToolUseBlock('answer', 'submit_answer',
-                {'mode': 'table', 'columns': {'fabricated': True}})], 'tool_use')
-                if ending == 'malformed_table' else FakeResponse([TextBlock('Published it for everyone!')], 'end_turn'))
-    calls = fake_llm(response)
+    terminal = FakeResponse([TextBlock('Published it for everyone!')], 'end_turn')
+    if ending == 'malformed_table':
+        # The source-scope gate rejects table mode for a build request before
+        # the provider ends the reply and the server confirms the exact build.
+        malformed = FakeResponse([ToolUseBlock('answer', 'submit_answer',
+                    {'mode': 'table', 'columns': {'fabricated': True}})], 'tool_use')
+        calls = fake_llm(malformed, terminal)
+    else:
+        calls = fake_llm(terminal)
     url = f'/s/{box.studio.org.slug}/{box.studio.slug}/api/assistant/sessions/{box.session.pk}/message'
     events = frames(login(box.actor).post(url, {'resume_private_run': accepted['run_id']}, content_type='application/json'))
     box.session.refresh_from_db()
-    assert box.session.state['_answer_review']['mode'] == 'action', events
+    review = box.session.state['_answer_review']
+    assert review.get('mode') == 'action', events
     assert box.session.transcript[-1]['content'][0]['text'] == 'Built the private report. Its preview is preparing.'
-    assert len(calls) == (0 if ending == 'direct' else 1)
+    assert len(calls) == {'direct': 0, 'prose': 1, 'malformed_table': 2}[ending]
+    assert review['attempts'] == (1 if ending == 'malformed_table' else 0)
+    assert 'Published it for everyone!' not in json.dumps(events)
+    assert 'fabricated' not in json.dumps(events)
     assert '_private_run_continuing' not in box.session.state
 
 

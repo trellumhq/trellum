@@ -348,11 +348,11 @@ class TestDeadline:
         from types import SimpleNamespace
 
         from django.db import connections
-        from apps.assistant import tools, views
+        from apps.assistant import chat_turn, tools
 
         settings.ASSISTANT_TURN_DEADLINE_S = 1
         clock = [100.0]
-        monkeypatch.setattr(views, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+        monkeypatch.setattr(chat_turn, "time", SimpleNamespace(monotonic=lambda: clock[0]))
         entered, release, finished = Event(), Event(), Event()
 
         def slow_tool(self, name, args):
@@ -707,11 +707,11 @@ class TestAuditRegressions:
         from threading import Event
         from types import SimpleNamespace
         from django.db import connections
-        from apps.assistant import tools, views
+        from apps.assistant import chat_turn, tools
 
         settings.ASSISTANT_TURN_DEADLINE_S = 1
         clock = [100.0]
-        monkeypatch.setattr(views, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+        monkeypatch.setattr(chat_turn, "time", SimpleNamespace(monotonic=lambda: clock[0]))
         entered, release, finished = Event(), Event(), Event()
         orig_execute = tools.AssistantToolbox.execute
 
@@ -745,7 +745,7 @@ class TestAuditRegressions:
         follow = post_message(client, prefix, session, text="Try again")
         assert follow.status_code == 200
         follow_events = frames(follow)
-        assert any(name == "done" for name, _ in follow_events)
+        assert any(name == "done" for name, _ in follow_events), follow_events
 
     def test_multitool_batch_cancel_after_first_tool_heals_unanswered_call(
         self, login, viewer, prefix, session, assistant_config, fake_llm, settings, monkeypatch, report_row
@@ -753,11 +753,11 @@ class TestAuditRegressions:
         from threading import Event
         from types import SimpleNamespace
         from django.db import connections
-        from apps.assistant import tools, views
+        from apps.assistant import chat_turn, tools
 
         settings.ASSISTANT_TURN_DEADLINE_S = 1
         clock = [100.0]
-        monkeypatch.setattr(views, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+        monkeypatch.setattr(chat_turn, "time", SimpleNamespace(monotonic=lambda: clock[0]))
         release, finished = Event(), Event()
         orig_execute = tools.AssistantToolbox.execute
         count = [0]
@@ -796,7 +796,7 @@ class TestAuditRegressions:
         follow = post_message(client, prefix, session, text="Continue")
         assert follow.status_code == 200
         follow_events = frames(follow)
-        assert any(name == "done" for name, _ in follow_events)
+        assert any(name == "done" for name, _ in follow_events), follow_events
 
     def test_turns_release_removes_claim_and_provider_reservations(self, session):
         from apps.assistant import storage, turns

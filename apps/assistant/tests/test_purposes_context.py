@@ -291,6 +291,7 @@ def test_workspace_private_dispatch_remains_operational(login, org_admin, prefix
         studio=studio_tree, actor=org_admin, session=session)['files'][0]['content'] == 'value = 42'
 
 
+@pytest.mark.django_db(transaction=True)
 def test_context_metadata_reaches_fake_turn_and_revocation_withholds_delivery(
     login, viewer, prefix, studio_tree, report_row, assistant_config, monkeypatch,
 ):
@@ -351,6 +352,7 @@ def test_turn_generation_cannot_save_after_purpose_changes(login, viewer, prefix
     with pytest.raises(PermissionDenied): turns.checkpoint(session)
 
 
+@pytest.mark.django_db(transaction=True)
 def test_omitted_reference_revision_is_pinned_before_provider_use(
     login, viewer, prefix, report_row, assistant_config, monkeypatch,
 ):

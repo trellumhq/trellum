@@ -117,7 +117,7 @@ def test_local_stops_remain_distinct():
     assert llm._Clock(lambda: 0, 30).expired_event()['code'] == 'deadline'
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize('admin', [False, True])
 def test_error_event_detail_is_admin_only(login, viewer, org_admin, prefix, assistant_config, monkeypatch, admin):
     def fail(*args, **kwargs):

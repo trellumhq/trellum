@@ -448,7 +448,7 @@ def test_two_tabs_observe_one_inflight_continuation(journey, monkeypatch):
     other = page.context.new_page()
     try:
         other.goto(base + f'/chat?conversation={box.session.pk}')
-        expect(other.locator('.assistant-source-progress')).to_contain_text('continuing')
+        expect(other.locator('.assistant-source-progress')).to_have_text('Preparing your answer…')
         release.set()
         expect(page.locator('.assistant-source-table')).to_have_count(2)
         expect(other.locator('.assistant-source-table')).to_have_count(2)
@@ -594,23 +594,18 @@ def test_delayed_normalized_read_cannot_enter_a_new_chat(journey):
 def test_successful_resume_preserves_focused_table_during_reconciliation(journey):
     page, base, box, backend, calls, errors = journey
     start(box, backend)
-    reads, held = [], []
+    held = []
     def reconcile(route):
-        reads.append(True)
-        reply = route.fetch()
-        if len(reads) == 1:
-            route.fulfill(response=reply)
-        else:
-            held.append((route, reply))
-            page.evaluate('window.__reconcileHeld = true')
-    page.route('**/api/assistant/sessions/' + str(box.session.pk), reconcile)
+        held.append(route)
+        page.evaluate('window.__reconcileHeld = true')
+    page.route(f'{base}/api/assistant/sessions/{box.session.pk}?status=1', reconcile)
     page.goto(base + f'/chat?conversation={box.session.pk}')
     page.wait_for_function('window.__reconcileHeld === true')
     expect(page.locator('.assistant-source-table')).to_have_count(2)
     page.locator('#assistantInput').fill('Keep my draft')
     page.locator('.assistant-source-table').first.evaluate('(node) => { window.__focusedTable = node; node.focus(); }')
-    for route, reply in held:
-        route.fulfill(response=reply)
+    assert len(held) == 1
+    held[0].continue_()
     expect(page.locator('#assistantSend')).to_have_text('Send')
     assert page.evaluate('window.__focusedTable.isConnected && document.activeElement === window.__focusedTable')
     expect(page.locator('#assistantInput')).to_have_value('Keep my draft')

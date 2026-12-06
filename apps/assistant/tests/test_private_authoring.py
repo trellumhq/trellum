@@ -19,6 +19,7 @@ from apps.assistant.private_preview import overview
 from apps.assistant.source_access import policy_fingerprint
 from apps.assistant.tools import AssistantToolbox, _MUTATING
 from apps.assistant.tests.test_source_access import source_context  # noqa: F401
+from apps.assistant.tests.test_source_queries import executor  # noqa: F401
 from apps.assistant.tests.test_metric_tools import canonical  # noqa: F401
 from apps.assistant.tests.test_message_sse import fake_llm, frames  # noqa: F401
 from apps.core.retention import purge_assistant_sessions
@@ -1250,13 +1251,10 @@ def test_real_metric_tool_result_adds_durable_report_dependency(box, report_row,
 
 
 @pytest.mark.heavy
-def test_source_pause_completes_batch_and_resume_preserves_private_identity(source_context, assistant_config, login, monkeypatch):
-    from apps.assistant import source_queries
+def test_source_pause_completes_batch_and_resume_preserves_private_identity(source_context, assistant_config, login, monkeypatch, executor):
+    from apps.assistant import source_continuations, source_queries
     studio, user, session, grant = source_context
     OrgAssistantConfig.objects.filter(pk=assistant_config.pk).update(actions_enabled=True)
-    # Source admission validates SQL only; no external connection or worker runs here.
-    from types import SimpleNamespace
-    monkeypatch.setattr(source_queries, "_executor", lambda: SimpleNamespace(validate_query=lambda sql, relations: sql))
     calls = []
     def adapter(*args, **kwargs):
         calls.append(copy.deepcopy(args[1]))
@@ -1279,10 +1277,13 @@ def test_source_pause_completes_batch_and_resume_preserves_private_identity(sour
     invocation = PrivateInvocation.objects.get(session=session)
     assert invocation.response_identity == assistant["_response_identity"] and invocation.call_identity == "save"
     assert "Not executed" in results[-1]["result"] and WorkRevision.objects.count() == 1
-    from apps.assistant.models import SourceQuery
-    SourceQuery.objects.filter(pk=pending["id"]).update(state="succeeded", result={"columns": ["count"], "rows": [[1]], "truncated": False, "query": "SELECT count(*) FROM analytics.sales", "executed_at": timezone.now().isoformat(), "elapsed_ms": 1})
-    resumed = frames(client.post(base + "/message", data=json.dumps({"resume_source_query": pending["id"]}), content_type="application/json"))
-    assert any(name == "done" for name, _ in resumed)
+    assert pending["server_owned"]
+    assert source_queries.process_next(worker_id="private-identity-test")
+    assert source_continuations.process_next()
+    assert not source_continuations.process_next()
+    session.refresh_from_db()
+    assert session.visible_transcript[-1]["content"][0]["text"] == "The private source revision was saved. It has not been run."
+    assert executor.execute_query.call_count == 1
     assert len(calls) == 2 and WorkRevision.objects.count() == 1
     assert PrivateInvocation.objects.get().pk == invocation.pk
 
@@ -1383,28 +1384,28 @@ def test_provider_chunk_count_does_not_multiply_lease_queries(box, monkeypatch):
 @pytest.mark.heavy
 def test_view_progress_queries_depend_on_elapsed_time_not_chunk_count(box, login, monkeypatch):
     from types import SimpleNamespace
-    from apps.assistant import views
+    from apps.assistant import chat_turn
     clock = [100.0]
-    monkeypatch.setattr(views, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(chat_turn, "time", SimpleNamespace(monotonic=lambda: clock[0]))
     counts = []
     client = login(box.actor)
     url = f"/s/{box.studio.org.slug}/{box.studio.slug}/api/assistant/sessions/{box.session.pk}/message"
     turns.release(box.session)
     for chunks in (10, 1000):
         def stream(*args, **kwargs):
-            for _ in range(chunks):
-                yield {"type": "text_delta", "text": "x"}
+            # Capture the connection that consumes the stream and checks the lease.
+            with CaptureQueriesContext(connection) as queries:
+                for _ in range(chunks):
+                    yield {"type": "text_delta", "text": "x"}
+                    yield {"type": "keepalive"}
+                clock[0] += 2
                 yield {"type": "keepalive"}
-            clock[0] += 2
-            yield {"type": "keepalive"}
-            yield {"type": "done"}
+                yield {"type": "done"}
+            counts.append(sum(q["sql"].startswith("SELECT 1 AS") and '"turn_token"' in q["sql"] for q in queries))
         monkeypatch.setattr(llm, "stream_turn", stream)
-        with CaptureQueriesContext(connection) as queries:
-            events = frames(client.post(url, data=json.dumps({"message": "Explain"}), content_type="application/json"))
+        events = frames(client.post(url, data=json.dumps({"message": "Explain"}), content_type="application/json"))
         assert sum(len(data["text"]) for name, data in events if name == "text_delta") == chunks
-        counts.append(sum(q["sql"].startswith("SELECT 1 AS") and '"turn_token"' in q["sql"] for q in queries))
-    assert counts[0] == counts[1]
-    assert 3 <= counts[0] <= 8
+    assert counts == [2, 2]  # One elapsed-time check and one delivery check per turn.
 
 
 @pytest.mark.heavy
