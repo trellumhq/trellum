@@ -726,7 +726,7 @@ def _message_events(request, session, body, request_started):
     except TurnRefused as exc:
         payload = exc.payload
         if exc.availability:
-            payload = {"error": _availability_reason(str(exc), can_configure=request.org_roles.is_org_admin)}
+            payload = {"code": "unavailable", "error": _availability_reason(str(exc), can_configure=request.org_roles.is_org_admin)}
         return JsonResponse(payload, status=exc.status)
 
     def frames():

@@ -3543,7 +3543,7 @@
                         }
                         if (_stoppedSid === String(sid)) _stoppedSid = null;
                         var error = httpError(resp.status, j);
-                        if (resp.status >= 500 && !(resp.status === 503 && j && j.code === 'chat_busy')) {
+                        if (resp.status >= 500 && !(resp.status === 503 && j && (j.code === 'chat_busy' || j.code === 'unavailable'))) {
                             error.code = 'reply_unconfirmed';
                             error.message = 'Reply outcome unconfirmed. Check conversation history before trying again.';
                         }

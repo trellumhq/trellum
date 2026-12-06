@@ -28,6 +28,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed
 
+- Failed queued edits retain their original target and preserve newer reply drafts. Uncertain gateway failures do not offer another submission; disabled-assistant refusals retain configuration guidance.
+
 - Retire stale source-continuation queue markers after mixed-version upgrades so later chats can proceed.
 - Recheck the current actor, report and source access, attached context and AI settings before each provider retry, including after role changes.
 - Bound private report snapshot expansion while encoding rows and preserve nullable large integer identifiers exactly.

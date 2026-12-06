@@ -499,6 +499,7 @@ class TestGuards:
         make_assistant_config(org, enabled=False)
         resp = post_message(login(viewer), prefix, session)
         assert resp.status_code == 503
+        assert resp.json()["code"] == "unavailable"
         assert "disabled" in resp.json()["error"]
 
     def test_budget_cap_blocks_the_turn_402(

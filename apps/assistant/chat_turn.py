@@ -95,7 +95,7 @@ def prepare_turn(session, *, studio, user, role, is_admin, message="", resume_id
 
     config = llm.LLMConfig.for_org(org)
     if config is None:  # raced with an admin disabling assistant
-        raise TurnRefused({"error": "The AI assistant is disabled for this organization."}, status=503)
+        raise TurnRefused({"error": "The AI assistant is disabled for this organization."}, status=503, availability=True)
 
     toolbox = AssistantToolbox(
         studio,
