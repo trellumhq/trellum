@@ -24,6 +24,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed
 
+- Chat corrects analytical answers that join a column label to a numeric table value before displaying them.
+
 - Chat follow-ups use the selected inline chart's settings when answering questions or producing a revised chart.
 
 - Source-backed questions in the Chat pilot lead with a concise, evidence-backed explanation, including dates, values and change for a comparison. Explicit table or raw data requests can still display query results directly.

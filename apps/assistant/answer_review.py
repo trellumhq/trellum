@@ -142,6 +142,8 @@ SCHEMA = {
         "Finish this chat question. Ordinary prose is private draft and will never be delivered. "
         "Submit this tool ALONE after data tools finish. Write readable text with {{claim_id}} placeholders for "
         "cell values, {{label:claim_id}} for column labels and {{context:claim_id:field}} for metadata. "
+        "Use value placeholders alone in numeric table cells. Separate column labels from values in prose, "
+        "as in {{label:claim_id}}: {{claim_id}}. "
         "Each claim has a unique id, evidence reference, zero-based row and column, and optional expected value. "
         "Do not include tool IDs, hashes, SQL or full execution-context JSON in prose; the evidence UI has those details. "
         "Every claim must appear as a value placeholder. No literal numbers, including spelled numbers/multipliers "
@@ -401,6 +403,7 @@ def context_text(key, value):
 
 
 _PLACEHOLDER = re.compile(r"\{\{([a-zA-Z][a-zA-Z0-9_]*(?::[a-zA-Z][a-zA-Z0-9_]*){0,2})\}\}")
+_JOINED_LABEL_VALUE = re.compile(r"\{\{label:[a-zA-Z][a-zA-Z0-9_]*\}\}[*_`~]*\{\{[a-zA-Z][a-zA-Z0-9_]*\}\}")
 # A conservative lexical guard, not a natural-language or semantic verifier.
 # Context dates/units must go through metadata placeholders, never exemptions
 # inferred from digits that happen to resemble dates or unit suffixes.
@@ -1093,11 +1096,13 @@ def _check_submission(args, state, evidence=(), *, can_select_report=False):
             raise ValueError(f"Claim identities must be unique bounded identifiers (claims[{idx}]).")
         cells[claim_id] = (column, value, ref["context"])
     # Validate all visible model prose fields together so one retry can fix every field.
-    numeric_issues, assurance_fields = [], []
+    numeric_issues, assurance_fields, joined_label_fields = [], [], []
     prose_fields = [("text", args["text"]), ("interpretation.question", question)] + [
         (f"checks.{name}.note", check["note"]) for name, check in checks.items()
     ]
     for field_name, value in prose_fields:
+        if _JOINED_LABEL_VALUE.search(value):
+            joined_label_fields.append(field_name)
         literal = _PLACEHOLDER.sub("", value)
         normalized = unicodedata.normalize("NFKC", html.unescape(literal)).replace("\\", "")
         kind, detail = _lexical_issue(literal, normalized, allowed_identifiers=allowed_identifiers)
@@ -1114,6 +1119,11 @@ def _check_submission(args, state, evidence=(), *, can_select_report=False):
         raise ValueError(
             "Model-authored text cannot assert verification or approval ("
             + ", ".join(assurance_fields) + ")."
+        )
+    if joined_label_fields:
+        raise ValueError(
+            "Separate column label and value placeholders (" + ", ".join(joined_label_fields) + "). "
+            "Use {{claim_id}} alone in numeric table cells or {{label:claim_id}}: {{claim_id}} in labeled prose."
         )
     mentioned = set()
     body = prose(args["text"], cells, mentioned, field="text", allowed_identifiers=allowed_identifiers)

@@ -347,6 +347,46 @@ def test_correction_can_succeed_without_leaking_failed_submission(monkeypatch):
     assert "__REJECTED_VALUE__" not in json.dumps(events) + json.dumps(state["transcript"])
 
 
+@pytest.mark.parametrize("joined", [
+    "{{label:de_sign}}{{de_sign}}",
+    "**{{label:de_sign}}**`{{de_sign}}`",
+], ids=["direct", "markdown"])
+def test_joined_label_and_value_requests_correction_before_delivery(monkeypatch, joined):
+    entry = evidence(columns=["change_eur"], rows=[[6673.75], [-1234.56]], source_name="Sales Warehouse")
+    corrected = submission(entry)
+    de = corrected["claims"][0]
+    de.update(id="de", column="change_eur", expected=6673.75)
+    corrected["claims"].append({**de, "id": "fr", "row": 1, "expected": -1234.56})
+    corrected["text"] = (
+        "| Country | Change EUR |\n| --- | ---: |\n"
+        "| Germany | {{de}} |\n| France | {{fr}} |"
+    )
+    note = corrected["checks"]["reconciliation"]
+    note["note"] = "Read {{label:de}}: {{de}} from {{context:de:source_name}}."
+
+    bad = copy.deepcopy(corrected)
+    bad["claims"].append({**de, "id": "de_sign"})
+    bad["text"] = bad["text"].replace("| Germany | {{de}} |", f"| Germany | {joined} |")
+    bad["checks"]["reconciliation"]["note"] += f" A joined value is {joined}."
+    # Keep both positive-value claim IDs used, as in the rejected shape.
+    bad["text"] += "\nGermany changed by {{de}}."
+    events, state, calls, _ = run(
+        monkeypatch, [submit_response(bad), submit_response(corrected, id="corrected")],
+        state=state_for(entry), box=Box(entry),
+    )
+
+    assert len(calls) == 2
+    gate = state["_answer_review"]
+    assert gate["attempts"] == 1 and gate["status"] == "accepted"
+    assert "Separate column label and value placeholders (text, checks.reconciliation.note)" in gate["rejections"][0]
+    assert "Use {{claim_id}} alone in numeric table cells" in gate["rejections"][0]
+    text = rendered(events)
+    assert r"| Germany | 6,673\.75 |" in text
+    assert r"| France | \-1,234\.56 |" in text
+    assert r"Read change\_eur: 6,673\.75 from Sales Warehouse." in text
+    assert "Germany changed by" not in text
+
+
 def test_resume_preserves_attempts_and_evidence_identity(monkeypatch):
     entry = evidence()
     state = state_for(entry)
