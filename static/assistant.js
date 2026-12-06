@@ -1651,9 +1651,9 @@
         'identity_changed', 'continuation_unconfirmed', 'chat_action_receipt_unavailable',
         'turn_cancelled', 'turn_limit', 'budget', 'metering', 'unavailable', 'reply_unconfirmed'
     ];
-    function failTurn(text, userEl, message, detail, code, retryTurn) {
+    function failTurn(text, userEl, message, detail, code, retryTurn, preserveDraft) {
         if (!_gotText && userEl) userEl.remove();
-        if (!workspace || !input().value) {
+        if (!preserveDraft && (!workspace || !input().value)) {
             input().value = text;
             input().dispatchEvent(new Event('input'));
         }
@@ -3481,7 +3481,7 @@
             else if (e && e.isAuth) appendLoginPrompt();
             else failTurn(text, userEl, workspace && !e.status && !e.fromServer
                 ? 'Reply outcome unconfirmed. Check conversation history before trying again.'
-                : e.message || String(e), e.detail, workspace && !e.status && !e.fromServer ? 'reply_unconfirmed' : e.code, retryTurn);
+                : e.message || String(e), e.detail, workspace && !e.status && !e.fromServer ? 'reply_unconfirmed' : e.code, retryTurn, queued && !restoreDraft);
         }, queuedRefs);
     }
 
@@ -3542,7 +3542,12 @@
                             });
                         }
                         if (_stoppedSid === String(sid)) _stoppedSid = null;
-                        throw httpError(resp.status, j);
+                        var error = httpError(resp.status, j);
+                        if (resp.status >= 500 && !(resp.status === 503 && j && j.code === 'chat_busy')) {
+                            error.code = 'reply_unconfirmed';
+                            error.message = 'Reply outcome unconfirmed. Check conversation history before trying again.';
+                        }
+                        throw error;
                     });
                 }
                 if (_stoppedSid === String(sid)) _stoppedSid = null;

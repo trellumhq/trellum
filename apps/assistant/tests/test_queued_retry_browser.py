@@ -15,8 +15,9 @@ from apps.orgs.models import OrgAssistantConfig
 
 
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("new_draft", ["A new question about audience", ""], ids=["typed", "reply-only"])
 def test_queued_retry_retains_report_revision_and_new_draft(
-    author_workspace_browser, fast_renderer, monkeypatch, fake_llm,
+    author_workspace_browser, fast_renderer, monkeypatch, fake_llm, new_draft,
 ):
     page, base, chat, _, errors = author_workspace_browser
     OrgAssistantConfig.objects.filter(org=chat.org).update(actions_enabled=True)
@@ -86,7 +87,7 @@ def test_queued_retry_retains_report_revision_and_new_draft(
     assert original_body["reply_to"] == {"index": 0}
     assert [ref["revision"] for ref in original_body["context_refs"]] == [str(one[1].pk)]
 
-    draft.fill("A new question about audience")
+    draft.fill(new_draft)
     reply_buttons.nth(1).click()
     chips = page.locator('#assistantContextChips [data-kind="work"]')
     chips.click()
@@ -108,14 +109,14 @@ def test_queued_retry_retains_report_revision_and_new_draft(
             retry.dblclick()
         assert retried.value.post_data_json == original_body
         expect(send).to_have_text("Stop")
-        expect(draft).to_have_value("A new question about audience")
+        expect(draft).to_have_value(new_draft)
         expect(chips).to_have_text(audience_choice["label"])
         expect(reply).to_have_text("Earlier audience answer")
 
     held.pop(0).continue_()
     expect(page.locator("#assistantMessages")).to_contain_text("The revenue report was updated.")
     expect(send).to_have_text("Send")
-    expect(draft).to_have_value("A new question about audience")
+    expect(draft).to_have_value(new_draft)
     expect(chips).to_have_text(audience_choice["label"])
     expect(reply).to_have_text("Earlier audience answer")
     expect(audience).to_be_visible()
@@ -124,3 +125,24 @@ def test_queued_retry_retains_report_revision_and_new_draft(
     assert WorkRevision.objects.filter(work=one[0], parent=one[1]).count() == 1
     assert list(WorkRevision.objects.filter(work=two[0]).values_list("pk", flat=True)) == [two[1].pk]
     assert not held and errors == []
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("status", [500, 502, 504])
+def test_uncertain_gateway_failure_does_not_offer_message_retry(author_workspace_browser, status):
+    page, base, chat, _, errors = author_workspace_browser
+    page.goto(base + f"/chat?conversation={chat.pk}")
+    posts = []
+
+    def gateway(route):
+        posts.append(route.request.post_data_json)
+        route.fulfill(status=status, json={"error": "Gateway could not confirm the response."})
+
+    page.route("**/message", gateway)
+    draft = page.locator("#assistantInput")
+    draft.fill("Change the report title")
+    page.locator("#assistantSend").click()
+    expect(page.locator("#assistantSystemStatus")).to_contain_text("Reply outcome unconfirmed")
+    expect(page.get_by_role("button", name="Retry", exact=True)).to_have_count(0)
+    expect(draft).to_have_value("Change the report title")
+    assert len(posts) == 1 and errors == []
