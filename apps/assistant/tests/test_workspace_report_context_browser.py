@@ -216,7 +216,12 @@ def test_followup_uses_current_report_revision_with_an_older_composer_chip(
 
     send = page.locator("#assistantSend")
     draft.fill("Update the report title")
-    with page.expect_response(message_post) as edit:
+    # The synthetic turn saves source only. Hold its overview read until the
+    # test has prepared the edited report.
+    overview = f"**/sessions/{old.pk}/work?*"
+    held_overview = []
+    page.route(overview, lambda route: held_overview.append(route), times=1)
+    with page.expect_request(overview), page.expect_response(message_post) as edit:
         send.click()
     assert edit.value.ok
     expect(page.locator("#assistantMessages")).to_contain_text("The report title revision was saved.", timeout=15000)
@@ -228,9 +233,15 @@ def test_followup_uses_current_report_revision_with_an_older_composer_chip(
     assert {r["revision"] for r in old.state["_turn_context_refs"]} == {str(second.pk), other_ref["revision"]}
 
     _, _, candidate = synthetic_candidate(context, revision=second, title="Updated report")
-    private_preview.admit(candidate.pk, idempotency_key=str(second.pk), **context)
+    preparation = private_preview.admit(candidate.pk, idempotency_key=str(second.pk), **context)
     assert private_preview.run_once()
+    preparation.refresh_from_db()
+    assert preparation.state == "ready", preparation.message
     page.locator("#privateOverlayClose").click()
+    held_overview[0].continue_()
+    expect(page.locator(f'#privateWorkList li[data-work="{item.pk}"] .assistant-work-open')).to_have_attribute(
+        "title", "Updated report",
+    )
     choose(page, (item, second))
     expect(page.locator('#privateReportFrame iframe[title^="Updated report"]')).to_be_visible()
     expect(page.locator("#privateReportChat")).to_be_enabled()
