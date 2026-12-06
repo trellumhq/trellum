@@ -3343,12 +3343,19 @@
             { attach: false, report: true }).then(function (ref) {
             if (!report.current() || sid !== sessionId || decisionPending || busy || _source || sessionLoading ||
                 input().value.trim() !== text || JSON.stringify(contextRefs) !== refs) return;
-            if (contextRefs.length >= 8 && !contextRefs.some(function (item) {
-                return item.id === ref.id && item.revision === ref.revision;
+            // The authorized open report supersedes plain chips for the same work.
+            var nextRefs = contextRefs.map(function (item) {
+                if (item.kind !== ref.kind || item.id !== ref.id || item.chart || item.queuedRequest ||
+                    item.revision === ref.revision) return item;
+                return Object.assign({}, item, { revision: ref.revision });
+            });
+            if (nextRefs.length >= 8 && !nextRefs.some(function (item) {
+                return item.kind === ref.kind && item.id === ref.id && item.revision === ref.revision;
             })) {
                 appendErrorBanner('Remove one attachment to include the open report in this message.');
                 return;
             }
+            contextRefs = nextRefs;
             submit(ref);
         }).catch(function (e) {
             if (report.current() && sid === sessionId) {
@@ -3384,7 +3391,10 @@
         var referenceChart = contextRefs.find(function (ref) { return ref.chart; });
         if (referenceChart) page.chart = referenceChart.chart;
         else if (_chart) { page.chart = _chart; _chart = null; }
-        var turnBody = { message: text, page: page, purpose: purpose(), context_refs: contextRefs.map(wireRef) };
+        var turnRefs = activeReport ? contextRefs.filter(function (ref) {
+            return ref.kind !== activeReport.kind || ref.id !== activeReport.id || ref.revision !== activeReport.revision;
+        }) : contextRefs;
+        var turnBody = { message: text, page: page, purpose: purpose(), context_refs: turnRefs.map(wireRef) };
         if (activeReport) turnBody.active_report = wireRef(activeReport);
         if (activeReply) {
             turnBody.reply_to = { index: activeReply.index };

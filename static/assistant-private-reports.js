@@ -789,7 +789,8 @@
                     if (r.latest_revision) {
                         var currentRefs = assistant.refs(), refsChanged = false;
                         currentRefs.forEach(function (ref) {
-                            if (ref.kind === 'work' && ref.work_id === r.id && !ref.queuedRequest && ref.revision !== r.latest_revision) {
+                            if (ref.kind === 'work' && ref.work_id === r.id && !ref.chart && !ref.queuedRequest &&
+                                ref.revision !== r.latest_revision) {
                                 ref.revision = r.latest_revision; refsChanged = true;
                             }
                         });

@@ -2,7 +2,7 @@
 import pytest
 from playwright.sync_api import expect
 
-from apps.assistant import answer_review, llm, private_preview, work
+from apps.assistant import answer_review, context_refs, llm, private_preview, work
 from apps.assistant.models import PrivateWork, PublicationOperation, WorkRevision
 from apps.assistant.tests.private_preview_fixtures import synthetic_candidate
 from apps.assistant.tests.test_answer_review import submission
@@ -152,6 +152,113 @@ def test_chart_queue_from_a_sent_while_b_is_open_uses_a_revision(
     offered = {schema["name"]: schema["input_schema"] for schema in calls[0]["tools"]}
     assert offered["append_private_source"]["properties"]["work_id"]["enum"] == [str(one[0].pk)]
     assert WorkRevision.objects.count() == 2 and errors == []
+
+
+def test_followup_uses_current_report_revision_with_an_older_composer_chip(
+    author_workspace_browser, fast_renderer, monkeypatch, fake_llm, report_row,
+):
+    page, base, old, _, errors = author_workspace_browser
+    OrgAssistantConfig.objects.filter(org=old.org).update(actions_enabled=True)
+    context, ((item, first),) = prepare_source_reports(old, "Original report")
+    old.state["transcript"] = [{"role": "assistant", "content": [{"type": "text", "text": "Earlier private answer"}]}]
+    old.authoring_context = {"version": 1, "pins": []}
+    old.save(update_fields=["authoring_context", "state"])
+    monkeypatch.setattr(llm, "stream_turn", REAL_STREAM)
+
+    def answer(text):
+        return FakeResponse([ToolUseBlock("finish", "submit_answer", {"mode": "help", "text": text})], "tool_use")
+
+    updated_files = [dict(file, content=file["content"].replace("name: Example", "name: Updated report")) for file in FILES]
+    calls = fake_llm(
+        FakeResponse([ToolUseBlock("edit", "append_private_source", {
+            "work_id": str(item.pk), "expected_revision": str(first.pk), "files": updated_files,
+        })], "tool_use"),
+        answer("The report title revision was saved."),
+        answer("Follow-up about the updated report."),
+    )
+
+    page.goto(base + f"/chat?conversation={old.pk}&work={item.pk}")
+    native = page.frame_locator("#privateReportFrame iframe")
+    expect(native.locator("canvas").first).to_be_visible()
+
+    # Queue against the first preview, then leave that selection in the queue.
+    select = page.locator("#privateReportSelect")
+    expect(select).to_be_enabled()
+    select.click()
+    native.locator("canvas").first.press("Enter")
+    queue = page.locator("#privateQueueDraft")
+    expect(queue).to_be_visible()
+    draft = page.locator("#assistantInput")
+    draft.fill("Check the original chart")
+    queue.click()
+    expect(page.locator("#privateQueueCount")).to_have_text("1")
+    page.locator('#assistantContextChips [data-kind="work"]').click()
+
+    def legacy_work_choice(route):
+        response = route.fetch()
+        body = response.json()
+        for row in body["results"]:
+            row.pop("work_id", None)
+        route.fulfill(response=response, json=body)
+
+    # A cached chip can have only the signed selector, revision and label.
+    page.route("**/assistant/context?*kind=work&q=", legacy_work_choice, times=1)
+    first_choice, = context_refs.choices(kind="work", query=str(item.pk), **context)["results"]
+    other_choice, = context_refs.choices(kind="report", query=report_row.slug, **context)["results"]
+    other_ref = {key: other_choice[key] for key in ("kind", "id", "revision")}
+    for tab, choice in (("This chat", first_choice), ("Reports", other_choice)):
+        page.locator("#assistantAddContext").click()
+        page.get_by_role("button", name=tab, exact=True).click()
+        page.get_by_role("button", name=choice["label"], exact=True).click()
+
+    def message_post(response):
+        return response.request.method == "POST" and response.url.endswith("/message")
+
+    send = page.locator("#assistantSend")
+    draft.fill("Update the report title")
+    with page.expect_response(message_post) as edit:
+        send.click()
+    assert edit.value.ok
+    expect(page.locator("#assistantMessages")).to_contain_text("The report title revision was saved.", timeout=15000)
+    expect(send).to_have_text("Send")
+    old.refresh_from_db()
+    second = WorkRevision.objects.filter(work=item, number=2).first()
+    assert second is not None, [row["content"] for row in old.state["transcript"] if row["role"] == "tool"]
+    assert second.parent_id == first.pk
+    assert {r["revision"] for r in old.state["_turn_context_refs"]} == {str(second.pk), other_ref["revision"]}
+
+    _, _, candidate = synthetic_candidate(context, revision=second, title="Updated report")
+    private_preview.admit(candidate.pk, idempotency_key=str(second.pk), **context)
+    assert private_preview.run_once()
+    page.locator("#privateOverlayClose").click()
+    choose(page, (item, second))
+    expect(page.locator('#privateReportFrame iframe[title^="Updated report"]')).to_be_visible()
+    expect(page.locator("#privateReportChat")).to_be_enabled()
+    if not draft.is_visible():
+        page.locator("#privateReportChat").click()
+
+    draft.fill("Explain the updated report")
+    expect(page.locator("#assistantContextChips button")).to_have_count(2)
+    with page.expect_response(message_post) as followup:
+        send.click()
+    assert followup.value.ok, followup.value.text()
+    payload = followup.value.request.post_data_json
+    assert payload["active_report"] == {"kind": "work", "id": first_choice["id"], "revision": str(second.pk)}
+    assert payload["context_refs"] == [other_ref]
+    expect(page.locator("#assistantMessages")).to_contain_text("Follow-up about the updated report.")
+    expect(send).to_have_text("Send")
+    assert len(calls) == 3
+
+    page.locator("#privateOverlayClose").click()
+    with page.expect_response(message_post) as denied:
+        page.locator("#privateReportSend").click()
+    assert denied.value.status == 403
+    payload = denied.value.request.post_data_json
+    assert "active_report" not in payload
+    assert "Original report" in payload["message"] and "Check the original chart" in payload["message"]
+    assert {"kind": "work", "id": first_choice["id"], "revision": str(first.pk)} in payload["context_refs"]
+    assert other_ref in payload["context_refs"]
+    assert len(calls) == 3 and errors == []
 
 
 def test_report_revoked_after_lookup_preserves_composer_draft(author_workspace_browser, fast_renderer):
