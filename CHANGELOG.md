@@ -24,6 +24,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed
 
+- After a private report edit, Chat uses the authorized current revision for ordinary follow-ups without carrying a stale duplicate attachment. Queued chart requests keep their captured revision.
+
 - Chat corrects analytical answers that join a column label to a numeric table value before displaying them.
 
 - Chat follow-ups use the selected inline chart's settings when answering questions or producing a revised chart.
