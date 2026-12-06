@@ -448,9 +448,7 @@ async def empty_queue(h):
 
 @case("P07", "A08")
 async def kept(h):
-    cp = h.checkpoint("A08")
-    await h.use("developer")
-    await open_revision(h, cp)
+    cp, rules = await filter_view(h)
     keep = h.locate("#privateReportKeep")
     await expect(keep).to_be_visible()
     if (await keep.inner_text()).strip() != "Kept this version":
@@ -466,7 +464,7 @@ async def kept(h):
     await h.page.reload(wait_until="domcontentloaded")
     await open_revision(h, cp, kept=True)
     await expect(keep).to_have_text("Kept this version")
-    await chart_matches(h, defaults(h), split=True)
+    await chart_matches(h, rules, split=True)
 
 
 @case("P08", "P07")
