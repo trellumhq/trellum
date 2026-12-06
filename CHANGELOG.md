@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.14.0] — 2026-12-06
+
 ### Added
 
 - Developers with report-source access can use Options → Open in Chat. Native reports open a private copy of verified repository source. Repository-built reports open with the published report attached for review and planning.
@@ -25,6 +27,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - The previous-release schema check runs two parallel browser shards and a separate Docker host lane, each with its own upgraded database.
 
 ### Fixed
+
+- Retire stale source-continuation queue markers after mixed-version upgrades so later chats can proceed.
+- Recheck source access, attached context and AI settings before each provider retry.
+- Bound private report snapshot expansion while encoding rows and preserve nullable large integer identifiers exactly.
+- Queued chart requests retain their original report revision when their text is edited.
+- Continuation progress polls read bounded status metadata and load the selected conversation once when its reply is ready.
 
 - Workspace Chat continues accepted source questions on the worker when you close the chat or leave the page. Reopening the conversation shows the saved reply.
 
@@ -2404,7 +2412,9 @@ and demos together in one AGPL-licensed project.
 - Owned Trellum code is released under AGPL-3.0-only. Third-party and
   contributor notices retain their own terms.
 
-[Unreleased]: https://github.com/trellumhq/trellum/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/trellumhq/trellum/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/trellumhq/trellum/compare/v0.13.0...v0.14.0
+[0.13.0]: https://github.com/trellumhq/trellum/compare/v0.12.0...v0.13.0
 [0.10.0]: https://github.com/trellumhq/trellum/compare/v0.9.5...v0.10.0
 [0.9.5]: https://github.com/trellumhq/trellum/compare/v0.9.3...v0.9.5
 [0.9.4]: https://github.com/trellumhq/trellum/compare/v0.9.3...v0.9.4
