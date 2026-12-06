@@ -174,6 +174,58 @@ def preserve_dataset_input(previous, files, context):
     return work.validate_files([*files, loader])[0]
 
 
+def _project_dataset(payload, columns):
+    names, rows = payload["_cols"], payload["_data"]
+    dictionaries = payload.get("_dict") or {}
+    if type(names) is not list or type(rows) is not list or type(dictionaries) is not dict:
+        raise ValueError
+    if len(rows) > MAX_DATASET_ROWS:
+        raise work.WorkError("The built report dataset exceeds the private input row limit.")
+    positions = {name: index for index, name in enumerate(names)}
+    if len(positions) != len(names):
+        raise work.WorkError("Select a built dataset with unique column names.")
+    missing = [column for column in columns if column not in positions]
+    if missing:
+        raise work.WorkError("Columns unavailable in the built report dataset: " + answer_review.encoded(missing))
+    projection = [(positions[column], dictionaries.get(column)) for column in columns]
+    if any(vocab is not None and type(vocab) is not list for _, vocab in projection):
+        raise ValueError
+
+    blob = bytearray()
+
+    def append(token):
+        if len(blob) + len(token) > MAX_DATASET_BYTES:
+            raise work.WorkError("The selected columns exceed the private snapshot size limit.")
+        blob.extend(token.encode("ascii"))
+
+    append('{"columns":' + answer_review.encoded(columns) + ',"rows":[')
+    for row_index, row in enumerate(rows):
+        if type(row) is not list or len(row) != len(names):
+            raise ValueError
+        append(",[" if row_index else "[")
+        for column_index, (position, vocab) in enumerate(projection):
+            value = row[position]
+            if vocab is not None and value is not None:
+                if type(value) is not int or not 0 <= value < len(vocab):
+                    raise ValueError
+                value = vocab[value]
+            if type(value) not in (str, int, float, bool, type(None)):
+                raise work.WorkError("Select scalar value columns for the private report.")
+            if column_index:
+                append(",")
+            if type(value) is str and len(value) > 4096:
+                # Bound the temporary JSON escapes even for a single large value.
+                append('"')
+                for start in range(0, len(value), 4096):
+                    append(answer_review.encoded(value[start:start + 4096])[1:-1])
+                append('"')
+            else:
+                append(answer_review.encoded(value))
+        append("]")
+    append("]}")
+    return bytes(blob)
+
+
 def mount_dataset(source, pins, *, studio, actor, session):
     """Resolve the pinned projection using the authorized, complete served artifact."""
     _, recipe = _dataset_input(source)
@@ -186,7 +238,6 @@ def mount_dataset(source, pins, *, studio, actor, session):
     authoring_access.authorize([pin], **context)
     from apps.core import storage
     from apps.reports.quarantine import deny
-    from .tools import AssistantToolbox
     slug = recipe["slug"]
     deny(studio, slug)
     build = storage.summary_build_identity(studio, slug)
@@ -199,20 +250,7 @@ def mount_dataset(source, pins, *, studio, actor, session):
         data = json.loads(raw)
         if recipe["dataset_id"] in data.get("_chunk_manifests", {}):
             raise work.WorkError("This report dataset is chunked. A private snapshot requires the complete dataset in data.json.")
-        payload = data["_ds_" + recipe["dataset_id"]]
-        if len(payload["_data"]) > MAX_DATASET_ROWS:
-            raise work.WorkError("The built report dataset exceeds the private input row limit.")
-        frame = AssistantToolbox._decode_dataset(payload)
-        if not frame.columns.is_unique:
-            raise work.WorkError("Select a built dataset with unique column names.")
-        missing = [column for column in recipe["columns"] if column not in frame.columns]
-        if missing:
-            raise work.WorkError("Columns unavailable in the built report dataset: " + answer_review.encoded(missing))
-        frame = frame[recipe["columns"]]
-        rows = frame.astype(object).where(frame.notna(), None).values.tolist()
-        if any(isinstance(v, (list, dict)) for row in rows for v in row):
-            raise work.WorkError("Select scalar value columns for the private report.")
-        blob = answer_review.encoded({"columns": recipe["columns"], "rows": rows}).encode()
+        blob = _project_dataset(data["_ds_" + recipe["dataset_id"]], recipe["columns"])
         # Presentation is pinned to the very same served artifact and grant as
         # the rows. The isolated renderer still validates the emitted document.
         presentation = answer_review.encoded({
@@ -222,8 +260,6 @@ def mount_dataset(source, pins, *, studio, actor, session):
         raise
     except (KeyError, AttributeError, ValueError, TypeError, RecursionError, IndexError):
         raise work.WorkError("The selected dataset or columns are unavailable in the built report's data.json.") from None
-    if len(blob) > MAX_DATASET_BYTES:
-        raise work.WorkError("The selected columns exceed the private snapshot size limit.")
     if len(presentation) > 64 * 1024:
         raise work.WorkError("The built report presentation exceeds the private snapshot size limit.")
     if build != storage.summary_build_identity(studio, slug):
