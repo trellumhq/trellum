@@ -342,6 +342,23 @@ jobs:
           # Change only the mirror URI; preserve suites, components and signing.
           sudo find /etc/apt -type f \( -name '*.list' -o -name '*.sources' \) \
             -exec sed -i -E 's@https?://azure\.archive\.ubuntu\.com/ubuntu/?([[:space:]]|$)@https://archive.ubuntu.com/ubuntu\1@g' {} +
+      - name: Install native preview isolation tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap util-linux
+          bwrap --version
+          prlimit --version
+
+      - name: Verify unprivileged namespace creation
+        # Fail before the suite if this runner cannot launch the native profile.
+        run: |
+          timeout 15s bwrap --unshare-all --die-with-parent --cap-drop ALL \
+            --ro-bind /usr/bin/true /usr/bin/true \
+            --ro-bind /usr/lib/x86_64-linux-gnu /usr/lib/x86_64-linux-gnu \
+            --ro-bind /usr/lib64 /usr/lib64 \
+            --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
+            --clearenv /usr/bin/true
+
       - run: python -m playwright install --with-deps chromium webkit
 
       - name: Heavy test suite
