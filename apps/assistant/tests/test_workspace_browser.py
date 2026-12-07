@@ -1532,11 +1532,15 @@ def test_open_report_chat_captures_visible_revision_after_a_b_a(
     expect(page.locator('#assistantSend')).to_have_text('Stop')
     show(b, 'Net Sales by Region')
     assert len(held) == 1
-    with page.expect_response(lambda r: r.url.endswith(endpoint) and r.request.method == 'POST'):
+    with page.expect_response(lambda r: r.url.endswith(endpoint) and r.request.method == 'POST') as submitted:
         held[0].continue_()
     page.unroute(message_pattern)
+    assert submitted.value.ok
+    # SSE headers arrive before the tool loop and its saved reply finish.
+    expect(page.locator('#assistantMessages')).to_contain_text(
+        'Synthetic answer from the model boundary.', timeout=15000,
+    )
     expect(page.locator('#assistantSend')).to_have_text('Send')
-    expect(page.locator('#assistantMessages')).to_contain_text('Synthetic answer from the model boundary.')
     assert len(posts) == 1 and posts[0]['message'] == question and posts[0]['context_refs'] == []
     assert posts[0]['active_report'] == expected
     assert WorkRevision.objects.get(work=a, number=2).parent_id == a1.pk

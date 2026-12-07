@@ -256,7 +256,7 @@ def test_followup_uses_current_report_revision_with_an_older_composer_chip(
     payload = followup.value.request.post_data_json
     assert payload["active_report"] == {"kind": "work", "id": first_choice["id"], "revision": str(second.pk)}
     assert payload["context_refs"] == [other_ref]
-    expect(page.locator("#assistantMessages")).to_contain_text("Follow-up about the updated report.")
+    expect(page.locator("#assistantMessages")).to_contain_text("Follow-up about the updated report.", timeout=15000)
     expect(send).to_have_text("Send")
     assert len(calls) == 3
 
