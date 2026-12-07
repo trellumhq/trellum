@@ -28,6 +28,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed
 
+- The integration harness uses Docker-assigned ports for managed S3 emulators and tears down selected profiles after successful or failed startup.
+
 - Clarification replies use the authorized visible report revision and preserve answers when report context cannot be resolved.
 
 - Replacing an exact private preview updates its saved link. Chat attachment controls wait for conversation restoration before accepting changes.

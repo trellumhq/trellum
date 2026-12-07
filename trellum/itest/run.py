@@ -156,16 +156,16 @@ def _compose(*args: str, env: dict) -> int:
     return subprocess.run(cmd, env=env).returncode
 
 
-def _ssh_port(env: dict) -> str:
+def _service_port(env: dict, service: str, container_port: str) -> str:
     """Read the allocated port instead of racing a probe against Docker's bind."""
     result = subprocess.run(
         ["docker", "compose", "-f", str(_COMPOSE_FILE), "-p", _COMPOSE_PROJECT,
-         "port", "ssh", "2222"],
+         "port", service, container_port],
         env=env, capture_output=True, text=True, check=True, timeout=30,
     )
     ports = {int(line.rsplit(":", 1)[1]) for line in result.stdout.splitlines() if line.strip()}
     if len(ports) != 1 or not 1 <= next(iter(ports)) <= 65535:
-        raise ValueError("Docker did not return one usable SSH port")
+        raise ValueError(f"Docker did not return one usable {service} port")
     return str(ports.pop())
 
 
@@ -185,8 +185,11 @@ def main() -> int:
         # Docker chooses and binds the port atomically. Explicit host ports
         # still work, and --no-docker keeps the external server's defaults.
         env["ITEST_SSH_PORT"] = "0"
+    if "minio" in services and not env.get("ITEST_MINIO_PORT"):
+        env["ITEST_MINIO_PORT"] = "0"
 
     started_containers = False
+    profile_args = []
 
     if services:
         if not _check_docker_available():
@@ -199,10 +202,9 @@ def main() -> int:
             )
             return 1
 
-        profiles = _profiles_for(services)
-        up_args = ["up", "-d", "--wait"]
-        for p in profiles:
-            up_args = ["--profile", p, *up_args]
+        for profile in _profiles_for(services):
+            profile_args.extend(["--profile", profile])
+        up_args = [*profile_args, "up", "-d", "--wait"]
         up_args += sorted(services)
 
         rc = _compose(*up_args, env=env)
@@ -212,17 +214,27 @@ def main() -> int:
                 f"services: {', '.join(sorted(services))}.",
                 file=sys.stderr,
             )
+            if not args.keep:
+                _compose(*profile_args, "down", "-v", env=env)
             return rc
         started_containers = True
 
     try:
         if "ssh" in services:
             try:
-                env["ITEST_SSH_PORT"] = _ssh_port(env)
+                env["ITEST_SSH_PORT"] = _service_port(env, "ssh", "2222")
             except (subprocess.SubprocessError, ValueError, IndexError) as exc:
                 print(f"itest/run.py: cannot discover the SSH host port: {exc}", file=sys.stderr)
                 return 1
             print(f"  SSH bastion host port: {env['ITEST_SSH_PORT']}", flush=True)
+        if "minio" in services:
+            try:
+                env["ITEST_MINIO_PORT"] = _service_port(env, "minio", "9000")
+            except (subprocess.SubprocessError, ValueError, IndexError) as exc:
+                print(f"itest/run.py: cannot discover the S3 host port: {exc}", file=sys.stderr)
+                return 1
+            env.setdefault("ITEST_MINIO_ENDPOINT", f"http://127.0.0.1:{env['ITEST_MINIO_PORT']}")
+            print(f"  S3 emulator host port: {env['ITEST_MINIO_PORT']}", flush=True)
 
         pytest_cmd = [
             sys.executable, "-m", "pytest", "-q",
@@ -233,11 +245,11 @@ def main() -> int:
         return subprocess.run(pytest_cmd, cwd=str(_ITEST_DIR), env=env).returncode
     finally:
         if started_containers and not args.keep:
-            _compose("down", "-v", env=env)
+            _compose(*profile_args, "down", "-v", env=env)
         elif started_containers and args.keep:
             print(
                 f"  (containers left running -- `docker compose -f {_COMPOSE_FILE} "
-                f"-p {_COMPOSE_PROJECT} down -v` to tear down)",
+                f"-p {_COMPOSE_PROJECT} {' '.join(profile_args)} down -v` to tear down)",
                 flush=True,
             )
 
