@@ -116,7 +116,7 @@ def test_runtime_lanes_partition_every_case_without_dropping_heavy_or_schema_tes
 
 
 def test_browser_shards_partition_frozen_cases_and_explicit_retries(monkeypatch, tmp_path):
-    from frozen_assertions import KNOWN, RENEWAL_NODE
+    from frozen_assertions import DELIVERY_NODE, KNOWN, RENEWAL_NODE, UPLOAD_NODE
 
     monkeypatch.setenv("TRELLUM_PREVIOUS_RELEASE", "v0.13.0")
 
@@ -127,6 +127,8 @@ def test_browser_shards_partition_frozen_cases_and_explicit_retries(monkeypatch,
         ],
         "browser-2": [
             *KNOWN["v0.13.0"],
+            UPLOAD_NODE,
+            DELIVERY_NODE,
             "apps/future_app/tests/test_schema.py::test_db[heavy]",
         ],
         "docker": [*sorted(previous_schema.DOCKER_HOST_TESTS),
@@ -159,6 +161,7 @@ def test_browser_shards_partition_frozen_cases_and_explicit_retries(monkeypatch,
     # when pytest does not call pytest_ignore_collect for their parent paths.
     assert selected("browser-1", [RENEWAL_NODE]) == [RENEWAL_NODE]
     assert selected("browser-2", [RENEWAL_NODE]) == []
+    assert selected("browser-2", [UPLOAD_NODE, DELIVERY_NODE]) == [UPLOAD_NODE, DELIVERY_NODE]
     assert selected("browser-2", list(KNOWN["v0.13.0"])) == list(KNOWN["v0.13.0"])
 
 
@@ -270,7 +273,7 @@ def test_frozen_renewal_requires_upgraded_retry_and_current_pass(frozen_report, 
     upgraded = frozen_report("upgraded", busy, known_failure)
     original = frozen_report("original", busy if original_hit_race else passed, known_failure)
     retry = frozen_report("retry", passed)
-    assert verifier.retry_node(release, verifier.failed_cases(upgraded)) == RENEWAL
+    assert verifier.retry_nodes(release, verifier.failed_cases(upgraded)) == [RENEWAL]
     nodes = verifier.confirmed(release, upgraded, original, retry)
     assert nodes == [RENEWAL, known_node]
     known_passed = (known_node, None, "", "")
@@ -284,7 +287,7 @@ def test_frozen_renewal_requires_upgraded_retry_and_current_pass(frozen_report, 
                       frozen_report("retry-skipped", (RENEWAL, "skipped", "", "")),
                       frozen_report("retry-extra", passed, known_passed),
                       frozen_report("retry-missing")):
-        with pytest.raises(ValueError, match="upgraded-schema renewal retry must pass"):
+        with pytest.raises(ValueError, match="upgraded-schema retry must pass"):
             verifier.confirmed(release, upgraded, original, bad_retry)
 
     with pytest.raises(ValueError, match="did not reproduce"):
@@ -303,7 +306,7 @@ def test_frozen_renewal_retry_is_limited_to_exact_release_node_and_trace(frozen_
     import frozen_assertions as verifier
 
     upgraded = frozen_report("upgraded", (node, "failure", message, trace))
-    assert verifier.retry_node(release, verifier.failed_cases(upgraded)) is None
+    assert verifier.retry_nodes(release, verifier.failed_cases(upgraded)) == []
     with pytest.raises(ValueError, match="Unknown frozen failure"):
         verifier.confirmed(release, upgraded, upgraded)
 
@@ -315,8 +318,163 @@ def test_frozen_renewal_rejects_other_original_schema_outcomes(frozen_report, ou
     upgraded = frozen_report("upgraded", (RENEWAL, "failure", BUSY, LOCK_TRACE))
     original = frozen_report("original", (RENEWAL, outcome, "ProgrammingError", "column does not exist"))
     retry = frozen_report("retry", (RENEWAL, None, "", ""))
-    with pytest.raises(ValueError, match="original-schema renewal result|test error"):
+    with pytest.raises(ValueError, match="original-schema race result|test error"):
         verifier.confirmed("v0.13.0", upgraded, original, retry)
+
+
+UPLOAD = (
+    "apps/reports/tests/test_registry_browser.py::test_developer_can_upload_and_replace_studio_file",
+    "failure",
+    'playwright._impl._errors.TimeoutError: Timeout 30000ms exceeded while waiting for event "filechooser"\n'
+    '=========================== logs ===========================\n'
+    'waiting for event "filechooser"\n'
+    '============================================================',
+    """
+                    upload = budget.get_by_label("Upload", exact=False)
+                    upload.focus()
+>                   with page.expect_file_chooser() as chooser:
+
+apps/reports/tests/test_registry_browser.py:160:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+/tmp/previous-venv/lib/python3.12/site-packages/playwright/_impl/_sync_base.py:85: in __exit__
+    self._event.value
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+>           raise exception
+E           playwright._impl._errors.TimeoutError: Timeout 30000ms exceeded while waiting for event "filechooser"
+
+/tmp/previous-venv/lib/python3.12/site-packages/playwright/_impl/_sync_base.py:59: TimeoutError""",
+)
+DELIVERY = (
+    "apps/reports/tests/test_delivery_drawer_browser.py::"
+    "test_close_reopen_invalidates_old_recipient_read_and_closes_popovers[webkit]",
+    "failure",
+    'AssertionError: Locator expected to be enabled\nActual value: None\nError: element(s) not found \n'
+    'Call log:\n  - Expect "to_be_enabled" with timeout 5000ms\n'
+    '  - waiting for locator("#rdwFormWrap button[type=submit]")\n\nAria snapshot:\n'
+    '- button "First report"\n- button "Second report"\n- dialog "Deliveries":\n'
+    '  - heading "Deliveries" [level=2]\n  - text: first\n  - button "Close": ×\n'
+    '  - heading "Scheduled delivery" [level=3]\n'
+    '  - text: Daily at 09:37 America/New_York On Saved recipients\n  - button "Edit"\n'
+    '[+4 more lines; full report in element text]',
+    """
+browser = <Browser type=<BrowserType name=webkit executable_path=/ms-playwright/webkit-2336/pw_run.sh> version=26.5>
+
+        page.evaluate('ReportDelivery.close()')
+        behavior['hold_members'].clear()
+>       edit(page)
+
+apps/reports/tests/test_delivery_drawer_browser.py:301:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+>       expect(page.locator("#rdwFormWrap button[type=submit]")).to_be_enabled()
+E       AssertionError: Locator expected to be enabled
+E       Actual value: None
+E       Error: element(s) not found\x20
+E       Call log:
+E         - Expect "to_be_enabled" with timeout 5000ms
+E         - waiting for locator("#rdwFormWrap button[type=submit]")
+E
+E       Aria snapshot:
+E       - dialog "Deliveries":
+E         - heading "Scheduled delivery" [level=3]
+E         - text: Daily at 09:37 America/New_York On Saved recipients
+E         - button "Edit"
+
+apps/reports/tests/test_delivery_drawer_browser.py:97: AssertionError""",
+)
+
+
+@pytest.mark.parametrize("race", [UPLOAD, DELIVERY], ids=["upload", "delivery"])
+@pytest.mark.parametrize("same_baseline_failure", [True, False])
+def test_frozen_browser_race_qualifies_with_exact_retry_and_baseline(frozen_report, race, same_baseline_failure):
+    import frozen_assertions as verifier
+
+    node = race[0]
+    passed = (node, None, "", "")
+    upgraded = frozen_report("upgraded", race)
+    original = frozen_report("original", race if same_baseline_failure else passed)
+    retry = frozen_report("retry", passed)
+    assert verifier.retry_nodes("v0.13.0", verifier.failed_cases(upgraded)) == [node]
+    assert verifier.confirmed("v0.13.0", upgraded, original, retry) == [node]
+    verifier.require_current([node], frozen_report("current", passed))
+
+
+@pytest.mark.parametrize(("race", "field", "old", "new"), [
+    (UPLOAD, 0, "studio_file", "studio_file_other"),
+    (UPLOAD, 2, '"filechooser"', '"response"'),
+    (UPLOAD, 2, "playwright._impl._errors.TimeoutError:", "ProgrammingError: column does not exist:"),
+    (UPLOAD, 3, ":160:", ":162:"),
+    (UPLOAD, 3, ":59: TimeoutError", ":60: TimeoutError"),
+    (UPLOAD, 3, "expect_file_chooser()", "expect_response()"),
+    (DELIVERY, 0, "[webkit]", "[chromium]"),
+    (DELIVERY, 3, "name=webkit", "name=chromium"),
+    (DELIVERY, 2, "Actual value: None", "Actual value: disabled"),
+    (DELIVERY, 2, "Error: element(s) not found", "Error: permission denied"),
+    (DELIVERY, 2, "#rdwFormWrap", "#otherForm"),
+    (DELIVERY, 3, ":301:", ":311:"),
+    (DELIVERY, 3, ":97: AssertionError", ":98: AssertionError"),
+    (DELIVERY, 3, "hold_members'].clear()", "hold_members'].add('first')"),
+    (DELIVERY, 3, "heading \"Scheduled delivery\"", "heading \"Permission denied\""),
+], ids=[
+    "upload-other-node", "upload-response-timeout", "upload-schema-error", "upload-call-site",
+    "upload-playwright-line", "upload-other-phase", "delivery-chromium-node", "delivery-chromium-trace", "delivery-disabled",
+    "delivery-permission", "delivery-other-form", "delivery-call-site", "delivery-helper-line",
+    "delivery-other-phase", "delivery-no-schedule",
+])
+def test_frozen_browser_race_rejects_mismatched_fingerprints(frozen_report, race, field, old, new):
+    import frozen_assertions as verifier
+
+    wrong = list(race)
+    assert old in wrong[field]
+    wrong[field] = wrong[field].replace(old, new)
+    node = race[0]
+    upgraded = frozen_report("upgraded", race)
+    mismatch = frozen_report("mismatch", wrong)
+    retry = frozen_report("retry", (node, None, "", ""))
+    assert verifier.retry_nodes("v0.13.0", verifier.failed_cases(mismatch)) == []
+    assert verifier.retry_nodes("v0.13.1", verifier.failed_cases(upgraded)) == []
+    with pytest.raises(ValueError, match="Unknown frozen failure"):
+        verifier.confirmed("v0.13.0", mismatch, mismatch)
+    with pytest.raises(ValueError, match="original-schema race result|exactly the failing"):
+        verifier.confirmed("v0.13.0", upgraded, mismatch, retry)
+
+
+def test_frozen_races_require_exact_junit_coverage_when_combined(frozen_report):
+    import frozen_assertions as verifier
+
+    release = "v0.13.0"
+    known = (
+        "apps/core/tests/test_startup_imports.py::test_web_and_worker_startup_do_not_load_pandas",
+        "failure", "loaded at startup: pandas,numpy; assert 'pandas,numpy' == ''",
+        "apps/core/tests/test_startup_imports.py:43: AssertionError",
+    )
+    races = ((RENEWAL, "failure", BUSY, LOCK_TRACE), UPLOAD, DELIVERY)
+    passes = [(row[0], None, "", "") for row in races]
+    known_passed = (known[0], None, "", "")
+    upgraded = frozen_report("upgraded", *races, known)
+    retry = frozen_report("retry", *passes)
+    original = frozen_report("original", races[0], passes[1], DELIVERY, known)
+    assert verifier.retry_nodes(release, verifier.failed_cases(upgraded)) == sorted(row[0] for row in races)
+    nodes = verifier.confirmed(release, upgraded, original, retry)
+    assert nodes == sorted([*(row[0] for row in races), known[0]])
+    verifier.require_current(nodes, frozen_report("current", *passes, known_passed))
+
+    extra = ("apps/tests/test_extra.py::test_extra", None, "", "")
+    for rows in ([passes[0], passes[1]], [*passes, extra], [*passes, passes[2]]):
+        with pytest.raises(ValueError):
+            verifier.confirmed(release, upgraded, original, frozen_report("wrong-retry", *rows))
+        with pytest.raises(ValueError):
+            verifier.confirmed(release, upgraded, frozen_report("wrong-original", known, *rows), retry)
+        with pytest.raises(ValueError):
+            verifier.require_current(nodes, frozen_report("wrong-current", known_passed, *rows))
+
+    for outcome in ("failure", "skipped", "error"):
+        bad = (DELIVERY[0], outcome, "ProgrammingError: column does not exist", "")
+        with pytest.raises(ValueError):
+            verifier.confirmed(release, upgraded, original, frozen_report("bad-retry", *passes[:2], bad))
+        with pytest.raises(ValueError):
+            verifier.confirmed(release, upgraded, frozen_report("bad-original", known, *passes[:2], bad), retry)
+        with pytest.raises(ValueError):
+            verifier.require_current(nodes, frozen_report("bad-current", known_passed, *passes[:2], bad))
 
 
 def test_frozen_http_fixture_runs_before_its_collection_time_deadline(monkeypatch):

@@ -145,6 +145,8 @@ def test_developer_can_upload_and_replace_studio_file(
     )
     base = f"{live_server.url}/s/{org.slug}/{studio_tree.slug}"
     with open_page(live_server, login(member)) as page:
+        # Keep interception enabled: per-action listeners can race native Enter.
+        page.on("filechooser", lambda chooser: None)
         page.goto(base + "/operations")
         expect(page.locator("#dsBody")).to_be_visible()
         budget = page.locator("#dsBody tbody tr").filter(has=page.locator(".ds-name", has_text="budget"))
@@ -152,11 +154,13 @@ def test_developer_can_upload_and_replace_studio_file(
         expect(budget.locator(".ds-upload-input")).to_have_count(1)
         expect(shared.locator(".ds-upload-input")).to_have_count(0)
         expect(budget.get_by_role("link", name="Configure")).to_have_count(0)
+        upload = budget.get_by_label("Upload", exact=False)
+        upload.focus()
         # The same control and endpoint handle both a first file and its replacement.
         for contents in (b"value\noriginal\n", b"value\nreplacement\n"):
+            previous_input = upload.element_handle()
+            expect(upload).to_be_focused()
             with page.expect_response(lambda response: response.url == base + "/api/datasources/budget/upload") as uploaded:
-                upload = budget.get_by_label("Upload", exact=False)
-                upload.focus()
                 with page.expect_file_chooser() as chooser:
                     page.keyboard.press("Enter")
                 chooser.value.set_files({
@@ -164,7 +168,12 @@ def test_developer_can_upload_and_replace_studio_file(
                 })
             assert uploaded.value.status == 200
             assert uploaded.value.json()["ok"] is True
+            # A POST response precedes the source refresh. Exercise the next key
+            # only after the replacement input has inherited keyboard focus.
+            page.wait_for_function("input => !input.isConnected", arg=previous_input)
+            expect(upload).to_be_focused()
             download = page.request.get(base + "/api/datasources/budget/download")
             assert download.status == 200
             assert download.body() == contents
             expect(budget.locator(".ds-upload-input")).to_have_count(1)
+            expect(budget.get_by_role("button", name="Download")).to_be_visible()
