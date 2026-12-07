@@ -159,8 +159,10 @@ def test_impact_measured_bytes_exclude_unused_reservations(org, org_admin, studi
 
 
 @pytest.mark.parametrize('unmeasured', ['session', 'organization'])
-def test_impact_partial_accounting_stays_unknown(org, org_admin, studio, unmeasured):
+@pytest.mark.parametrize('resume_checkpoint', [False, True])
+def test_impact_partial_accounting_stays_unknown(org, org_admin, studio, unmeasured, resume_checkpoint):
     from apps.assistant.models import ChatStorageLedger
+    from apps.assistant.retention import MaintenanceDeadline
 
     session = AssistantSession.objects.create(org=org, user=org_admin, studio=studio)
     AssistantSession.objects.filter(pk=session.pk).update(updated_at=timezone.now()-timedelta(days=90))
@@ -169,8 +171,20 @@ def test_impact_partial_accounting_stays_unknown(org, org_admin, studio, unmeasu
     else:
         ChatStorageLedger.objects.filter(pk=org.pk).update(complete=False)
     job = prepare(org, org_admin)
-    tick(job.pk)
-    job.refresh_from_db()
+    if resume_checkpoint:
+        with patch('apps.assistant.retention_impact._process_chat_page', side_effect=MaintenanceDeadline):
+            tick(job.pk)
+        job.refresh_from_db()
+        assert job.state == 'running' and job.examined == 0 and job.summary == {} and job.lease_until
+    # Each tick is time-bounded; a busy worker may checkpoint before measuring.
+    for _ in range(10):
+        resume_at = job.lease_until + timedelta(seconds=1) if job.lease_until else timezone.now()
+        with patch('django.utils.timezone.now', return_value=resume_at):
+            tick(job.pk)
+        job.refresh_from_db()
+        if job.state == 'ready':
+            break
+    assert job.state == 'ready' and job.examined == 1, (job.state, job.examined, job.summary)
     assert job.summary['unknown_byte_sessions'] == 1
     assert not job.summary.get('known_logical_bytes')
     assert not job.summary.get('known_byte_sessions')
