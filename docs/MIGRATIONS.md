@@ -192,8 +192,16 @@ the host filesystem paths and loopback ports the real-daemon tests need.
 Diagnose environment or existing test failures separately before classifying
 a failed job as a schema incompatibility.
 
-A release's tests are frozen with its tag, so a timing flake fixed on `main` keeps
-failing here until the next release. List such a test under its tag in
-`FROZEN_RELEASE_FLAKES` in `.github/workflows/previous_schema.py`; the entry
-stops applying once a newer release becomes the previous one. Never list a
-failure that could be a schema incompatibility.
+The gate compares known frozen assertions against the original schema and
+requires the corresponding current-code tests to pass. For `v0.13.0`,
+`frozen_assertions.py` also recognizes three specific races by test node and
+failure traceback. These are renewal's `ReviewBusy` lock, the developer's
+Operations file chooser timeout, and the missing submit control when
+reopening the delivery drawer in WebKit. Each matching failure gets one
+retry in a fresh pytest process on the upgraded schema. That run must
+report a pass for exactly the selected retry nodes. The original-schema
+run must report every initially failed node and may pass a race case or
+reproduce its recognized signature. Every initially failed node must then
+pass with current code. The initial result stays in the job log and in
+the lane's sanitized JUnit artifacts. The race rules apply only when the
+previous release is `v0.13.0`. Unexpected failures still block the gate.

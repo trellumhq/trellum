@@ -37,6 +37,68 @@ KNOWN = {"v0.13.0": release_cases()}
 RENEWAL_PATH = "apps/assistant/tests/test_source_confirmation_browser.py"
 RENEWAL_NODE = f"{RENEWAL_PATH}::test_renewal_recovery_waits_for_matching_new_review"
 REVIEW_BUSY = "apps.assistant.source_review.ReviewBusy: Private review storage is busy; retry later."
+UPLOAD_PATH = "apps/reports/tests/test_registry_browser.py"
+UPLOAD_NODE = f"{UPLOAD_PATH}::test_developer_can_upload_and_replace_studio_file"
+FILE_CHOOSER_TIMEOUT = (
+    'playwright._impl._errors.TimeoutError: Timeout 30000ms exceeded while waiting for event "filechooser"\n'
+    '=========================== logs ===========================\n'
+    'waiting for event "filechooser"\n'
+    '============================================================'
+)
+DELIVERY_PATH = "apps/reports/tests/test_delivery_drawer_browser.py"
+DELIVERY_NODE = f"{DELIVERY_PATH}::test_close_reopen_invalidates_old_recipient_read_and_closes_popovers[webkit]"
+DELIVERY_ASSERTION = (
+    'AssertionError: Locator expected to be enabled\n'
+    'Actual value: None\n'
+    'Error: element(s) not found \n'
+    'Call log:\n'
+    '  - Expect "to_be_enabled" with timeout 5000ms\n'
+    '  - waiting for locator("#rdwFormWrap button[type=submit]")\n\n'
+    'Aria snapshot:\n'
+)
+
+
+def upload_chooser_race(case):
+    failure = case.find("failure")
+    if failure is None or case.find("skipped") is not None or failure.get("message") != FILE_CHOOSER_TIMEOUT:
+        return False
+    trace = failure.text or ""
+    # This frozen test launches Chromium. The chooser wait occurs after the
+    # focus call and before the test checks the upload response.
+    return (
+        '\n                    upload = budget.get_by_label("Upload", exact=False)\n'
+        '                    upload.focus()\n'
+        '>                   with page.expect_file_chooser() as chooser:\n\n'
+        f'{UPLOAD_PATH}:160:' in trace
+        and 'playwright/_impl/_sync_base.py:85: in __exit__\n    self._event.value\n' in trace
+        and trace.rstrip().endswith("playwright/_impl/_sync_base.py:59: TimeoutError")
+    )
+
+
+def delivery_drawer_race(case):
+    failure = case.find("failure")
+    if failure is None or case.find("skipped") is not None:
+        return False
+    # Pytest truncates long JUnit message attributes. The full traceback still
+    # shows the saved schedule and Edit button in the reopened drawer.
+    message = failure.get("message", "")
+    trace = failure.text or ""
+    return (
+        message.startswith(DELIVERY_ASSERTION)
+        and "browser = <Browser type=<BrowserType name=webkit " in trace
+        and "        page.evaluate('ReportDelivery.close()')\n"
+        "        behavior['hold_members'].clear()\n"
+        ">       edit(page)\n\n"
+        f"{DELIVERY_PATH}:301:" in trace
+        and '>       expect(page.locator("#rdwFormWrap button[type=submit]")).to_be_enabled()\n'
+        'E       AssertionError: Locator expected to be enabled\n'
+        'E       Actual value: None\n'
+        'E       Error: element(s) not found \n' in trace
+        and '\nE         - heading "Scheduled delivery" [level=3]\n'
+        'E         - text: Daily at 09:37 America/New_York On Saved recipients\n'
+        'E         - button "Edit"\n' in trace
+        and trace.rstrip().endswith(f"{DELIVERY_PATH}:97: AssertionError")
+    )
 
 
 def renewal_lock_race(case):
@@ -55,11 +117,20 @@ def renewal_lock_race(case):
     )
 
 
-def retry_node(release, failures):
-    case = failures.get(RENEWAL_NODE)
-    if release == "v0.13.0" and case is not None and renewal_lock_race(case):
-        return RENEWAL_NODE
-    return None
+RETRY_RACES = {
+    "v0.13.0": {
+        RENEWAL_NODE: renewal_lock_race,
+        UPLOAD_NODE: upload_chooser_race,
+        DELIVERY_NODE: delivery_drawer_race,
+    }
+}
+
+
+def retry_nodes(release, failures):
+    return sorted(
+        node for node, matches in RETRY_RACES.get(release, {}).items()
+        if node in failures and matches(failures[node])
+    )
 
 
 def cases(report):
@@ -85,22 +156,22 @@ def confirmed(release, upgraded, original, upgraded_retry=None):
     baseline = cases(original)
     if set(failures) != set(baseline):
         raise ValueError("Original-schema run must contain exactly the failing upgraded-schema tests")
-    renewal_retry = retry_node(release, failures)
-    if renewal_retry:
-        if upgraded_retry is None or not passed_cases([renewal_retry], upgraded_retry):
-            raise ValueError(f"The single upgraded-schema renewal retry must pass: {renewal_retry}")
-        original_case = baseline[renewal_retry]
-        if (original_case.find("skipped") is not None
-                or (original_case.find("failure") is not None and not renewal_lock_race(original_case))):
-            raise ValueError(f"Unexpected original-schema renewal result: {renewal_retry}")
-        original_result = "passed" if original_case.find("failure") is None else "hit the same ReviewBusy race"
-        print(f"Frozen renewal: initial upgraded run hit ReviewBusy, upgraded retry passed, "
-              f"original run {original_result}.", file=sys.stderr)
+    retries = retry_nodes(release, failures)
+    if retries:
+        if upgraded_retry is None or not passed_cases(retries, upgraded_retry):
+            raise ValueError(f"Every upgraded-schema retry must pass: {', '.join(retries)}")
     elif upgraded_retry is not None:
         raise ValueError("Unexpected upgraded-schema retry report")
 
     for node in failures:
-        if node == renewal_retry:
+        if node in retries:
+            original_case = baseline[node]
+            original_failed = original_case.find("failure") is not None
+            if (original_case.find("skipped") is not None
+                    or (original_failed and not RETRY_RACES[release][node](original_case))):
+                raise ValueError(f"Unexpected original-schema race result: {node}")
+            original_result = "hit the same race" if original_failed else "passed"
+            print(f"Frozen race {node}: upgraded retry passed, original run {original_result}.", file=sys.stderr)
             continue
         if node not in known:
             raise ValueError(f"Unknown frozen failure: {node}")
@@ -140,11 +211,11 @@ if __name__ == "__main__":
     if sys.argv[1] == "--failed":
         print("\n".join(sorted(failed_cases(sys.argv[2]))))
         sys.exit(0)
-    if sys.argv[1] == "--retry-node":
+    if sys.argv[1] == "--retry-nodes":
         release, upgraded = sys.argv[2:]
-        node = retry_node(release, failed_cases(upgraded))
-        if node:
-            print(node)
+        nodes = retry_nodes(release, failed_cases(upgraded))
+        if nodes:
+            print("\n".join(nodes))
         sys.exit(0)
 
     parser = argparse.ArgumentParser()

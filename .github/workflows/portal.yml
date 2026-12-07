@@ -679,7 +679,7 @@ jobs:
           # point is the schema this upgrade produced, not a clean install.
           PYTEST_ADDOPTS: "--reuse-db"
           TRELLUM_PREVIOUS_SCHEMA_TEST_DB: test_trellum_portal
-          # Selects that release's known timing flakes in previous_schema.py.
+          # Selects the frozen test and qualification rules for this tag.
           TRELLUM_PREVIOUS_RELEASE: ${{ steps.prev.outputs.tag }}
         run: |
           set -e
@@ -705,12 +705,13 @@ jobs:
           check="$GITHUB_WORKSPACE/.github/workflows/frozen_assertions.py"
           python "$check" --failed /tmp/upgraded.xml >/tmp/frozen-failed-cases
           retry_args=()
-          retry_node="$(python "$check" --retry-node "$TRELLUM_PREVIOUS_RELEASE" /tmp/upgraded.xml)"
-          if [ -n "$retry_node" ]; then
-            # Keep the initial failure visible. Retry only the recognized lock
-            # race in a fresh process against this lane's migrated database.
-            echo "Frozen suite failed with the known ReviewBusy race. Retrying $retry_node on the upgraded schema."
-            /tmp/previous-venv/bin/python -m pytest -p previous_schema "$retry_node" \
+          python "$check" --retry-nodes "$TRELLUM_PREVIOUS_RELEASE" /tmp/upgraded.xml >/tmp/frozen-retry-cases
+          if [ -s /tmp/frozen-retry-cases ]; then
+            # Keep the initial report and retry each matched race once against
+            # this lane's migrated database in a fresh pytest process.
+            echo "Retrying these recognized frozen races on the upgraded schema:"
+            cat /tmp/frozen-retry-cases
+            /tmp/previous-venv/bin/python -m pytest -p previous_schema @/tmp/frozen-retry-cases \
               -q -m "not docker_sandbox" --previous-schema-lane "${{ matrix.lane }}" \
               --junitxml=/tmp/upgraded-retry.xml
             retry_args=(--upgraded-retry /tmp/upgraded-retry.xml)
@@ -730,6 +731,25 @@ jobs:
           TRELLUM_TEST_DB_NAME=test_current_ui /tmp/current-venv/bin/python -m pytest \
             -q @/tmp/current-ui-cases --junitxml=/tmp/current-ui.xml
           python "$check" "$TRELLUM_PREVIOUS_RELEASE" /tmp/upgraded.xml /tmp/original.xml /tmp/current-ui.xml "${retry_args[@]}"
+
+      - name: Summarize migration test evidence
+        if: always() && steps.prev.outputs.tag != ''
+        run: |
+          for run in upgraded upgraded-retry original current-ui; do
+            if [ -f "/tmp/$run.xml" ]; then
+              python .github/workflows/test_summary.py --junit "/tmp/$run.xml" \
+                --out-dir "$RUNNER_TEMP/migration-evidence/$run" --title "Migration tests ($run)"
+            fi
+          done
+
+      - name: Keep sanitized migration test evidence
+        if: always() && steps.prev.outputs.tag != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: migration-evidence-${{ matrix.lane }}
+          path: ${{ runner.temp }}/migration-evidence/
+          if-no-files-found: ignore
+          retention-days: 7
 
   django-e2e:
     needs: changes
