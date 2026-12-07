@@ -58,7 +58,7 @@ def test_role_and_source_scope_desktop(org, studio_tree, make_user, login, org_a
             for version, html in versions.items():
                 page.set_content(html, wait_until="load")
                 page.add_style_tag(content="*,*::before,*::after{animation:none!important;transition:none!important}")
-                page.wait_for_timeout(50)
+                page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                 page.screenshot(path=str(CAPTURES / f"{name}-{version}-{page.viewport_size['width']}.png"), full_page=True)
         page.set_content(screens["members"]["candidate"], wait_until="load")
