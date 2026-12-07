@@ -182,6 +182,13 @@ jobs:
         # by the runner user, so git refuses it as dubious ownership.
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
+      - name: Isolate the installed preview test package
+        # Native preview fixtures use the virtualenv's site-packages layout.
+        run: |
+          python -m venv --without-pip "$RUNNER_TEMP/portal-unit-python"
+          python -m pip --python "$RUNNER_TEMP/portal-unit-python/bin/python" install --upgrade pip
+          echo "$RUNNER_TEMP/portal-unit-python/bin" >> "$GITHUB_PATH"
+
       - name: Install dependencies
         run: |
           python -c "import sys; assert sys.version_info[:2] == (3, 12), sys.version"
