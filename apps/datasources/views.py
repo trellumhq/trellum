@@ -804,11 +804,11 @@ def _saved_response(request, ds, studio=None, *, configured=False, redirect_to=N
 
 
 def _source_supports_ai(st_type: str, fields: dict) -> bool:
-    from apps.assistant.source_models import SUPPORTED_ASSISTANT_TYPES
+    from apps.assistant.source_models import SQL_SOURCE_TYPES, SUPPORTED_ASSISTANT_TYPES
 
     if st_type not in SUPPORTED_ASSISTANT_TYPES:
         return False
-    if st_type == "postgres" and any(fields.get(k) for k in SSH_FIELDS):
+    if st_type in SQL_SOURCE_TYPES and any(fields.get(k) for k in SSH_FIELDS):
         return False
     return True
 
@@ -881,11 +881,11 @@ def _ai_access_summaries(request, rows, *, studio) -> list[dict]:
             r.update(ai_badge="", ai_label="—", ai_detail="", ai_url="")
             continue
         if studio is None:
-            r["ai_url"] = f"/orgs/{request.org.slug}/settings/datasources/{quote(ds.name, safe='')}/edit#ai-access"
+            r["ai_url"] = f"/orgs/{request.org.slug}/settings/assistant/sources?source={ds.pk}"
             p = org_policies.get(ds.pk)
             if p and p.enabled:
                 sc = studio_grant_counts.get(ds.pk, 0)
-                detail = _principal_counts_label(p.user_count, p.group_count)
+                detail = "Everyone in this organization" if p.all_members else _principal_counts_label(p.user_count, p.group_count)
                 if sc:
                     detail += f" · {sc} studio{'s' if sc != 1 else ''}"
                 if not supported:
@@ -896,16 +896,16 @@ def _ai_access_summaries(request, rows, *, studio) -> list[dict]:
                 r.update(ai_badge="", ai_label="Not approved" if supported else "Unsupported", ai_detail="")
         else:
             if ds.studio_id == studio.pk:
-                r["ai_url"] = f"/s/{request.org.slug}/{studio.slug}/settings/datasources/{quote(ds.name, safe='')}/edit#ai-access"
+                r["ai_url"] = f"/s/{request.org.slug}/{studio.slug}/settings/assistant/sources?source={ds.pk}"
             else:
-                r["ai_url"] = f"/s/{request.org.slug}/{studio.slug}/settings/assistant-sources?source={ds.pk}"
+                r["ai_url"] = f"/s/{request.org.slug}/{studio.slug}/settings/assistant/sources?source={ds.pk}"
             g = studio_grants.get(ds.pk)
             p = org_policies.get(ds.pk) if ds.studio_id is None else None
             if not supported:
                 r.update(
                     ai_badge="warn" if (g and g.enabled) else "",
                     ai_label="Unsupported",
-                    ai_detail=_principal_counts_label(g.user_count, g.group_count) if (g and g.enabled) else "",
+                    ai_detail=("Everyone in this studio" if g.all_members else _principal_counts_label(g.user_count, g.group_count)) if (g and g.enabled) else "",
                 )
             elif ds.studio_id is None and (p is None or not p.enabled):
                 r.update(
@@ -917,7 +917,7 @@ def _ai_access_summaries(request, rows, *, studio) -> list[dict]:
                 r.update(
                     ai_badge="ok",
                     ai_label="Enabled",
-                    ai_detail=_principal_counts_label(g.user_count, g.group_count),
+                    ai_detail=("Everyone in this studio" if g.all_members else _principal_counts_label(g.user_count, g.group_count)),
                 )
             else:
                 r.update(
@@ -981,9 +981,9 @@ def _ai_access_summaries(request, rows, *, studio) -> list[dict]:
     for req in pending_rows:
         ds = req.datasource
         configure_url = (
-            f"/orgs/{request.org.slug}/settings/datasources/{quote(ds.name, safe='')}/edit?approve_request={req.pk}#ai-access"
+            f"/orgs/{request.org.slug}/settings/assistant/sources?source={ds.pk}&approve_request={req.pk}"
             if (ds.studio_id is None and request.org_roles.is_org_admin)
-            else f"/s/{request.org.slug}/{req.studio.slug}/settings/datasources/{quote(ds.name, safe='')}/edit?approve_request={req.pk}#ai-access"
+            else f"/s/{request.org.slug}/{req.studio.slug}/settings/assistant/sources?source={ds.pk}&approve_request={req.pk}"
         )
         decide_url = (
             f"/orgs/{request.org.slug}/settings/datasources/access-requests/{req.pk}/decide"
@@ -994,9 +994,9 @@ def _ai_access_summaries(request, rows, *, studio) -> list[dict]:
         blocked_reason = ""
         if studio is None:
             pol = req_policies.get(ds.pk)
-            if pol is not None and not pol.enabled and (pol.user_count or pol.group_count):
+            if pol is not None and not pol.enabled and (pol.all_members or pol.user_count or pol.group_count):
                 blocked_reason = "Disabled org policy has existing people or groups; review and re-enable below."
-                configure_url = f"/orgs/{request.org.slug}/settings/datasources/{quote(ds.name, safe='')}/edit?approve_request={req.pk}#ai-access"
+                configure_url = f"/orgs/{request.org.slug}/settings/assistant/sources?source={ds.pk}&approve_request={req.pk}"
             else:
                 can_quick_approve = True
         else:
@@ -1006,21 +1006,21 @@ def _ai_access_summaries(request, rows, *, studio) -> list[dict]:
                 covered = bool(
                     pol is not None
                     and pol.enabled
-                    and ((ds.pk, req.requester_id) in policy_user_pairs or (user_group_map.get(req.requester_id, set()) & pol_groups))
+                    and (pol.all_members or (ds.pk, req.requester_id) in policy_user_pairs or (user_group_map.get(req.requester_id, set()) & pol_groups))
                 )
                 if covered:
                     can_quick_approve = True
                 else:
                     blocked_reason = "Requires Org Admin approval"
-                    configure_url = f"/orgs/{request.org.slug}/settings/datasources/{quote(ds.name, safe='')}/edit?approve_request={req.pk}#ai-access" if request.org_roles.is_org_admin else ""
+                    configure_url = f"/orgs/{request.org.slug}/settings/assistant/sources?source={ds.pk}&approve_request={req.pk}" if request.org_roles.is_org_admin else ""
             else:
                 can_quick_approve = True
             if can_quick_approve:
                 grant = studio_grants.get(ds.pk)
-                if grant is not None and not grant.enabled and (grant.user_count or grant.group_count):
+                if grant is not None and not grant.enabled and (grant.all_members or grant.user_count or grant.group_count):
                     can_quick_approve = False
                     blocked_reason = "Disabled grant has existing people or groups; review and re-enable before approving."
-                    configure_url = f"/s/{request.org.slug}/{req.studio.slug}/settings/datasources/{quote(ds.name, safe='')}/edit?approve_request={req.pk}#ai-access"
+                    configure_url = f"/s/{request.org.slug}/{req.studio.slug}/settings/assistant/sources?source={ds.pk}&approve_request={req.pk}"
         out.append({
             "req": req,
             "decide_url": decide_url,

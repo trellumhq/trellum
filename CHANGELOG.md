@@ -10,6 +10,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 ### Added
 
 - AI settings includes organization and studio source data access, with every connection listed and its Chat setup requirements explained. Administrators can open the same settings from Chat access cards.
+- Source access offers an explicit Everyone audience for current and future studio members, and Everyone in organization approval policies. Existing sources retain their selected audiences. Data sources has a prominent Manage AI access action and direct links for each source.
 - Chat can run bounded, read-only analytical SQL through MySQL, Vertica, ClickHouse, SQL Server, Redshift, Trino, Databricks, Snowflake, BigQuery, SQLite and DuckDB connections, using connector-specific authorization and SQL dialect checks.
 
 ### Fixed

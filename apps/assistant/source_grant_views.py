@@ -48,7 +48,7 @@ def _parse_approve_request(raw_id, **filters):
 def _has_existing_principals(policy_or_grant) -> bool:
     return bool(
         policy_or_grant is not None
-        and (policy_or_grant.users.exists() or policy_or_grant.groups.exists())
+        and (policy_or_grant.all_members or policy_or_grant.users.exists() or policy_or_grant.groups.exists())
     )
 
 
@@ -82,9 +82,22 @@ def _requester_covered_by(user_id: int, users, groups) -> bool:
 
 
 def _requester_covered_by_policy(user_id: int, policy: OrgSourcePolicy) -> bool:
+    if policy.all_members:
+        return True
     if policy.users.filter(pk=user_id).exists():
         return True
     return PermissionGroupMembership.objects.filter(user_id=user_id, group__org_source_policies=policy).exists()
+
+
+def _policy_requester_ids(policy, user_ids):
+    if policy is None or not policy.enabled:
+        return set()
+    if policy.all_members:
+        return set(user_ids)
+    direct = set(policy.users.filter(pk__in=user_ids).values_list("pk", flat=True))
+    return direct | set(PermissionGroupMembership.objects.filter(
+        user_id__in=user_ids, group__org_source_policies=policy,
+    ).values_list("user_id", flat=True))
 
 
 def _ensure_studio_grant_for_user(studio, ds: DataSource, user, *, request, lock_studio: bool = False) -> SourceReadGrant:
@@ -111,7 +124,7 @@ def _ensure_studio_grant_for_user(studio, ds: DataSource, user, *, request, lock
             grant.relations = targets
         grant.revision += 1
         grant.save()
-        covered = grant.users.filter(pk=user.pk).exists() or PermissionGroupMembership.objects.filter(
+        covered = grant.all_members or grant.users.filter(pk=user.pk).exists() or PermissionGroupMembership.objects.filter(
             user=user, group__source_read_grants=grant
         ).exists()
         if not covered:
@@ -205,6 +218,7 @@ def settings_page(request, org_slug, studio_slug):
                 else:
                     current = current or SourceReadGrant(studio=studio, datasource=ds, revision=0)
                     current.enabled = data["enabled"]
+                    current.all_members = data.get("audience") == "everyone"
                     current.relations = source_wildcard_targets(ds.type)
                     current.revision += 1
                     preserve_missing_ceiling_principals = (
@@ -226,6 +240,7 @@ def settings_page(request, org_slug, studio_slug):
                         revision=current.revision,
                         source_id=current.datasource_id,
                         enabled=current.enabled,
+                        all_members=bool(current.all_members),
                     )
                     if current.enabled:
                         pending_to_check = list(
@@ -233,9 +248,11 @@ def settings_page(request, org_slug, studio_slug):
                             .filter(studio=studio, datasource=ds, status=SourceAccessRequest.PENDING)
                             .order_by("created_at")[:50]
                         )
+                        allowed_requesters = (_policy_requester_ids(policy, [r.requester_id for r in pending_to_check])
+                                              if ds.studio_id is None else {r.requester_id for r in pending_to_check})
                         now = timezone.now()
                         for req in pending_to_check:
-                            if _requester_covered_by(req.requester_id, data["users"], data["groups"]):
+                            if req.requester_id in allowed_requesters and (current.all_members or _requester_covered_by(req.requester_id, data["users"], data["groups"])):
                                 req.status = SourceAccessRequest.APPROVED
                                 req.decided_by = request.user
                                 req.decided_at = now
@@ -298,16 +315,7 @@ def settings_page(request, org_slug, studio_slug):
     org_user_ids: set[int] = set()
     if pending_rows and selected_ds is not None and selected_ds.studio_id is None and form.org_policy and form.org_policy.enabled:
         req_uids = [r.requester_id for r in pending_rows]
-        org_user_ids.update(
-            OrgSourcePolicy.users.through.objects.filter(
-                orgsourcepolicy=form.org_policy, user_id__in=req_uids
-            ).values_list("user_id", flat=True)
-        )
-        org_user_ids.update(
-            PermissionGroupMembership.objects.filter(
-                user_id__in=req_uids, group__org_source_policies=form.org_policy
-            ).values_list("user_id", flat=True)
-        )
+        org_user_ids = _policy_requester_ids(form.org_policy, req_uids)
     pending_requests = []
     for req in pending_rows:
         configure_url = f"{base}?source={selected_ds.pk}&approve_request={req.pk}"
@@ -508,6 +516,7 @@ def org_policy_save(request, org_slug, name):
                 else:
                     current = current or OrgSourcePolicy(datasource=ds, org=request.org, revision=0)
                     current.enabled = data["enabled"]
+                    current.all_members = data.get("audience") == "everyone"
                     current.relations = source_wildcard_targets(ds.type)
                     current.revision += 1
                     if current.pk:
@@ -522,6 +531,7 @@ def org_policy_save(request, org_slug, name):
                         revision=current.revision,
                         source_id=ds.pk,
                         enabled=current.enabled,
+                        all_members=bool(current.all_members),
                     )
                     if current.enabled and req_studio_ids:
                         list(Studio.objects.select_for_update().filter(pk__in=req_studio_ids).order_by("pk"))
@@ -540,7 +550,7 @@ def org_policy_save(request, org_slug, name):
                         now = timezone.now()
                         approve_uuid = data.get("approve_request")
                         for req in pending_reqs:
-                            if not _requester_covered_by(req.requester_id, data["users"], data["groups"]):
+                            if not current.all_members and not _requester_covered_by(req.requester_id, data["users"], data["groups"]):
                                 continue
                             if approve_uuid and req.pk == approve_uuid:
                                 grants_by_studio[req.studio_id] = _ensure_studio_grant_for_user(
@@ -550,7 +560,7 @@ def org_policy_save(request, org_slug, name):
                                 sg = grants_by_studio.get(req.studio_id)
                                 if sg is None or not sg.enabled:
                                     continue
-                                sg_covered = sg.users.filter(pk=req.requester_id).exists() or PermissionGroupMembership.objects.filter(
+                                sg_covered = sg.all_members or sg.users.filter(pk=req.requester_id).exists() or PermissionGroupMembership.objects.filter(
                                     user_id=req.requester_id, group__source_read_grants=sg
                                 ).exists()
                                 if not sg_covered:

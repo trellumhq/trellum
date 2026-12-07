@@ -12,7 +12,7 @@
   </div>
   <p class="muted page-sub">Choose which connections AI may read and who may use them in studio conversations. Administrator access does not grant AI permission automatically.</p>
 </header>
-<div class="ui-flash warning"><div style="min-width:0;overflow-wrap:anywhere">One-time source authorization: saving an enabled grant permits selected source data to be sent to the configured AI provider and model when the selected people ask questions. This permission remains until revoked; it does not enable AI or grant access to anyone else. Use read-only, least-privileged credentials. Credentials are never shown here.</div></div>
+<div class="ui-flash warning"><div style="min-width:0;overflow-wrap:anywhere">Enabling AI reads lets the audience you choose ask the configured AI provider about this source. This permission remains until you change or disable it. Connection credentials are never shown here.</div></div>
 {% if has_sources %}
 <section class="ui-form-section" aria-label="Select data source">
   <div class="ui-form-row">
@@ -82,17 +82,24 @@
   {% if form.non_field_errors %}<div class="ui-field-error" role="alert">{{ form.non_field_errors }}</div>{% endif %}
   <section class="ui-form-section">
     <h2>Source access</h2>
-    <p class="muted" style="margin:0 0 16px">Select the people or permission groups allowed to send data from this connection to AI. Manage connection credentials in Data sources.</p>
+    <p class="muted" style="margin:0 0 16px">Enable AI reads and choose everyone or selected people and groups. Manage connection credentials in Data sources.</p>
     <div class="ui-form-row">
+      <div class="ui-field ui-field-wide">
+        <label for="{{ form.audience.id_for_label }}">{{ form.audience.label }}</label>
+        {{ form.audience }}
+        <span class="ui-help">{{ form.audience.help_text }}</span>
+        {{ form.audience.errors }}
+      </div>
       {% if selected_source and selected_source.scope == "studio" %}
       <div class="ui-field ui-field-wide">
         <label for="{{ form.ai_discoverable.id_for_label }}">{{ form.ai_discoverable.label }}</label>
         {{ form.ai_discoverable }}
+        <span class="ui-help">Visibility only lets people without access find this source and request access. It does not let them read data.</span>
         {% if form.ai_discoverable.errors %}<div class="ui-field-error" role="alert">{{ form.ai_discoverable.errors }}</div>{% endif %}
       </div>
       {% else %}{{ form.ai_discoverable }}{% endif %}
 
-      <div class="ui-field ui-field-wide" data-recipient-picker data-picker-label="Permitted people and groups"{% if form.recipient_source %} data-recipient-source="{{ form.recipient_source }}" data-recipient-people-name="users" data-recipient-group-name="groups"{% endif %}>
+      <div class="ui-field ui-field-wide" data-source-selected-principals{% if form.audience.value == 'everyone' %} hidden style="display:none"{% endif %} data-recipient-picker data-picker-label="Permitted people and groups"{% if form.recipient_source %} data-recipient-source="{{ form.recipient_source }}" data-recipient-people-name="users" data-recipient-group-name="groups"{% endif %}>
         <label>Permitted people and groups</label>
         <div data-recipient-type="people">{{ form.users }}{{ form.users.errors }}</div>
         <div data-recipient-type="groups">{{ form.groups }}{{ form.groups.errors }}</div>

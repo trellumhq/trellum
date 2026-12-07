@@ -1,5 +1,14 @@
 /* Assistant source grant selector navigation without inline script blocks. */
 (function () {
+  function syncAudiences() {
+    document.querySelectorAll('#source-grant-form, #ds-ai-access-form').forEach(function (form) {
+      var audience = form.querySelector('[name="audience"]');
+      var people = form.querySelector('[data-source-selected-principals]');
+      if (!audience || !people) return;
+      people.hidden = audience.value === 'everyone';
+      people.style.display = people.hidden ? 'none' : '';
+    });
+  }
   function navigateToSource(source) {
     var form = document.getElementById('source-grant-form') || document.getElementById('ds-ai-access-form');
     if (!form || !source) return;
@@ -24,7 +33,12 @@
 
   document.addEventListener('change', function (event) {
     var source = event.target;
+    if (source && source.name === 'audience') syncAudiences();
     if (!source || source.id !== 'id_datasource') return;
     navigateToSource(source);
   });
+  document.addEventListener('settings:updated', syncAudiences);
+  document.addEventListener('reset', function () { setTimeout(syncAudiences, 0); });
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', syncAudiences);
+  else syncAudiences();
 })();

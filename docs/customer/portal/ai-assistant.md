@@ -256,15 +256,25 @@ both organization policy coverage and a studio grant.
 Open **AI settings → Source data access** in the organization or studio.
 Every effective connection appears in the selector, including connections that
 cannot supply analytical data. Select a connection to see its requirements and
-choose the people or groups allowed to use it. Enabling access permits schema
+choose **Everyone in this studio** or selected people and groups. Everyone
+includes future members who have full studio access; it does not grant studio
+membership, report authoring, publishing or anonymous access. Changing back to
+selected people and groups requires choosing that audience explicitly.
+Enabling access permits schema
 and query results from that source to be sent to the configured model provider.
 Scalar values, API keys and images are not queryable datasets. Discoverability
 only controls whether an unauthorized person can see the source exists and ask
 for access; it does not permit reading its data.
 
 Shared organization connections require both an organization policy ceiling
-and a studio grant. Administrators must be included explicitly, just like other
-people. Existing Data sources links remain usable, but AI settings is the main
+and a studio grant. The organization policy can approve **Everyone in this
+organization**, allowing studios to enable access for their current and future
+members within that approval. A selected-person policy still limits a studio's
+Everyone audience to organization-approved people. Administrators need the
+same explicit source permission, through Everyone or selected people/groups.
+Data sources includes a prominent **Manage AI access** action and an **AI
+access →** link on each supported source row. These links open AI settings with
+that connection selected. Existing Data sources links remain usable, but AI settings is the main
 place to configure this permission. Chat offers **Configure AI access** to an
 administrator who can manage the selected connection, or **Request access** to
 other people. Neither action silently grants access.

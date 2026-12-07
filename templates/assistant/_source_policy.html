@@ -58,12 +58,18 @@
       {% if ai_access_form.non_field_errors %}<div class="ui-field-error" role="alert">{{ ai_access_form.non_field_errors }}</div>{% endif %}
       <div class="ui-form-row">
         <div class="ui-field ui-field-wide">
+          <label for="{{ ai_access_form.audience.id_for_label }}">{{ ai_access_form.audience.label }}</label>
+          {{ ai_access_form.audience }}
+          <span class="ui-help">{{ ai_access_form.audience.help_text }}</span>
+          {{ ai_access_form.audience.errors }}
+        </div>
+        <div class="ui-field ui-field-wide">
           <label for="{{ ai_access_form.ai_discoverable.id_for_label }}">{{ ai_access_form.ai_discoverable.label }}</label>
           {{ ai_access_form.ai_discoverable }}
           {% if ai_access_form.ai_discoverable.errors %}<div class="ui-field-error" role="alert">{{ ai_access_form.ai_discoverable.errors }}</div>{% endif %}
           <span class="ui-help">Discoverable sources let unauthorized users know the source exists and request access in AI chat, without exposing URLs, paths, credentials, or schemas.</span>
         </div>
-        <div class="ui-field ui-field-wide" data-recipient-picker data-picker-label="Permitted people and groups"{% if ai_access_form.recipient_source %} data-recipient-source="{{ ai_access_form.recipient_source }}" data-recipient-people-name="users" data-recipient-group-name="groups"{% endif %}>
+        <div class="ui-field ui-field-wide" data-source-selected-principals{% if ai_access_form.audience.value == 'everyone' %} hidden style="display:none"{% endif %} data-recipient-picker data-picker-label="Permitted people and groups"{% if ai_access_form.recipient_source %} data-recipient-source="{{ ai_access_form.recipient_source }}" data-recipient-people-name="users" data-recipient-group-name="groups"{% endif %}>
           <label>Permitted people and groups</label>
           <div data-recipient-type="people">{{ ai_access_form.users }}{{ ai_access_form.users.errors }}</div>
           <div data-recipient-type="groups">{{ ai_access_form.groups }}{{ ai_access_form.groups.errors }}</div>

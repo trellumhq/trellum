@@ -1,4 +1,5 @@
 {% extends "datasources/settings.html" %}
+{% load static %}
 {% block title %}Edit {{ state.name }} — Data sources{% endblock %}
 {% block datasource_content %}
 <div class="ui-form-rail">
@@ -72,5 +73,6 @@
   <p class="ui-help" data-ds-connection-only{% if scalar %} hidden style="display:none"{% endif %}>Tests use the effective declaration and this draft. Testing a draft does not save credentials or start builds.</p>
 
   {% include "assistant/_source_policy.html" %}
+  <script src="{% static 'source-grants.js' %}" defer></script>
 </div>
 {% endblock %}

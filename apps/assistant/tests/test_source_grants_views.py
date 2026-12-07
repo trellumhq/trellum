@@ -103,7 +103,7 @@ def test_canonical_ai_settings_source_entry_and_no_self_grant(grant_editor, org_
     path = old_path.replace("assistant-sources", "assistant/sources")
     response = client.get(path)
     assert response.status_code == 200
-    assert b"One-time source authorization" in response.content
+    assert b"Enabling AI reads lets the audience you choose" in response.content
     assert b"AI reads supported" in response.content
     assert b"AI settings" in response.content
     assert not SourceReadGrant.objects.filter(datasource=source).exists()

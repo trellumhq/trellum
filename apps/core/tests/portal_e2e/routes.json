@@ -16720,7 +16720,7 @@
         "A repository-declared scalar keeps its declared name/type and cannot lose saved secret classification through an ordinary editor save. Scalars have no separate connection credentials to configure or remove.",
         "POST file changes share the upload/repository scope lock. Busy enhanced saves return 409 without persisting; source edits/deletion preserve files still referenced by another source."
       ],
-      "adapter_sha256": "6cb9d78d4b0a99a6ddb04a6530cfe5479eee67eb289f38cdda2a5423999a9b03",
+      "adapter_sha256": "8d89d3849f5a7f0e0fc554e5371fbc5b4353eff0ba98aed95733cf2cc7ae1d23",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -16903,7 +16903,7 @@
         "A repository-declared scalar keeps its declared name/type and cannot lose saved secret classification through an ordinary editor save. Scalars have no separate connection credentials to configure or remove.",
         "POST file changes share the upload/repository scope lock. Busy enhanced saves return 409 without persisting; source edits/deletion preserve files still referenced by another source."
       ],
-      "adapter_sha256": "ef5e5edfd1d85d3c5076bbad9389366a32b8bb41ca3dec30b4c51a94e28c33dc",
+      "adapter_sha256": "e02fd27bdd173488a717e5757505c154d200a0a074951e2ff6e2d0a25e999514",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -21484,7 +21484,7 @@
         "A repository-declared scalar keeps its declared name/type and cannot lose saved secret classification through an ordinary editor save. Scalars have no separate connection credentials to configure or remove.",
         "POST file changes share the upload/repository scope lock. Busy enhanced saves return 409 without persisting; source edits/deletion preserve files still referenced by another source."
       ],
-      "adapter_sha256": "fc984427857539469461225acd69859c6c0a4766b214cdfa5dd3e4d423fc7dd6",
+      "adapter_sha256": "c3eada077f9c7d41c1bf15bbc92b91c1bb000f004c9ccaae61278098483a3f1c",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -21586,7 +21586,7 @@
         "A repository-declared scalar keeps its declared name/type and cannot lose saved secret classification through an ordinary editor save. Scalars have no separate connection credentials to configure or remove.",
         "POST file changes share the upload/repository scope lock. Busy enhanced saves return 409 without persisting; source edits/deletion preserve files still referenced by another source."
       ],
-      "adapter_sha256": "7b63bd640bc5000a552d738269d93302cd3b468a7b637fe9b050b937b0555d0d",
+      "adapter_sha256": "dbbf6da78e862169cc5f3ecd6f6f9388c8ba4c41e7793b81d710dc434b8d587a",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -23287,9 +23287,9 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "ea8ae8eea8148703ec5c224491d830730dd5fc431acf759aa44918f11d0f9330",
+      "source_sha256": "16dbaec7a33394b876a8965174727ffdfb97bb0b08141653f6b64f0bd1199173",
       "request_conditions": [],
-      "adapter_sha256": "e4ceee4b41ab28bac3f9ada5171c8259433317e79bddb565c5ce402baedd3bc0",
+      "adapter_sha256": "fc924b4f2ce54645a84a3ca48f44290587ae4fe9ca1c08197ca7de7d6661b732",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -28077,7 +28077,7 @@
       "verified_node_ids": [],
       "source_sha256": "8dca794139bbf483aacda3b3ac74dffa46a0e97979ac3785aadcbbbffec04551",
       "request_conditions": [],
-      "adapter_sha256": "670f636b47600df0f1c6efa3d0cec3ab935ad87b23dac420e7d9fe71bdd6cfe3",
+      "adapter_sha256": "64a93b9ec3c3dff2d165302028b18dbb39665b75555940f7a3fdecf8aebc997f",
       "principal_parameter_overrides": {},
       "conditional_roles": {}
     },
@@ -28184,9 +28184,9 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "e54b55720e7ce7019228659e1ae111c96482d698e48d2ec3dd3af336b16baa47",
+      "source_sha256": "bff53ec1b0a1e173b09eced5bb07c389b82638014ee80abea484d5bc3b30e818",
       "request_conditions": [],
-      "adapter_sha256": "97c058abd3e01ea753c681d8cc1379bac7a573751b04abdc45ada6809d9e5929",
+      "adapter_sha256": "2b3eaac713f8b2ad30b866672061e8a78ccef14f04fd87794f1eb85353c06c78",
       "principal_parameter_overrides": {},
       "conditional_roles": {}
     },
@@ -28251,7 +28251,7 @@
       "verified_node_ids": [],
       "source_sha256": "4a8f7df9c3742bafedb3d90da17e4188ab11188b55ae5b1a88aa5d91aa28c07e",
       "request_conditions": [],
-      "adapter_sha256": "690d6ce81c29beb2ab9886df6b8389e3fc4d68a206a8a318e901aa11121af8da",
+      "adapter_sha256": "29eedc634cf1889a6ef08e0d3a472298c2f6d1b3ac4698eec6623dbf134a2432",
       "principal_parameter_overrides": {},
       "conditional_roles": {}
     },
@@ -28446,9 +28446,9 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "ea8ae8eea8148703ec5c224491d830730dd5fc431acf759aa44918f11d0f9330",
+      "source_sha256": "16dbaec7a33394b876a8965174727ffdfb97bb0b08141653f6b64f0bd1199173",
       "request_conditions": [],
-      "adapter_sha256": "e4ceee4b41ab28bac3f9ada5171c8259433317e79bddb565c5ce402baedd3bc0",
+      "adapter_sha256": "fc924b4f2ce54645a84a3ca48f44290587ae4fe9ca1c08197ca7de7d6661b732",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -28701,7 +28701,7 @@
       "verified_node_ids": [],
       "source_sha256": "8dca794139bbf483aacda3b3ac74dffa46a0e97979ac3785aadcbbbffec04551",
       "request_conditions": [],
-      "adapter_sha256": "670f636b47600df0f1c6efa3d0cec3ab935ad87b23dac420e7d9fe71bdd6cfe3",
+      "adapter_sha256": "64a93b9ec3c3dff2d165302028b18dbb39665b75555940f7a3fdecf8aebc997f",
       "principal_parameter_overrides": {},
       "conditional_roles": {}
     },
