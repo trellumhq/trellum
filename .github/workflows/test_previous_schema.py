@@ -93,6 +93,10 @@ def test_runtime_lanes_partition_every_case_without_dropping_heavy_or_schema_tes
         "apps/core/tests/test_deployment_helpers.py::test_real_postgres_restore_and_failed_swap",
         "apps/datasources/tests/test_materialize_live.py::test_materialized_source_queries_itest_database[postgres]",
         "apps/datasources/tests/test_materialize_live.py::test_materialized_source_queries_itest_database[mysql]",
+        "apps/assistant/tests/test_document_preview.py::test_real_bwrap_sandbox_renders_analysis_document",
+        "apps/assistant/tests/test_private_preview_browser.py::test_mobile_real_installed_renderer_drafts_and_discard",
+        "apps/assistant/tests/test_preview_process.py::test_real_fixed_entrypoint_native_data_and_safe_rejection",
+        "apps/assistant/tests/test_preview_process.py::test_known_spawn_failure_does_not_claim_a_live_process[FileNotFoundError]",
     ]
     browser = [
         "apps/core/tests/test_deployment_helpers.py::test_upgrade_preflight",
@@ -100,6 +104,8 @@ def test_runtime_lanes_partition_every_case_without_dropping_heavy_or_schema_tes
         "apps/reports/tests/test_metrics_detail_browser.py::test_retained_dates[webkit]",
         "apps/reports/tests/test_large_query.py::test_heavy_query_bound",
         "apps/core/tests/test_schema.py::test_previous_model_writes",
+        "apps/assistant/tests/test_document_preview.py::test_other_document_case",
+        "apps/assistant/tests/test_private_preview_browser.py::test_other_browser_case",
     ]
     nodeids = docker + browser
     for lane, expected in (("all", nodeids), ("docker", docker), ("browser", browser)):
@@ -123,7 +129,8 @@ def test_browser_shards_partition_frozen_cases_and_explicit_retries(monkeypatch,
             *KNOWN["v0.13.0"],
             "apps/future_app/tests/test_schema.py::test_db[heavy]",
         ],
-        "docker": sorted(previous_schema.DOCKER_HOST_TESTS),
+        "docker": [*sorted(previous_schema.DOCKER_HOST_TESTS),
+                   "apps/assistant/tests/test_preview_process.py::test_real_fixed_entrypoint_native_data_and_safe_rejection"],
     }
     nodeids = expected["docker"] + expected["browser-2"] + expected["browser-1"]
 

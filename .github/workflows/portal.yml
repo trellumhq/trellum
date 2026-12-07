@@ -341,7 +341,7 @@ jobs:
       - name: Use the official Ubuntu archive for browser dependencies
         # Keep the native runner: the live harness publishes Docker PostgreSQL
         # on loopback. Azure's package mirror can exhaust the job timeout.
-        run: |
+        run: &ubuntu-browser-archive |
           # Hosted runners can also route sources through a separate mirror list.
           if [ -f /etc/apt/apt-mirrors.txt ]; then
             printf '%s\n' 'https://archive.ubuntu.com/ubuntu' | sudo tee /etc/apt/apt-mirrors.txt >/dev/null
@@ -351,7 +351,7 @@ jobs:
           sudo find /etc/apt -type f \( -name '*.list' -o -name '*.sources' \) \
             -exec sed -i -E 's@https?://azure\.archive\.ubuntu\.com/ubuntu/?([[:space:]]|$)@https://archive.ubuntu.com/ubuntu\1@g' {} +
       - name: Install native preview isolation tools
-        run: |
+        run: &native-preview-tools |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends bubblewrap util-linux apparmor-profiles
           bwrap --version
@@ -359,7 +359,7 @@ jobs:
 
       - name: Load Ubuntu's restricted Bubblewrap AppArmor profile
         # Permit bwrap setup without disabling host-wide userns restrictions.
-        run: |
+        run: &native-preview-apparmor |
           sudo install -m 0644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict \
             /etc/apparmor.d/bwrap-userns-restrict
           sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
@@ -367,7 +367,7 @@ jobs:
 
       - name: Verify unprivileged namespace creation
         # Fail before the suite if this runner cannot launch the native profile.
-        run: |
+        run: &native-preview-preflight |
           timeout 15s bwrap --unshare-all --die-with-parent --cap-drop ALL \
             --ro-bind /usr/bin/true /usr/bin/true \
             --ro-bind /usr/lib/x86_64-linux-gnu /usr/lib/x86_64-linux-gnu \
@@ -520,7 +520,7 @@ jobs:
             container: *previous-release-browser
             database-host: postgres
           - lane: docker
-            # Restore and live-source cases need host paths and loopback ports.
+            # Restore, live sources and native previews need host isolation.
             container: ''
             database-host: 127.0.0.1
     container: ${{ matrix.container }}
@@ -579,12 +579,48 @@ jobs:
           git worktree add --detach ../previous-release "${{ steps.prev.outputs.tag }}"
           # The image has pip but omits ensurepip. Its pip can install into
           # isolated environments without adding OS packages to the image.
-          python -m venv --without-pip /tmp/current-venv
+          venv_python=python
+          if [ "${{ matrix.lane }}" = docker ]; then
+            # Native previews mount system libraries, not hosted libpython.
+            venv_python=/usr/bin/python3.12
+          fi
+          "$venv_python" -m venv --without-pip /tmp/current-venv
           python -m pip --python /tmp/current-venv install -r requirements-django.txt -r requirements-test.txt
-          python -m venv --without-pip /tmp/previous-venv
+          "$venv_python" -m venv --without-pip /tmp/previous-venv
           python -m pip --python /tmp/previous-venv install \
             -r ../previous-release/requirements-django.txt \
             -r ../previous-release/requirements-test.txt
+
+      - name: Use the official Ubuntu archive for host browser dependencies
+        if: steps.prev.outputs.tag != '' && matrix.lane == 'docker'
+        run: *ubuntu-browser-archive
+
+      - name: Install host native preview isolation tools
+        if: steps.prev.outputs.tag != '' && matrix.lane == 'docker'
+        run: *native-preview-tools
+
+      - name: Load Ubuntu's restricted Bubblewrap profile on the host
+        if: steps.prev.outputs.tag != '' && matrix.lane == 'docker'
+        run: *native-preview-apparmor
+
+      - name: Verify host native preview namespaces
+        if: steps.prev.outputs.tag != '' && matrix.lane == 'docker'
+        run: *native-preview-preflight
+
+      - name: Verify Chromium for the host native preview test
+        if: steps.prev.outputs.tag != '' && matrix.lane == 'docker'
+        timeout-minutes: 8
+        run: |
+          /tmp/previous-venv/bin/python -m playwright install --with-deps chromium
+          /tmp/previous-venv/bin/python - <<'PY'
+          from playwright.sync_api import sync_playwright
+          with sync_playwright() as playwright:
+              browser = playwright.chromium.launch(headless=True)
+              try:
+                  print(f"Host Chromium: {browser.version}")
+              finally:
+                  browser.close()
+          PY
 
       - name: Verify Docker and install the previous release's live-source drivers
         if: steps.prev.outputs.tag != '' && matrix.lane == 'docker'
@@ -654,9 +690,9 @@ jobs:
           cd ../previous-release
           SUITES=(apps)
           echo "running previous release: ${SUITES[*]}"
-          # Each lane reuses its upgraded database. Only the frozen
-          # live-source/restore cases run on the host. Browser shards keep all
-          # other cases, including heavy ones.
+          # Each lane reuses its upgraded database. Native process profiles,
+          # live-source and restore tests run on the host. The browser shards
+          # keep all other cases, including heavy ones.
           # The existing sandbox exclusion retains its dedicated host jobs.
           if /tmp/previous-venv/bin/python -m pytest -p previous_schema "${SUITES[@]}" \
               -q -ra -m "not docker_sandbox" --previous-schema-lane "${{ matrix.lane }}" \

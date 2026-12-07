@@ -178,8 +178,10 @@ production instance at 2am.
 The matrix upgrades three independent PostgreSQL services. The frozen
 Assistant and Alerts cases run in `browser-1` and the other non-Docker
 cases run in `browser-2`. The `docker` lane runs the frozen restore and
-live-source cases that need the host daemon. Each lane runs serially against
-its own upgraded database.
+live-source cases that need the host daemon, plus native preview process
+profiles and their real-renderer browser check. That lane uses system Python,
+Bubblewrap and Ubuntu's restricted namespace profile. Each lane runs serially
+against its own upgraded database.
 
 The current-code and previous-release browser suites use the same pinned
 Playwright container for consistent system libraries and font fallback. The previous
