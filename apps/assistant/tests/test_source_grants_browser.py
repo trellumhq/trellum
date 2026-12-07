@@ -150,6 +150,12 @@ def test_org_ai_source_page_uses_shared_save_and_responsive_layout(grant_editor,
         try:
             page.goto("http://portal.test" + path + f"?source={shared.pk}")
             expect(page.get_by_role("heading", level=1)).to_have_text("AI settings · Source data access")
+            source_field = page.locator('[data-choice-picker]').filter(has=page.locator('#id_datasource'))
+            capability = page.get_by_label("Connection capability", exact=True)
+            left, right = source_field.bounding_box(), capability.bounding_box()
+            assert abs(left['y'] - right['y']) < 2
+            assert right['x'] - (left['x'] + left['width']) >= 15
+            assert capability.locator('.ui-badge').count() == 0
             expect(page.get_by_role("heading", name="Organization approval")).to_be_visible()
             picker = page.locator('[data-recipient-picker]')
             picker.locator('.ui-picker-trigger').click()
@@ -168,6 +174,9 @@ def test_org_ai_source_page_uses_shared_save_and_responsive_layout(grant_editor,
             page.screenshot(path=str(artifacts / 'org-source-access-desktop.png'), full_page=True)
             page.set_viewport_size({"width": 390, "height": 844})
             page.wait_for_function("getComputedStyle(document.body).paddingLeft === '0px'")
+            left, right = source_field.bounding_box(), capability.bounding_box()
+            assert abs(left['x'] - right['x']) < 2
+            assert right['y'] - (left['y'] + left['height']) >= 15
             page.screenshot(path=str(artifacts / 'org-source-access-mobile.png'), full_page=True)
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             # The handoff refreshes while the save button still holds focus.

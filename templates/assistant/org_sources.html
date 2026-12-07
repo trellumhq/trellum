@@ -12,10 +12,12 @@
 </header>
 {% if selected_source %}
 <section class="ui-form-section">
-  <div class="ui-field ui-field-wide" data-choice-picker>
-    <label for="{{ selection_form.datasource.id_for_label }}">{{ selection_form.datasource.label }}</label>{{ selection_form.datasource }}
+  <div class="ui-form-row">
+    <div class="ui-field" data-choice-picker>
+      <label for="{{ selection_form.datasource.id_for_label }}">{{ selection_form.datasource.label }}</label>{{ selection_form.datasource }}
+    </div>
+    {% include "assistant/_source_capability.html" %}
   </div>
-  {% include "assistant/_source_capability.html" %}
 </section>
 {% include "assistant/_source_policy.html" %}
 <script src="{% static 'source-grants.js' %}" defer></script>

@@ -1,9 +1,9 @@
 {% if selected_source %}
-<div aria-label="Connection capability">
-  <span class="ui-badge">{% if selected_source.studio_id %}Studio source{% else %}Organization-shared source{% endif %}</span>
+<div class="ui-field" aria-label="Connection capability">
+  <div class="ui-label">{% if selected_source.studio_id %}Studio source{% else %}Organization-shared source{% endif %}</div>
   {% if source_capability.supported %}
-  <span class="ui-badge">AI reads supported · {{ source_capability.query_language }}</span>
-  {% if source_capability.setup %}<p class="ui-help">{{ source_capability.setup }}</p>{% endif %}
+  <div>AI reads supported · {{ source_capability.query_language }}</div>
+  {% if source_capability.setup %}<div class="ui-help">{{ source_capability.setup }}</div>{% endif %}
   {% else %}
   <p class="ui-flash warning" role="note">AI reads unavailable. {{ source_capability.reason }}</p>
   {% endif %}

@@ -15,6 +15,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed
 
+- AI source pickers and connection details share a responsive field row without crowded status badges.
 - Gemini tool conversations preserve signed function-call metadata across settings tests, streamed replies and worker continuations, including LiteLLM's private metadata and signature-bearing tool-call IDs.
 - SQLite Chat reads accept authorized common-table expressions while preserving base-table and view restrictions.
 
