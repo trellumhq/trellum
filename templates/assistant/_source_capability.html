@@ -1,0 +1,11 @@
+{% if selected_source %}
+<section class="ui-form-section" aria-label="Connection capability">
+  <h2>{{ selected_source.name }}</h2>
+  <p><span class="ui-badge">{{ selected_source.get_type_display }}</span> <span class="ui-badge">{{ selected_source.get_scope_display|default:selected_source.scope }}</span></p>
+  {% if source_capability.supported %}
+  <p>AI reads supported · {{ source_capability.label }}{% if source_capability.query_language %} · {{ source_capability.query_language }}{% endif %}</p>
+  {% else %}
+  <p class="ui-flash warning" role="note">AI reads unavailable. {{ source_capability.reason }} You can remove existing access below; enabling requires a supported connection.</p>
+  {% endif %}
+</section>
+{% endif %}

@@ -1,7 +1,7 @@
 /* Assistant source grant selector navigation without inline script blocks. */
 (function () {
   function navigateToSource(source) {
-    var form = document.getElementById('source-grant-form');
+    var form = document.getElementById('source-grant-form') || document.getElementById('ds-ai-access-form');
     if (!form || !source) return;
     var savedSource = form.dataset.savedSource !== undefined ? form.dataset.savedSource : source.dataset.savedSource;
     if (savedSource === undefined) {
@@ -11,6 +11,7 @@
     if (source.value === savedSource) return;
     var destination = new URL(location.href);
     destination.searchParams.set('source', source.value);
+    destination.searchParams.delete('approve_request');
     var link = document.createElement('a');
     link.href = destination.href;
     link.dataset.settingsLeave = form.id;

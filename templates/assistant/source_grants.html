@@ -1,18 +1,18 @@
 {% extends "settings_base.html" %}
 {% load static %}
-{% block title %}Assistant source access — {{ studio.name }}{% endblock %}
+{% block title %}AI settings · Source data access — {{ studio.name }}{% endblock %}
 {% block settings %}
 <div class="ui-form-rail">
 <header class="page-head">
   <div class="ui-label page-kicker scope-studio">Studio · {{ studio.name }}</div>
   <div class="page-head-row">
-    <h1>Assistant source access</h1>
+    <h1>AI settings · Source data access</h1>
     <span class="spacer"></span>
-    <a class="ui-btn ghost" data-console-nav href="/s/{{ org.slug }}/{{ studio.slug }}/settings/datasources">Back to data sources</a>
+    <a class="ui-btn ghost" data-console-nav href="/orgs/{{ org.slug }}/settings/assistant">Provider and model settings</a>
   </div>
-  <p class="muted page-sub">Explicit read grants for studio conversations. Access is never granted to everyone by default.</p>
+  <p class="muted page-sub">Choose which connections AI may read and who may use them in studio conversations. Administrator access does not grant AI permission automatically.</p>
 </header>
-<div class="ui-flash warning"><div style="min-width:0;overflow-wrap:anywhere">Enabling access sends selected source data to the configured AI provider. Use a read-only, least-privileged database role with access limited to the intended data. Existing source credentials are referenced securely and are never shown here.</div></div>
+<div class="ui-flash warning"><div style="min-width:0;overflow-wrap:anywhere">One-time source authorization: saving an enabled grant permits selected source data to be sent to the configured AI provider and model when the selected people ask questions. This permission remains until revoked; it does not enable AI or grant access to anyone else. Use read-only, least-privileged credentials. Credentials are never shown here.</div></div>
 {% if has_sources %}
 <section class="ui-form-section" aria-label="Select data source">
   <div class="ui-form-row">
@@ -23,6 +23,7 @@
     </div>
   </div>
 </section>
+{% include "assistant/_source_capability.html" %}
 {% if selected_source.scope == "org" %}
   {% if org_ceiling_missing %}
   <div class="ui-flash warning" role="note">
@@ -81,7 +82,7 @@
   {% if form.non_field_errors %}<div class="ui-field-error" role="alert">{{ form.non_field_errors }}</div>{% endif %}
   <section class="ui-form-section">
     <h2>Source access</h2>
-    <p class="muted" style="margin:0 0 16px">Direct PostgreSQL connections (without SSH), read-only HTTPS APIs, uploaded/repository files (CSV, Excel, Parquet), Google Sheets, and OneDrive/SharePoint files are supported. Manage connection configuration and credentials in Data sources.</p>
+    <p class="muted" style="margin:0 0 16px">Select the people or permission groups allowed to send data from this connection to AI. Manage connection credentials in Data sources.</p>
     <div class="ui-form-row">
       {% if selected_source and selected_source.scope == "studio" %}
       <div class="ui-field ui-field-wide">
@@ -107,7 +108,7 @@
 </div>
 <script src="{% static 'source-grants.js' %}" defer></script>
 {% else %}
-<section class="ui-empty" role="status"><h2>No supported sources</h2><p>Add a direct PostgreSQL, HTTP API, file, Google Sheets, or OneDrive/SharePoint source in Data sources to configure assistant access.</p></section>
+<section class="ui-empty" role="status"><h2>No source connections</h2><p>Add a connection in Data sources, then return here to authorize its use with AI.</p></section>
 {% endif %}
 </div>
 {% endblock %}

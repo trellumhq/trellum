@@ -14,6 +14,7 @@ from apps.assistant.models import OrgSourcePolicy, SourceAccessRequest, SourceRe
 from apps.assistant.source_grant_forms import (
     OrgSourcePolicyForm,
     SourceGrantForm,
+    SourceSelectionForm,
     org_principal_choices,
     principal_choices,
     source_choices,
@@ -162,7 +163,7 @@ def _principals_json(request, users, groups, params):
 @require_http_methods(["GET", "POST"])
 def settings_page(request, org_slug, studio_slug):
     studio = request.studio
-    base = f"/s/{org_slug}/{studio_slug}/settings/assistant-sources"
+    base = f"/s/{org_slug}/{studio_slug}/settings/assistant/sources"
     raw_req_id = request.POST.get("approve_request") if request.method == "POST" else request.GET.get("approve_request")
     approve_req = _parse_approve_request(raw_req_id, studio=studio)
     source_id = choice_id(request.POST.get("datasource") if request.method == "POST" else request.GET.get("source"))
@@ -285,7 +286,7 @@ def settings_page(request, org_slug, studio_slug):
         if selected_ds is not None else []
     )
     org_edit_url = (
-        f"/orgs/{org_slug}/settings/datasources/{quote(selected_ds.name, safe='')}/edit#ai-access"
+        f"/orgs/{org_slug}/settings/assistant/sources?source={selected_ds.pk}"
         if selected_ds is not None and selected_ds.studio_id is None and request.org_roles.is_org_admin
         else ""
     )
@@ -316,7 +317,7 @@ def settings_page(request, org_slug, studio_slug):
             can_quick = False
             blocked_reason = "Requires Org Admin approval"
             configure_url = (
-                f"/orgs/{org_slug}/settings/datasources/{quote(selected_ds.name, safe='')}/edit?approve_request={req.pk}#ai-access"
+                f"/orgs/{org_slug}/settings/assistant/sources?source={selected_ds.pk}&approve_request={req.pk}"
                 if request.org_roles.is_org_admin else ""
             )
         elif soc3_blocked:
@@ -329,6 +330,9 @@ def settings_page(request, org_slug, studio_slug):
             "can_quick_approve": can_quick,
             "blocked_reason": blocked_reason,
         })
+    capability = _capability(selected_ds, studio=studio)
+    if capability and not capability["supported"] and not (current_grant and current_grant.enabled):
+        form.fields["enabled"].widget.attrs["disabled"] = True
     return render(
         request,
         "assistant/source_grants.html",
@@ -339,6 +343,7 @@ def settings_page(request, org_slug, studio_slug):
             "base_url": base,
             "has_sources": source_choices(studio).exists(),
             "selected_source": selected_ds,
+            "source_capability": capability,
             "org_policy": form.org_policy,
             "org_ceiling_missing": form.org_ceiling_missing,
             "org_edit_url": org_edit_url,
@@ -360,7 +365,7 @@ def sources(request, org_slug, studio_slug):
     page = search_page(rows, str(params.get("q", ""))[:200], fields=("name",))
     return choice_response(
         page,
-        lambda ds: {"value": str(ds.pk), "label": ds.name},
+        lambda ds: {"value": str(ds.pk), "label": f"{ds.name} · {ds.get_type_display()}"},
         selected=selected_by_id(rows, params.get("selected")),
         pagination={
             "page": 1,
@@ -409,6 +414,64 @@ def org_principals(request, org_slug):
     return _principals_json(request, users, groups, params)
 
 
+def _capability(source, *, studio=None):
+    from apps.assistant.source_capabilities import source_capability
+    return source_capability(source, studio=studio) if source is not None else None
+
+
+@require_org_role(roles.ORG_ADMIN)
+@require_http_methods(["GET"])
+def org_settings_page(request, org_slug):
+    sources = DataSource.objects.filter(org=request.org, studio__isnull=True).order_by("name", "pk")
+    source_id = choice_id(request.GET.get("source"))
+    selected = sources.filter(pk=source_id).first() if source_id else sources.first()
+    base = f"/orgs/{org_slug}/settings/assistant/sources"
+    form = None
+    action = ""
+    pending = []
+    if selected is not None:
+        policy = OrgSourcePolicy.objects.filter(datasource=selected, org=request.org).first()
+        approve = _parse_approve_request(request.GET.get("approve_request"), org=request.org, datasource=selected)
+        form = OrgSourcePolicyForm(
+            org=request.org, datasource=selected, policy=policy,
+            base_url=f"/orgs/{org_slug}/settings/datasources/principals", approve_request=approve,
+        )
+        action = f"/orgs/{org_slug}/settings/datasources/{quote(selected.name, safe='')}/access"
+        for req in SourceAccessRequest.objects.filter(
+            org=request.org, datasource=selected, status=SourceAccessRequest.PENDING,
+        ).select_related("requester", "studio").order_by("created_at", "pk")[:25]:
+            pending.append({
+                "req": req,
+                "configure_url": f"{base}?source={selected.pk}&approve_request={req.pk}",
+                "decide_url": f"/orgs/{org_slug}/settings/datasources/access-requests/{req.pk}/decide",
+                "blocked_reason": "Review selected people and save approval below.",
+            })
+    capability = _capability(selected)
+    if form and not capability["supported"] and not (policy and policy.enabled):
+        form.fields["enabled"].widget.attrs["disabled"] = True
+    return render(request, "assistant/org_sources.html", {
+        "org": request.org, "org_page": True, "selected_source": selected,
+        "source_capability": capability,
+        "selection_form": SourceSelectionForm(sources=sources, selected=selected, choice_url=base + "/sources"),
+        "ai_access_form": form, "ai_access_action": action, "ai_pending_requests": pending,
+    })
+
+
+@require_org_role(roles.ORG_ADMIN)
+@require_http_methods(["GET", "POST"])
+def org_sources(request, org_slug):
+    try:
+        params = choice_request_params(request)
+    except ValueError as exc:
+        return JsonResponse({"error": str(exc)}, status=400)
+    rows = DataSource.objects.filter(org=request.org, studio__isnull=True).order_by("name", "pk")
+    page = search_page(rows, str(params.get("q", ""))[:200], fields=("name",))
+    return choice_response(page, lambda ds: {"value": str(ds.pk), "label": f"{ds.name} · {ds.get_type_display()}"},
+                           selected=selected_by_id(rows, params.get("selected")),
+                           pagination={"page": 1, "per_page": 25, "total": page.paginator.count,
+                                       "has_previous": False, "has_next": page.has_next()})
+
+
 @require_org_role(roles.ORG_ADMIN)
 @require_POST
 def org_policy_save(request, org_slug, name):
@@ -421,7 +484,8 @@ def org_policy_save(request, org_slug, name):
         policy=policy,
         base_url=f"/orgs/{org_slug}/settings/datasources/principals",
     )
-    edit_url = f"/orgs/{org_slug}/settings/datasources/{quote(name, safe='')}/edit#ai-access"
+    edit_url = _safe_redirect(request.POST.get("next", ""), prefix=f"/orgs/{org_slug}/settings/",
+                              default=f"/orgs/{org_slug}/settings/assistant/sources?source={ds.pk}")
     conflict = False
     if form.is_valid():
         data = form.cleaned_data

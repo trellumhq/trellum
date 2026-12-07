@@ -4,7 +4,7 @@ from django.contrib.auth import get_user_model
 from django.db.models import Q
 
 from apps.assistant.models import OrgSourcePolicy
-from apps.assistant.source_access import supported_sources_queryset
+from apps.datasources.catalog import effective_bindings
 from apps.assistant.source_models import (
     MAX_PRINCIPALS,
     validate_source_eligible,
@@ -16,7 +16,19 @@ from apps.reports.recipient_choices import cap_model_choices
 
 
 def source_choices(studio):
-    return supported_sources_queryset(studio).order_by("name", "pk")
+    return effective_bindings(studio).order_by("name", "pk")
+
+
+class SourceSelectionForm(forms.Form):
+    datasource = forms.ModelChoiceField(queryset=DataSource.objects.none(), label="Source connection")
+
+    def __init__(self, *, sources, selected, choice_url):
+        super().__init__(initial={"datasource": selected.pk if selected else None})
+        field = self.fields["datasource"]
+        field.queryset = sources
+        field.label_from_instance = lambda ds: f"{ds.name} · {ds.get_type_display()}"
+        if cap_model_choices(field, [selected.pk] if selected else []):
+            field.widget.attrs["data-choice-source"] = choice_url
 
 
 def org_principal_choices(org):
@@ -159,7 +171,7 @@ class SourceGrantForm(forms.Form):
             initial.setdefault("ai_discoverable", "false" if self.selected_source.ai_discoverable is False else "true")
         super().__init__(*args, initial=initial, **kwargs)
         self.fields["datasource"].queryset = sources_qs
-        self.fields["datasource"].label_from_instance = lambda ds: ds.name
+        self.fields["datasource"].label_from_instance = lambda ds: f"{ds.name} · {ds.get_type_display()}"
         if self.selected_source is None or self.selected_source.studio_id is None:
             self.fields["ai_discoverable"].widget = forms.HiddenInput()
         if self.selected_source is not None and self.selected_source.studio_id is None:

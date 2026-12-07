@@ -14,6 +14,14 @@
 <p class="muted page-sub">These settings choose the shared provider and model for chats, alert evaluations and report builds.
   Proposed actions wait for an organization member to approve them. Credentials are stored encrypted, used only server-side, and never sent to the browser.</p>
 
+<section id="source-data-access" class="ui-form-section" aria-labelledby="source-access-title">
+  <h2 id="source-access-title">Source data access</h2>
+  <p>Provider and model setup does not authorize access to your data. Give one-time permission for selected source data to be sent to your configured AI provider, and choose the people and groups allowed to use it. Administrator access does not grant this automatically.</p>
+  <a class="ui-btn ghost" data-console-nav href="{% url 'org-ai-sources' org.slug %}">Manage shared source access</a>
+  {% if studio %}<a class="ui-btn ghost" data-console-nav href="{% url 'studio-ai-sources' org.slug studio.slug %}">Manage studio source access</a>{% endif %}
+  <p class="muted">For studio connections, open the studio's AI settings. Shared connections also need studio approval within the organization ceiling.</p>
+</section>
+
 <div id="assistant-readiness" class="ui-flash {% if readiness_ok %}success{% else %}error{% endif %}" role="status">
   <span class="ui-flash-mark" id="assistant-readiness-mark" aria-hidden="true">{% if readiness_ok %}✓{% else %}×{% endif %}</span>
   <div>

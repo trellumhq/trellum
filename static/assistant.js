@@ -1844,7 +1844,7 @@
         if (!card.already_authorized && card.configure_url && sameOrigin(card.configure_url)) {
             d.dataset.status = 'configure';
             d.appendChild(el('div', 'assistant-source-access-role',
-                'AI access is not enabled for your account. As an administrator, you can configure it.'));
+                'Your account needs explicit source authorization, even as an administrator. In AI settings, choose who may send this source data to the configured AI provider.'));
             var actions = el('div', 'assistant-source-access-actions');
             var configure = el('a', 'ui-btn primary', 'Configure AI access');
             configure.href = card.configure_url;
