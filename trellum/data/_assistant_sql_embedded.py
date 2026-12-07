@@ -118,12 +118,16 @@ def _duckdb(request, path):
         import duckdb
     except ImportError:
         raise QueryRejected('Install the DuckDB SQL dependency to use this source.') from None
-    conn = duckdb.connect(str(path), read_only=True, config={
+    config = {
         'autoinstall_known_extensions': False, 'autoload_known_extensions': False,
         'python_enable_replacements': False, 'enable_external_access': False,
         'allow_unsigned_extensions': False, 'lock_configuration': True,
         'memory_limit': '128MB', 'threads': 1, 'max_temp_directory_size': '0B',
-    })
+    }
+    # DuckDB 2 adds an independent I/O pool whose stacks can exhaust RLIMIT_AS.
+    if int(duckdb.__version__.split('.')[0]) >= 2:
+        config['async_threads'] = 1
+    conn = duckdb.connect(str(path), read_only=True, config=config)
     # Stored macros can shadow builtin scalar names. A fresh process prevents
     # Python UDF registration; persisted user macros still require rejection.
     if conn.execute('SELECT 1 FROM duckdb_functions() WHERE NOT internal LIMIT 1').fetchone():
