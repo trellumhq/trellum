@@ -80,6 +80,25 @@ def test_sqlite_query_describe_and_byte_bounds(sqlite_source):
 
 
 @pytest.mark.heavy
+def test_sqlite_cte_aggregates_preserve_base_table_authorization(sqlite_source):
+    executor = executor_for('sqlite')
+    query = '''WITH regional AS (
+        SELECT value AS region, SUM(id) AS total FROM main.sales GROUP BY value
+    ), overall AS (SELECT SUM(id) AS total FROM main.sales), results AS (
+        SELECT region, total FROM regional
+        UNION ALL SELECT 'Overall', total FROM overall
+    ) SELECT region, total FROM results ORDER BY region'''
+    result = executor.execute_query(sqlite_source, query, ['main.sales'])
+    assert result['rows'] == [['Overall', 6], ['end', 3], ['hello', 1], ['world', 2]]
+    for query in (
+        'WITH exposed AS (SELECT * FROM main.sales) SELECT * FROM main.exposed',
+        'WITH exposed AS (SELECT secret FROM main.private) SELECT * FROM exposed',
+    ):
+        with pytest.raises(QueryRejected):
+            executor.execute_query(sqlite_source, query, ['main.sales'])
+
+
+@pytest.mark.heavy
 def test_sqlite_denies_views_path_options_and_large_values(sqlite_source, tmp_path):
     executor = executor_for('sqlite')
     with pytest.raises(QueryRejected):

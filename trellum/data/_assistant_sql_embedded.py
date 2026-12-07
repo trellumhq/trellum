@@ -8,8 +8,10 @@ import math
 from pathlib import Path
 import time
 
+from sqlglot import exp
+
 from trellum.data.assistant_query import QueryRejected, QueryExecutionError
-from trellum.data._assistant_sql_policy import relation_grants, referenced_relations, validate
+from trellum.data._assistant_sql_policy import parse, relation_grants, referenced_relations, validate
 
 SQLITE_FUNCTIONS = frozenset('''count sum avg min max abs round ceil ceiling floor sqrt
 pow power sign coalesce nullif lower upper length trim ltrim rtrim substr substring
@@ -100,11 +102,18 @@ def _sqlite(request, path, deadline):
                 conn.close()
                 raise QueryRejected('Source column metadata exceeds supported bounds.')
 
-    def authorize(action, first, second, database, trigger):
+    # SQLite reports CTE aliases in the authorizer's source field too.
+    cte_sources = set()
+    if request['query']:
+        cte_sources = {node.alias_or_name.casefold()
+                       for node in parse('sqlite', request['query']).find_all(exp.CTE)}
+
+    def authorize(action, first, second, database, source):
         if action in (sqlite3.SQLITE_SELECT, sqlite3.SQLITE_RECURSIVE):
             return sqlite3.SQLITE_OK
         if action == sqlite3.SQLITE_READ:
-            return sqlite3.SQLITE_OK if (database.casefold(), first.casefold()) in allowed and not trigger else sqlite3.SQLITE_DENY
+            permitted_source = not source or source.casefold() in cte_sources
+            return sqlite3.SQLITE_OK if (database.casefold(), first.casefold()) in allowed and permitted_source else sqlite3.SQLITE_DENY
         if action == sqlite3.SQLITE_FUNCTION:
             return sqlite3.SQLITE_OK if second and second.lower() in SQLITE_FUNCTIONS else sqlite3.SQLITE_DENY
         return sqlite3.SQLITE_DENY
