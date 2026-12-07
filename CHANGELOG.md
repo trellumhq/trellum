@@ -7,6 +7,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed
+
+- Operations preserves keyboard focus on the Upload control during a data source refresh.
+
 ## [0.14.0] — 2026-12-07
 
 ### Added

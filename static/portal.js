@@ -2126,10 +2126,15 @@ function _renderOpsContent() {
             window._opsLatestStatus = status;
             _opsRetryCount = 0;
             clearTimeout(_opsRetryTimer);
+            var focusedUpload = container.querySelector('[data-ds-upload]:focus');
             container.innerHTML = _buildOpsHTML(status, reports);
             signalCatalogReady(container);
             _opsBindEvents(status, reports);
             _restoreDsState();
+            if (focusedUpload) {
+                var replacement = container.querySelector('[data-ds-upload="' + CSS.escape(focusedUpload.dataset.dsUpload) + '"]');
+                if (replacement) replacement.focus({ preventScroll: true });
+            }
             _opsStartLivePollers(status);
         }).catch(function(error) {
             if (!isCurrent() || (error && error.name === 'AbortError')) return;

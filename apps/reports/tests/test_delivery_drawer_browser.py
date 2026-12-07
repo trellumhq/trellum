@@ -93,6 +93,10 @@ def page_for(browser, *, width=1440, saved=True, can_manage=True, resolved=False
 
 def edit(page):
     page.locator("#first").click()
+    drawer = page.locator("#rdwDrawer")
+    expect(drawer).to_have_class("open")
+    # A close/reopen reverses the transition and can move Edit between pointer events.
+    drawer.evaluate("(node) => Promise.all(node.getAnimations().map(animation => animation.finished))")
     page.locator("#rdwScheduleList [data-edit]").click()
     expect(page.locator("#rdwFormWrap button[type=submit]")).to_be_enabled()
 

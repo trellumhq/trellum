@@ -152,11 +152,18 @@ def test_developer_can_upload_and_replace_studio_file(
         expect(budget.locator(".ds-upload-input")).to_have_count(1)
         expect(shared.locator(".ds-upload-input")).to_have_count(0)
         expect(budget.get_by_role("link", name="Configure")).to_have_count(0)
+        upload = budget.get_by_label("Upload", exact=False)
+        upload.focus()
+
+        def finish_refresh(route):
+            # Start the next keyboard interaction while the old row is still on screen.
+            upload.focus()
+            route.continue_()
+
+        page.route("**/api/operations/sources?*", finish_refresh, times=1)
         # The same control and endpoint handle both a first file and its replacement.
         for contents in (b"value\noriginal\n", b"value\nreplacement\n"):
             with page.expect_response(lambda response: response.url == base + "/api/datasources/budget/upload") as uploaded:
-                upload = budget.get_by_label("Upload", exact=False)
-                upload.focus()
                 with page.expect_file_chooser() as chooser:
                     page.keyboard.press("Enter")
                 chooser.value.set_files({
@@ -168,3 +175,4 @@ def test_developer_can_upload_and_replace_studio_file(
             assert download.status == 200
             assert download.body() == contents
             expect(budget.locator(".ds-upload-input")).to_have_count(1)
+            expect(budget.get_by_role("button", name="Download")).to_be_visible()
