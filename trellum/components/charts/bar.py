@@ -55,10 +55,10 @@ class BarChart(_ChartBase):
     its inclusive reporting interval and observed-day monthly guides/coverage.
     See ``docs/report-monthly-averages.md`` for input and scope requirements.
 
-    Ratio mode: set ``ratios=[{numerator, denominator, label}]`` to plot
+    Ratio mode: set ``dataset_id`` and ``ratios=[{numerator, denominator, label}]`` to plot
     sum(numerator) / sum(denominator) per x-value. Works in horizontal
     mode too (typical use: CPD/ARPU/conversion ratios across categorical
-    rows, with ``sort='desc'`` to rank). ``y`` is ignored in ratio mode.
+    rows, with ``sort='desc'`` to rank). You can omit ``y`` in ratio mode.
 
     Top-N mode: set ``top_n=20`` to render only the top (or bottom) N
     x-values after aggregation, collapsing the long tail into a single
@@ -74,8 +74,8 @@ class BarChart(_ChartBase):
 
     df: pd.DataFrame
     x: str
-    y: str
-    title: str
+    y: str = ""
+    title: str = ""
     y_cols: Optional[List[str]] = None
     y_labels: Optional[List[str]] = None
     horizontal: bool = False
@@ -130,7 +130,7 @@ class BarChart(_ChartBase):
         month_config = {**_month_context_config(self), **_monthly_average_config(self)}
         self._validate_values()
         cid = ctx.next_id()
-        cols = self.y_cols or [self.y]
+        cols = self.y_cols or ([] if self.dataset_id and self.ratios and self.y == "" else [self.y])
         col_labels = self.y_labels or cols
 
         if self.dataset_id:

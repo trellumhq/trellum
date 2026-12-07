@@ -32,6 +32,12 @@ class QueryRejected(ValueError):
     """A query or source is unsupported; messages contain no supplied values."""
 
 
+GROUPING_CORRECTION = (
+    "PostgreSQL grouping error. Group each selected nonaggregate column, including period bounds, "
+    "or compute the aggregate in a subquery before selecting those bounds."
+)
+
+
 class QueryExecutionError(RuntimeError):
     """Safe failure with an explicit remote-completion classification."""
 
@@ -448,9 +454,12 @@ def _dispatch(conn_info, query, allowed, *, timeout_seconds=10, max_rows=200,
     except (QueryRejected, QueryExecutionError):
         raise
     except Exception as exc:
-        if getattr(exc, "sqlstate", None) == "57014":
+        state = getattr(exc, "sqlstate", None)
+        if state == "42803" and not metadata:
+            raise QueryExecutionError(GROUPING_CORRECTION, confirmed=True) from None
+        if state == "57014":
             raise QueryExecutionError("Query timed out or was cancelled by PostgreSQL.", confirmed=True) from None
-        raise QueryExecutionError("PostgreSQL query failed.", confirmed=bool(getattr(exc, "sqlstate", None))) from None
+        raise QueryExecutionError("PostgreSQL query failed.", confirmed=bool(state)) from None
 
 
 def execute_query(conn_info: dict, sql: str, relations: list[str], *, timeout_seconds=10,

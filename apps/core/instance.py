@@ -54,8 +54,13 @@ def mail_is_configured() -> bool:
 
 def max_upload_bytes() -> int:
     """Largest data-source upload this instance accepts. 0 = no limit."""
+    from apps.core.models import InstanceConfig
+
     try:
-        return int(config().max_upload_mb or 0) * 1024 * 1024
+        limit = InstanceConfig.objects.filter(pk=1).values_list("max_upload_mb", flat=True).first()
+        if limit is None:
+            limit = InstanceConfig._meta.get_field("max_upload_mb").get_default()
+        return limit * 1024 * 1024
     except Exception:  # noqa: BLE001
         return 512 * 1024 * 1024
 

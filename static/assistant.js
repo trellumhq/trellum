@@ -200,7 +200,7 @@
         '  </div>' +
         '  <div class="assistant-capture-chips" id="assistantCaptureChips" aria-label="Attached analysis evidence" hidden></div>' +
         '  <div class="assistant-context-chips" id="assistantContextChips" aria-label="Context for your next message"></div>' +
-        '  <textarea id="assistantInput" rows="1" placeholder="Ask the AI assistant…" aria-label="Your question"></textarea>' +
+        '  <textarea id="assistantInput" rows="1" aria-label="Your question" placeholder="Type your message…"></textarea>' +
         '  <div class="assistant-composer-actions"><div class="assistant-composer-left"><button type="button" id="assistantAddContext" aria-expanded="false" aria-controls="assistantContextPicker" title="Add context"><svg class="assistant-context-plus" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg><span>Add context</span><span class="assistant-context-count" aria-hidden="true" hidden></span></button>' +
         (workspace && workspace.dataset.regenerationAuthor === '1'
             ? '<button type="button" id="assistantAttachEvidence" class="assistant-attach-btn" title="Attach .trellum-capture.json evidence"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5"/><circle cx="5.5" cy="6.5" r="1"/><path d="M3 11.5 6.5 8l2.5 2.5L11 8.5l2 3"/></svg><span>Attach evidence</span></button><input type="file" id="assistantCaptureFile" accept=".json,application/json" hidden>'
@@ -224,7 +224,7 @@
         var chips = byId('assistantContextChips'); chips.replaceChildren();
         contextRefs.forEach(function (ref, i) {
             var name = ref.label || ref.id;
-            var chip = el('button', 'assistant-context-chip'); chip.type = 'button'; chip.dataset.kind = ref.kind; chip.title = name;
+            var chip = el('button', 'assistant-context-chip'); chip.type = 'button'; chip.dataset.kind = ref.kind; chip.title = name; chip.disabled = sessionLoading;
             chip.setAttribute('aria-label', 'Remove context: ' + name);
             var remove = el('span', 'assistant-context-chip-x'); remove.setAttribute('aria-hidden', 'true'); remove.innerHTML = CTX_X;
             chip.append(contextIcon(ref.kind, 'assistant-context-chip-icon'), el('span', 'assistant-context-chip-label', name.slice(0, 200)), remove);
@@ -243,7 +243,9 @@
     }
     function addContext(ref) {
         if (!validRef(ref)) return false;
-        var existing = contextRefs.find(function (r) { return r.kind === ref.kind && r.id === ref.id; });
+        var existing = contextRefs.find(function (r) {
+            return r.kind === ref.kind && r.id === ref.id && (!r.queuedOrigin || r.revision === ref.revision);
+        });
         if (existing) { existing.revision = ref.revision; existing.label = ref.label; existing.chart = ref.chart || null; if (!ref.chart) _chart = null; } else {
             if (contextRefs.length >= 8) {
                 var msg = 'Up to eight references per message. Remove one to add another.';
@@ -256,18 +258,30 @@
         }
         paintContext(); input().dispatchEvent(new Event('input')); return true;
     }
+    var openContextPicker, contextTrigger;
+    function closeContextPicker() {
+        var trigger = contextTrigger;
+        invalidateContext();
+        if (trigger && trigger.isConnected) trigger.focus({ preventScroll: true });
+    }
     function invalidateContext() {
         ++contextSerial; clearTimeout(contextTimer); if (contextAbort) contextAbort.abort(); contextAbort = null;
-        var picker = byId('assistantContextPicker'); if (picker) picker.hidden = true;
-        byId('assistantAddContext').setAttribute('aria-expanded', 'false');
+        var picker = byId('assistantContextPicker');
+        if (picker) {
+            picker.hidden = true;
+            picker.querySelector('.assistant-context-choices').replaceChildren();
+        }
+        if (contextTrigger) contextTrigger.setAttribute('aria-expanded', 'false');
+        contextTrigger = null;
     }
     function mountContextPicker() {
         var picker = el('div', 'assistant-context-picker'); picker.id = 'assistantContextPicker'; picker.hidden = true;
         picker.setAttribute('role', 'dialog'); picker.setAttribute('aria-label', 'Add context from this studio');
         var head = el('div', 'assistant-context-head');
-        var title = el('div', 'assistant-context-title'); title.append(el('span', '', 'Add context'), el('span', 'assistant-context-scope', _ctx ? _ctx[2] : 'This studio'));
+        var title = el('div', 'assistant-context-title'), titleText = el('span', '', 'Add context');
+        title.append(titleText, el('span', 'assistant-context-scope', _ctx ? _ctx[2] : 'This studio'));
         var close = el('button', 'assistant-context-close'); close.type = 'button'; close.setAttribute('aria-label', 'Close context picker'); close.title = 'Close'; close.innerHTML = CTX_X;
-        close.addEventListener('click', function () { invalidateContext(); byId('assistantAddContext').focus(); });
+        close.addEventListener('click', closeContextPicker);
         head.append(title, close);
         var kinds = el('select'); kinds.id = 'assistantContextKind'; kinds.setAttribute('aria-label', 'Context type'); kinds.hidden = true;
         var tabs = el('div', 'assistant-context-tabs'); tabs.setAttribute('role', 'group'); tabs.setAttribute('aria-label', 'Context type');
@@ -287,6 +301,7 @@
         var choices = el('div', 'assistant-context-choices');
         picker.append(head, tabs, kinds, field, status, choices); panel.querySelector('.assistant-input-row').appendChild(picker);
         syncContextKinds();
+        var pickReport, previousKind;
         function load() {
             clearTimeout(contextTimer);
             ++contextSerial; if (contextAbort) contextAbort.abort();
@@ -300,7 +315,7 @@
                 if (serial !== contextSerial || controller.signal.aborted || picker.hidden) return;
                 var rows = Array.isArray(j.results) ? j.results.slice(0, 500) : [];
                 var emptyLabel = search.value.trim() ? 'No matching context.' : ('No ' + (kinds.value === 'report' ? 'reports' : kinds.value === 'source' ? 'data sources' : 'work') + ' available.');
-                status.textContent = rows.length ? j.pagination && (j.pagination.more || j.pagination.has_next) ? 'Keep typing to narrow the choices.' : '' : emptyLabel;
+                status.textContent = rows.length ? (j.searchable || j.pagination && (j.pagination.more || j.pagination.has_next)) ? 'Keep typing to narrow the choices.' : '' : emptyLabel;
                 rows.forEach(function (r) {
                     var ref = { kind: r.kind || kinds.value, id: String(r.id || ''), revision: r.revision };
                     if (r.work_id) ref.work_id = r.work_id;
@@ -313,7 +328,12 @@
                     var check = el('span', 'assistant-context-choice-check'); check.setAttribute('aria-hidden', 'true'); if (attached) check.innerHTML = CTX_CHECK;
                     button.append(contextIcon(ref.kind, 'assistant-context-choice-icon'), text, check);
                     if (attached) button.setAttribute('aria-pressed', 'true');
-                    button.addEventListener('click', function () { if (addContext(ref)) { invalidateContext(); input().focus(); } }); choices.appendChild(button);
+                    button.addEventListener('click', function () {
+                        if (serial !== contextSerial || picker.hidden) return;
+                        if (pickReport) pickReport(ref);
+                        else if (addContext(ref)) { invalidateContext(); input().focus(); }
+                    });
+                    choices.appendChild(button);
                 });
             }).catch(function (e) {
                 if (serial !== contextSerial || picker.hidden) return;
@@ -321,14 +341,36 @@
                 else status.textContent = 'Context is unavailable. Your message and existing references are preserved.';
             }).finally(function () { clearTimeout(timer); if (contextAbort === controller) contextAbort = null; });
         }
-        byId('assistantAddContext').addEventListener('click', function () {
-            if (!picker.hidden) { invalidateContext(); return; }
-            picker.hidden = false; this.setAttribute('aria-expanded', 'true'); search.focus(); load();
+        openContextPicker = function (trigger, onReport) {
+            if (sessionLoading) return;
+            var wasOpen = contextTrigger === trigger;
+            invalidateContext();
+            if (wasOpen) return;
+            if (pickReport) kinds.value = previousKind;
+            if (kinds.selectedOptions[0].hidden) kinds.value = 'report';
+            previousKind = kinds.value;
+            pickReport = onReport;
+            var reportOnly = !!pickReport, label = reportOnly ? 'Choose a report' : 'Add context';
+            if (reportOnly) kinds.value = 'report';
+            tabs.hidden = reportOnly;
+            titleText.textContent = label;
+            picker.setAttribute('aria-label', label);
+            search.placeholder = reportOnly ? 'Search reports…' : 'Search context…';
+            search.setAttribute('aria-label', reportOnly ? 'Search reports' : 'Search context');
+            if (reportOnly) search.value = '';
+            syncContextKinds();
+            contextTrigger = trigger;
+            picker.hidden = false; trigger.setAttribute('aria-expanded', 'true'); search.focus(); load();
+        };
+        byId('assistantAddContext').addEventListener('click', function () { openContextPicker(this); });
+        search.addEventListener('input', function () {
+            ++contextSerial; if (contextAbort) contextAbort.abort();
+            choices.replaceChildren(); status.textContent = 'Loading choices…';
+            clearTimeout(contextTimer); contextTimer = setTimeout(load, 400);
         });
-        search.addEventListener('input', function () { ++contextSerial; if (contextAbort) contextAbort.abort(); clearTimeout(contextTimer); contextTimer = setTimeout(load, 400); });
         kinds.addEventListener('change', function () { syncContextKinds(); load(); });
         picker.addEventListener('keydown', function (e) {
-            if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); invalidateContext(); byId('assistantAddContext').focus(); return; }
+            if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeContextPicker(); return; }
             if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
             var rows = Array.from(choices.querySelectorAll('button')), at = rows.indexOf(document.activeElement);
             if (!rows.length || at < 0 && e.target !== search) return;
@@ -339,12 +381,12 @@
         });
         byId('assistantAddContext').addEventListener('keydown', function (e) { if (e.key === 'Escape' && !picker.hidden) { e.preventDefault(); e.stopPropagation(); invalidateContext(); } });
         document.addEventListener('pointerdown', function (e) {
-            if (picker.hidden || !e.target.isConnected || picker.contains(e.target) || byId('assistantAddContext').contains(e.target)) return;
+            if (picker.hidden || !e.target.isConnected || picker.contains(e.target) || contextTrigger && contextTrigger.contains(e.target)) return;
             invalidateContext();
         }, true);
         document.addEventListener('visibilitychange', function () { if (document.hidden) invalidateContext(); });
     }
-    function workReference(workId, revision, label, chart, isCurrent) {
+    function workReference(workId, revision, label, chart, isCurrent, options) {
         invalidateContext();
         var serial = contextSerial, sid = sessionId, controller = contextAbort = new AbortController();
         var timer = setTimeout(function () { controller.abort(); }, 15000);
@@ -353,9 +395,16 @@
             if (!r.ok) throw new Error('Selected work context is unavailable.'); return r.json();
         }).then(function (j) {
             if (serial !== contextSerial || sid !== sessionId || controller.signal.aborted || isCurrent && !isCurrent()) throw new Error('Selection changed.');
-            var row = (j.results || []).find(function (r) { return r.kind === 'work' && r.work_id === workId && (r.revision === revision || r.work_revision === revision); });
-            if (!row || !validRef(row)) throw new Error('This preview is not the current authorized work revision. Open the current version before attaching an element.');
-            var ref = Object.assign(wireRef(row), { label: label, chart: chart, work_id: row.work_id }); if (!addContext(ref)) throw new Error('Remove a context reference before selecting another work item.'); if (chart) _chart = chart;
+            var row = (j.results || []).find(function (r) { return r.kind === 'work' && r.work_id === workId && r.revision === revision; });
+            if (!row || !validRef(row) || options && options.report && row.output_kind !== 'report') {
+                throw new Error(options && options.report
+                    ? 'Open the current report version before sending a request about it.'
+                    : 'This preview is not the current authorized work revision. Open the current version before attaching an element.');
+            }
+            var ref = Object.assign(wireRef(row), { label: label, chart: chart, work_id: row.work_id });
+            if (options && options.attach === false) return ref;
+            if (!addContext(ref)) throw new Error('Remove a context reference before selecting another work item.');
+            if (chart) _chart = chart;
             return ref;
         }).finally(function () { clearTimeout(timer); if (contextAbort === controller) contextAbort = null; });
     }
@@ -688,7 +737,7 @@
             workspace.querySelector('[data-assistant-mount]').appendChild(panel);
             mountContextPicker();
             bindReplyBar();
-            if (workspaceIntent() === 'analysis') {
+            if (canAuthorWorkspace && workspaceIntent() === 'analysis') {
                 input().placeholder = 'Describe the finding or analysis you want to build…';
             }
             var attachBtn = byId('assistantAttachEvidence');
@@ -711,15 +760,15 @@
             });
             byId('assistantSend').addEventListener('click', send);
             input().addEventListener('keydown', function (ev) {
-                if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); send(); }
+                if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); send(true); }
                 else if (ev.key === 'Escape' && !input().value && _replyTo) { ev.preventDefault(); ev.stopPropagation(); clearReplyTo(); }
             });
             document.addEventListener('keydown', function (ev) {
                 if (ev.key !== 'Escape') return;
                 var picker = byId('assistantContextPicker');
-                if (picker && !picker.hidden) { ev.preventDefault(); ev.stopPropagation(); invalidateContext(); byId('assistantAddContext').focus(); }
+                if (picker && !picker.hidden) { ev.preventDefault(); ev.stopPropagation(); closeContextPicker(); }
             });
-            input().addEventListener('input', autosize);
+            input().addEventListener('input', function () { autosize(); captureClarificationDraft(); });
             return;
         }
         placeAsk();
@@ -764,14 +813,14 @@
         input().addEventListener('keydown', function (ev) {
             if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing && ev.keyCode !== 229) {
                 ev.preventDefault();
-                send();
+                send(true);
             } else if (ev.key === 'Escape' && !input().value && _replyTo) {
                 ev.preventDefault();
                 ev.stopPropagation();
                 clearReplyTo();
             }
         });
-        input().addEventListener('input', autosize);
+        input().addEventListener('input', function () { autosize(); captureClarificationDraft(); });
 
         document.addEventListener('keydown', function (ev) {
             if (ev.key === '/' && (ev.ctrlKey || ev.metaKey) && !ev.altKey) {
@@ -780,7 +829,7 @@
             } else if (ev.key === 'Escape' && isOpen()) {
                 ev.preventDefault();
                 var picker = byId('assistantContextPicker');
-                if (picker && !picker.hidden) { invalidateContext(); byId('assistantAddContext').focus(); }
+                if (picker && !picker.hidden) { closeContextPicker(); }
                 else if (!historyPop().hidden) toggleHistory(false);
                 else closePanel();
             }
@@ -888,7 +937,10 @@
                 availabilityView = view;
                 if (setupFocused) (link || input()).focus({ preventScroll: true });
             }
-            if (workspace) return;
+            if (workspace) {
+                if (j.can_author_workspace === false) downgradeWorkspace();
+                return;
+            }
             setStudioLabel(j);
             ask.title = available ? 'Ask the AI assistant (Ctrl+/)' : j.reason || 'AI is unavailable; open your saved conversation';
             // History and the editable composer remain reachable during outages.
@@ -939,9 +991,25 @@
         availabilityPoller.start();
         if (document.hidden) availabilityPoller.pause();
     }
+    function downgradeWorkspace() {
+        if (!canAuthorWorkspace) return;
+        canAuthorWorkspace = false;
+        workspace.dataset.regenerationAuthor = '0';
+        input().placeholder = 'Type your message…';
+        var hint = messages().querySelector('.assistant-empty');
+        if (hint) { hint.remove(); appendEmptyHint(); }
+        workspace.dispatchEvent(new CustomEvent('trellum:workspace-read-only'));
+    }
     function appendEmptyHint(intro) {
         var hint = el('div', 'assistant-empty');
         if (workspace) {
+            if (!canAuthorWorkspace) {
+                hint.textContent = intro || 'Ask about reports and data you can access.';
+                hint.appendChild(el('p', 'assistant-empty-capabilities',
+                    'Chat can show tables and charts. Creating, editing, and publishing saved reports requires developer access.'));
+                messages().appendChild(hint);
+                return;
+            }
             hint.textContent = intro || (workspaceIntent() === 'analysis'
                 ? 'Attach captured charts or ask the assistant to create an analysis article or presentation.'
                 : 'What would you like to do?');
@@ -1172,6 +1240,7 @@
         suggest_source_access_request: 'Preparing access request card',
         describe_source: 'Inspecting data source schema',
         query_source: 'Running an exploratory query',
+        compare_source_periods: 'Comparing periods in the data source',
         fetch_api_source: 'Reading API data source',
         read_tabular_source: 'Reading tabular data source',
         list_metrics: 'Checking approved metrics',
@@ -1185,6 +1254,8 @@
         list_private_revisions: 'Reading private versions',
         read_private_revision: 'Reading a private draft',
         create_private_source: 'Saving a private draft',
+        copy_private_report: 'Copying a private report',
+        rename_private_report: 'Renaming a private report',
         append_private_source: 'Updating a private draft',
         run_private_source: 'Building private work',
         configure_data_source: 'Proposing a data source change',
@@ -1204,10 +1275,17 @@
     var _REVIEW_SPLIT = '\n\nInterpretation (model assessment): ';
     var _CLARIFY_PREFIX = 'Clarification (assistant-authored):\n\n';
 
+    function assistantPresentationText(text) {
+        var legacyExplanation = 'Assistant explanation (not independently verified):\n\n';
+        return typeof text === 'string' && text.indexOf(legacyExplanation) === 0
+            ? text.slice(legacyExplanation.length) : text;
+    }
+
     function renderAssistantHtml(text) {
+        text = assistantPresentationText(text);
         if (typeof text === 'string' && text.indexOf(_CLARIFY_PREFIX) === 0) {
             return '<div class="assistant-clarify-tag">Clarification needed</div>'
-                + renderMarkdown(text.slice(_CLARIFY_PREFIX.length));
+                + renderMarkdown(assistantPresentationText(text.slice(_CLARIFY_PREFIX.length)));
         }
         if (typeof text === 'string' && text.indexOf(_REVIEW_PREFIX) === 0) {
             var splitAt = text.indexOf(_REVIEW_SPLIT, _REVIEW_PREFIX.length);
@@ -1319,6 +1397,7 @@
                 setReplyTo(idx, msgEl.dataset.md || '', detail || {});
             },
             onBuildReport: function (chart) {
+                if (!canAuthorWorkspace) return;
                 var title = chart && chart.title ? String(chart.title) : 'this chart';
                 input().value = 'Build an interactive report from this chart: ' + title;
                 input().dispatchEvent(new Event('input'));
@@ -1569,32 +1648,41 @@
     // A failed turn hands the question back: composer refilled, a banner
     // with Retry, and the orphaned bubble removed if nothing was answered.
     var NO_RETRY_CODES = [
-        'new_conversation', 'report_context_changed', 'access_changed',
+        'new_conversation', 'report_context_changed', 'active_report_changed', 'access_changed',
         'identity_changed', 'continuation_unconfirmed', 'chat_action_receipt_unavailable',
-        'turn_cancelled', 'turn_limit', 'budget', 'metering', 'unavailable'
+        'turn_cancelled', 'turn_limit', 'budget', 'metering', 'unavailable', 'reply_unconfirmed'
     ];
-    function failTurn(text, userEl, message, detail, code) {
+    function failTurn(text, userEl, message, detail, code, retryTurn, preserveDraft) {
         if (!_gotText && userEl) userEl.remove();
-        input().value = text;
-        autosize();
+        if (!preserveDraft && (!workspace || !input().value)) {
+            input().value = text;
+            input().dispatchEvent(new Event('input'));
+        }
         if (code === 'chat_limit_reached' || code === 'chat_storage_full') { appendCapacityBanner(message); return; }
         if (code === 'storage_accounting_pending' || code === 'chat_payload_too_large' || code === 'chat_recovery_pending' || code === 'chat_tool_receipt_unavailable') { appendErrorBanner(message); return; }
         var d = el('div', 'assistant-error-banner');
         d.appendChild(el('span', null, message));
         if (detail) {
             // Org admins only (the server strips it for everyone else): the
-            // technical line plus the way to the settings that caused it.
+            // technical line; malformed model arguments are not a settings issue.
             var dt = el('div', 'assistant-error-detail', detail + ' ');
-            var fix = el('a', null, 'Check the assistant settings \u2192');
-            fix.href = '/orgs/' + _ctx[1] + '/settings/assistant';
-            dt.appendChild(fix);
+            if (!/^tool_arguments:/.test(detail)) {
+                var fix = el('a', null, 'Check the assistant settings \u2192');
+                fix.href = '/orgs/' + _ctx[1] + '/settings/assistant';
+                dt.appendChild(fix);
+            }
             d.appendChild(dt);
         }
         if (!code || NO_RETRY_CODES.indexOf(code) < 0) {
             var retry = el('button', 'assistant-retry', 'Retry');
             retry.type = 'button';
             retry.addEventListener('click', function () {
+                if (!d.isConnected || sessionLoading || decisionPending || busy || _source || activeReportSend || !available) return;
                 d.remove();
+                if (retryTurn) {
+                    retryTurn();
+                    return;
+                }
                 input().value = text;
                 send();
             });
@@ -1752,6 +1840,20 @@
 
         if (card.description) {
             d.appendChild(el('div', 'assistant-source-access-desc', card.description));
+        }
+        if (!card.already_authorized && card.configure_url && sameOrigin(card.configure_url)) {
+            d.dataset.status = 'configure';
+            d.appendChild(el('div', 'assistant-source-access-role',
+                'AI access is not enabled for your account. As an administrator, you can configure it.'));
+            var actions = el('div', 'assistant-source-access-actions');
+            var configure = el('a', 'ui-btn primary', 'Configure AI access');
+            configure.href = card.configure_url;
+            configure.setAttribute('data-console-nav', '');
+            actions.appendChild(configure);
+            d.appendChild(actions);
+            messages().appendChild(d);
+            scrollDown();
+            return d;
         }
         d.appendChild(el('div', 'assistant-source-access-role', approverText));
 
@@ -2143,10 +2245,14 @@
     }
 
     var _sessionSerial = 0;
+    var activeReportSend = null;
     function setSessionLoading(on) {
         sessionLoading = on;
         input().disabled = on;
-        byId('assistantSend').disabled = on || (!available && !busy && !_source);
+        byId('assistantAddContext').disabled = on;
+        var attach = byId('assistantAttachEvidence'); if (attach) attach.disabled = on;
+        byId('assistantContextChips').querySelectorAll('button').forEach(function (chip) { chip.disabled = on; });
+        byId('assistantSend').disabled = on || !!activeReportSend || (!available && !busy && !_source);
         panel.setAttribute('aria-busy', on ? 'true' : 'false');
     }
     function revokeVisible(opts) {
@@ -2190,7 +2296,9 @@
         clearIncompleteTurnNotices();
         var stick = isNearBottom();
         var note = el('div', 'assistant-incomplete-turn',
-            info && info.hasWork
+            info && info.interrupted
+                ? 'The last reply was interrupted. Saved work is still available. You can try a follow-up here.'
+                : info && info.hasWork
                 ? 'The private work finished, but this turn ended before the assistant replied in chat. Send a follow-up to continue.'
                 : 'This turn ended before the assistant replied in chat. Send a follow-up or ask again to continue.');
         note.setAttribute('role', 'status');
@@ -2278,15 +2386,22 @@
                     syncReplyButtons();
                 }
                 setSessionLoading(false);
-                if (s.source_pending) { clearIncompleteTurnNotices(); stopInFlightPoll(); waitForSource(s.source_pending); pollSourceSoon(); }
-                if (s.private_run_pending) { clearIncompleteTurnNotices(); stopInFlightPoll(); waitForSource(Object.assign({}, s.private_run_pending, { kind: 'private' })); pollSourceSoon(); }
+                var sourcePending = !s.in_flight && s.source_pending;
+                var privatePending = !s.in_flight && s.private_run_pending;
+                if (sourcePending) { clearIncompleteTurnNotices(); stopInFlightPoll(); waitForSource(sourcePending); pollSourceSoon(); }
+                if (privatePending) { clearIncompleteTurnNotices(); stopInFlightPoll(); waitForSource(Object.assign({}, privatePending, { kind: 'private' })); pollSourceSoon(); }
+                if (s.source_continuation) {
+                    clearIncompleteTurnNotices(); stopInFlightPoll();
+                    waitForSource(Object.assign({}, s.source_continuation, { continuing: true, reconcile: true }));
+                    sourceStatus('Preparing your answer…'); pollSourceSoon();
+                }
                 if (s.private_continuation) {
                     clearIncompleteTurnNotices();
                     stopInFlightPoll();
                     waitForSource(Object.assign({}, s.private_continuation, { kind: 'private', continuing: true }));
-                    _source.reconcile = true; sourceStatus('The explanation is continuing. Checking its saved state…'); pollSourceSoon();
+                    _source.reconcile = true; sourceStatus('Preparing your answer…'); pollSourceSoon();
                 }
-                if (!s.source_pending && !s.private_run_pending && !s.private_continuation) {
+                if (!sourcePending && !privatePending && !s.private_continuation && !s.source_continuation) {
                     var activeInFlight = !!(s.in_flight || _bgStreams.has(String(s.id)));
                     var bgErrorShown = false;
                     if (activeInFlight) {
@@ -2297,6 +2412,7 @@
                         stopInFlightPoll();
                         hideThinking();
                         setBusy(false);
+                        if (workspaceUI) workspaceUI.onTurnEnd(s.id, {});
                     }
                     if (!silent && !activeInFlight && _bgErrors.has(String(s.id))) {
                         var pendingBg = _bgErrors.get(String(s.id));
@@ -2311,14 +2427,24 @@
                                 var bgMsg = workspace && !bgErr.status && !bgErr.fromServer
                                     ? 'Reply outcome unconfirmed. Check conversation history before trying again.'
                                     : bgErr.message;
-                                if (!input().value.trim() && pendingBg.draftMessage) { input().value = pendingBg.draftMessage; autosize(); }
+                                if (!input().value.trim() && pendingBg.draftMessage) {
+                                    restoreQueuedOrigins(pendingBg.queuedRefs);
+                                    input().value = pendingBg.draftMessage;
+                                    input().dispatchEvent(new Event('input'));
+                                }
                                 appendErrorBanner(bgMsg);
                             }
                         }
                     }
                     var sysStatus = byId('assistantSystemStatus');
                     var hasErrorBanner = !!(sysStatus && !sysStatus.hidden && sysStatus.querySelector('.assistant-error-banner'));
-                    var incomplete = (!activeInFlight && !bgErrorShown && !hasErrorBanner) ? unansweredUserTurn(s.transcript || []) : null;
+                    if (!activeInFlight && s.source_continuation_error && !hasErrorBanner) {
+                        appendErrorBanner(s.source_continuation_error);
+                        hasErrorBanner = true;
+                    }
+                    var incomplete = (!activeInFlight && !bgErrorShown && !hasErrorBanner)
+                        ? s.continuation_interrupted ? { interrupted: true } : unansweredUserTurn(s.transcript || [])
+                        : null;
                     if (incomplete) {
                         if (!unchanged || !messages().querySelector('.assistant-incomplete-turn')) appendIncompleteTurnNotice(incomplete);
                     } else {
@@ -2569,7 +2695,20 @@
     function clearClarify() {
         _clarifyState = null;
         var dock = byId('assistantClarify');
+        if (contextTrigger && dock && dock.contains(contextTrigger)) invalidateContext();
         if (dock) { dock.replaceChildren(); dock.hidden = true; }
+        if (input()) input().removeAttribute('aria-describedby');
+    }
+
+    function dismissClarification() {
+        var st = _clarifyState;
+        if (st && !input().value) {
+            var typed = st.answers.find(function (answer) { return answer.custom.trim(); });
+            if (typed) input().value = typed.custom;
+        }
+        clearClarify();
+        input().dispatchEvent(new Event('input'));
+        input().focus({ preventScroll: true });
     }
 
     function fallbackClarifyQuestions(text) {
@@ -2581,47 +2720,125 @@
         return [{ id: 'clarification', header: 'Your answer', question: prompt.slice(0, 240), options: [] }];
     }
 
-    function renderClarify() {
-        var dock = byId('assistantClarify');
-        if (!dock) return;
-        if (!_clarifyState || !_clarifyState.questions.length) {
-            dock.replaceChildren(); dock.hidden = true; return;
-        }
+    function clarificationAnswer(question, answer) {
+        if (answer.choice !== null) return question.options[answer.choice].label;
+        return answer.custom.trim();
+    }
+
+    function captureClarificationDraft() {
         var st = _clarifyState;
+        if (!st || st.needsReport) return;
+        var answer = st.answers[st.step];
+        if (answer.custom === input().value) return;
+        answer.custom = input().value;
+        answer.choice = null;
+        byId('assistantClarify').querySelectorAll('[aria-checked="true"]').forEach(function (row) {
+            row.classList.remove('is-selected');
+            row.setAttribute('aria-checked', 'false');
+        });
+    }
+
+    function goToClarificationStep(step) {
+        var st = _clarifyState;
+        st.step = step;
+        input().value = st.answers[step].custom;
+        input().dispatchEvent(new Event('input'));
+        renderClarify();
+        input().focus({ preventScroll: true });
+    }
+
+    function sendClarification(fromEnter) {
+        var st = _clarifyState;
+        captureClarificationDraft();
+        if (fromEnter && st.step < st.questions.length - 1) {
+            goToClarificationStep(st.step + 1);
+            return;
+        }
+        var lines = st.questions.flatMap(function (question, index) {
+            var value = clarificationAnswer(question, st.answers[index]);
+            if (!value) return [];
+            return [st.questions.length > 1 && question.header ? question.header + ': ' + value : value];
+        });
+        if (!lines.length) return;
+        return sendDraft(false, { text: lines.join('\n'), state: st, snapshot: JSON.stringify(st) });
+    }
+
+    function renderClarify() {
+        var dock = byId('assistantClarify'), st = _clarifyState;
         var qs = st.questions;
-        var q = qs[st.step] || qs[0];
-        var ans = st.answers[st.step] || { choice: null, custom: '' };
         dock.replaceChildren();
         dock.hidden = false;
+        if (!dock.dataset.clarifyKeyBound) {
+            dock.dataset.clarifyKeyBound = '1';
+            dock.addEventListener('keydown', function (e) {
+                if (e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    dismissClarification();
+                }
+            });
+        }
 
         var head = el('div', 'assistant-clarify-head');
         var titleWrap = el('div', 'assistant-clarify-title');
         titleWrap.appendChild(el('span', 'assistant-clarify-dot', ''));
-        titleWrap.appendChild(el('span', '', qs.length > 1 ? 'Clarification · ' + (st.step + 1) + ' of ' + qs.length : 'Clarification needed'));
+        titleWrap.appendChild(el('span', '', !st.needsReport && qs.length > 1 ? 'Clarification · ' + (st.step + 1) + ' of ' + qs.length : 'Clarification needed'));
         head.appendChild(titleWrap);
         var dismiss = el('button', 'assistant-clarify-close', '✕');
         dismiss.type = 'button';
         dismiss.setAttribute('aria-label', 'Dismiss clarification prompt');
         dismiss.title = 'Dismiss and type in chat';
-        dismiss.addEventListener('click', function () { clearClarify(); input().focus({ preventScroll: true }); });
+        dismiss.addEventListener('click', function () { dismissClarification(); });
         head.appendChild(dismiss);
         dock.appendChild(head);
 
+        if (st.needsReport) {
+            var choose = el('button', 'assistant-clarify-nav', 'Choose a report');
+            choose.type = 'button';
+            choose.setAttribute('aria-expanded', 'false');
+            choose.setAttribute('aria-controls', 'assistantContextPicker');
+            choose.addEventListener('click', function () {
+                openContextPicker(choose, function (ref) {
+                    if (busy || sessionLoading || !available || _clarifyState !== st) return;
+                    // The explicit choice replaces earlier report attachments for this question.
+                    var previous = contextRefs;
+                    contextRefs = contextRefs.filter(function (item) { return item.kind !== 'report'; });
+                    if (!addContext(ref)) { contextRefs = previous; return; }
+                    invalidateContext();
+                    if (!qs.length) {
+                        sendText('Use the selected report.');
+                        input().focus({ preventScroll: true });
+                        return;
+                    }
+                    st.needsReport = false;
+                    st.answers[0].custom = input().value;
+                    goToClarificationStep(0);
+                });
+            });
+            dock.appendChild(choose);
+            return;
+        }
+
+        var q = qs[st.step], ans = st.answers[st.step];
         if (qs.length > 1) {
             var tabs = el('div', 'assistant-clarify-steps');
             qs.forEach(function (item, idx) {
                 var a = st.answers[idx] || {};
-                var filled = !!(a.choice !== null && a.choice !== undefined || (a.custom && a.custom.trim()));
+                var filled = !!clarificationAnswer(item, a);
                 var tab = el('button', 'assistant-clarify-step' + (idx === st.step ? ' is-current' : '') + (filled ? ' is-done' : ''), (idx + 1) + '. ' + (item.header || 'Question ' + (idx + 1)));
                 tab.type = 'button';
                 if (idx === st.step) tab.setAttribute('aria-current', 'step');
-                tab.addEventListener('click', function () { st.step = idx; renderClarify(); });
+                tab.addEventListener('click', function () { goToClarificationStep(idx); });
                 tabs.appendChild(tab);
             });
             dock.appendChild(tabs);
         }
 
-        dock.appendChild(el('div', 'assistant-clarify-q', q.question));
+        var question = el('div', 'assistant-clarify-q');
+        question.id = 'assistantClarifyQuestion';
+        question.innerHTML = renderMarkdown(q.question);
+        dock.appendChild(question);
+        input().setAttribute('aria-describedby', question.id);
 
         var optsWrap = el('div', 'assistant-clarify-options');
         var letters = ['A', 'B', 'C', 'D'];
@@ -2630,46 +2847,12 @@
             optsWrap.setAttribute('role', 'radiogroup');
             optsWrap.setAttribute('aria-label', q.question || 'Clarification options');
         }
-        var customInput = document.createElement('input');
-        customInput.type = 'text';
-        customInput.className = 'assistant-clarify-input';
-        customInput.maxLength = 500;
-        customInput.placeholder = opts.length ? 'Or type your own answer…' : 'Type your answer…';
-        customInput.setAttribute('aria-label', q.question);
-        customInput.value = ans.custom || '';
-
-        function updateSubmitState() {
-            var any = qs.some(function (_, idx) {
-                var a = st.answers[idx] || {};
-                return (a.choice !== null && a.choice !== undefined) || !!(a.custom && a.custom.trim());
-            });
-            submitBtn.disabled = !any;
-        }
-
-        function submitAnswers() {
-            var lines = [];
-            qs.forEach(function (item, idx) {
-                var a = st.answers[idx] || {};
-                var val = (a.custom && a.custom.trim())
-                    ? a.custom.trim()
-                    : (a.choice !== null && a.choice !== undefined && item.options && item.options[a.choice])
-                        ? item.options[a.choice].label
-                        : '';
-                if (!val) return;
-                lines.push(qs.length > 1 ? ((item.header || item.question) + ': ' + val) : val);
-            });
-            if (!lines.length) return;
-            var reply = lines.join('\n');
-            clearClarify();
-            sendText(reply);
-        }
-
         if (opts.length) {
             opts.forEach(function (opt, idx) {
-                var row = el('button', 'assistant-clarify-opt' + (ans.choice === idx && !ans.custom.trim() ? ' is-selected' : ''));
+                var row = el('button', 'assistant-clarify-opt' + (ans.choice === idx ? ' is-selected' : ''));
                 row.type = 'button';
                 row.setAttribute('role', 'radio');
-                row.setAttribute('aria-checked', String(ans.choice === idx && !ans.custom.trim()));
+                row.setAttribute('aria-checked', String(ans.choice === idx));
                 var key = el('span', 'assistant-clarify-key', letters[idx]);
                 var copy = el('span', 'assistant-clarify-opt-text');
                 copy.appendChild(el('strong', '', opt.label));
@@ -2677,10 +2860,7 @@
                 row.append(key, copy);
                 row.addEventListener('click', function () {
                     st.answers[st.step] = { choice: idx, custom: '' };
-                    if (st.step < qs.length - 1) {
-                        st.step += 1;
-                    }
-                    renderClarify();
+                    goToClarificationStep(Math.min(st.step + 1, qs.length - 1));
                 });
                 row.addEventListener('keydown', function (e) {
                     if (e.key !== 'ArrowDown' && e.key !== 'ArrowRight' && e.key !== 'ArrowUp' && e.key !== 'ArrowLeft') return;
@@ -2694,65 +2874,25 @@
                 optsWrap.appendChild(row);
             });
         }
-        if (!dock.dataset.clarifyKeyBound) {
-            dock.dataset.clarifyKeyBound = '1';
-            dock.addEventListener('keydown', function (e) {
-                if (e.key === 'Escape') {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    clearClarify();
-                    input().focus({ preventScroll: true });
-                }
-            });
-        }
 
-        var otherRow = el('div', 'assistant-clarify-other' + (ans.custom && ans.custom.trim() ? ' is-selected' : ''));
-        if (opts.length) {
-            otherRow.appendChild(el('span', 'assistant-clarify-key assistant-clarify-key-other', '✎'));
-        }
-        customInput.addEventListener('input', function () {
-            st.answers[st.step] = { choice: null, custom: customInput.value };
-            otherRow.classList.toggle('is-selected', !!customInput.value.trim());
-            optsWrap.querySelectorAll('.assistant-clarify-opt').forEach(function (b) {
-                b.classList.remove('is-selected'); b.setAttribute('aria-checked', 'false');
-            });
-            updateSubmitState();
-        });
-        customInput.addEventListener('keydown', function (e) {
-            if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault();
-                if (st.step < qs.length - 1) { st.step += 1; renderClarify(); }
-                else submitAnswers();
+        if (opts.length) dock.appendChild(optsWrap);
+
+        if (qs.length > 1) {
+            var foot = el('div', 'assistant-clarify-foot');
+            if (st.step > 0) {
+                var back = el('button', 'assistant-clarify-nav', 'Back');
+                back.type = 'button';
+                back.addEventListener('click', function () { goToClarificationStep(st.step - 1); });
+                foot.appendChild(back);
             }
-        });
-        otherRow.appendChild(customInput);
-        optsWrap.appendChild(otherRow);
-        dock.appendChild(optsWrap);
-
-        var foot = el('div', 'assistant-clarify-foot');
-        var left = el('div', 'assistant-clarify-foot-left');
-        if (st.step > 0) {
-            var back = el('button', 'assistant-clarify-nav', 'Back');
-            back.type = 'button';
-            back.addEventListener('click', function () { st.step -= 1; renderClarify(); });
-            left.appendChild(back);
+            if (st.step < qs.length - 1) {
+                var next = el('button', 'assistant-clarify-nav', 'Next');
+                next.type = 'button';
+                next.addEventListener('click', function () { goToClarificationStep(st.step + 1); });
+                foot.appendChild(next);
+            }
+            if (foot.children.length) dock.appendChild(foot);
         }
-        foot.appendChild(left);
-
-        var right = el('div', 'assistant-clarify-foot-right');
-        var submitBtn = el('button', 'assistant-clarify-send', qs.length > 1 ? 'Send answers' : 'Send answer');
-        submitBtn.type = 'button';
-        submitBtn.addEventListener('click', submitAnswers);
-        if (st.step < qs.length - 1) {
-            var nextBtn = el('button', 'assistant-clarify-nav', 'Next');
-            nextBtn.type = 'button';
-            nextBtn.addEventListener('click', function () { st.step += 1; renderClarify(); });
-            right.appendChild(nextBtn);
-        }
-        right.appendChild(submitBtn);
-        foot.appendChild(right);
-        dock.appendChild(foot);
-        updateSubmitState();
         function alignQuestion() {
             var box = messages(), last = lastAnswer();
             if (box && last) {
@@ -2769,21 +2909,51 @@
         }
         alignQuestion();
         window.requestAnimationFrame(alignQuestion);
-        if (!opts.length) customInput.focus({ preventScroll: true });
     }
 
     function showClarify(clarify, fallbackText) {
-        var qs = (clarify && Array.isArray(clarify.questions) && clarify.questions.length)
+        var needsReport = clarify && Array.isArray(clarify.fields) && clarify.fields.indexOf('report') >= 0;
+        var qs = clarify && Array.isArray(clarify.questions) && clarify.questions.length
             ? clarify.questions.slice(0, 4)
-            : fallbackClarifyQuestions(fallbackText);
-        if (!qs.length) { clearClarify(); return; }
-        _clarifyState = { questions: qs, step: 0, answers: qs.map(function () { return { choice: null, custom: '' }; }) };
+            : needsReport ? [] : fallbackClarifyQuestions(fallbackText);
+        if (!needsReport && !qs.length) { clearClarify(); return; }
+        clearClarify();
+        var shape = JSON.stringify([needsReport, qs]), identity = 2166136261;
+        // Match saved answers to the authorized prompt without storing its text.
+        for (var i = 0; i < shape.length; i++) identity = Math.imul(identity ^ shape.charCodeAt(i), 16777619);
+        _clarifyState = { identity: identity, questions: qs, step: 0, needsReport: needsReport, answers: qs.map(function (_, index) {
+            return { choice: null, custom: index === 0 ? input().value : '' };
+        }) };
+        renderClarify();
+    }
+
+    function clarificationDraft() {
+        var st = _clarifyState;
+        if (!st) return null;
+        return { identity: st.identity, needsReport: st.needsReport, step: st.step, answers: st.answers.map(function (answer) {
+            return { choice: answer.choice, custom: answer.custom.slice(0, 16000) };
+        }) };
+    }
+
+    function restoreClarification(saved) {
+        var st = _clarifyState;
+        if (!st || !saved || st.identity !== saved.identity || !Array.isArray(saved.answers) || !st.questions.length) return;
+        if (!saved.needsReport && contextRefs.some(function (ref) { return ref.kind === 'report'; })) st.needsReport = false;
+        if (st.needsReport) return;
+        st.step = Number.isInteger(saved.step) && saved.step >= 0 && saved.step < st.questions.length ? saved.step : 0;
+        st.answers = st.questions.map(function (question, index) {
+            var answer = saved.answers[index] || {}, options = question.options || [];
+            var choice = Number.isInteger(answer.choice) && answer.choice >= 0 && answer.choice < Math.min(4, options.length) ? answer.choice : null;
+            return { choice: choice, custom: typeof answer.custom === 'string' ? answer.custom.slice(0, 16000) : '' };
+        });
+        input().value = st.answers[st.step].custom;
+        autosize();
         renderClarify();
     }
 
     function decorate(msgEl, md) {
         if (!msgEl || msgEl.querySelector('.assistant-actions')) return;
-        msgEl.dataset.md = md;
+        msgEl.dataset.md = assistantPresentationText(md);
         var bar = el('div', 'assistant-actions');
         function btn(cls, label, iconSvg) {
             var b = el('button', cls);
@@ -3072,7 +3242,7 @@
         var b = byId('assistantSend');
         // Hosted report frames may unload before their assistant mounts.
         if (!b) return;
-        b.disabled = sessionLoading || (!available && !on);
+        b.disabled = sessionLoading || !!activeReportSend || (!available && !on);
         b.textContent = on ? 'Stop' : 'Send';
         b.setAttribute('aria-label', on ? 'Stop the reply' : 'Send');
         b.classList.toggle('assistant-stop', on);
@@ -3155,7 +3325,9 @@
         }
     }
 
-    function send() {
+    function send(fromEnter) {
+        // The second click of Send must not become Stop after the first starts work.
+        if (fromEnter && fromEnter.detail > 1) return;
         if (sessionLoading || decisionPending) return;
         if (_source) {
             cancelSource();
@@ -3166,13 +3338,82 @@
             setBusy(false);
             return;
         }
-        if (!available) return;
-        var text = input().value.trim();
-        if (!text) return;
+        sendDraft(fromEnter === true);
+    }
+
+    function restoreQueuedOrigins(refs) {
+        if (!refs || !refs.length) return;
+        contextRefs = contextRefs.map(function (ref) {
+            return refs.find(function (item) {
+                return item.kind === ref.kind && item.id === ref.id && item.revision === ref.revision;
+            }) || ref;
+        });
+        paintContext();
+    }
+
+    function clearSentDraft(queued) {
+        if (queued) {
+            contextRefs = contextRefs.map(function (item) {
+                if (!item.queuedOrigin) return item;
+                var plain = Object.assign({}, item);
+                delete plain.queuedOrigin;
+                return plain;
+            });
+        }
         input().value = '';
         input().dispatchEvent(new Event('input'));
         autosize();
-        sendText(text, { useReply: true });
+    }
+
+    function sendDraft(fromEnter, clarification) {
+        if (sessionLoading || decisionPending || busy || _source || activeReportSend || !available) return false;
+        if (_clarifyState && !_clarifyState.needsReport && !clarification) return sendClarification(fromEnter === true);
+        var draftText = input().value.trim();
+        var text = clarification ? clarification.text : draftText;
+        if (!text) return false;
+        var queuedRefs = contextRefs.filter(function (ref) { return ref.queuedOrigin; });
+        var queued = queuedRefs.length > 0;
+        var report = !queued && workspaceUI && workspaceUI.reportContext();
+        function submit(ref) {
+            if (clarification) clearClarify();
+            clearSentDraft(queued);
+            sendText(text, { useReply: !clarification, activeReport: ref, queuedRefs: queuedRefs });
+        }
+        if (!report) { submit(); return true; }
+        if (!report.revision) {
+            appendErrorBanner('Open the current report version before sending. Your draft is still here.');
+            return false;
+        }
+        var sid = sessionId, refs = JSON.stringify(contextRefs);
+        activeReportSend = workReference(report.work, report.revision, report.label, null, report.current,
+            { attach: false, report: true }).then(function (ref) {
+            if (!report.current() || sid !== sessionId || decisionPending || busy || _source || sessionLoading || !available ||
+                input().value.trim() !== draftText || JSON.stringify(contextRefs) !== refs ||
+                (clarification && (_clarifyState !== clarification.state || JSON.stringify(_clarifyState) !== clarification.snapshot))) return;
+            // The authorized open report supersedes plain chips for the same work.
+            var nextRefs = contextRefs.map(function (item) {
+                if (item.kind !== ref.kind || item.id !== ref.id || item.chart || item.queuedOrigin ||
+                    item.revision === ref.revision) return item;
+                return Object.assign({}, item, { revision: ref.revision });
+            });
+            if (nextRefs.length >= 8 && !nextRefs.some(function (item) {
+                return item.kind === ref.kind && item.id === ref.id && item.revision === ref.revision;
+            })) {
+                appendErrorBanner('Remove one attachment to include the open report in this message.');
+                return;
+            }
+            contextRefs = nextRefs;
+            submit(ref);
+        }).catch(function (e) {
+            if (report.current() && sid === sessionId) {
+                appendErrorBanner(e.name === 'AbortError' ? 'The report context lookup was interrupted. Your draft is still here.' : e.message);
+            }
+        }).finally(function () {
+            activeReportSend = null;
+            byId('assistantSend').disabled = sessionLoading || (!available && !busy && !_source);
+        });
+        byId('assistantSend').disabled = true;
+        return true;
     }
 
     // One turn: the composer's text, or the automatic follow-up a decided
@@ -3180,43 +3421,72 @@
     var _turnSerial = 0, _turnStartedAt = null;
     function sendText(text, opts) {
         if (busy || _source || sessionLoading || !available) return;
-        if (sessionId) _bgErrors.delete(String(sessionId));
-        clearClarify();
-        clearIncompleteTurnNotices();
-        finishTurnWork();
-        _turnStartedAt = Date.now();
         var activeReply = (opts && opts.useReply && _replyTo) ? Object.assign({}, _replyTo) : null;
         if (activeReply) clearReplyTo();
-        var userEl = appendUser(text, activeReply);
-        closeAssistant();
-        _gotText = false;
-        byId('assistantSystemStatus').hidden = true;
-        _prov = [];
         var page = { path: contextPath(), title: (_hostedDocument && _hostedDocument.title) || document.title || '' };
+        var activeReport = opts && opts.activeReport;
         var referenceChart = contextRefs.find(function (ref) { return ref.chart; });
         if (referenceChart) page.chart = referenceChart.chart;
         else if (_chart) { page.chart = _chart; _chart = null; }
-        var turnBody = { message: text, page: page, purpose: purpose(), context_refs: contextRefs.map(wireRef) };
+        var turnRefs = activeReport ? contextRefs.filter(function (ref) {
+            return ref.kind !== activeReport.kind || ref.id !== activeReport.id || ref.revision !== activeReport.revision;
+        }) : contextRefs;
+        var turnBody = { message: text, page: page, purpose: purpose(), context_refs: turnRefs.map(wireRef) };
+        if (activeReport) turnBody.active_report = wireRef(activeReport);
         if (activeReply) {
             turnBody.reply_to = { index: activeReply.index };
             if (typeof activeReply.chartIndex === 'number') turnBody.reply_to.chart_index = activeReply.chartIndex;
             if (typeof activeReply.pointIndex === 'number') turnBody.reply_to.point_index = activeReply.pointIndex;
             if (typeof activeReply.seriesIndex === 'number') turnBody.reply_to.series_index = activeReply.seriesIndex;
         }
+        var queuedRefs = opts && opts.queuedRefs;
+        if (queuedRefs && queuedRefs.length && page.chart) page.chart = JSON.parse(JSON.stringify(page.chart));
+        submitText(turnBody, activeReply, queuedRefs);
+    }
+
+    function submitText(turnBody, activeReply, queuedRefs) {
+        if (sessionId) _bgErrors.delete(String(sessionId));
+        clearClarify();
+        clearIncompleteTurnNotices();
+        finishTurnWork();
+        _turnStartedAt = Date.now();
+        var text = turnBody.message, userEl = appendUser(text, activeReply);
+        closeAssistant();
+        _gotText = false;
+        byId('assistantSystemStatus').hidden = true;
+        _prov = [];
         runTurn(turnBody, function (e) {
-            if (!_gotText && activeReply) {
+            var queued = queuedRefs && queuedRefs.length;
+            var restoreDraft = !input().value && !_replyTo;
+            if (restoreDraft) restoreQueuedOrigins(queuedRefs);
+            if (!_gotText && activeReply && (!queued || restoreDraft)) {
                 _replyTo = activeReply;
                 var rb = byId('assistantReplyBar'), re = byId('assistantReplyExcerpt');
                 if (re) re.textContent = activeReply.excerpt;
                 if (rb) rb.hidden = false;
                 syncReplyButtons();
             }
-            if (workspace && (e.isAuth || e.status === 403 || e.status === 404)) { revokeVisible(); appendErrorBanner(e.message); }
+            var retryTurn;
+            if (queued) {
+                var restoredRefs = restoreDraft && JSON.stringify(contextRefs);
+                var restoredReply = _replyTo, restoredChart = _chart;
+                retryTurn = function () {
+                    // Clear only the untouched draft that this failure refilled.
+                    if (restoreDraft && input().value === text && _replyTo === restoredReply && _chart === restoredChart &&
+                        JSON.stringify(contextRefs) === restoredRefs) {
+                        clearSentDraft(true);
+                        if (restoredReply) clearReplyTo();
+                    }
+                    submitText(turnBody, activeReply, queuedRefs);
+                };
+            }
+            if (e.code === 'active_report_changed') failTurn(text, userEl, e.message, e.detail, e.code);
+            else if (workspace && (e.isAuth || e.status === 403 || e.status === 404)) { revokeVisible(); appendErrorBanner(e.message); }
             else if (e && e.isAuth) appendLoginPrompt();
             else failTurn(text, userEl, workspace && !e.status && !e.fromServer
                 ? 'Reply outcome unconfirmed. Check conversation history before trying again.'
-                : e.message || String(e), e.detail, e.code);
-        });
+                : e.message || String(e), e.detail, workspace && !e.status && !e.fromServer ? 'reply_unconfirmed' : e.code, retryTurn, queued && !restoreDraft);
+        }, queuedRefs);
     }
 
     function pumpSseResponse(resp, hooks) {
@@ -3244,13 +3514,14 @@
             status: ev.code === 'access_changed' ? 403 : undefined, fromServer: true
         };
     }
-    function runTurn(body, failed) {
+    function runTurn(body, failed, queuedRefs) {
         body.purpose = purpose();
         setBusy(true);
         var serial = ++_turnSerial;
         var complete = false, receivedWait = false, turnFailed = false, turnSid = null;
         var detachedWaiting = false, detachedPending = null, detachedError = null, receivedTerminal = false;
         var controller = _abort = new AbortController();
+        controller.unsentMessage = body.message;
         var signal = controller.signal;
         var timeout = setTimeout(function () { controller.abort(); }, ((_deadline || 120) + 15) * 1000);
         function isDetached() {
@@ -3258,6 +3529,7 @@
             return !!(bg && bg.abort === controller);
         }
         function postTurn(sid, retried) {
+            controller.unsentMessage = null;
             return _fetch(API_BASE + '/sessions/' + sid + '/message', {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
                 signal: signal, body: JSON.stringify(body)
@@ -3274,7 +3546,12 @@
                             });
                         }
                         if (_stoppedSid === String(sid)) _stoppedSid = null;
-                        throw httpError(resp.status, j);
+                        var error = httpError(resp.status, j);
+                        if (resp.status >= 500 && !(resp.status === 503 && j && (j.code === 'chat_busy' || j.code === 'unavailable'))) {
+                            error.code = 'reply_unconfirmed';
+                            error.message = 'Reply outcome unconfirmed. Check conversation history before trying again.';
+                        }
+                        throw error;
                     });
                 }
                 if (_stoppedSid === String(sid)) _stoppedSid = null;
@@ -3373,12 +3650,16 @@
                             var errText = workspace && !detachedError.status && !detachedError.fromServer
                                 ? 'Reply outcome unconfirmed. Check conversation history before trying again.'
                                 : detachedError.message;
-                            if (!input().value.trim() && body.message) { input().value = body.message; autosize(); }
+                            if (!input().value.trim() && body.message) {
+                                restoreQueuedOrigins(queuedRefs);
+                                input().value = body.message;
+                                input().dispatchEvent(new Event('input'));
+                            }
                             appendErrorBanner(errText);
                         }
                     } else {
                         _bgErrors.delete(turnSid);
-                        _bgErrors.set(turnSid, { error: detachedError, draftMessage: body.message || '' });
+                        _bgErrors.set(turnSid, { error: detachedError, draftMessage: body.message || '', queuedRefs: queuedRefs });
                         while (_bgErrors.size > 25) _bgErrors.delete(_bgErrors.keys().next().value);
                     }
                 }
@@ -3421,7 +3702,7 @@
             var expected = API_BASE + '/sessions/' + sid + (pending.kind === 'private' ? '/private-runs/' : '/source-queries/') + pending.id;
             if (url.origin !== location.origin || url.pathname !== expected || url.search || url.hash ||
                 !/^[0-9a-f-]{36}$/i.test(pending.id) || url.username || url.password) return null;
-            return { id: pending.id, status_url: url.pathname, session: sid, kind: pending.kind, continuing: !!pending.continuing, reconcile: !!pending.reconcile, cancelSent: !!pending.cancelSent };
+            return { id: pending.id, status_url: url.pathname, session: sid, kind: pending.kind, server_owned: pending.server_owned === true, continuing: !!pending.continuing, reconcile: !!pending.reconcile, cancelSent: !!pending.cancelSent };
         } catch (e) { return null; }
     }
     function validSource(pending) {
@@ -3509,7 +3790,7 @@
         var existing = _bgPending.get(key);
         if (existing && existing.id === next.id && !!existing.reconcile === !!next.reconcile) return;
         clearBgPending(key);
-        var entry = { id: next.id, status_url: next.status_url, session: key, kind: next.kind, continuing: !!next.continuing, reconcile: !!next.reconcile, delay: 1000, timer: null, abort: null, cancelled: false };
+        var entry = { id: next.id, status_url: next.status_url, session: key, kind: next.kind, server_owned: next.server_owned, continuing: !!next.continuing, reconcile: !!next.reconcile, delay: 1000, timer: null, abort: null, cancelled: false };
         _bgPending.set(key, entry);
         if (workspaceUI && workspaceUI.onTurnStart) workspaceUI.onTurnStart(key);
         pollBgPendingSoon(key);
@@ -3526,26 +3807,25 @@
         if (!entry || entry.cancelled || entry.abort || document.hidden || String(sessionId) === key) return;
         var controller = entry.abort = new AbortController();
         var timeout = setTimeout(function () { controller.abort(); }, 15000);
-        var pollUrl = entry.reconcile ? (API_BASE + '/sessions/' + encodeURIComponent(key)) : entry.status_url;
+        var pollUrl = entry.reconcile ? (API_BASE + '/sessions/' + encodeURIComponent(key) + '?status=1') : entry.status_url;
         _fetch(pollUrl, { signal: controller.signal, cache: 'no-store' }).then(function (r) {
             if (!r.ok) { var error = new Error('Source status is unavailable (' + r.status + ').'); error.status = r.status; throw error; }
             return r.json();
         }).then(function (j) {
-            if (entry.cancelled || _bgPending.get(key) !== entry) return;
+            if (entry.cancelled || _bgPending.get(key) !== entry || controller.signal.aborted || document.hidden || String(sessionId) === key) return;
             if (entry.reconcile) {
+                if (String(j.id) !== key || typeof j.in_flight !== 'boolean') throw new Error('Conversation status did not match this read.');
+                entry.delay = Math.min(5000, Math.round(entry.delay * 1.25));
                 var pending = entry.kind === 'private' ? j.private_run_pending : j.source_pending;
-                if (entry.kind === 'private' && j.private_continuation) {
-                    entry.delay = Math.min(5000, Math.round(entry.delay * 1.25));
-                    return;
-                }
+                if (entry.kind === 'private' && j.private_continuation && j.in_flight) return;
                 if (pending && pending.id === entry.id) {
-                    entry.reconcile = false;
-                    entry.delay = 1000;
+                    if (!entry.server_owned) { entry.reconcile = false; entry.delay = 1000; }
                     return;
                 }
+                if (entry.server_owned && j.in_flight) return;
                 clearBgPending(key);
-                if (j.private_run_pending || j.source_pending || j.private_continuation) {
-                    var nxt = j.source_pending || Object.assign({}, j.private_run_pending || j.private_continuation, { kind: 'private', continuing: !j.private_run_pending && !!j.private_continuation });
+                if (j.private_run_pending || j.source_pending) {
+                    var nxt = j.source_pending || Object.assign({}, j.private_run_pending, { kind: 'private' });
                     startBgPending(key, nxt);
                     return;
                 }
@@ -3560,6 +3840,7 @@
             entry.delay = Math.min(5000, Math.round(entry.delay * 1.25));
             if (j.state === 'accepted' || j.state === 'running') return;
             if (['succeeded', 'failed', 'cancelled', 'unconfirmed'].indexOf(j.state) >= 0) {
+                if (entry.server_owned) { entry.reconcile = true; return; }
                 clearBgPending(key);
                 if (entry.continuing) {
                     if (workspaceUI && workspaceUI.onTurnEnd) workspaceUI.onTurnEnd(key, {});
@@ -3570,8 +3851,8 @@
                 }
             } else throw new Error('Unknown source read state.');
         }).catch(function (e) {
-            if (entry.cancelled || _bgPending.get(key) !== entry) return;
-            if (controller.signal.aborted && document.hidden) return;
+            if (entry.cancelled || _bgPending.get(key) !== entry || entry.abort !== controller ||
+                document.hidden || String(sessionId) === key) return;
             if (e.status && e.status < 500 && e.status !== 429) {
                 clearBgPending(key);
                 _bgErrors.delete(key);
@@ -3628,8 +3909,13 @@
             if (j.state === 'accepted' || j.state === 'running') {
                 sourceStatus(j.cancel_requested ? 'Cancellation requested. Waiting for confirmation…' : pending.kind === 'private' ? (j.state === 'accepted' ? 'Private work queued…' : 'Building private work…') : j.state === 'accepted' ? 'Source read queued…' : 'Reading source data…');
             } else if (['succeeded', 'failed', 'cancelled', 'unconfirmed'].indexOf(j.state) >= 0) {
-                clearTimeout(timeout); _sourceAbort = null;
-                resumeSource(pending);
+                if (pending.server_owned) {
+                    pending.reconcile = true;
+                    sourceStatus('Preparing your answer…');
+                } else {
+                    clearTimeout(timeout); _sourceAbort = null;
+                    resumeSource(pending);
+                }
             } else throw new Error('Unknown source read state.');
         }).catch(function (e) {
             if (!current()) return;
@@ -3649,7 +3935,7 @@
     function resumeSource(pending) {
         if (_source !== pending || !sourceVisible()) return;
         _sourceResuming = true;
-        sourceStatus(pending.kind === 'private' ? 'Private work finished. Preparing the explanation…' : 'Source read finished. Preparing the explanation…');
+        sourceStatus('Preparing your answer…');
         var serial = _sourceSerial;
         // A response may be lost after the server resumed. Reconcile the persisted
         // session before another resume attempt; never send the original question.
@@ -3674,41 +3960,72 @@
         pending.reconcile = true;
         var serial = _sourceSerial, controller = _sourceAbort = new AbortController();
         var timeout = setTimeout(function () { controller.abort(); }, 15000);
-        _fetch(API_BASE + '/sessions/' + pending.session, { signal: controller.signal, cache: 'no-store' })
-            .then(function (r) { if (!r.ok) { var error = new Error('This conversation is no longer accessible. Start a new conversation.'); error.status = r.status; throw error; } return r.json(); })
-            .then(function (s) {
-                if (serial !== _sourceSerial || _source !== pending) return;
-                if (pending.kind === 'private' && s.private_continuation) {
-                    if (s.private_continuation.state === 'in_flight') { pending.continuing = true; pending.reconcile = true; sourceStatus('The explanation is continuing in another request…'); return; }
-                    clearSource(); sourceStatus('The explanation outcome is unconfirmed. It cannot be safely repeated.'); return;
+        var sessionUrl = API_BASE + '/sessions/' + encodeURIComponent(pending.session);
+        var statusOnly = !!workspace;
+        function current() {
+            return serial === _sourceSerial && _source === pending && sessionId === pending.session && sourceVisible();
+        }
+        function read(url) {
+            return _fetch(url, { signal: controller.signal, cache: 'no-store' }).then(function (r) {
+                if (!r.ok) {
+                    var error = new Error('This conversation is no longer accessible. Start a new conversation.');
+                    error.status = r.status;
+                    throw error;
                 }
-                var outstanding = pending.kind === 'private' ? s.private_run_pending : s.source_pending;
-                if (outstanding && outstanding.id === pending.id) {
-                    if (pending.error) { var error = pending.error; clearSource(); sourceStatus(error); return; }
-                    pending.reconcile = false; _sourceDelay = Math.min(10000, _sourceDelay * 1.5); return;
-                }
-                if (s.in_flight) {
-                    pending.continuing = true;
-                    pending.reconcile = true;
-                    sourceStatus('The explanation is finishing on the server. Checking its saved state…');
-                    return;
-                }
-                clearSource();
-                // A complete stream already rendered this continuation. Keep
-                // its live tables, keyboard focus and inner scroll positions.
-                if (!pending.delivered || s.source_pending || s.private_run_pending) {
-                    messages().innerHTML = ''; renderTranscript(s.transcript || []);
-                }
-                renderPins();
-                syncReplyButtons();
-                if (s.source_pending) { waitForSource(s.source_pending); pollSourceSoon(); }
-                if (s.private_run_pending) { waitForSource(Object.assign({}, s.private_run_pending, { kind: 'private' })); pollSourceSoon(); }
-                if (s.private_continuation) {
-                    waitForSource(Object.assign({}, s.private_continuation, { kind: 'private', continuing: true }));
-                    _source.reconcile = true; sourceStatus('The explanation is continuing. Checking its saved state…'); pollSourceSoon();
-                }
-            }).catch(function (e) {
-                if (serial === _sourceSerial && _source === pending) {
+                return r.json();
+            });
+        }
+        function observe(s, hasTranscript) {
+            if (!current() || controller.signal.aborted) return;
+            if (String(s.id) !== String(pending.session) || (!hasTranscript && typeof s.in_flight !== 'boolean')) {
+                throw new Error('Conversation status did not match this read.');
+            }
+            if (pending.kind === 'private' && s.private_continuation && !s.in_flight) {
+                clearSource(); sourceStatus('The explanation outcome is unconfirmed. It cannot be safely repeated.'); return;
+            }
+            var outstanding = pending.kind === 'private' ? s.private_run_pending : s.source_pending;
+            if (outstanding && outstanding.id === pending.id) {
+                if (pending.error) { var error = pending.error; clearSource(); sourceStatus(error); return; }
+                if (pending.server_owned) return;
+                pending.reconcile = false; _sourceDelay = Math.min(10000, _sourceDelay * 1.5); return;
+            }
+            if (s.in_flight) {
+                pending.continuing = true;
+                sourceStatus('Preparing your answer…');
+                return;
+            }
+            // Follow chained server-owned reads without loading intermediate history.
+            if (s.source_pending && s.source_pending.server_owned) {
+                waitForSource(s.source_pending); pollSourceSoon(); return;
+            }
+            // A complete stream already rendered this continuation. Keep
+            // its live tables, keyboard focus and inner scroll positions.
+            var render = !pending.delivered || s.source_pending || s.private_run_pending;
+            if (render && !hasTranscript) {
+                return read(sessionUrl).then(function (full) { return observe(full, true); });
+            }
+            clearSource();
+            if (render) {
+                messages().innerHTML = ''; renderTranscript(s.transcript || []);
+            }
+            renderPins();
+            syncReplyButtons();
+            if (s.source_continuation_error) appendErrorBanner(s.source_continuation_error);
+            else if (pending.server_owned && s.continuation_interrupted && !s.source_pending && !s.private_run_pending && !s.private_continuation) {
+                appendIncompleteTurnNotice({ interrupted: true });
+            }
+            if (s.source_pending) { waitForSource(s.source_pending); pollSourceSoon(); }
+            if (s.private_run_pending) { waitForSource(Object.assign({}, s.private_run_pending, { kind: 'private' })); pollSourceSoon(); }
+            if (s.private_continuation) {
+                waitForSource(Object.assign({}, s.private_continuation, { kind: 'private', continuing: true, reconcile: true }));
+                sourceStatus('Preparing your answer…'); pollSourceSoon();
+            }
+            if (!_source && workspaceUI && workspaceUI.onTurnEnd) workspaceUI.onTurnEnd(pending.session, {});
+        }
+        read(sessionUrl + (statusOnly ? '?status=1' : ''))
+            .then(function (s) { return observe(s, !statusOnly); })
+            .catch(function (e) {
+                if (current()) {
                     if (e.status && e.status < 500 && e.status !== 429) { if (workspace) revokeVisible(); clearSource(); sourceStatus(e.message); return; }
                     pending.reconcile = true;
                     sourceStatus('Reconnecting to the conversation automatically…');
@@ -3717,6 +4034,7 @@
                 clearTimeout(timeout);
                 if (serial !== _sourceSerial || _source !== pending) return;
                 _sourceAbort = null;
+                if (!current()) return;
                 if (pending.reconcile) {
                     var reconcileDelay = pending.continuing && !pending.error ? _sourceDelay : 5000;
                     if (pending.continuing && !pending.error) _sourceDelay = Math.min(5000, Math.round(_sourceDelay * 1.25));
@@ -3733,10 +4051,11 @@
                 _sourceResuming = false;
             } else {
                 pauseSource();
+                cancelServerTurn(pending.session);
             }
             pending.reconcile = true;
             pending.cancelSent = true;
-            sourceStatus('Cancellation requested. Checking its saved state…'); pollSourceSoon(); return;
+            sourceStatus('Stopping…'); pollSourceSoon(); return;
         }
         pauseSource(); pending.cancelSent = true;
         sourceStatus('Cancellation requested. Waiting for the source to confirm…');
@@ -3748,7 +4067,7 @@
     }
     document.addEventListener('visibilitychange', function () {
         if (document.hidden) {
-            pauseSource();
+            if (!workspace || !_sourceResuming) pauseSource();
             _bgPending.forEach(function (entry) {
                 clearTimeout(entry.timer); entry.timer = null;
                 if (entry.abort) { entry.abort.abort(); entry.abort = null; }
@@ -3762,7 +4081,7 @@
             });
         }
     });
-    window.addEventListener('pagehide', function () { pauseSource(); stop(); });
+    window.addEventListener('pagehide', function () { if (!workspace) { pauseSource(); stop(); } });
     window.addEventListener('pageshow', function () { pollSourceSoon(); });
 
     function renderSourceEvidence(pv, opts) {
@@ -4314,16 +4633,33 @@
                         stop(false);
                     }
                 },
-                occupied: function () { return busy || decisionPending; },
+                occupied: function () { return busy || decisionPending || !!activeReportSend; },
                 isWorking: function (sid) {
                     var id = String(sid || '');
                     return _bgStreams.has(id) || _bgPending.has(id) || ((!!busy || !!_source) && String(sessionId) === id);
                 },
                 hasWorking: function () { return _bgStreams.size > 0 || _bgPending.size > 0 || !!busy || !!_source; },
                 configure: function (j) { available = !!j.available; _deadline = j.deadline_s; setSessionLoading(sessionLoading); },
+                sendDraft: sendDraft,
+                downgradeAuthoring: downgradeWorkspace,
+                unsent: function () { return _abort && _abort.unsentMessage; },
+                clarification: clarificationDraft,
+                restoreClarification: restoreClarification,
                 draft: function (value) { if (value !== undefined) { input().value = value; autosize(); } return input().value; },
                 analysis: openAnalysis, closeAnalysis: closeAnalysis, outputs: workOutputs,
-                refs: function (value) { if (value !== undefined) { contextRefs = (Array.isArray(value) ? value : []).filter(validRef).slice(0, 8); _chart = (contextRefs.find(function (ref) { return ref.chart; }) || {}).chart || null; paintContext(); } return contextRefs; },
+                refs: function (value) {
+                    if (value !== undefined) {
+                        contextRefs = (Array.isArray(value) ? value : []).filter(validRef).slice(0, 8).map(function (ref) {
+                            if (!ref.queuedRequest) return ref;
+                            var pinned = Object.assign({}, ref, { queuedOrigin: true });
+                            delete pinned.queuedRequest;
+                            return pinned;
+                        });
+                        _chart = (contextRefs.find(function (ref) { return ref.chart; }) || {}).chart || null;
+                        paintContext();
+                    }
+                    return contextRefs;
+                },
                 contextWork: workReference, cancelContext: invalidateContext,
                 context: function (ref, chart) { addContext(ref); if (chart) _chart = chart; },
                 refreshCaptures: function () { if (canAuthorWorkspace && sessionId) loadCaptures(sessionId); },

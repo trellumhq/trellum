@@ -159,7 +159,7 @@ def test_idempotency_expiry_cancel_and_no_lease_capacity_release(candidate, ctx,
 def test_completion_fences_during_fake_process(candidate, ctx, fast_renderer, monkeypatch, event):
     from trellum.preview.worker import prepare
     job = preview.admit(candidate[2], idempotency_key='one', **ctx)
-    def render(payload, installed, *, alive, supervision=None):
+    def render(payload, installed, *, alive, supervision=None, max_output):
         assert Slot.objects.get(pk=job.pk).started
         if event == 'cancel': preview.cancel(job.pk, **ctx)
         elif event == 'erase': work.discard_work(candidate[0], **ctx)
@@ -181,6 +181,28 @@ def test_upgrade_requires_new_preparation_never_retrusts_old_output(candidate, c
     with pytest.raises(work.WorkError): preview.admit(candidate[2],idempotency_key='prepare-one',**ctx)
     next_job=preview.admit(candidate[2],idempotency_key='new-version',**ctx)
     assert next_job.renderer != job.renderer
+
+
+@pytest.mark.parametrize('mode', ['kept', 'new_revision', 'other_work', 'denied', 'same_renderer'])
+def test_automatic_upgrade_admission_rechecks_current_work(candidate, ctx, fast_renderer, monkeypatch, login, member, mode):
+    item, revision, report = candidate
+    original = prepared(candidate, ctx)
+    if mode == 'kept':
+        preview.keep(original.pk, **ctx)
+    elif mode == 'new_revision':
+        work.append_revision(item, parent_revision=revision, files=[{'path': 'report.py', 'content': '# newer'}], **ctx)
+    elif mode == 'other_work':
+        report = synthetic_candidate(ctx)[2]
+    if mode != 'same_renderer':
+        old = process.installation()
+        monkeypatch.setattr(process, 'installation', lambda: replace(old, fingerprint='0' * 64))
+    client = login(member if mode == 'denied' else ctx['actor'])
+    session_url = f"/s/{ctx['studio'].org.slug}/{ctx['studio'].slug}/api/assistant/sessions/{ctx['session'].pk}"
+    result = client.post(session_url + f'/candidates/{report.pk}/prepare',
+                         {'idempotency_key': 'auto', 'replace_preparation': str(original.pk)},
+                         content_type='application/json')
+    assert result.status_code in ((403, 404) if mode == 'denied' else (409,))
+    assert Job.objects.count() == 1
 
 
 def test_transactional_storage_reservation_covers_source_and_output(candidate,ctx,fast_renderer,settings):
@@ -305,7 +327,7 @@ def test_source_metadata_authorization_is_bounded_and_never_reads_private_blobs(
 
 def test_unknown_renderer_termination_retains_independent_capacity(candidate,ctx,trusted_install,monkeypatch):
     job=preview.admit(candidate[2],idempotency_key='stop-unknown',**ctx)
-    def failed_stop(payload,installed,*,alive,supervision):
+    def failed_stop(payload,installed,*,alive,supervision,max_output):
         supervision.may_be_running=True
         raise OSError('Synthetic supervisor failure')
     monkeypatch.setattr(process,'render',failed_stop)
@@ -349,7 +371,7 @@ def test_concurrent_admissions_reserve_storage_and_workers_claim_once(candidate,
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
     from django.db import connections
-    settings.TRELLUM_WORK_CHAT_BYTES=process.MAX_OUTPUT+candidate[1].byte_count+candidate[2].byte_count+100
+    settings.TRELLUM_WORK_CHAT_BYTES=process.MAX_OUTPUT+candidate[1].byte_count+candidate[2].byte_count
     gate=Barrier(2)
     def admit(key):
         try:
@@ -390,6 +412,9 @@ def test_overview_does_not_poll_abandoned_preparation(candidate, ctx, fast_rende
     job = preview.admit(candidate[2], idempotency_key='abandoned-overview', **ctx)
     Job.objects.filter(pk=job.pk).update(accepted_at=timezone.now() - preview.PENDING_TTL)
     assert list(preview.overview(**ctx).object_list)[0]['pending_preparation'] is None
+    assert preview.status(job.pk, **ctx)['state'] == 'failed'
+    job.refresh_from_db()
+    assert job.state == 'accepted' and Slot.objects.filter(pk=job.pk).exists()
 
 
 def test_expired_prepared_preview_raises_tombstone_not_typeerror(candidate, ctx, fast_renderer):

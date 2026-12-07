@@ -185,11 +185,13 @@ def _audit(work, event, **metadata):
 
 
 def _quota(conversation, org_id, added_bytes, *, preview_reservation=None, added_records=1):
+    """Require room for the addition and return byte headroom before it."""
     from django.db.models import Value
     from .analysis_models import AnalysisCandidate
     from .document_models import PreparedDocumentPreview, WorkspaceCapture
     from .native_activation_models import PrivatePublicationOutput
     from .preview_models import PreparedPreview, PreviewReservation
+    headroom = []
     for rows, prefix, byte_default, row_default in (
         (WorkRevision.objects.filter(work__session=conversation), "CHAT", 16 * MAX_BYTES, 512),
         (WorkRevision.objects.filter(work__org_id=org_id), "ORG", 128 * MAX_BYTES, 8192),
@@ -223,17 +225,20 @@ def _quota(conversation, org_id, added_bytes, *, preview_reservation=None, added
         stats['count'] += res_stats['count'] or 0
         ceiling = max(1, int(getattr(settings, f"TRELLUM_WORK_{prefix}_BYTES", byte_default)))
         count_limit = max(1, int(getattr(settings, f"TRELLUM_WORK_{prefix}_REVISIONS", row_default)))
-        if (stats["total"] or 0) + added_bytes > ceiling or stats["count"] + added_records > count_limit:
+        remaining = ceiling - stats["total"]
+        if added_bytes > remaining or stats["count"] + added_records > count_limit:
             raise WorkLimitReached("Private source storage is full; discard unneeded work.")
+        headroom.append(remaining)
+    return min(headroom)
 
 
-def _inherit_session_recipes(target, pins, source_query_ids, *, studio, actor, session):
-    """Carry over preserved recipes for expired inherited queries already captured in this session."""
+def _inherit_session_recipes(target, pins, source_query_ids, *, studio, actor, session, recipe_source=None):
+    """Reuse the copied work's recipes, or recover expired inherited recipes from the session."""
     from django.db.models import Q
     from .query_recipes import query_ids
     from .source_models import SourceQuery
     from .work_models import WorkQueryRecipe
-    explicit = {str(q) for q in (source_query_ids or ())}
+    explicit = {str(q) for q in (source_query_ids or ())} if recipe_source is None else set()
     inherited_ids = [qid for qid in query_ids(pins) if qid not in explicit]
     if not inherited_ids:
         return
@@ -242,17 +247,20 @@ def _inherit_session_recipes(target, pins, source_query_ids, *, studio, actor, s
     missing = [qid for qid in inherited_ids if qid not in {str(pk) for pk in already}]
     if not missing:
         return
-    expired = set(SourceQuery.objects.filter(
-        pk__in=missing, session=session, user=actor, studio=studio, org_id=studio.org_id,
-        state=SourceQuery.SUCCEEDED,
-    ).filter(Q(result_expired_at__isnull=False) | Q(sql='')).values_list('pk', flat=True))
-    if not expired:
-        return
+    candidates = WorkQueryRecipe.objects.filter(work__session=session, work__studio=studio,
+                                                work__user=actor, work__org_id=studio.org_id)
+    if recipe_source is None:
+        expired = SourceQuery.objects.filter(
+            pk__in=missing, session=session, user=actor, studio=studio, org_id=studio.org_id,
+            state=SourceQuery.SUCCEEDED,
+        ).filter(Q(result_expired_at__isnull=False) | Q(sql='')).values('pk')
+        candidates = candidates.filter(original_query_id__in=expired)
+    else:
+        source = _work(recipe_source, studio, actor, session)
+        candidates = candidates.filter(work=source, original_query_id__in=missing)
     policies = {p['id']: p['policy'] for p in pins}
     seen, pending, total = set(), [], 0
-    for row in WorkQueryRecipe.objects.filter(
-        work__session=session, work__studio=studio, work__user=actor, original_query_id__in=expired,
-    ).order_by('pk'):
+    for row in candidates.order_by('pk'):
         qid = str(row.original_query_id)
         if qid in seen or row.policy_fingerprint != policies.get(qid) or digest(row.recipe) != row.digest:
             continue
@@ -269,7 +277,7 @@ def _inherit_session_recipes(target, pins, source_query_ids, *, studio, actor, s
 
 
 @transaction.atomic
-def create_work(*, studio, actor, session, files, source_query_ids=None, dependencies=(), captures=()):
+def create_work(*, studio, actor, session, files, source_query_ids=None, dependencies=(), captures=(), recipe_source=None):
     lock_scope()
     from .purposes import require_workspace
     require_workspace(session)
@@ -287,7 +295,7 @@ def create_work(*, studio, actor, session, files, source_query_ids=None, depende
             RevisionCapture(revision=revision, capture_id=capture_id, stem=stem)
             for capture_id, stem in captures
         ])
-    _inherit_session_recipes(work, pins, source_query_ids, studio=current, actor=user, session=conversation)
+    _inherit_session_recipes(work, pins, source_query_ids, studio=current, actor=user, session=conversation, recipe_source=recipe_source)
     from .query_recipes import capture
     capture(work, pins, studio=current, actor=user, session=conversation)
     _audit(work, "created", revision_id=str(revision.pk), byte_count=size, file_count=len(normalized))
@@ -295,7 +303,7 @@ def create_work(*, studio, actor, session, files, source_query_ids=None, depende
 
 
 @transaction.atomic
-def append_revision(work, *, parent_revision, files, source_query_ids=None, dependencies=(), captures=(), studio, actor, session):
+def append_revision(work, *, parent_revision, files, source_query_ids=None, dependencies=(), captures=(), recipe_source=None, studio, actor, session):
     lock_scope()
     from .purposes import require_workspace
     require_workspace(session)
@@ -317,7 +325,7 @@ def append_revision(work, *, parent_revision, files, source_query_ids=None, depe
             RevisionCapture(revision=revision, capture_id=capture_id, stem=stem)
             for capture_id, stem in captures
         ])
-    _inherit_session_recipes(fresh, pins, source_query_ids, studio=current, actor=user, session=conversation)
+    _inherit_session_recipes(fresh, pins, source_query_ids, studio=current, actor=user, session=conversation, recipe_source=recipe_source)
     from .query_recipes import capture
     capture(fresh, pins, studio=current, actor=user, session=conversation)
     _audit(fresh, "appended", revision_id=str(revision.pk), byte_count=size, file_count=len(normalized))

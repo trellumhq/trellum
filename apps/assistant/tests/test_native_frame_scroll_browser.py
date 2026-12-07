@@ -3,15 +3,17 @@ import os
 import time
 from pathlib import Path
 
+import pandas as pd
 import pytest
 from playwright.sync_api import expect
 
-from apps.assistant.tests.test_workspace_browser import workspace_browser, ensure_work_overview  # noqa: F401
+from apps.assistant.tests.test_workspace_browser import author_workspace_browser, workspace_browser, ensure_work_overview  # noqa: F401
 from apps.assistant.tests.private_preview_fixtures import synthetic_candidate, fast_renderer, installed_package, trusted_install  # noqa: F401
 from apps.assistant.tests.test_private_preview_browser import open_prepared
 from apps.assistant import private_preview as previews
-from trellum.components import LineChart, Section
+from trellum.components import DataSource, DataTable, FilterBar, KpiRow, LineChart, Section
 from trellum.preview import export_preview
+from trellum.report import ReportContext
 from trellum.testing.test_native_preview import synthetic_context
 
 
@@ -27,8 +29,8 @@ def wait_for(page, expression, arg=None):
 
 @pytest.mark.heavy
 @pytest.mark.django_db(transaction=True)
-def test_report_opening_keeps_chat_until_the_frame_is_sized(workspace_browser, fast_renderer, settings):
-    page, base, chat, turns, errors = workspace_browser
+def test_report_opening_keeps_chat_until_the_frame_is_sized(author_workspace_browser, fast_renderer, settings):
+    page, base, chat, turns, errors = author_workspace_browser
     settings.CSP_REPORT_ONLY = False
     context = {'studio': chat.studio, 'actor': chat.user, 'session': chat}
     item = synthetic_candidate(context)
@@ -79,8 +81,8 @@ def test_report_opening_keeps_chat_until_the_frame_is_sized(workspace_browser, f
 
 @pytest.mark.parametrize('phone', [False, pytest.param(True, marks=pytest.mark.heavy)])
 @pytest.mark.django_db(transaction=True)
-def test_page_scroll_resize_overlay_and_restore(workspace_browser, fast_renderer, settings, phone):
-    page, base, chat, turns, errors = workspace_browser
+def test_page_scroll_resize_overlay_and_restore(author_workspace_browser, fast_renderer, settings, phone):
+    page, base, chat, turns, errors = author_workspace_browser
     settings.CSP_REPORT_ONLY = False
     page.set_viewport_size({'width': 390 if phone else 1600, 'height': 844 if phone else 900})
     report = synthetic_context()
@@ -142,6 +144,65 @@ def test_page_scroll_resize_overlay_and_restore(workspace_browser, fast_renderer
 
 
 @pytest.mark.django_db(transaction=True)
+def test_private_report_switching_restores_toggle_filters(author_workspace_browser, fast_renderer, settings):
+    page, base, chat, turns, errors = author_workspace_browser
+    settings.CSP_REPORT_ONLY = False
+    context = {'studio': chat.studio, 'actor': chat.user, 'session': chat}
+    data = pd.DataFrame({'device': ['Mobile', 'Desktop'], 'value': [25, 75]})
+
+    def ready_report(title):
+        report = ReportContext({'name': title}, 'device-report', '/unused')
+        report.add_section('Results', [
+            DataSource('devices', data),
+            FilterBar('devices', data, [{'column': 'device', 'type': 'toggle', 'label': 'Device'}]),
+            KpiRow([{'label': 'Total', 'column': 'value', 'agg': 'sum', 'format': 'number'}], dataset_id='devices'),
+            DataTable(data, 'Devices', dataset_id='devices', searchable=True),
+        ])
+        item, _, candidate = synthetic_candidate(context, value=export_preview(report))
+        previews.admit(candidate, idempotency_key=title.lower().replace(' ', '-'), **context)
+        assert previews.run_once()
+        return item.pk
+
+    original = ready_report('Original report')
+    copy = ready_report('Copied report')
+    page.goto(base + f'/chat?conversation={chat.pk}')
+    native = page.frame_locator('#privateReportPane:not(.is-opening) #privateReportFrame iframe:only-of-type')
+
+    def switch_to(work_id, title):
+        page.locator(f'#privateWorkList button.assistant-work-open[data-work="{work_id}"]').click()
+        expect(page.locator('#privateReportFrame iframe:only-of-type')).to_have_attribute(
+            'title', f'{title} · private native report',
+        )
+
+    def device(name):
+        return native.locator('.fw-toggle-group[data-filter-id]').get_by_role('button', name=name, exact=True)
+
+    def check(name, total):
+        expect(device(name)).to_have_attribute('aria-pressed', 'true')
+        expect(native.locator('.fw-kpi-value')).to_have_text(total)
+
+    switch_to(original, 'Original report')
+    check('All', '100')
+    device('Mobile').click()
+    check('Mobile', '25')
+    native.locator('.fw-table-search').fill('Mobile')
+
+    switch_to(copy, 'Copied report')
+    check('All', '100')
+    device('Desktop').click()
+    check('Desktop', '75')
+
+    switch_to(original, 'Original report')
+    check('Mobile', '25')
+    expect(native.locator('.fw-table-search')).to_have_value('Mobile')
+
+    switch_to(copy, 'Copied report')
+    check('Desktop', '75')
+    expect(native.locator('.fw-table-search')).to_have_value('')
+    assert turns == [] and errors == []
+
+
+@pytest.mark.django_db(transaction=True)
 def test_report_opens_with_isolated_sandboxed_oopif_throttling(
     live_server, viewer, org, studio_tree, login, assistant_config, fast_renderer, settings, monkeypatch,
 ):
@@ -152,6 +213,8 @@ def test_report_opens_with_isolated_sandboxed_oopif_throttling(
     monkeypatch.setenv('DJANGO_ALLOW_ASYNC_UNSAFE', 'true')
     monkeypatch.setitem(connection.settings_dict, 'CONN_MAX_AGE', 0)
     settings.CSP_REPORT_ONLY = False
+    from apps.studios.models import StudioMembership
+    StudioMembership.objects.filter(user=viewer, studio=studio_tree).update(role='developer')
     chat = AssistantSession.objects.create(
         user=viewer, org=org, studio=studio_tree, purpose='workspace', title='OOPIF test',
         state={'transcript': [{'role': 'assistant', 'content': 'Ready.'}]},
@@ -193,8 +256,8 @@ def test_report_opens_with_isolated_sandboxed_oopif_throttling(
 
 
 @pytest.mark.django_db(transaction=True)
-def test_framework_review_select_popover_pins_chart_point_and_send(workspace_browser, fast_renderer, settings):
-    page, base, chat, turns, errors = workspace_browser
+def test_framework_review_select_popover_pins_chart_point_and_send(author_workspace_browser, fast_renderer, settings):
+    page, base, chat, turns, errors = author_workspace_browser
     settings.CSP_REPORT_ONLY = False
     item = synthetic_candidate({'studio': chat.studio, 'actor': chat.user, 'session': chat})
     page.goto(base + f'/chat?conversation={chat.pk}')
@@ -222,6 +285,17 @@ def test_framework_review_select_popover_pins_chart_point_and_send(workspace_bro
     expect(page.locator('#privateQueueCount')).to_have_text('1')
     expect(page.locator('#privateReportSend')).to_be_visible()
     expect(page.locator('#privateReportSend')).to_have_text('Send 1')
+
+    page.locator('#privateReportQueue').click()
+    queued = page.locator('#privateQueueList textarea')
+    queued.fill('')
+    page.locator('#privateQueueClose').click()
+    page.locator('#privateReportSend').click()
+    expect(queued).to_be_focused()
+    expect(page.locator('#privateReportStatus')).to_contain_text('Enter a non-empty request')
+    assert turns == []
+    queued.fill('Check KPI formula')
+    page.locator('#privateQueueClose').click()
 
     # Clicking a plotted Chart.js point populates the POINT data chip and queues & sends both items.
     point = native.evaluate("""() => {
@@ -285,8 +359,8 @@ def test_framework_review_select_popover_pins_chart_point_and_send(workspace_bro
 
 
 @pytest.mark.django_db(transaction=True)
-def test_prepare_report_starts_at_top_instead_of_scrolling_to_bottom(workspace_browser, fast_renderer, settings):
-    page, base, chat, turns, errors = workspace_browser
+def test_prepare_report_starts_at_top_instead_of_scrolling_to_bottom(author_workspace_browser, fast_renderer, settings):
+    page, base, chat, turns, errors = author_workspace_browser
     settings.CSP_REPORT_ONLY = False
     page.set_viewport_size({'width': 1600, 'height': 900})
     report = synthetic_context()

@@ -58,6 +58,11 @@ def tool_allowed(toolbox, schema):
     from .authoring_tools import AUTHORING_NAMES
     from .source_tools import SOURCE_NAMES
     if purpose == WORKSPACE:
+        if name == "compare_source_periods":
+            from .source_tools import period_comparison_available
+            return period_comparison_available(toolbox)
+        if getattr(toolbox, "workspace_source_first", False) and name in report_reads:
+            return False
         return name in report_reads | AUTHORING_NAMES | SOURCE_NAMES | {'read_doc', 'find_context', 'read_context'}
     if purpose == PORTAL:
         return name in report_reads | {

@@ -39,6 +39,7 @@ def test_static_product_contract(client):
     assert ">Beta<" not in body
     assert 'id="walkthrough"' in body
     assert 'id="walkthrough-video"' in body
+    assert body.count('class="vid-chap ') + body.count('class="vid-chap"') == 9
     assert "/static/media/report-walkthrough.mp4" in body
     assert "/static/media/report-walkthrough-poster.png" in body
     for attr in ("data-src-1280", "data-src-1600", "data-src-1920", "data-src-2560"):

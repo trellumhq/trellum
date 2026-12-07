@@ -229,6 +229,8 @@ def test_real_chat_gate_and_toolbox_synthetic_success(monkeypatch, qualification
     assert result["kind"] == "synthetic_test"
     assert result["resolved_model"] is None and result["cost_usd"] is None
     assert result["scenarios"] == {s: "passed" for s, _ in journey.PROMPTS}
+    for observed in result["scenario_observations"].values():
+        assert 0 <= observed["first_useful_seconds"] <= observed["elapsed_seconds"]
     assert result["observation"]["calls"] == 10
     assert result["observation"]["usage"]["observed_totals"]["input_tokens"] == 100
     assert result["source"]["identity"] == journey.SOURCE and result["wire_protocol"] == "chat_completions"
@@ -272,6 +274,7 @@ def test_real_review_failure_cannot_pass_from_text(monkeypatch, qualification_bo
     assert result["checks"]["connectivity_streaming"] == "passed"
     assert result["checks"]["chat_answer_workflow"] == "failed"
     assert result["scenarios"]["analysis"] == classification
+    assert result["scenario_observations"]["analysis"]["first_useful_seconds"] is None
     visible = answer_review.visible_transcript(qualification_box.session.state["transcript"])
     assert "__WITHHELD_DRAFT__" not in json.dumps(visible) + json.dumps(result)
     if behavior in {"draft", "wrong_value"}:

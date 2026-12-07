@@ -393,7 +393,7 @@ def test_clarification_prompt_dock_supports_options_and_custom_answer(source_bro
                             {
                                 "id": "source",
                                 "header": "Data source",
-                                "question": "Which data source should I use?",
+                                "question": "Use [Store Health](/s/demo/demo/r/store-health/) for **sales data** or [other](https://example.net/)?",
                                 "options": [
                                     {"label": "Commerce warehouse", "description": "Orders and refunds"},
                                     {"label": "Synthetic demo sales"},
@@ -426,6 +426,10 @@ def test_clarification_prompt_dock_supports_options_and_custom_answer(source_bro
         page.locator('#assistantSend').click()
         dock = page.locator('#assistantClarify')
         expect(dock).to_be_visible()
+        expect(dock.get_by_role('link', name='Store Health')).to_have_attribute('href', '/s/demo/demo/r/store-health/')
+        expect(dock.get_by_role('link', name='other')).to_have_count(0)
+        expect(dock.locator('.assistant-clarify-q strong')).to_have_text('sales data')
+        expect(dock.get_by_role('textbox')).to_have_count(0)
         # The clarification tab attaches to the composer without overlapping the latest message.
         geom = page.evaluate("""() => {
             const box = document.getElementById('assistantMessages').getBoundingClientRect();
@@ -445,11 +449,53 @@ def test_clarification_prompt_dock_supports_options_and_custom_answer(source_bro
         # Pick option A on question 1 -> advances to question 2; type custom answer on question 2 -> Send.
         dock.locator('.assistant-clarify-opt').first.click()
         expect(dock).to_contain_text('Which reporting period should it cover?')
-        dock.locator('.assistant-clarify-input').fill('Last 14 complete days')
-        dock.locator('.assistant-clarify-send').click()
+        composer = page.locator('#assistantInput')
+        composer.fill('Last 14 complete days')
+        dock.get_by_role('button', name='Back', exact=True).click()
+        expect(composer).to_have_value('')
+        expect(dock.get_by_role('radio', name='Commerce warehouse Orders and refunds')).to_be_checked()
+        composer.press('Enter')
+        expect(composer).to_have_value('Last 14 complete days')
+        composer.press('Enter')
         expect(dock).to_be_hidden()
         expect(page.locator('.assistant-msg.assistant').last).to_contain_text('Got it, building your report now.')
         assert 'Data source: Commerce warehouse' in sent_messages[1]
         assert 'Period: Last 14 complete days' in sent_messages[1]
+    finally:
+        page.close()
+
+
+def test_worker_owned_reads_reconcile_saved_answer_without_resume_post(source_browser):
+    page, posts, _, _ = mount(source_browser)
+    second = "22222222-2222-2222-2222-222222222222"
+    second_status = STATUS.replace(JOB, second)
+    history_reads = []
+
+    def message(route):
+        posts.append(route.request.post_data_json)
+        route.fulfill(content_type="text/event-stream", body=stream(
+            {"type": "source_wait", "id": JOB, "status_url": STATUS, "server_owned": True}, {"type": "turn_end"}))
+
+    def history(route):
+        history_reads.append(True)
+        ready = len(history_reads) >= 3
+        route.fulfill(json={
+            "id": 7, "scope": "full", "in_flight": len(history_reads) == 1,
+            "source_pending": None if len(history_reads) != 2 else {
+                "id": second, "status_url": second_status, "server_owned": True},
+            "transcript": [{"role": "user", "content": "Totals?"}] + (
+                [{"role": "assistant", "content": "The finished reply."}] if ready else []),
+        })
+
+    page.route("**/message", message)
+    page.route("**/sessions/7", history)
+    page.route("**" + second_status, lambda route: route.fulfill(json={"id": second, "state": "succeeded"}))
+    try:
+        page.locator("#assistantInput").fill("Totals?")
+        page.locator("#assistantSend").click()
+        expect(page.locator(".assistant-msg.assistant")).to_contain_text("The finished reply.")
+        assert len(history_reads) == 3
+        assert [post.get("message") for post in posts] == ["Totals?"]
+        assert page.locator(".assistant-msg.user").count() == 1
     finally:
         page.close()

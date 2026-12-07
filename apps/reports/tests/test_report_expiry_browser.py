@@ -262,9 +262,13 @@ def test_discovery_keeps_controls_in_place_with_category_overflow(
                 expect(page.get_by_role('button', name='Report category')).to_be_visible()
             page.screenshot(path=str(ARTIFACTS / f'geometry-{width}-{theme}-on.png'))
             if width >= 1024:
-                for action, padding in [('Collapse sidebar', '64px'), ('Expand sidebar', '240px')]:
+                for action, token in [('Collapse sidebar', '--tl-console-collapsed-width'),
+                                      ('Expand sidebar', '--tl-console-width')]:
                     page.get_by_role('button', name=action, exact=True).click()
-                    page.wait_for_function('(padding) => getComputedStyle(document.body).paddingLeft === padding', arg=padding)
+                    page.wait_for_function('''token => {
+                        const style = getComputedStyle(document.body);
+                        return style.paddingLeft === style.getPropertyValue(token).trim();
+                    }''', arg=token)
                     page.wait_for_function('''() => {
                         const track = document.querySelector('#folderTabs').getBoundingClientRect();
                         return [...document.querySelectorAll('#folderTabs > .folder-tab, .folder-more-summary')]

@@ -468,6 +468,7 @@ jobs:
           cp -r "$DEMO/reports/player-overview" reports/
           cp -r "$DEMO/data-sources/." data-sources/
           cp "$DEMO/events.yaml" events.yaml
+          cp "$DEMO/metrics.yaml" metrics.yaml
 
           /tmp/standalone/bin/python -m trellum.run reports/player-overview --no-serve
           test -s output/player-overview/index.html || {

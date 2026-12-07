@@ -134,11 +134,13 @@ def test_datasource_connection_test(journey, variant):
             page.goto(origin + '/orgs/alpha/settings/datasources')
             # Success: the seeded organization file source is found by the real test action.
             ok_row = page.locator('tbody tr', has=page.get_by_role('link', name='sample', exact=True))
+            ok_row.get_by_role('button', name='More actions for sample').click()
             ok_row.get_by_role('button', name='Test').click()
             expect(ok_row.locator('[data-ds-result]')).to_contain_text('File found', timeout=30000)
             journey.checkpoint('test-success')
             # Timeout: the probe is bounded and reports a failure instead of hanging the request.
             hang_row = page.locator('tbody tr', has=page.get_by_role('link', name='warehouse-hang', exact=True))
+            hang_row.get_by_role('button', name='More actions for warehouse-hang').click()
             hang_row.get_by_role('button', name='Test').click()
             expect(hang_row.locator('[data-ds-result]')).to_contain_text(re.compile('timed out', re.I), timeout=45000)
             expect(hang_row.locator('[data-ds-result]')).not_to_contain_text('disposable')

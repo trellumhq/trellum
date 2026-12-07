@@ -19,8 +19,9 @@ from apps.assistant.private_preview import overview
 from apps.assistant.source_access import policy_fingerprint
 from apps.assistant.tools import AssistantToolbox, _MUTATING
 from apps.assistant.tests.test_source_access import source_context  # noqa: F401
+from apps.assistant.tests.test_source_queries import executor  # noqa: F401
 from apps.assistant.tests.test_metric_tools import canonical  # noqa: F401
-from apps.assistant.tests.test_message_sse import frames
+from apps.assistant.tests.test_message_sse import fake_llm, frames  # noqa: F401
 from apps.core.retention import purge_assistant_sessions
 from apps.orgs.models import OrgAssistantConfig, OrgMembership
 from apps.reports.models import Report
@@ -101,6 +102,879 @@ def test_same_invocation_recovers_committed_write_without_ack(box):
         row.save()
 
 
+def test_followup_prefers_selected_draft_and_detects_stale_revision(box):
+    from apps.assistant import context_refs, source_tools
+    first = create(box)
+    box.call_identity = "another-draft"
+    second = create(box)
+    assert "most_recent_report_draft" not in tools.followup_context(box)
+    box.session.state["transcript"] = [
+        {"role": "user", "content": "Build the report"},
+        {"role": "tool", "name": "run_private_source",
+         "private_result": {"kind": "report", "work": second["work_id"]}},
+    ]
+    source_tools.workspace_route(box, "Add a chart", [])
+    data = tools.followup_context(box)
+    assert data["most_recent_report_draft"] == {
+        "work_id": second["work_id"], "revision_id": second["revision_id"], "kind": "report",
+    }
+    selected = next(row for row in context_refs.choices(kind="work", query="", **ctx(box))["results"]
+                    if row["work_id"] == first["work_id"])
+    box.context_refs = [{key: selected[key] for key in ("id", "kind", "revision")}]
+    source_tools.workspace_route(box, "Add a chart", [selected])
+    assert tools.followup_context(box) == {"selected_drafts": [
+        {"work_id": first["work_id"], "revision_id": first["revision_id"], "kind": "report"},
+    ]}
+    stale = copy.deepcopy(box.context_refs)
+    latest = edit(box, first)
+    assert tools.followup_context(box)["selected_drafts"][0]["revision_id"] == latest["revision_id"]
+    box.context_refs = stale
+    with pytest.raises(PermissionDenied):
+        tools.followup_context(box)
+
+
+def test_chart_prefixed_message_edits_selected_older_report(box, login, fake_llm):
+    from apps.assistant import context_refs
+    from apps.assistant.tests.test_message_sse import FakeResponse, ToolUseBlock
+
+    first = create(box)
+    box.call_identity = "another-draft"
+    second = create(box)
+    selected = context_refs.choices(kind="work", query=first["work_id"], **ctx(box))["results"][0]
+    ref = {key: selected[key] for key in ("id", "kind", "revision")}
+    studio, session = box.studio, box.session
+    turns.release(session)
+    calls = fake_llm(
+        FakeResponse([ToolUseBlock("edit", "append_private_source", {
+            "work_id": first["work_id"], "expected_revision": first["revision_id"], "files": FILES,
+        })], "tool_use"),
+        FakeResponse([ToolUseBlock("finish", "submit_answer", {
+            "mode": "help", "text": "The private source revision was saved. It has not been run.",
+        })], "tool_use"),
+    )
+    client = login(box.actor)
+    endpoint = f"/s/{studio.org.slug}/{studio.slug}/api/assistant/sessions/{session.pk}/message"
+    events = frames(client.post(endpoint, {
+        "message": "Store Health ·chart: can you split by country, horizontal and sales stacked by revenue",
+        "context_refs": [ref],
+    }, content_type="application/json"))
+    assert not any(event == "error" for event, _ in events), events
+    offered = {tool["name"]: tool["input_schema"] for tool in calls[0]["tools"]}
+    assert "create_private_source" not in offered
+    assert offered["append_private_source"]["properties"]["work_id"]["enum"] == [first["work_id"]]
+    assert PrivateWork.objects.count() == 2
+    assert WorkRevision.objects.get(work_id=first["work_id"], number=2).parent_id == uuid.UUID(first["revision_id"])
+    assert WorkRevision.objects.filter(work_id=second["work_id"]).count() == 1
+
+
+def test_open_report_edit_uses_reference_inputs_and_rejects_stale_or_revoked_pins(
+    source_context, assistant_config, login, fake_llm,
+):
+    from apps.assistant import context_refs, source_tools
+    from apps.assistant.tests.test_message_sse import FakeResponse, ToolUseBlock
+    from apps.assistant.tests.test_private_work import succeeded_query
+
+    studio, actor, session, grant = source_context
+    session.authoring_context = {"version": 1, "pins": []}
+    session.save(update_fields=["authoring_context"])
+    OrgAssistantConfig.objects.filter(pk=assistant_config.pk).update(actions_enabled=True)
+    context = dict(studio=studio, actor=actor, session=session)
+
+    imports = (
+        "import json\nfrom pathlib import Path\nimport pandas as pd\n"
+        "from trellum import BaseReport\nfrom trellum.components import BarChart, DataSource, FilterBar\n"
+        "class ExampleReport(BaseReport):\n    def generate(self, ctx):\n"
+    )
+
+    def report(title, column, filter_value, value):
+        query = succeeded_query(context, grant, rows=[[value]])
+        section = (
+            f'        snapshot = json.loads(Path("snapshots/{query.pk}.json").read_text())\n'
+            f'        frame = pd.DataFrame(snapshot["rows"], columns=snapshot["columns"]).assign({column}={filter_value!r})\n'
+            f'        ctx.add_section({title!r}, [DataSource({column!r}, frame), '
+            f'FilterBar({column!r}, frame, [{{"column": {column!r}}}]), '
+            f'BarChart(frame, {column!r}, "value", title={title!r}, dataset_id={column!r})])\n'
+        )
+        manifest = {**FILES[1], "content": f"name: {title}\nslug: example\n"}
+        item, revision = work.create_work(
+            files=[{**FILES[0], "content": imports + section}, manifest],
+            source_query_ids=[query.pk], **context,
+        )
+        return str(item.pk), revision, query, section
+
+    a, a1, retail, a_section = report("Retail Sales Overview", "channel", "Direct", 42)
+    b, b1, regional, b_section = report("Net Sales by Region", "region", "North", 17)
+    session.state["_private_edit_work_id"] = b
+    session.save(update_fields=["state"])
+    refs = {row["work_id"]: {k: row[k] for k in ("kind", "id", "revision")} for row in
+            context_refs.choices(kind="work", query="", **context)["results"]}
+
+    merged = [{**FILES[0], "content": imports + a_section + b_section},
+              {**FILES[1], "content": "name: Retail Sales Overview\nslug: example\n"}]
+    finish = FakeResponse([ToolUseBlock("finish", "submit_answer", {
+        "mode": "help", "text": "The requested section was added to Retail Sales Overview.",
+    })], "tool_use")
+    calls = fake_llm(
+        FakeResponse([ToolUseBlock("read-a", "read_private_revision", {
+            "work_id": a, "revision_id": str(a1.pk),
+        })], "tool_use"),
+        FakeResponse([ToolUseBlock("read-b", "read_private_revision", {
+            "work_id": b, "revision_id": str(b1.pk),
+        })], "tool_use"),
+        FakeResponse([ToolUseBlock("edit", "append_private_source", {
+            "work_id": a, "expected_revision": str(a1.pk), "files": merged,
+            "source_query_ids": [str(retail.pk), str(regional.pk)],
+        })], "tool_use"),
+        finish,
+    )
+    endpoint = f"/s/{studio.org.slug}/{studio.slug}/api/assistant/sessions/{session.pk}/message"
+    client = login(actor)
+    payload = {"message": "can you add it to this report instead?", "context_refs": [refs[b]]}
+
+    # Without a visible report the existing conversation result still supplies the fallback.
+    fallback = AssistantToolbox(studio, actor=actor, session=session)
+    source_tools.workspace_route(fallback, payload["message"], [])
+    assert fallback.private_edit_work_id == b
+
+    response = client.post(endpoint, {**payload, "active_report": refs[a]}, content_type="application/json")
+    events = frames(response)
+    assert not any(event == "error" for event, _ in events), events
+    offered = {tool["name"]: tool["input_schema"] for tool in calls[0]["tools"]}
+    assert offered["append_private_source"]["properties"]["work_id"]["enum"] == [a]
+    assert "create_private_source" not in offered
+    assert "read_private_revision" in offered
+    assert any(f"work {a}, revision {a1.pk}" in block["text"] for block in calls[0]["system"])
+    session.refresh_from_db()
+    assert WorkRevision.objects.filter(work_id=a, number=2).exists(), [
+        (row.get('name'), row.get('result')) for row in session.state.get('transcript', [])
+        if row.get('role') == 'tool'
+    ]
+    a2 = WorkRevision.objects.get(work_id=a, number=2)
+    assert a2.parent_id == a1.pk
+    assert a2.content == merged
+    assert set(a2.snapshot_query_ids) == {str(retail.pk), str(regional.pk)}
+    assert WorkRevision.objects.get(work_id=b).pk == b1.pk
+    assert PrivateWork.objects.count() == 2
+
+    session.refresh_from_db()
+    assert session.state["_private_edit_work_id"] == a
+    assert {"kind": "work", "id": refs[a]["id"], "revision": str(a2.pk)} in session.state["_turn_context_refs"]
+    assert session.state["_turn_active_report_ref"] == refs[a]["id"]
+    for bad_ref in (refs[a], {**refs[a], "id": a, "revision": str(a2.pk)}):
+        rejected = client.post(endpoint, {**payload, "active_report": bad_ref}, content_type="application/json")
+        assert rejected.status_code == 403
+        assert rejected.json()["code"] == "active_report_changed"
+    grant.users.clear()
+    fresh_ref = {**refs[a], "revision": str(a2.pk)}
+    rejected = client.post(endpoint, {**payload, "active_report": fresh_ref}, content_type="application/json")
+    assert rejected.status_code == 403
+    assert rejected.json()["code"] == "active_report_changed"
+    assert len(calls) == 4 and WorkRevision.objects.count() == 3
+
+
+def test_private_edit_requires_unambiguous_work_and_allows_explicit_new_report(box):
+    from apps.assistant import context_refs, source_tools
+
+    first = create(box)
+    box.call_identity = "second-draft"
+    second = create(box)
+    refs = context_refs.choices(kind="work", query="", **ctx(box))["results"]
+    older = next(ref for ref in refs if ref["work_id"] == first["work_id"])
+    state = box.session.state
+    for attached in ([], refs):
+        source_tools.workspace_route(box, "Split by country", attached)
+        assert box.private_edit_needs_target
+        assert tools.PRIVATE_WRITES.isdisjoint({item["name"] for item in box.schemas})
+        assert "draft_selection_needed" in tools.followup_context(box)
+
+    source_tools.workspace_route(box, "Can you make it horizontal?", [older])
+    for message in (None, "yes, go ahead", "ok, country horizontal and sales stacked by revenue"):
+        source_tools.workspace_route(box, message, [])
+        assert box.private_edit_work_id == first["work_id"]
+        assert not box.workspace_source_first
+    assert "selected private report" in box.execute("append_private_source", {
+        "work_id": second["work_id"], "expected_revision": second["revision_id"], "files": FILES,
+    })
+    assert "selected private report" in box.execute("run_private_source", {
+        "work_id": second["work_id"], "revision_id": second["revision_id"], "kind": "report",
+    })
+    assert "create_private_source" not in {item["name"] for item in box.schemas}
+    source_tools.workspace_route(box, "Create a separate new report", [older])
+    assert box.private_edit_work_id is None
+    box.call_identity = "explicit-new"
+    new = json.loads(box.execute("create_private_source", {"files": FILES}))
+    assert new["work_id"] not in (first["work_id"], second["work_id"])
+
+    state["transcript"] = [
+        {"role": "user", "content": "Build both draft reports"},
+        *[{"role": "tool", "name": "run_private_source", "private_result": {"kind": "report", "work": saved["work_id"]}}
+          for saved in (first, second)],
+    ]
+    source_tools.workspace_route(box, "Split the chart by country", [])
+    assert box.private_edit_needs_target and box.private_edit_work_id is None
+
+
+def test_followup_accepted_evidence_requires_usable_same_chat_snapshot(source_context, assistant_config, settings):
+    from apps.assistant import answer_review, system_prompt
+    from apps.assistant.models import SourceQuery
+    from apps.assistant.tests.test_answer_review import evidence
+    studio, user, session, grant = source_context
+    settings.TRELLUM_GROUNDED_CHAT_ORGS = [str(studio.org_id)]
+    OrgAssistantConfig.objects.filter(pk=assistant_config.pk).update(actions_enabled=True)
+    box = make_box(studio, user, session)
+    query = SourceQuery.objects.create(studio=studio, org=studio.org, user=user, session=session,
+        grant=grant, state="succeeded", kind="query", sql="SELECT 1 FROM analytics.sales",
+        policy_fingerprint=policy_fingerprint(grant), result={"columns": ["value"], "rows": [[42]],
+        "truncated": False, "elapsed_ms": 1, "query": "SELECT 1", "executed_at": timezone.now().isoformat()})
+    entry = evidence(query_id=str(query.pk), source_id=grant.pk, policy_revision=query.policy_fingerprint)
+    identity = {k: v for k, v in answer_review.reference(entry).items() if k != "context"}
+    box.session.state["transcript"] = [entry, {"role": "assistant", "_answer_evidence": [identity],
+                                             "content": [{"type": "text", "text": "Result"}]}]
+    expected = [{**identity, "kind": "source_query", "source_query_id": str(query.pk)}]
+    assert tools.followup_context(box)["last_accepted_result"] == expected
+    assert str(query.pk) in system_prompt.build_system_prompt(box)[-1]["text"]
+    entry["provenance"]["rows"] = [[43]]
+    assert "last_accepted_result" not in tools.followup_context(box)
+    entry["provenance"]["rows"] = [[42]]
+    grant.users.clear()
+    with pytest.raises(PermissionDenied):
+        tools.followup_context(box)
+
+
+@pytest.mark.parametrize("pinned", [False, True])
+def test_private_table_tool_resumes_with_original_pilot_setting(box, settings, pinned):
+    from apps.assistant import table_reports
+    settings.TRELLUM_GROUNDED_CHAT_ORGS = [] if pinned else [str(box.studio.org_id)]
+    box.session.state["_answer_review"] = {"grounded_chat": pinned}
+    table_reports.pin_turn(box, continuing=True)
+    assert (table_reports.NAME in {s["name"] for s in box.schemas}) is pinned
+    table_reports.pin_turn(box, continuing=False)
+    assert (table_reports.NAME in {s["name"] for s in box.schemas}) is not pinned
+
+
+def test_private_snapshot_uses_projected_cells_and_rechecks_generation(box, report_row, settings):
+    from apps.assistant import answer_review, table_reports
+    from apps.assistant.tests.test_answer_review import evidence
+    assert table_reports.NAME not in {s["name"] for s in box.schemas}
+    settings.TRELLUM_GROUNDED_CHAT_ORGS = [str(box.studio.org_id)]
+    assert table_reports.NAME in {s["name"] for s in box.schemas}
+    version = table_reports.report_version(box.studio, report_row.slug)
+    entry = evidence("report_query", report=report_row.slug, columns=["platform", "hidden", "value"],
+                     rows=[["web", "private raw value", 73]], private_report_version=version)
+    entry["input"] = {"slug": report_row.slug, "dataset_id": "sales", "group_by": ["platform"],
+                      "metrics": [{"column": "value", "agg": "sum"}]}
+    entry["provenance"].update(dataset="sales", group_by=["platform"], rows_after=3, rows_grouped=3, rows_returned=1)
+    identity = {k: v for k, v in answer_review.reference(entry).items() if k != "context"}
+    box.session.state["transcript"] = [entry, {"role": "assistant", "_answer_evidence": [identity],
+                                             "_answer_table_columns": ["value", "platform"]}]
+    saved = tools.mutate(box, table_reports.NAME, identity)
+    assert tools.mutate(box, table_reports.NAME, identity) == saved
+    rev = WorkRevision.objects.get(pk=saved["revision_id"])
+    box.session.transcript.append({"role": "assistant", "_answer_evidence": [identity]})
+    with pytest.raises(work.WorkError, match="latest accepted table"):
+        tools.mutate(box, table_reports.NAME, identity)
+    box.session.transcript.pop()
+    files = work.read_revision(saved["work_id"], rev.pk, **ctx(box))["files"]
+    assert "private raw value" not in str(files)
+    path, blob = table_reports.mount(files, rev.provenance, box.session)
+    assert path.startswith("snapshots/") and json.loads(blob)["table"] == {"columns": ["value", "platform"], "data": [[73, "web"]]}
+    with pytest.raises(work.WorkError, match="cannot be published"):
+        table_reports.private_only(rev)
+    with pytest.raises(PermissionDenied):
+        table_reports.mount(files, [], box.session)
+    # A new grouping of the same source updates the input of the existing work.
+    entry2 = evidence("report_query", report=report_row.slug, columns=["channel", "value"],
+                      rows=[["online", 73]], private_report_version=version)
+    entry2["input"] = {**entry["input"], "group_by": ["channel"]}
+    entry2["provenance"].update(dataset="sales", group_by=["channel"], rows_after=3, rows_grouped=3, rows_returned=1)
+    box.session.state["_answer_review"] = {"start": 2}
+    box.session.transcript.append(entry2)
+    new_identity = {k: v for k, v in answer_review.reference(entry2).items() if k != "context"}
+    box.call_identity = "change-group"
+    revised = tools.mutate(box, table_reports.NAME, {**new_identity, "work_id": saved["work_id"],
+                                                     "expected_revision": saved["revision_id"]})
+    assert revised["work_id"] == saved["work_id"] and revised["number"] == 2
+    latest = WorkRevision.objects.get(pk=revised["revision_id"])
+    assert json.loads(table_reports.mount(latest.content, latest.provenance, box.session)[1])["table"] == {
+        "columns": ["channel", "value"], "data": [["online", 73]]}
+    Report.objects.filter(pk=report_row.pk).update(last_built_at=timezone.now())
+    with pytest.raises(PermissionDenied):
+        work.read_revision(saved["work_id"], rev.pk, **ctx(box))
+    box.call_identity = "another-call"
+    with pytest.raises(work.WorkError, match="changed"):
+        tools.mutate(box, table_reports.NAME, identity)
+
+
+def test_built_report_dataset_builds_filterable_ratio_from_complete_rows(box, report_row, settings, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from apps.assistant import table_reports
+    from apps.assistant.analysis_controller import _revision_request
+    from apps.runner.analysis_backend import Identity, Limits
+    from trellum.preview.build import build_preview
+
+    settings.TRELLUM_GROUNDED_CHAT_ORGS = [str(box.studio.org_id)]
+    artifact = box.studio.output_dir / report_row.slug / "data.json"
+    artifact.parent.mkdir(parents=True, exist_ok=True)
+    dataset = {"_cols": ["category", "channel", "returned", "orders_n", "extra"],
+               "_dict": {"category": ["Footwear", "Tops"], "channel": ["Direct", "Email"]},
+               "_data": [[0, 0, 1, 1, "unused"]] * 200 + [[1, 1, 0, 1, "unused"]] * 41}
+    artifact.write_text(json.dumps({"_ds_orders": dataset}), encoding="utf-8")
+    generator = """import pandas as pd
+from trellum import BaseReport
+from trellum.components import BarChart, DataSource, FilterBar
+from .report_input import load_snapshot
+
+class ExampleReport(BaseReport):
+    def generate(self, ctx):
+        snapshot = load_snapshot()
+        frame = pd.DataFrame(snapshot["rows"], columns=snapshot["columns"])
+        ctx.add_section("Returns", [
+            DataSource("orders", frame),
+            FilterBar("orders", frame, filters=[{"column": "channel"}]),
+            BarChart(frame, x="category", y="returned", title="Return Rate by Category", dataset_id="orders",
+                     ratios=[{"numerator": "returned", "denominator": "orders_n", "label": "Return Rate"}],
+                     y_format="percent"),
+        ])
+"""
+    args = {"files": [{**FILES[0], "content": generator}, FILES[1]],
+            "report_dataset": {"slug": report_row.slug, "dataset_id": "orders", "columns": dataset["_cols"][:-1]}}
+    saved = json.loads(box.execute("create_private_source", args))
+    files = work.read_revision(saved["work_id"], saved["revision_id"], **ctx(box))["files"]
+    assert "Footwear" not in str(files)
+    loader = next(f for f in files if f["path"].endswith("/report_input.py"))
+    with pytest.raises(work.WorkError, match="leave it unchanged"):
+        edit(box, saved, [*args["files"], {**loader, "content": loader["content"] + "# changed\n"}])
+    with pytest.raises(work.WorkError, match="original report package"):
+        edit(box, saved, [{**f, "path": f["path"].replace("/example/", "/other/")} for f in args["files"]])
+    assert WorkRevision.objects.count() == 1
+    renamed = edit(box, saved, [args["files"][0], {**FILES[1], "content": "name: Returns\nslug: example\n"}])
+    rev = WorkRevision.objects.get(pk=renamed["revision_id"])
+    assert loader in rev.content
+    assert rev.provenance == rev.parent.provenance
+    fresh = SimpleNamespace(work_id=rev.work_id, input_revision_id=rev.pk, kind="report")
+    profile = SimpleNamespace(limits=Limits(), image="trellum@sha256:" + "a" * 64, profile_id="test")
+    config = SimpleNamespace(profile=profile)
+    identity = Identity(uuid.uuid4(), uuid.uuid4(), 1)
+    _, request, _ = _revision_request(fresh, rev, identity, config, (), ctx(box))
+    for item in request.files:
+        path = tmp_path / item.path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(item.data)
+    monkeypatch.setenv("TRELLUM_SNAPSHOTS_DIR", str(tmp_path / "snapshots"))
+    document = json.loads(build_preview(tmp_path / "reports" / "example"))
+    assert document["title"] == "Returns"
+    assert document["datasets"][0]["rows"] == [["Footwear", "Direct", 1, 1]] * 200 + [["Tops", "Email", 0, 1]] * 41
+    source, filters, chart = document["sections"][0]["components"]
+    assert filters["options"]["dataset_id"] == chart["options"]["dataset_id"] == source["options"]["id"]
+    assert chart["options"]["ratios"] == [{"numerator": "returned", "denominator": "orders_n", "label": "Return Rate"}]
+    with pytest.raises(work.WorkError, match="cannot be published"):
+        table_reports.private_only(rev)
+    with pytest.raises(PermissionDenied):
+        table_reports.mount_dataset(rev.content, [], **ctx(box))
+
+    artifact.write_text(json.dumps({"_ds_orders": dataset, "_chunk_manifests": {"orders": {}}}), encoding="utf-8")
+    with pytest.raises(work.WorkError, match="dataset is chunked"):
+        table_reports.mount_dataset(rev.content, rev.provenance, **ctx(box))
+    Report.objects.filter(pk=report_row.pk).update(last_built_at=timezone.now())
+    with pytest.raises(PermissionDenied):
+        _revision_request(fresh, rev, identity, config, (), ctx(box))
+
+
+def test_full_store_health_snapshot_preserves_report_when_adding_chart(box, settings, tmp_path, monkeypatch):
+    from datetime import date
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from playwright.sync_api import sync_playwright
+
+    from apps.assistant.analysis_controller import _revision_request
+    from apps.runner.analysis_backend import Identity, Limits
+    from trellum.preview.build import build_preview
+    from trellum.preview.worker import prepare
+
+    settings.TRELLUM_GROUNDED_CHAT_ORGS = [str(box.studio.org_id)]
+    row = Report.objects.create(studio=box.studio, slug="store-health", name="Store Health", present_in_scan=True)
+    artifact = box.studio.output_dir / row.slug / "data.json"
+    artifact.parent.mkdir(parents=True, exist_ok=True)
+    today = date(2026, 12, 5)
+    columns = ["event_date", "channel", "device", "country", "product", "category", "qty",
+               "discount_pct", "gross_revenue", "margin", "returned", "orders_n", "kept_margin", "refunded"]
+    rows = []
+    for i in range(8678):
+        channel = ("Direct", "Email")[i // 2 % 2]
+        category = ("Footwear", "Tops", "Outerwear")[i // 4 % 3]
+        returned = int(i % (5 if channel == "Direct" else 3) == 0)
+        rows.append([(today - timedelta(days=i % 90)).isoformat(), channel, ("Desktop", "Mobile")[i % 2],
+                     "NL", f"{category} {i // 12 % 3}", category, 1, (i % 10) / 100, 100, 30,
+                     returned, 1, 30 * (1 - returned), 100 * returned])
+    events = [
+        {"date": "2026-11-12", "end_date": "2026-11-15", "label": "Sale",
+         "type": "campaign", "studio": "shared", "default_visible": False},
+        {"date": "2026-11-22", "end_date": "", "label": "Stockout",
+         "type": "incident", "studio": "shared", "default_visible": True},
+    ]
+    refund = {"label": "Refund Rate", "format": "percent", "agg": "ratio",
+              "numerator": "refunded", "denominator": "gross_revenue"}
+    artifact.write_text(json.dumps({"_ds_orders": {"_cols": columns, "_data": rows},
+                                   "_events": events, "_metrics": {"refund_rate": refund}}))
+    demo = Path(__file__).resolve().parents[3] / "trellum/demo/reports/store-health"
+    root = "reports/store-health"
+    generator = """import pandas as pd
+from trellum.components import BarChart
+from . import original
+from .report_input import load_snapshot
+
+class StoreHealthEdit(original.StoreHealthReport):
+    def generate(self, ctx):
+        snapshot = load_snapshot()
+        frame = pd.DataFrame(snapshot["rows"], columns=snapshot["columns"])
+        frame["event_date"] = pd.to_datetime(frame["event_date"]).dt.date
+        ctx.get_connection = lambda name: None
+        original.query_df = lambda *args, **kwargs: frame
+        super().generate(ctx)
+"""
+    addition = """        rate = [{"numerator": "returned", "denominator": "orders_n", "label": "Return Rate"}]
+        ctx.sections[-1]["components"].append(
+            BarChart(frame, x='category', ratios=rate, title='QA Return Rate by Product Category',
+                     dataset_id='orders', y_format='percent', horizontal=True)
+        )
+"""
+    saved = tools.mutate(
+        box, "create_private_source", {
+            "files": [{"path": f"{root}/generator.py", "content": generator},
+                      {"path": f"{root}/original.py", "content": (demo / "generator.py").read_text()},
+                      *[{"path": f"{root}/{name}", "content": (demo / name).read_text()}
+                        for name in ("report.yaml", "queries.py")]],
+            "report_dataset": {"slug": row.slug, "dataset_id": "orders", "columns": columns},
+        })
+    files = work.read_revision(saved["work_id"], saved["revision_id"], **ctx(box))["files"]
+    revised = edit(box, saved, [
+        {**file, "content": generator + addition} if file["path"] == f"{root}/generator.py" else file
+        for file in files if not file["path"].endswith("/report_input.py")
+    ])
+    rev = WorkRevision.objects.get(pk=revised["revision_id"])
+    config = SimpleNamespace(profile=SimpleNamespace(limits=Limits(), image="trellum@sha256:" + "a" * 64,
+                                                     profile_id="test"))
+    identity = Identity(uuid.uuid4(), uuid.uuid4(), 1)
+    monkeypatch.setenv("TRELLUM_SNAPSHOTS_DIR", str(tmp_path / "snapshots"))
+    monkeypatch.setenv("FW_NOW", "2026-12-05T12:00:00+00:00")
+
+    def build(revision):
+        fresh = SimpleNamespace(work_id=revision.work_id, input_revision_id=revision.pk, kind="report")
+        _, request, _ = _revision_request(fresh, revision, identity, config, (), ctx(box))
+        for item in request.files:
+            path = tmp_path / item.path
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(item.data)
+        return json.loads(build_preview(tmp_path / root))
+
+    original = build(rev.parent)
+    updated = build(rev)
+    chart = updated["sections"][-1]["components"].pop()
+    assert updated == original
+    assert revised["work_id"] == saved["work_id"]
+    assert chart["type"] == "BarChart"
+    assert chart["options"]["horizontal"] and chart["options"]["dataset_id"] == "s1"
+    assert chart["options"]["ratios"] == [{"numerator": "returned", "denominator": "orders_n", "label": "Return Rate"}]
+    assert original["theme"] == "ocean" and original["events"] == events
+    assert original["datasets"][0]["rows"] == rows
+    sections = [section["components"] for section in original["sections"]]
+    assert [[c["type"] for c in section] for section in sections] == [
+        ["DataSource", "FilterBar"], ["Grid"], ["LineChart", "LineChart"], ["KpiRow"],
+        ["TreemapChart", "DoughnutChart"], ["ComparisonTable", "ScatterChart"], ["LineChart"],
+    ]
+    assert [c["type"] for c in sections[1][0]["children"]] == ["KpiCard"] * 4
+    assert sections[3][0]["options"]["kpis"][-1] == {"metric": "refund_rate", **refund}
+    assert [f["column"] for f in sections[0][1]["options"]["filters"]] == [
+        "event_date", "channel", "device", "category", "discount_pct"]
+    assert sections[4][1]["options"]["cross_filter"]
+    assert sections[5][0]["options"]["conditional_formats"]["Return %"][0]["color"] == "var(--accent-red)"
+    assert sections[5][1]["options"]["static"]
+    updated["sections"][-1]["components"].append(chart)
+
+    html = prepare(updated)["html"]
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page()
+        errors, requests = [], []
+        page.on("pageerror", lambda exc: errors.append(str(exc)))
+        page.on("request", lambda request: requests.append(request.url))
+        page.route("**/*", lambda route: route.abort())
+        page.set_content(html, wait_until="load")
+        page.wait_for_function("window._fwPreviewReady === true")
+        assert page.locator("html").get_attribute("data-theme") == "ocean"
+        assert page.evaluate("Object.values(_chartInstances).map(c => c.config.type).sort()") == [
+            "bar", "bubble", "doughnut", "line", "line", "line", "treemap"]
+        assert page.locator('[data-anno-type="incident"]').get_attribute("class").endswith("active")
+        assert page.locator(".fw-kpi-label").all_text_contents()[-1] == "Refund Rate"
+        values = """() => Object.values(_chartInstances)
+            .find(c => c.config.type === 'bar').data.datasets[0].data"""
+        before = page.evaluate(values)
+        assert before
+        # The doughnut's native hit callback routes through the matching dropdown.
+        page.evaluate("""() => {
+            const chart = Object.values(_chartInstances).find(c => c.config.type === 'doughnut');
+            chart.options.onClick({}, [{index: chart.data.labels.indexOf('Direct')}]);
+        }""")
+        page.wait_for_function("""before => JSON.stringify(Object.values(_chartInstances)
+            .find(c => c.config.type === 'bar').data.datasets[0].data) !== JSON.stringify(before)""", arg=before)
+        assert page.locator('select[data-filter-col="channel"]').input_value() == "Direct"
+        assert not errors and not requests
+        browser.close()
+
+
+def test_built_report_dataset_requires_visible_current_report_and_report_turn(box, report_row, settings):
+    settings.TRELLUM_GROUNDED_CHAT_ORGS = [str(box.studio.org_id)]
+    args = {"files": FILES, "report_dataset": {"slug": report_row.slug, "dataset_id": "orders", "columns": ["category"]}}
+    box.workspace_source_first = True
+    schema = next(s for s in box.schemas if s["name"] == "create_private_source")
+    assert "report_dataset" not in schema["input_schema"]["properties"]
+    with pytest.raises(PermissionDenied, match="report-backed"):
+        tools.mutate(box, "create_private_source", args)
+    box.workspace_source_first = False
+    schema = next(s for s in box.schemas if s["name"] == "create_private_source")
+    assert "report_dataset" in schema["input_schema"]["properties"]
+    Report.objects.filter(pk=report_row.pk).update(audience=Report.AUDIENCE_PRIVATE)
+    settings.TRELLUM_REPORT_SCOPED_ACCESS_READY = False
+    with pytest.raises(PermissionDenied):
+        tools.mutate(box, "create_private_source", args)
+    assert not WorkRevision.objects.exists()
+
+
+def test_expand_private_report_dataset_keeps_revision_lineage_and_mounts_only_new_projection(
+    source_context, assistant_config, report_row, settings,
+):
+    from apps.assistant import table_reports
+
+    studio, user, session, grant = source_context
+    source_report = Report.objects.create(studio=studio, slug="store-health", name="Store Health", present_in_scan=True)
+    OrgAssistantConfig.objects.filter(pk=assistant_config.pk).update(actions_enabled=True)
+    settings.TRELLUM_GROUNDED_CHAT_ORGS = [str(studio.org_id)]
+    box = make_box(studio, user, session)
+    access.remember(box, [{"id": f"grant:{grant.pk}", "policy": policy_fingerprint(grant)}])
+    path = studio.output_dir / source_report.slug / "data.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"_ds_sales": {
+        "_cols": ["store", "sales", "channel", "country", "gross_revenue"],
+        "_data": [["Downtown", 2, "Direct", "NL", 120]],
+    }}), encoding="utf-8")
+    helper = {"path": "reports/example/chart_helpers.py", "content": "UNIT = 'sales'\n"}
+    original = {"slug": source_report.slug, "dataset_id": "sales", "columns": ["store", "sales", "channel"]}
+    saved = json.loads(box.execute("create_private_source", {"files": FILES + [helper], "report_dataset": original}))
+    old = WorkRevision.objects.get(pk=saved["revision_id"])
+    old_path, _, _ = table_reports.mount_dataset(old.content, old.provenance, **ctx(box))
+    args = {
+        "work_id": saved["work_id"], "expected_revision": saved["revision_id"], "files": FILES,
+        "report_dataset": {**original, "columns": ["country", *original["columns"], "gross_revenue"]},
+    }
+    box.call_identity = "expanded-dataset"
+    schema = next(item for item in box.schemas if item["name"] == "append_private_source")
+    assert "report_dataset" in schema["input_schema"]["properties"]
+    for selection, error in [
+        ({**args["report_dataset"], "slug": report_row.slug}, "original report and dataset"),
+        ({**args["report_dataset"], "dataset_id": "other"}, "original report and dataset"),
+        ({**args["report_dataset"], "columns": ["store", "sales", "country"]}, "original dataset columns"),
+        ({**args["report_dataset"], "columns": [*original["columns"], "planet"]}, "planet"),
+    ]:
+        assert error in box.execute("append_private_source", {**args, "report_dataset": selection})
+    assert WorkRevision.objects.count() == 1
+    result = json.loads(box.execute("append_private_source", args))
+    assert json.loads(box.execute("append_private_source", args)) == result
+    rev = WorkRevision.objects.get(pk=result["revision_id"])
+    assert rev.work_id == old.work_id and rev.parent_id == old.pk
+    assert all(pin in rev.provenance for pin in old.provenance)
+    assert len(rev.provenance) == len(old.provenance) + 1
+    assert helper in rev.content and FILES[1] in rev.content
+    assert len([item for item in rev.content if item["path"].endswith("/report_input.py")]) == 1
+    new_path, blob, presentation = table_reports.mount_dataset(rev.content, rev.provenance, **ctx(box))
+    assert presentation == b"{}"
+    assert new_path != old_path and old_path.rsplit("/", 1)[-1] not in str(rev.content)
+    assert json.loads(blob) == {
+        "columns": [*original["columns"], "country", "gross_revenue"],
+        "rows": [["Downtown", 2, "Direct", "NL", 120]],
+    }
+    box.call_identity = "stale-expansion"
+    assert "latest revision" in box.execute("append_private_source", args)
+    args["expected_revision"] = str(rev.pk)
+    grant.users.clear()
+    with pytest.raises(PermissionDenied):
+        tools.mutate(box, "append_private_source", args)
+    grant.users.add(user)
+    Report.objects.filter(pk=source_report.pk).update(last_built_at=timezone.now())
+    with pytest.raises(PermissionDenied):
+        tools.mutate(box, "append_private_source", args)
+    assert PrivateWork.objects.count() == 1 and WorkRevision.objects.count() == 2
+
+
+@pytest.mark.parametrize("change, message", [
+    ("filter", "Preserve"), ("date", "Preserve"), ("measure", "Preserve"),
+    ("undeclared", "declared"), ("missing_keys", "complete"), ("truncated", "complete"),
+    ("partial", "complete"), ("totals", "reconcile"), ("nullable", "reconcile"),
+])
+def test_regroup_rejects_changed_scope_or_incomplete_totals(change, message):
+    from copy import deepcopy
+    from apps.assistant import answer_review, table_reports
+    args = {"slug": "store", "dataset_id": "sales", "group_by": ["platform"],
+            "metrics": [{"column": "value", "agg": "sum"}]}
+    original = {"input": args, "provenance": {**answer_review.query_context("query_report_data", args),
+                "columns": ["platform", "value"], "rows": [["web", 22]], "truncated": False,
+                "rows_after": 5, "rows_grouped": 5, "rows_returned": 1}}
+    updated = deepcopy(original)
+    updated["input"]["group_by"] = ["channel"]
+    if change == "filter":
+        updated["input"]["filters"] = {"region": ["West"]}
+    if change == "date":
+        updated["input"].update(date_column="day", date_from="2026-01-01")
+    if change == "measure":
+        updated["input"]["metrics"][0]["agg"] = "mean"
+    actual = updated["provenance"]
+    actual.update(answer_review.query_context("query_report_data", updated["input"]))
+    actual["columns"] = ["channel", "value"]
+    if change == "undeclared":
+        actual["filters"] = {"region": ["West"]}
+    if change == "missing_keys":
+        actual["rows_grouped"] = 4
+    if change == "truncated":
+        actual["truncated"] = True
+    if change == "partial":
+        original["provenance"]["truncated"] = True
+    if change in {"totals", "nullable"}:
+        actual["rows"] = [["online", 21 if change == "totals" else None]]
+    with pytest.raises(work.WorkError, match=message):
+        table_reports._check_regroup(original, updated)
+
+
+def test_rename_only_changes_manifest_name_and_preserves_edit_target(box):
+    saved = create(box, [FILES[0], {**FILES[1], "content": "# user note\nname: Example # title\nslug: example\n"}])
+    original = WorkRevision.objects.get(pk=saved["revision_id"])
+    box.private_edit_work_id = saved["work_id"]
+    assert "create_private_source" not in {schema["name"] for schema in box.schemas}
+    with pytest.raises(work.WorkError, match="Use the selected private report's work ID and revision"):
+        create(box)
+    box.call_identity = "rename"
+    args = {"work_id": saved["work_id"], "expected_revision": saved["revision_id"], "title": 'Revenue: "Net"'}
+    renamed = tools.mutate(box, "rename_private_report", args)
+    assert tools.mutate(box, "rename_private_report", args) == renamed
+    r = WorkRevision.objects.get(pk=renamed["revision_id"])
+    assert r.parent_id == original.pk and r.work_id == original.work_id
+    by_path = {f["path"]: f["content"] for f in r.content}
+    assert by_path[FILES[0]["path"]] == SOURCE
+    assert by_path[FILES[1]["path"]] == f'# user note\nname: {json.dumps(args["title"])} # title\nslug: example\n'
+    box.call_identity = "stale-rename"
+    with pytest.raises(work.WorkError):
+        tools.mutate(box, "rename_private_report", {**args, "title": "Another title"})
+    assert PrivateWork.objects.count() == 1 and WorkRevision.objects.count() == 2
+
+
+def test_copy_private_report_and_repair_existing_copy(source_context, assistant_config, report_row, settings):
+    from apps.assistant import context_refs, grounded_chat, query_recipes, source_tools, system_prompt, table_reports
+    from apps.assistant.tests.test_private_work import succeeded_query
+
+    studio, actor, session, grant = source_context
+    settings.TRELLUM_GROUNDED_CHAT_ORGS = [str(studio.org_id)]
+    OrgAssistantConfig.objects.filter(pk=assistant_config.pk).update(actions_enabled=True)
+    box = make_box(studio, actor, session)
+    query = succeeded_query(ctx(box), grant, rows=[[42]])
+    dataset = {"slug": report_row.slug, "dataset_id": "sales", "columns": ["channel", "returns"]}
+    path = studio.output_dir / report_row.slug / "data.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"_ds_sales": {
+        "_cols": ["channel", "returns"], "_data": [["Direct", 2], ["Partner", 4]],
+    }}), encoding="utf-8")
+    generator = {**FILES[0], "content": SOURCE + "# Return Rate by Product Category and Returned Orders by Channel\n"}
+    manifest = {**FILES[1], "content": "# filter defaults\nname: Original # keep comment\nslug: example\n"}
+    saved = json.loads(box.execute("create_private_source", {
+        "files": [generator, manifest], "source_query_ids": [str(query.pk)], "report_dataset": dataset,
+    }))
+    original = WorkRevision.objects.get(pk=saved["revision_id"])
+    original_recipes = query_recipes.read(saved["work_id"], saved["revision_id"], **ctx(box))
+    original_dataset = table_reports.mount_dataset(original.content, original.provenance, **ctx(box))
+
+    box.call_identity = "incorrect-copy"
+    incorrect = create(box, [{**f, "path": f["path"].replace("/example/", "/old/")} for f in FILES])
+    refs = {ref["work_id"]: ref for ref in context_refs.choices(kind="work", query="", **ctx(box))["results"]}
+    args = {"source_work_id": saved["work_id"], "expected_source_revision": saved["revision_id"],
+            "title": "Workspace QA Separate Snapshot"}
+    source_tools.workspace_route(box, "Explicitly create a separate private report snapshot titled "
+                                "'Workspace QA Separate Snapshot' of this report.", [refs[saved["work_id"]]],
+                                active_report=refs[saved["work_id"]])
+    assert box.private_edit_work_id is None and not box.workspace_source_first
+    schemas = grounded_chat.schemas(box.schemas, has_evidence=False, explicit_report=True)
+    offered = next(schema["input_schema"] for schema in schemas if schema["name"] == tools.COPY_REPORT)
+    assert set(offered["required"]) == set(args)
+    assert set(offered["properties"]) == set(args) | {"destination_work_id", "expected_destination_revision"}
+    assert tools.COPY_REPORT in system_prompt.build_system_prompt(box)[0]["text"]
+
+    box.call_identity = "exact-copy"
+    copy_pins = access.merge(original.provenance, access.inherited(box))
+    copied = json.loads(box.execute(tools.COPY_REPORT, args))
+    assert copied == json.loads(box.execute(tools.COPY_REPORT, args))
+    assert copied["work_id"] not in (saved["work_id"], incorrect["work_id"])
+    assert "different arguments" in box.execute(tools.COPY_REPORT, {**args, "title": "Another title"})
+
+    destination = refs[incorrect["work_id"]]
+    box.context_refs = [{key: destination[key] for key in ("kind", "id", "revision")}]
+    box.session.state["_turn_context_refs"] = [box.context_refs[0].copy()]
+    source_tools.workspace_route(box, "Repair this existing copy using the original private report.", [destination])
+    assert box.private_edit_work_id == incorrect["work_id"]
+    schema = next(schema["input_schema"] for schema in box.schemas if schema["name"] == tools.COPY_REPORT)
+    assert schema["properties"]["destination_work_id"]["enum"] == [incorrect["work_id"]]
+    assert set(schema["required"]) == set(offered["properties"])
+    assert "create_private_source" not in {schema["name"] for schema in box.schemas}
+
+    box.call_identity = "repair-copy"
+    existing = {"destination_work_id": incorrect["work_id"], "expected_destination_revision": incorrect["revision_id"]}
+    assert "selected private report" in box.execute(tools.COPY_REPORT, args)
+    assert "both the destination" in box.execute(tools.COPY_REPORT, {**args, "destination_work_id": incorrect["work_id"]})
+    assert "selected private report" in box.execute(tools.COPY_REPORT, {**args,
+        "destination_work_id": copied["work_id"], "expected_destination_revision": copied["revision_id"]})
+    repair_pins = access.merge(original.provenance, access.inherited(box),
+                              WorkRevision.objects.get(pk=incorrect["revision_id"]).provenance)
+    repaired = json.loads(box.execute(tools.COPY_REPORT, {**args, **existing}))
+    assert repaired == json.loads(box.execute(tools.COPY_REPORT, {**args, **existing}))
+    assert repaired["work_id"] == incorrect["work_id"]
+    assert box.context_refs[0]["revision"] == box.session.state["_turn_context_refs"][0]["revision"] == repaired["revision_id"]
+
+    for result, parent, pins in ((copied, None, copy_pins),
+                                 (repaired, uuid.UUID(incorrect["revision_id"]), repair_pins)):
+        row = WorkRevision.objects.get(pk=result["revision_id"])
+        assert row.parent_id == parent
+        assert row.provenance == pins
+        assert all(pin in row.provenance for pin in original.provenance)
+        assert row.snapshot_query_ids == original.snapshot_query_ids == [str(query.pk)]
+        assert len(row.content) == 3
+        assert row.content == [
+            {**f, "content": f['content'].replace("name: Original", 'name: "Workspace QA Separate Snapshot"')}
+            if f["path"] == manifest["path"] else f for f in original.content
+        ]
+        assert table_reports.mount_dataset(row.content, row.provenance, **ctx(box)) == original_dataset
+        assert query_recipes.read(result["work_id"], result["revision_id"], **ctx(box)) == original_recipes
+    assert WorkRevision.objects.filter(work=original.work).get().content == original.content
+
+    box.call_identity = "stale-destination"
+    assert "latest revision" in box.execute(tools.COPY_REPORT, {**args, **existing})
+    grant.users.clear()
+    box.call_identity = "repair-copy"
+    assert box.execute(tools.COPY_REPORT, {**args, **existing}).startswith("Error:")
+    assert PrivateWork.objects.count() == 3 and WorkRevision.objects.count() == 4
+
+
+def test_copy_private_report_fences_source_revision_and_replays_committed_copy(box):
+    saved = create(box)
+    args = {"source_work_id": saved["work_id"], "expected_source_revision": saved["revision_id"], "title": "Copy"}
+    destination = {"destination_work_id": saved["work_id"], "expected_destination_revision": saved["revision_id"]}
+    box.call_identity = "copy"
+    assert "different from the source" in box.execute(tools.COPY_REPORT, {**args, **destination})
+    copied = json.loads(box.execute(tools.COPY_REPORT, args))
+    latest = edit(box, saved)
+    box.call_identity = "stale-source"
+    assert "source report changed" in box.execute(tools.COPY_REPORT, args)
+    box.call_identity = "copy"
+    assert json.loads(box.execute(tools.COPY_REPORT, args)) == copied
+    assert "different arguments" in box.execute(tools.COPY_REPORT, {**args, "expected_source_revision": latest["revision_id"]})
+    assert PrivateWork.objects.count() == 2 and WorkRevision.objects.count() == 3
+
+
+def test_copy_private_report_repairs_from_kept_revision_after_invalid_edit(box):
+    saved = create(box)
+    source_work = work.keep_revision(saved["work_id"], saved["revision_id"], **ctx(box))
+    invalid_files = [FILES[0], {**FILES[1], "content": "name: [\n"}]
+    latest = edit(box, saved, invalid_files)
+    box.call_identity = "create-destination"
+    destination = create(box)
+
+    box.call_identity = "repair-from-kept"
+    repaired = json.loads(box.execute(tools.COPY_REPORT, {
+        "source_work_id": saved["work_id"],
+        "expected_source_revision": saved["revision_id"],
+        "destination_work_id": destination["work_id"],
+        "expected_destination_revision": destination["revision_id"],
+        "title": "Repaired",
+    }))
+    row = WorkRevision.objects.get(pk=repaired["revision_id"])
+    assert str(row.work_id) == destination["work_id"]
+    assert str(row.parent_id) == destination["revision_id"]
+    assert row.content == [FILES[0], {**FILES[1], "content": 'name: "Repaired"\nslug: example\n'}]
+    source_work.refresh_from_db()
+    assert str(source_work.kept_revision_id) == saved["revision_id"]
+    original = WorkRevision.objects.get(pk=saved["revision_id"])
+    assert original.content == FILES
+    assert WorkRevision.objects.filter(work=source_work).count() == 2
+    assert WorkRevision.objects.get(pk=latest["revision_id"]).content == invalid_files
+
+
+@pytest.mark.parametrize("foreign", ["actor", "studio", "session"])
+def test_copy_private_report_refuses_foreign_source_and_destination(box, foreign, make_user, other_studio):
+    saved = create(box)
+    studio = other_studio if foreign == "studio" else box.studio
+    actor = make_user("other-author@example.test") if foreign == "actor" else box.actor
+    session = AssistantSession.objects.create(studio=studio, org=studio.org, user=actor, purpose="workspace")
+    outside = PrivateWork.objects.create(studio=studio, org=studio.org, user=actor, session=session)
+    args = {"source_work_id": saved["work_id"], "expected_source_revision": saved["revision_id"], "title": "Copy"}
+    box.call_identity = "foreign-copy"
+    assert work.DENIED in box.execute(tools.COPY_REPORT, {**args, "source_work_id": str(outside.pk)})
+    assert work.DENIED in box.execute(tools.COPY_REPORT, {**args,
+        "destination_work_id": str(outside.pk), "expected_destination_revision": saved["revision_id"]})
+    assert WorkRevision.objects.count() == PrivateInvocation.objects.count() == 1
+
+
+@pytest.mark.parametrize("files", [
+    FILES[:1],
+    [*FILES, {"path": "reports/other/helpers.py", "content": "VALUE = 1\n"}],
+    [FILES[0], {**FILES[1], "content": "name: Example\nkind: analysis\n"}],
+])
+def test_copy_private_report_rejects_non_report_packages(box, files):
+    saved = create(box, files)
+    box.call_identity = "invalid-package-copy"
+    assert box.execute(tools.COPY_REPORT, {"source_work_id": saved["work_id"],
+        "expected_source_revision": saved["revision_id"], "title": "Copy"}).startswith("Error:")
+    assert WorkRevision.objects.count() == PrivateInvocation.objects.count() == 1
+
+
+def test_copy_private_report_recovers_repair_receipt_and_destination_pin(box):
+    from apps.assistant import context_refs, storage
+
+    source, original = work.create_work(files=FILES, **ctx(box))
+    destination, previous = work.create_work(files=FILES, **ctx(box))
+    row = box.session
+    attached = next(ref for ref in context_refs.choices(kind="work", query="", **ctx(box))["results"]
+                    if ref["work_id"] == str(destination.pk))
+    row.state["_turn_context_refs"] = [attached]
+    box.call_identity = "repair-receipt"
+    args = {"source_work_id": str(source.pk), "expected_source_revision": str(original.pk),
+            "destination_work_id": str(destination.pk), "expected_destination_revision": str(previous.pk),
+            "title": "Repaired"}
+    row.transcript.append({"role": "assistant", "_response_identity": box.response_identity,
+        "_generation": str(row._turn_token), "content": [
+            {"type": "tool_use", "id": box.call_identity, "name": tools.COPY_REPORT, "input": args},
+        ]})
+    turns.checkpoint(row)
+    result = json.loads(box.execute(tools.COPY_REPORT, args))
+    turns.release(row)
+    assert storage.reconcile(row)
+    assert json.loads(row.transcript[-1]["result"]) == result
+    assert row.state["_turn_context_refs"][0]["revision"] == result["revision_id"]
+    assert WorkRevision.objects.count() == 3
+
+
+def test_copy_private_report_preserves_expired_query_recipe(source_context, assistant_config):
+    from apps.assistant import query_recipes
+    from apps.assistant.tests.test_private_work import expire_query_result, succeeded_query
+
+    studio, actor, session, grant = source_context
+    OrgAssistantConfig.objects.filter(pk=assistant_config.pk).update(actions_enabled=True)
+    box = make_box(studio, actor, session)
+    query = succeeded_query(ctx(box), grant, rows=[[1]])
+    source, revision = work.create_work(files=FILES, source_query_ids=[query.pk], **ctx(box))
+    original = query_recipes.read(source.pk, revision.pk, **ctx(box))
+    expire_query_result(query)
+    saved = json.loads(box.execute(tools.COPY_REPORT, {"source_work_id": str(source.pk),
+        "expected_source_revision": str(revision.pk), "title": "Copy"}))
+    assert query_recipes.read(saved["work_id"], saved["revision_id"], **ctx(box)) == original
+    assert original["snapshot_query_ids"] == [str(query.pk)]
+
+
 def test_identity_argument_conflict_does_not_write(box):
     create(box)
     changed = [{**FILES[0], "content": SOURCE + "# changed\n"}, FILES[1]]
@@ -172,6 +1046,7 @@ def test_fixed_guidance_and_source_format(box, monkeypatch):
     starter = json.loads(box.execute("private_source_guidance", {"topic": "report-starter"}))
     assert "# analyst" in starter["guidance"] and "# design" in starter["guidance"]
     assert "# generator" in starter["guidance"] and "# snapshots" in starter["guidance"]
+    assert "ratios of filtered sums" in starter["guidance"] and "slider needs a varying numeric column" in starter["guidance"]
     assert len(starter["guidance"]) < 32000
     for skill_topic in ("analyst", "design"):
         skill_res = json.loads(box.execute("private_source_guidance", {"topic": skill_topic}))
@@ -376,13 +1251,10 @@ def test_real_metric_tool_result_adds_durable_report_dependency(box, report_row,
 
 
 @pytest.mark.heavy
-def test_source_pause_completes_batch_and_resume_preserves_private_identity(source_context, assistant_config, login, monkeypatch):
-    from apps.assistant import source_queries
+def test_source_pause_completes_batch_and_resume_preserves_private_identity(source_context, assistant_config, login, monkeypatch, executor):
+    from apps.assistant import source_continuations, source_queries
     studio, user, session, grant = source_context
     OrgAssistantConfig.objects.filter(pk=assistant_config.pk).update(actions_enabled=True)
-    # Source admission validates SQL only; no external connection or worker runs here.
-    from types import SimpleNamespace
-    monkeypatch.setattr(source_queries, "_executor", lambda: SimpleNamespace(validate_query=lambda sql, relations: sql))
     calls = []
     def adapter(*args, **kwargs):
         calls.append(copy.deepcopy(args[1]))
@@ -405,10 +1277,13 @@ def test_source_pause_completes_batch_and_resume_preserves_private_identity(sour
     invocation = PrivateInvocation.objects.get(session=session)
     assert invocation.response_identity == assistant["_response_identity"] and invocation.call_identity == "save"
     assert "Not executed" in results[-1]["result"] and WorkRevision.objects.count() == 1
-    from apps.assistant.models import SourceQuery
-    SourceQuery.objects.filter(pk=pending["id"]).update(state="succeeded", result={"columns": ["count"], "rows": [[1]], "truncated": False, "query": "SELECT count(*) FROM analytics.sales", "executed_at": timezone.now().isoformat(), "elapsed_ms": 1})
-    resumed = frames(client.post(base + "/message", data=json.dumps({"resume_source_query": pending["id"]}), content_type="application/json"))
-    assert any(name == "done" for name, _ in resumed)
+    assert pending["server_owned"]
+    assert source_queries.process_next(worker_id="private-identity-test")
+    assert source_continuations.process_next()
+    assert not source_continuations.process_next()
+    session.refresh_from_db()
+    assert session.visible_transcript[-1]["content"][0]["text"] == "The private source revision was saved. It has not been run."
+    assert executor.execute_query.call_count == 1
     assert len(calls) == 2 and WorkRevision.objects.count() == 1
     assert PrivateInvocation.objects.get().pk == invocation.pk
 
@@ -509,28 +1384,28 @@ def test_provider_chunk_count_does_not_multiply_lease_queries(box, monkeypatch):
 @pytest.mark.heavy
 def test_view_progress_queries_depend_on_elapsed_time_not_chunk_count(box, login, monkeypatch):
     from types import SimpleNamespace
-    from apps.assistant import views
+    from apps.assistant import chat_turn
     clock = [100.0]
-    monkeypatch.setattr(views, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(chat_turn, "time", SimpleNamespace(monotonic=lambda: clock[0]))
     counts = []
     client = login(box.actor)
     url = f"/s/{box.studio.org.slug}/{box.studio.slug}/api/assistant/sessions/{box.session.pk}/message"
     turns.release(box.session)
     for chunks in (10, 1000):
         def stream(*args, **kwargs):
-            for _ in range(chunks):
-                yield {"type": "text_delta", "text": "x"}
+            # Capture the connection that consumes the stream and checks the lease.
+            with CaptureQueriesContext(connection) as queries:
+                for _ in range(chunks):
+                    yield {"type": "text_delta", "text": "x"}
+                    yield {"type": "keepalive"}
+                clock[0] += 2
                 yield {"type": "keepalive"}
-            clock[0] += 2
-            yield {"type": "keepalive"}
-            yield {"type": "done"}
+                yield {"type": "done"}
+            counts.append(sum(q["sql"].startswith("SELECT 1 AS") and '"turn_token"' in q["sql"] for q in queries))
         monkeypatch.setattr(llm, "stream_turn", stream)
-        with CaptureQueriesContext(connection) as queries:
-            events = frames(client.post(url, data=json.dumps({"message": "Explain"}), content_type="application/json"))
+        events = frames(client.post(url, data=json.dumps({"message": "Explain"}), content_type="application/json"))
         assert sum(len(data["text"]) for name, data in events if name == "text_delta") == chunks
-        counts.append(sum(q["sql"].startswith("SELECT 1 AS") and '"turn_token"' in q["sql"] for q in queries))
-    assert counts[0] == counts[1]
-    assert 3 <= counts[0] <= 8
+    assert counts == [2, 2]  # One elapsed-time check and one delivery check per turn.
 
 
 @pytest.mark.heavy
@@ -725,3 +1600,93 @@ def test_selected_snapshot_cumulative_bytes_are_bounded(source_context, assistan
     with pytest.raises(work.WorkError, match='8 MiB'):
         tools.mutate(box, 'create_private_source', {'files': ANALYSIS_FILES, 'source_query_ids': [str(q.pk) for q in queries]})
     assert not WorkRevision.objects.exists() and not PrivateInvocation.objects.exists()
+
+
+@pytest.mark.parametrize("compare", [False, True])
+def test_save_private_sql_table_uses_only_bound_durable_snapshot(source_context, assistant_config, settings, tmp_path, monkeypatch, compare):
+    from apps.assistant import answer_review, source_queries, source_tools, table_reports
+    from apps.assistant.models import SourceQuery
+    from apps.assistant.query_recipes import snapshot_bytes
+    from apps.assistant.tests.test_private_work import expire_query_result
+
+    studio, user, session, grant = source_context
+    settings.TRELLUM_GROUNDED_CHAT_ORGS = [str(studio.org_id)]
+    OrgAssistantConfig.objects.filter(pk=assistant_config.pk).update(actions_enabled=True)
+    box = make_box(studio, user, session)
+    sql = "SELECT total FROM analytics.sales"
+    args = {"source_id": grant.pk, "sql": sql}
+    columns, rows = ["total"], [["17585.63"]]
+    if compare:
+        from apps.assistant.source_periods import comparison_sql, COMPARISON_COLUMNS
+        from trellum.data.assistant_query import validate_query
+        args = dict(source_id=grant.pk, relation="analytics.sales", date_column="day", value_column="net_sales_usd", days=7)
+        sql = validate_query(comparison_sql(args), grant.relations)
+        columns = list(COMPARISON_COLUMNS)
+        rows = [["2026-11-21", "2026-11-27", "52675.00", "2026-11-28", "2026-12-04", "52451.00", "-224.00", "-0.43"]]
+    job = SourceQuery.objects.create(studio=studio, org=studio.org, user=user, session=session, grant=grant,
+        state="succeeded", kind="query", sql=sql, finished_at=timezone.now(), policy_fingerprint=policy_fingerprint(grant), result={
+            "columns": columns, "rows": rows, "truncated": False, "elapsed_ms": 1,
+            "query": sql, "executed_at": timezone.now().isoformat()})
+    payload = source_queries.public_result(job, **ctx(box))
+    entry = {"role": "tool", "name": "compare_source_periods" if compare else "query_source", "tool_use_id": "read-answered",
+             "input": args, "provenance": source_tools.evidence(job, payload)}
+    ref = answer_review.reference(entry)
+    identity = {k: ref[k] for k in ("tool_result_id", "evidence_hash")}
+    table = {"role": "assistant", "_answer_evidence": [identity], "_answer_table_columns": columns}
+    session.state["transcript"] = [entry, table]
+    saved = tools.mutate(box, table_reports.NAME, {})
+    rev = WorkRevision.objects.get(pk=saved["revision_id"])
+    assert rev.snapshot_query_ids == [str(job.pk)]
+    assert {"id": str(job.pk), "policy": job.policy_fingerprint} in rev.provenance
+    loader = next(f["content"] for f in rev.content if f["path"] == table_reports.INPUT)
+    assert "17585.63" not in str(rev.content) and sql not in str(rev.content)
+    monkeypatch.setenv("TRELLUM_SNAPSHOTS_DIR", str(tmp_path))
+    (tmp_path / f"{job.pk}.json").write_bytes(snapshot_bytes(job.result))
+    namespace = {}
+    exec(compile(loader, "result_input.py", "exec"), namespace)
+    loaded = namespace["load_snapshot"]()
+    if compare:
+        assert loaded["table"] == {"columns": ["Period", "From", "Through", "Net sales USD"],
+                                   "data": [["Current", "2026-11-28", "2026-12-04", "52451.00"],
+                                            ["Previous", "2026-11-21", "2026-11-27", "52675.00"]]}
+        assert "-224.00 (-0.43%)" in loaded["source"]
+        assert "52451" not in loader and "2026-11-28" not in loader
+    else:
+        assert loaded["table"] == {"columns": ["total"], "data": [["17585.63"]]}
+    with pytest.raises(work.WorkError, match="cannot be published"):
+        table_reports.private_only(rev)
+    with pytest.raises(work.WorkError):
+        tools.mutate(box, table_reports.NAME, {"tool_result_id": str(job.pk), "evidence_hash": identity["evidence_hash"]})
+    table["_answer_evidence"] = [identity, identity]
+    with pytest.raises(work.WorkError):
+        tools.mutate(box, table_reports.NAME, {})
+    table["_answer_evidence"] = [identity]
+    changed = edit(box, saved, FILES)
+    with pytest.raises(work.WorkError, match="cannot be published"):
+        table_reports.private_only(WorkRevision.objects.get(pk=changed["revision_id"]))
+    grant.users.clear()
+    with pytest.raises(PermissionDenied):
+        tools.mutate(box, table_reports.NAME, {})
+    grant.users.add(user)
+    expire_query_result(job)
+    with pytest.raises(PermissionDenied):
+        tools.mutate(box, table_reports.NAME, {})
+
+
+@pytest.mark.parametrize("message", ["Make a copy of this report", "Copy this report", "Duplicate this report"])
+def test_explicit_selected_report_copy_clears_edit_guard(box, message):
+    from apps.assistant import context_refs, source_tools
+    saved = create(box)
+    choice, = context_refs.choices(kind="work", query=saved["work_id"], **ctx(box))["results"]
+    args = {"source_work_id": saved["work_id"], "expected_source_revision": saved["revision_id"],
+            "title": "Separate copy"}
+    box.private_edit_work_id = saved["work_id"]
+    box.call_identity = "unrequested-copy"
+    assert "selected private report" in box.execute(tools.COPY_REPORT, args)
+    assert PrivateWork.objects.count() == 1
+    source_tools.workspace_route(box, message, [choice], active_report=choice)
+    assert box.private_edit_work_id is None
+    box.call_identity = "requested-copy"
+    copied = json.loads(box.execute(tools.COPY_REPORT, args))
+    assert copied["work_id"] != saved["work_id"]
+    assert PrivateWork.objects.count() == WorkRevision.objects.count() == 2

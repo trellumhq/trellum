@@ -71,7 +71,8 @@ def validate_request(request: AnalysisRequest, limits: Limits) -> None:
         require({root + "/generator.py", root + "/report.yaml"} <= paths)
         require(all(p.startswith(root + "/") or re.fullmatch(
             r"snapshots/[a-f0-9-]{36}\.json", p) for p in paths))
-        require(all(p == root + "/report.yaml" or p.endswith(".py")
+        from trellum.validation.private_preview import PRESENTATION_FILE
+        require(all(p in {root + "/report.yaml", root + "/" + PRESENTATION_FILE} or p.endswith(".py")
                     for p in paths if p.startswith(root + "/")))
         manifest = next(f.data for f in request.files if f.path == root + "/report.yaml")
         try:

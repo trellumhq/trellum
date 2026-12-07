@@ -63,6 +63,19 @@ class TestQueryReportData:
         })
         assert "2 after filters" in result
 
+    @pytest.mark.parametrize("bounds", [
+        {"date_from": "2026-03-01"}, {"date_to": "2026-03-01", "date_column": ""},
+        {"date_to": "2026-03-01", "date_column": "   "},
+        {"date_from": "2026-03-01", "date_column": "unknown"},
+        {"date_column": "date", "date_from": ""},
+    ])
+    def test_invalid_date_scope_returns_no_evidence(self, toolbox, built, bounds):
+        args = {"slug": "player-overview", "dataset_id": "revenue_daily"}
+        toolbox.execute("query_report_data", args)
+        assert toolbox.provenance
+        assert toolbox.execute("query_report_data", {**args, **bounds}).startswith("Error: date")
+        assert toolbox.provenance is None
+
     def test_empty_filter_gets_a_self_healing_hint(self, toolbox, built):
         result = toolbox.execute("query_report_data", {
             "slug": "player-overview",

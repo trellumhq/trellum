@@ -112,6 +112,7 @@ def test_workspace_actor_fence_does_not_submit_under_a_changed_account(
     assert client.get(prefix + '/history?purpose=workspace', HTTP_X_TRELLUM_CHAT_ACTOR=str(other_viewer.pk)).status_code == 200
 
 
+@pytest.mark.django_db(transaction=True)
 def test_stream_revocation_withholds_buffered_answer(source_context, login, monkeypatch):
     import json
     from apps.assistant import llm

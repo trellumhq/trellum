@@ -11,7 +11,13 @@ from tempfile import TemporaryDirectory
 
 from trellum.preview.native import export_preview
 from trellum.report import BaseReport, ReportContext
-from trellum.validation.private_preview import validate_build_config
+from trellum.validation.private_preview import (
+    PRESENTATION_FILE,
+    _parse,
+    fail,
+    obj,
+    validate_build_config,
+)
 
 
 def build_preview(report_dir: str | Path) -> bytes:
@@ -25,13 +31,21 @@ def build_preview(report_dir: str | Path) -> bytes:
     root = str(Path(report_dir).resolve())
     config = BaseReport.load_config(root)
     validate_build_config(config)
+    presentation = None
+    metadata = Path(root) / PRESENTATION_FILE
+    if metadata.is_file():
+        with metadata.open('rb') as stream:
+            raw = stream.read(64 * 1024 + 1)
+        if len(raw) > 64 * 1024:
+            fail('$', 'snapshot presentation exceeds 64 KiB', 'resource-limit')
+        presentation = obj(_parse(raw), ('events', 'metrics'), '$')
     report = _prepare_report(root, config)
     with TemporaryDirectory(prefix='trellum-native-') as scratch:
         ctx = ReportContext(config=config, slug=config.get('slug', Path(root).name),
                             output_dir=scratch, theme=_resolve_report_theme(config))
         try:
             report.generate(ctx)
-            return export_preview(ctx)
+            return export_preview(ctx, presentation=presentation)
         finally:
             ctx.close_connections()
 

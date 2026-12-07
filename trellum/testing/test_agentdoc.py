@@ -383,9 +383,12 @@ def test_the_two_charts_that_look_interchangeable_are_distinguishable():
     do not take the same arguments -- so if this ever stops being visible, the
     guide is back to naming components an agent cannot call.
     """
-    sigs = {name: req for name, req, _ in agentdoc.signatures()}
-    assert {"label", "value"} <= set(sigs["DoughnutChart"]), sigs["DoughnutChart"]
-    assert {"x", "y"} <= set(sigs["BarChart"]), sigs["BarChart"]
+    sigs = {name: (req, opt) for name, req, opt in agentdoc.signatures()}
+    assert {"label", "value"} <= set(sigs["DoughnutChart"][0]), sigs["DoughnutChart"]
+    required, optional = sigs["BarChart"]
+    assert "x" in required, required
+    # Ratio bars omit y; the guide must still expose both input modes.
+    assert {"y", "ratios", "dataset_id"} <= set(optional), optional
 
     text = agentdoc.signatures_text()
     assert "DoughnutChart(" in text and "label" in text

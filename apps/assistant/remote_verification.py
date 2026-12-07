@@ -40,6 +40,8 @@ def stable_repository(repo):
 def _input(source, revision, paths, slug, ctx):
     current = work._work(source, ctx['studio'], ctx['actor'], ctx['session'])
     rev = work._revision(revision, current)
+    from .table_reports import private_only
+    private_only(rev)
     payload = work.read_revision(current, rev, **ctx)
     if work.WorkRevision.objects.filter(work=current, number__gt=rev.number).exists():
         raise work.WorkError('Select the latest exact source revision.')
@@ -137,10 +139,19 @@ def _slot_lock(slot, *, session=False):
 @transaction.atomic
 def recover():
     """Bounded cleanup. A live controller's session lock retains its capacity."""
+    from django.db.models import Q
+    from .native_replacement_models import NativeSourceImport
+
+    now = timezone.now()
+    # An idle worker must not take the global private-content write lock.
+    # A row crossing its deadline after this probe is handled on the next tick.
+    due_verifications = Verification.objects.filter(
+        Q(state='pending', accepted_until__lte=now) | (~Q(state='running') & Q(retain_until__lte=now)))
+    if not (due_verifications.exists() or Slot.objects.filter(deadline__lte=now).exists()
+            or NativeSourceImport.objects.filter(state='pending', accepted_until__lte=now).exists()):
+        return 0
     reviews._lock_scope()
     _expire_pending()
-    now = timezone.now()
-    from .native_replacement_models import NativeSourceImport
     # Native imports share these reader slots. Expired unclaimed rows never
     # started a process; retire a bounded page without deleting their identity.
     pending = list(NativeSourceImport.objects.filter(state='pending', accepted_until__lte=now)

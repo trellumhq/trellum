@@ -12,7 +12,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from . import authoring_access, document_captures, document_source, private_preview
+from . import authoring_access, document_captures, private_preview
 from . import preview_process as process
 from . import work
 from .document_models import DocumentPreviewPreparation, PreparedDocumentPreview, RevisionCapture
@@ -87,6 +87,7 @@ def _doc_revision(
         elif cap.state != 'ready':
             raise work.WorkError('One or more bound captures are not ready.')
 
+    from . import document_source
     capture_pairs = [(b.stem, b.capture) for b in bindings]
     meta = document_source.validate_analysis_document(revision.content, captures=capture_pairs)
     binding_digest = document_source.document_binding(revision.content, captures=capture_pairs)

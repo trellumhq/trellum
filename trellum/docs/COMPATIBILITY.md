@@ -38,6 +38,10 @@ an ordinary generator and return/write bounded native preview bytes. This build
 surface executes arbitrary report Python and belongs in a separate qualified
 sandbox for untrusted source. Validation and rendering never import the loader.
 
+The v1 profile accepts bound bar ratios and numeric range sliders. Existing v1
+documents continue to validate. Build and render documents using these options
+with matching updated packages and the renderer's bundled script hash manifest.
+
 For an illustrated overview of this report update, start with the
 [visual upgrade guide](report-visual-upgrade.md). It separates the defaults
 received after rebuilding from features authors explicitly enable. The

@@ -14,6 +14,9 @@ from django.db import close_old_connections, transaction
 from django.db.models import Exists, OuterRef, Q, Subquery
 from django.utils import timezone
 
+from apps.core import roles
+from apps.core.request_access import actor_studio_access
+
 from . import preview_process as process
 from . import work
 from .analysis_models import AnalysisCandidate
@@ -27,12 +30,26 @@ ACTIVE = ('accepted', 'running')
 PENDING_TTL = timedelta(minutes=5)
 LEASE = timedelta(seconds=35)  # greater than the hard 25-second process deadline
 ERROR = 'This private report is unavailable or its source policy changed.'
+EXPIRED_PREPARATION = 'Preview preparation expired. Start a new preparation.'
 logger = logging.getLogger(__name__)
+
+
+class RendererChanged(work.WorkError):
+    pass
+
+
+class DeveloperRequired(PermissionDenied):
+    pass
 
 
 def _check(condition):
     if not condition:
         raise PermissionDenied(ERROR)
+
+
+def _require_developer(studio, actor):
+    if not roles.at_least(actor_studio_access(actor, studio).role, roles.DEVELOPER):
+        raise DeveloperRequired("Preparing or keeping a report requires developer access.")
 
 
 def _audit_job(job, event):
@@ -61,7 +78,7 @@ def recover_jobs(
     pending_ttl,
     audit_fn=None,
     audit_event='preview_expired',
-    stale_message='Preview preparation expired. Start a new preparation.',
+    stale_message=EXPIRED_PREPARATION,
     expired_message=None,
 ):
     work.lock_scope()
@@ -123,20 +140,33 @@ def recover():
     return recover_jobs(Job, pending_ttl=PENDING_TTL, audit_fn=_audit_job)
 
 
-def admit(candidate, *, idempotency_key, studio, actor, session):
+def admit(candidate, *, idempotency_key, studio, actor, session, replace_preparation=None):
+    _require_developer(studio, actor)
     recover()  # never roll recovery back with a rejected admission
     _candidate(candidate, studio=studio, actor=actor, session=session)
     installed = process.installation()  # filesystem IO outside DB locks
     return _admit(candidate, idempotency_key=idempotency_key, renderer=installed.fingerprint,
-                  studio=studio, actor=actor, session=session)
+                  studio=studio, actor=actor, session=session, replace_preparation=replace_preparation)
 
 
 @transaction.atomic
-def _admit(candidate, *, idempotency_key, renderer, studio, actor, session):
+def _admit(candidate, *, idempotency_key, renderer, studio, actor, session, replace_preparation=None):
     work.lock_scope()
+    _require_developer(studio, actor)
     candidate, revision, source, binding, _ = _candidate(candidate, studio=studio, actor=actor, session=session)
     if type(idempotency_key) is not str or not re.fullmatch(r'[A-Za-z0-9_.:-]{1,80}', idempotency_key):
         raise work.WorkError('Provide a valid preparation request key.')
+    if replace_preparation is not None:
+        previous = Job.objects.filter(pk=replace_preparation, candidate=candidate, state='ready', binding=binding).first()
+        current_candidate = AnalysisCandidate.objects.filter(run__work=source, run__state='succeeded').order_by(
+            '-created_at', '-pk').values_list('pk', flat=True).first()
+        latest_revision = WorkRevision.objects.filter(work=source).order_by('-number').values_list('pk', flat=True).first()
+        if (previous is None or previous.renderer == renderer or candidate.pk != current_candidate
+                or revision.pk != latest_revision or not Output.objects.filter(
+                    preparation=previous, candidate=candidate, revision=revision, binding=binding,
+                    renderer=previous.renderer, data_expired_at__isnull=True,
+                ).exclude(pk=source.kept_preview_id).exists()):
+            raise work.WorkError('This preview can no longer be prepared automatically.')
     old = Job.objects.filter(candidate=candidate, idempotency_key=idempotency_key).first()
     if old:
         if old.binding != binding or old.renderer != renderer:
@@ -145,10 +175,11 @@ def _admit(candidate, *, idempotency_key, renderer, studio, actor, session):
     if Job.objects.filter(candidate__run__org_id=studio.org_id).count() >= 8192:
         raise work.WorkLimitReached('Private preparation history is full; discard unneeded work.')
     check_slot_capacity(session.pk, studio.org_id)
-    # Reserve worst-case output space at admission, not just after rendering.
-    work._quota(session, studio.org_id, process.MAX_OUTPUT)
+    # Bound the render by the storage available when the job is admitted.
+    output_limit = min(process.MAX_OUTPUT, work._quota(session, studio.org_id, 1))
     job = Job.objects.create(candidate=candidate, idempotency_key=idempotency_key, binding=binding, renderer=renderer)
-    Slot.objects.create(id=job.pk, organization_id=studio.org_id, conversation_id=session.pk)
+    Slot.objects.create(id=job.pk, organization_id=studio.org_id, conversation_id=session.pk,
+                        reserved_bytes=output_limit)
     work._audit(source, 'preview_accepted', preparation_id=str(job.pk))
     return job
 
@@ -161,15 +192,18 @@ def _claim(identifier):
     if job is None or job.state != 'accepted' or job.accepted_at <= timezone.now() - PENDING_TTL:
         return None
     run = job.candidate.run
+    _require_developer(run.studio, run.user)
     context = {'studio': run.studio, 'actor': run.user, 'session': run.session}
     _, _, _, binding, payload = _candidate(job.candidate_id, content=True, **context)
     _check(binding == job.binding)
     token = uuid.uuid4()
     if not Slot.objects.filter(pk=job.pk, started=False).update(started=True, lease_token=token):
         return None
+    reserved_bytes = Slot.objects.values_list('reserved_bytes', flat=True).get(pk=job.pk)
+    output_limit = process.MAX_OUTPUT if reserved_bytes is None else reserved_bytes
     job.state, job.lease_token, job.lease_expires_at = 'running', token, timezone.now() + LEASE
     job.save(update_fields=['state', 'lease_token', 'lease_expires_at'])
-    return job, context, payload
+    return job, context, payload, output_limit
 
 
 def _live(job, context):
@@ -177,14 +211,15 @@ def _live(job, context):
                                lease_expires_at__gt=timezone.now()).first()
     if fresh is None:
         return False
+    _require_developer(context['studio'], context['actor'])
     _, _, _, binding, _ = _candidate(fresh.candidate_id, **context)
     return fresh.binding == binding
 
 
-def _finish(job, context, result, message=''):
+def _finish(job, context, result, message='', *, output_limit):
     # Serialize/hash the bounded document before taking the private mutation lock.
     size = len(json.dumps(result, ensure_ascii=True).encode()) if result is not None else 0
-    if size > process.MAX_OUTPUT:
+    if size > output_limit:
         raise work.WorkLimitReached('The prepared report exceeds its output limit.')
     digest = work.digest(result) if result is not None else None
     return _finish_prepared(job, context, result, message, size, digest)
@@ -197,6 +232,7 @@ def _finish_prepared(job, context, result, message, size, digest):
                                lease_expires_at__gt=timezone.now()).first()
     if fresh is None:
         return False
+    _require_developer(context['studio'], context['actor'])
     candidate, revision, source, binding, _ = _candidate(fresh.candidate_id, **context)
     _check(binding == fresh.binding)
     if result is not None:
@@ -227,15 +263,16 @@ def run_once():
         claimed = _claim(identifier)
         if claimed is None:
             return True
-        job, context, payload = claimed
+        job, context, payload, output_limit = claimed
         if job.renderer != installed.fingerprint:
             raise process.PreviewUnavailable('The installed renderer changed. Start a new preparation.')
-        result = process.render(payload, installed, alive=lambda: _live(job, context), supervision=supervision)
+        result = process.render(payload, installed, alive=lambda: _live(job, context), supervision=supervision,
+                                max_output=output_limit)
         # Rehash installed identity outside the transaction. Never bless output
         # prepared across an upgrade. Delivery independently repeats this check.
         if process.installation().fingerprint != job.renderer:
             raise process.PreviewUnavailable('The installed renderer changed. Start a new preparation.')
-        _finish(job, context, result)
+        _finish(job, context, result, output_limit=output_limit)
     except (PermissionDenied, work.WorkError, process.PreviewUnavailable) as exc:
         message = ERROR if isinstance(exc, PermissionDenied) else str(exc)
         _failed(identifier, message, lease_token=claimed[0].lease_token if claimed else None,
@@ -266,16 +303,22 @@ def _job(identifier, context, *, allow_expired=False):
 
 
 def status(identifier, **context):
-    recover()
     job = _job(identifier, context, allow_expired=True)
     output = Output.objects.defer('content').filter(preparation=job).first()
     expired_at = job.candidate.data_expired_at or (output.data_expired_at if output is not None else None)
-    expired = expired_at is not None
-    return {'id': str(job.pk), 'state': 'data_expired' if expired else job.state,
-            'message': 'Generated data expired. Your source is saved.' if expired else job.message,
+    state, message = job.state, job.message
+    now = timezone.now()
+    if expired_at is not None:
+        state, message = 'data_expired', 'Generated data expired. Your source is saved.'
+    elif state == 'accepted' and job.accepted_at <= now - PENDING_TTL:
+        state, message = 'failed', EXPIRED_PREPARATION
+    elif state == 'running' and job.lease_expires_at is not None and job.lease_expires_at <= now:
+        state, message = 'unconfirmed', EXPIRED_PREPARATION
+    return {'id': str(job.pk), 'state': state, 'message': message,
+            'work_id': str(job._source_revision.work_id),
             'candidate': str(job.candidate_id),
             'generated_at': job.candidate.created_at.isoformat(),
-            'data_expired_at': expired_at.isoformat() if expired else None}
+            'data_expired_at': expired_at.isoformat() if expired_at is not None else None}
 
 
 def deliver(identifier, **context):
@@ -283,7 +326,7 @@ def deliver(identifier, **context):
     renderer = process.installation().fingerprint
     _check(job.state == 'ready')
     if renderer != job.renderer:
-        raise work.WorkError('The installed renderer changed. Prepare this report again.')
+        raise RendererChanged('The installed renderer changed. Prepare this report again.')
     row = Output.objects.defer('content').get(preparation=job)
     if row.data_expired_at is not None:
         raise GeneratedDataExpired()
@@ -302,6 +345,7 @@ def deliver(identifier, **context):
 
 def keep(identifier, **context):
     # Authorization/tombstones precede installation IO; mutation rechecks them.
+    _require_developer(context['studio'], context['actor'])
     _job(identifier, context)
     renderer = process.installation().fingerprint
     return _keep(identifier, renderer, context)
@@ -310,6 +354,7 @@ def keep(identifier, **context):
 @transaction.atomic
 def _keep(identifier, renderer, context):
     work.lock_scope()
+    _require_developer(context['studio'], context['actor'])
     job = _job(identifier, context)
     _check(job.state == 'ready' and job.renderer == renderer)
     row = Output.objects.defer('content').get(preparation=job)

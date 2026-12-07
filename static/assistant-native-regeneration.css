@@ -3,3 +3,5 @@
 @media (max-width: 767px) {
     [data-native-regeneration] .ui-btn { min-height: 44px; }
 }
+
+.native-report-options { width: fit-content; }

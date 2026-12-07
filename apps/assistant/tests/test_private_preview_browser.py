@@ -6,7 +6,7 @@ from playwright.sync_api import expect
 
 from apps.assistant import private_preview as previews, work
 from apps.assistant.models import AssistantSession
-from apps.assistant.tests.test_workspace_browser import workspace_browser  # noqa: F401
+from apps.assistant.tests.test_workspace_browser import author_workspace_browser, workspace_browser  # noqa: F401
 from apps.assistant.tests.private_preview_fixtures import synthetic_candidate, installed_package, trusted_install, fast_renderer  # noqa: F401
 import trellum
 from trellum.preview import export_preview
@@ -52,8 +52,74 @@ def capture(page,tmp_path,name):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_two_native_reports_keep_reopen_inline_and_opaque_frame(workspace_browser,fast_renderer,tmp_path,settings):
-    page,base,old,turns,errors=workspace_browser
+@pytest.mark.parametrize('mode', ['current', 'kept', 'exact', 'second_upgrade'])
+def test_renderer_upgrade_on_work_reopen(author_workspace_browser, fast_renderer, installed_package, mode):
+    page, base, old, turns, errors = author_workspace_browser
+    ctx = {'studio': old.studio, 'actor': old.user, 'session': old}
+    item = synthetic_candidate(ctx)
+    original = previews.admit(item[2], idempotency_key='original', **ctx)
+    assert previews.run_once()
+    if mode == 'kept':
+        previews.keep(original.pk, **ctx)
+    # Change a file in the temporary installed package. The real resolver
+    # rehashes the installation, while rendering uses the fast worker fixture.
+    marker = installed_package[1] / 'trellum' / 'renderer-upgrade-test.txt'
+    marker.write_text('first upgrade')
+    writes = []
+    def observe_prepare(route):
+        writes.append(route.request.post_data_json)
+        route.continue_()
+    page.route('**/candidates/*/prepare', observe_prepare)
+    url = base + f'/chat?conversation={old.pk}'
+    work_url = url + f'&work={item[0].pk}'
+    status = page.locator('#privateReportStatus')
+    try:
+        if mode == 'exact':
+            page.goto(url)
+            row(page, item).locator('details summary').click()
+            row(page, item).get_by_role('button', name='Open preview v1').click()
+        else:
+            page.goto(work_url + ('&kept=1' if mode == 'kept' else ''))
+        if mode in ('kept', 'exact'):
+            expect(status).to_contain_text('The installed renderer changed.')
+            assert not writes
+            assert previews.Job.objects.filter(candidate=item[2]).count() == 1
+            expect(page.locator('#privateReportFrame iframe')).to_have_count(0)
+            if mode == 'exact':
+                with page.expect_response(lambda response: response.request.method == 'POST'
+                                          and response.url.endswith('/prepare')) as prepared:
+                    page.locator('#privateReportPrepare').click()
+                replacement_id = prepared.value.json()['id']
+                page.wait_for_function("id => new URL(location.href).searchParams.get('preparation') === id", arg=replacement_id)
+                assert previews.run_once()
+                expect(page.frame_locator('#privateReportFrame iframe').locator('.fw-kpi-value')).to_have_text('100')
+                page.reload()
+                expect(page.frame_locator('#privateReportFrame iframe').locator('.fw-kpi-value')).to_have_text('100')
+                assert len(writes) == 1
+            return
+        expect(page.locator('#privateReportCancel')).to_be_visible(timeout=15000)
+        replacement = previews.Job.objects.get(candidate=item[2], state='accepted')
+        assert replacement.renderer != original.renderer
+        if mode == 'second_upgrade':
+            page.route('**/previews/' + str(replacement.pk) + '/content',
+                       lambda route: (marker.write_text('second upgrade'), route.continue_()))
+        assert previews.run_once()
+        if mode == 'second_upgrade':
+            expect(status).to_contain_text('The installed renderer changed.')
+            assert not previews.Job.objects.filter(candidate=item[2], state='accepted').exists()
+        else:
+            expect(page.frame_locator('#privateReportFrame iframe').locator('.fw-kpi-value')).to_have_text('100')
+            assert previews.deliver(replacement.pk, **ctx)['revision'] == str(item[1].pk)
+            assert page.url == work_url
+        assert [data['replace_preparation'] for data in writes] == [str(original.pk)]
+        assert errors == [] and turns == []
+    finally:
+        marker.unlink(missing_ok=True)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_two_native_reports_keep_reopen_inline_and_opaque_frame(author_workspace_browser,fast_renderer,tmp_path,settings):
+    page,base,old,turns,errors=author_workspace_browser
     settings.CSP_REPORT_ONLY=False  # inherited parent CSP must work when enforced
     ctx,one,two=setup_reports(old)
     outbound=[]
@@ -140,8 +206,8 @@ def test_two_native_reports_keep_reopen_inline_and_opaque_frame(workspace_browse
 
 @pytest.mark.heavy
 @pytest.mark.django_db(transaction=True)
-def test_mobile_real_installed_renderer_drafts_and_discard(workspace_browser,trusted_install,tmp_path):
-    page,base,old,turns,errors=workspace_browser
+def test_mobile_real_installed_renderer_drafts_and_discard(author_workspace_browser,trusted_install,tmp_path):
+    page,base,old,turns,errors=author_workspace_browser
     page.set_viewport_size({'width':390,'height':844})
     ctx,one,two=setup_reports(old)
     page.goto(base+f'/chat?conversation={old.pk}')
@@ -181,8 +247,8 @@ def test_mobile_real_installed_renderer_drafts_and_discard(workspace_browser,tru
 
 @pytest.mark.heavy
 @pytest.mark.django_db(transaction=True)
-def test_late_payload_chat_switch_and_navigation_clear_frame(workspace_browser,fast_renderer):
-    page,base,old,turns,errors=workspace_browser
+def test_late_payload_chat_switch_and_navigation_clear_frame(author_workspace_browser,fast_renderer):
+    page,base,old,turns,errors=author_workspace_browser
     ctx,one,two=setup_reports(old)
     job=previews.admit(one[2],idempotency_key='ready',**ctx);assert previews.run_once()
     page.goto(base+f'/chat?conversation={old.pk}')
@@ -210,8 +276,8 @@ def test_late_payload_chat_switch_and_navigation_clear_frame(workspace_browser,f
 
 @pytest.mark.heavy
 @pytest.mark.django_db(transaction=True)
-def test_current_account_rejection_clears_frame_and_draft(workspace_browser,fast_renderer,login,other_viewer):
-    page,base,old,turns,errors=workspace_browser
+def test_current_account_rejection_clears_frame_and_draft(author_workspace_browser,fast_renderer,login,other_viewer):
+    page,base,old,turns,errors=author_workspace_browser
     ctx,one,two=setup_reports(old)
     job=previews.admit(one[2],idempotency_key='ready',**ctx);assert previews.run_once()
     page.goto(base+f'/chat?conversation={old.pk}')
@@ -234,8 +300,8 @@ def test_current_account_rejection_clears_frame_and_draft(workspace_browser,fast
 
 @pytest.mark.heavy
 @pytest.mark.django_db(transaction=True)
-def test_unconfirmed_keep_is_not_replayed_and_preserves_draft(workspace_browser,fast_renderer):
-    page,base,old,turns,errors=workspace_browser
+def test_unconfirmed_keep_is_not_replayed_and_preserves_draft(author_workspace_browser,fast_renderer):
+    page,base,old,turns,errors=author_workspace_browser
     ctx,one,two=setup_reports(old)
     job=previews.admit(one[2],idempotency_key='ready',**ctx);assert previews.run_once()
     page.goto(base+f'/chat?conversation={old.pk}')

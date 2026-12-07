@@ -17,6 +17,7 @@
         var licence = byId('privateReportLicence'), source = byId('privateReportSource');
         var conversation = null, generation = 0, reportGeneration = 0, workGeneration = 0, page = 1;
         var workAbort = null, reportAbort = null, regenAbort = null, writeAbort = null, captureAbort = null, pollTimer = null, workTimer = null;
+        function canAuthor() { return root.dataset.regenerationAuthor === '1'; }
         var open = new Map(), active = null, displayed = null, disposed = false, writing = false, flushingQueue = false;
         var mobile = window.matchMedia('(max-width: 1023px)');
         var workQueued = false, reconcileUntil = 0, failureUntil = 0, postDiscardCheck = false;
@@ -136,19 +137,27 @@
         }
         byId('privateReportQueue').addEventListener('click', function () { paintQueue(); toggleQueue(queuePane.hidden); });
         byId('privateQueueClose').addEventListener('click', function () { toggleQueue(false); byId('privateReportQueue').focus(); });
+        function queuedRequest(item) {
+            return item.title + ' · ' + item.target.title + formatDataTag(item.target.data) + ': ' + item.text.trim();
+        }
         function flushQueueToComposer(sendNow) {
             if (!queue.length || flushingQueue) return;
             var emptyItem = queue.find(function (item) { return !String(item.text || '').trim(); });
             if (emptyItem) {
                 reportStatus.textContent = 'Enter a non-empty request for every queued item before sending.';
-                if (!queuePane.hidden) {
-                    var idx = queue.indexOf(emptyItem);
-                    var tas = queuePane.querySelectorAll('textarea');
-                    if (tas[idx]) tas[idx].focus({ preventScroll: true });
-                }
+                toggleQueue(true);
+                var target = queuePane.querySelectorAll('textarea')[queue.indexOf(emptyItem)];
+                if (target) target.focus({ preventScroll: true });
                 return;
             }
-            var refs = assistant.refs().slice(), combined = assistant.draft();
+            if (sendNow && assistant.occupied()) {
+                showOverlayQueueError('Chat is working. Your requests are still queued.');
+                return;
+            }
+            var originalRefs = JSON.stringify(assistant.refs()), refs = assistant.refs().slice();
+            var originalDraft = assistant.draft(), combined = originalDraft, originalQueue = JSON.stringify(queue);
+            var serial = generation, previewSerial = reportGeneration;
+            function current() { return !disposed && generation === serial && reportGeneration === previewSerial; }
             var unresolved = [];
             queue.forEach(function (item) {
                 if (item.ref && !refs.some(function (r) { return r.kind === 'work' && r.id === item.ref.id && r.revision === item.ref.revision; })) {
@@ -156,7 +165,7 @@
                 } else if (!item.ref && item.work && item.revision && !unresolved.some(function (u) { return u.work === item.work && u.revision === item.revision; })) {
                     unresolved.push({ work: item.work, revision: item.revision, title: item.title });
                 }
-                combined += '\n\n' + item.title + ' · ' + item.target.title + formatDataTag(item.target && item.target.data) + ': ' + String(item.text).trim();
+                combined += '\n\n' + queuedRequest(item);
             });
             if (refs.length + unresolved.length > 8 || combined.length > 8000) {
                 reportStatus.textContent = 'Reduce the queue to eight work references and 8,000 characters before moving it to the composer.';
@@ -164,35 +173,41 @@
                 return;
             }
             var finish = function () {
-                refs.forEach(function (ref) { if (queue.some(function (item) { return item.ref && item.ref.id === ref.id; })) { ref.chart = null; ref.label = queue.find(function (item) { return item.ref && item.ref.id === ref.id; }).title; } });
+                if (!current()) return;
+                if (assistant.draft() !== originalDraft || JSON.stringify(assistant.refs()) !== originalRefs ||
+                    JSON.stringify(queue) !== originalQueue || assistant.occupied()) {
+                    showOverlayQueueError('Your requests are still queued. Send them when the composer is ready.');
+                    return;
+                }
+                refs = refs.map(function (ref) {
+                    var item = ref.kind === 'work' && queue.find(function (q) {
+                        return q.revision === ref.revision && (q.ref ? q.ref.id === ref.id : q.work === ref.work_id);
+                    });
+                    return item ? Object.assign({}, ref, { chart: null, label: item.title, queuedOrigin: true }) : ref;
+                });
                 assistant.refs(refs); assistant.draft(combined.trim()); byId('assistantInput').dispatchEvent(new Event('input'));
                 queue = []; saveQueue(); paintQueue(); syncFrameQueue(); toggleQueue(false); overlay(true);
-                if (sendNow) {
-                    var sendBtn = byId('assistantSend');
-                    if (sendBtn && !sendBtn.disabled) sendBtn.click();
-                }
+                if (sendNow && assistant.sendDraft() === false) showOverlayQueueError('Your requests are in the composer. Send them when Chat is ready.');
             };
             if (!unresolved.length) { finish(); return; }
             flushingQueue = true;
             var useBtn = byId('privateQueueUse');
             if (useBtn) useBtn.disabled = true;
             if (sendQueueButton) sendQueueButton.disabled = true;
-            var failedUnresolved = false;
-            Promise.all(unresolved.map(function (u) {
-                return assistant.contextWork(u.work, u.revision, u.title, null, function () { return !disposed; }).then(function (ref) {
-                    if (ref && !refs.some(function (r) { return r.kind === 'work' && r.id === ref.id && r.revision === ref.revision; })) {
-                        refs.push(Object.assign({}, ref, { label: u.title, chart: null }));
-                    }
-                }).catch(function (e) {
-                    failedUnresolved = (e && e.message) || 'Could not resolve work reference for queued item.';
+            // Work context lookups share a single abortable request in the composer.
+            unresolved.reduce(function (chain, u) {
+                return chain.then(function () {
+                    if (!current()) return;
+                    return assistant.contextWork(u.work, u.revision, u.title, null, current, { attach: false }).then(function (ref) {
+                        if (ref && !refs.some(function (r) { return r.kind === 'work' && r.id === ref.id && r.revision === ref.revision; })) {
+                            refs.push(Object.assign({}, ref, { label: u.title, chart: null }));
+                        }
+                    });
                 });
-            })).then(function () {
-                if (failedUnresolved) {
-                    reportStatus.textContent = failedUnresolved;
-                    syncFrameQueue();
-                    return;
-                }
-                finish();
+            }, Promise.resolve()).then(finish).catch(function (e) {
+                if (!current()) return;
+                showOverlayQueueError((e && e.message) || 'Could not resolve work reference for queued item.');
+                syncFrameQueue();
             }).finally(function () {
                 flushingQueue = false;
                 if (useBtn && useBtn.isConnected) useBtn.disabled = !queue.length;
@@ -224,10 +239,11 @@
         });
         function viewStateKey(workId, revision) { return 'trellum-report-view:' + root.dataset.assistantUser + ':' + base + ':' + workId + ':' + revision; }
 
-        function viewURL(work, kept) {
+        function viewURL(work, kept, preparation) {
             var url = new URL(location.href);
             if (work) { url.searchParams.set('work', work); if (kept) url.searchParams.set('kept', '1'); else url.searchParams.delete('kept'); }
             else { url.searchParams.delete('work'); url.searchParams.delete('kept'); }
+            if (preparation) url.searchParams.set('preparation', preparation); else url.searchParams.delete('preparation');
             if (url.href !== location.href) { history.pushState(Object.assign({}, history.state, { chatIndex: ((history.state || {}).chatIndex || 0) + 1 }), '', url); root.dispatchEvent(new CustomEvent('trellum:chat-view')); }
         }
         function shouldRestoreOverlay() {
@@ -345,6 +361,11 @@
                 reportStatus.textContent = 'Saved.'; success(j);
             }).catch(function (e) {
                 if (disposed || generation !== serial || (!conversationScoped && reportGeneration !== reportSerial)) return;
+                if (e.code === 'developer_required') {
+                    assistant.downgradeAuthoring();
+                    reportStatus.textContent = e.message;
+                    return;
+                }
                 if (e.status === 401 || e.status === 403 || e.status === 404) { denied(); return; }
                 reportStatus.textContent = e.status ? e.message : 'Outcome unconfirmed. Reopen this work to check before trying again.';
             }).finally(function () {
@@ -359,6 +380,13 @@
             restore: function (preserveFrame) {
                 if (!active) return;
                 if (!preserveFrame) { activate(active); return; }
+                var entry = selection();
+                if (entry && entry.preparation) loadStatus(entry.preparation);
+            }
+        });
+        root.addEventListener('trellum:workspace-read-only', function () {
+            if (publication.isOpen()) {
+                publication.close();
                 var entry = selection();
                 if (entry && entry.preparation) loadStatus(entry.preparation);
             }
@@ -490,7 +518,7 @@
                 if (!restoring) viewURL(id); return;
             }
             var doc = isDocWork(entry.row);
-            if (!restoring) viewURL(id, entry.kept);
+            if (!restoring) viewURL(id, entry.kept, entry.exact && entry.preparation);
             byId('privateReportVersion').textContent = revisionLabel(entry);
             var pubBtn = byId('publicationReviewOpen');
             if (pubBtn) {
@@ -500,15 +528,22 @@
             var closeBtn = byId('privateReportClose');
             if (closeBtn) closeBtn.textContent = doc ? 'Close analysis' : 'Close report';
             if (entry.preparation) { beginOpening(previousHeight); loadStatus(entry.preparation); }
-            else if (doc) { showReport(true); paintTabs(); window.scrollTo(0, 0); reportStatus.textContent = entry.row.capture_expired ? 'Attached evidence capture expired; source remains saved.' : 'Prepare a validated preview of this analysis.'; prepare.hidden = !!entry.row.capture_expired || !entry.row.latest_revision; regenerate.hidden = true; }
-            else { showReport(true); paintTabs(); window.scrollTo(0, 0); reportStatus.textContent = entry.row.candidate_expired_at ? 'Generated data expired. Your source is saved.' : 'Prepare a validated native preview of this private report.'; prepare.hidden = !!entry.row.candidate_expired_at || !entry.row.candidate; regenerate.hidden = !entry.row.candidate_expired_at || root.dataset.regenerationAuthor !== '1'; }
+            else if (doc) { showReport(true); paintTabs(); window.scrollTo(0, 0); reportStatus.textContent = !canAuthor() ? 'Preparing a preview requires developer access.' : entry.row.capture_expired ? 'Attached evidence capture expired; source remains saved.' : 'Prepare a validated preview of this analysis.'; prepare.hidden = !canAuthor() || !!entry.row.capture_expired || !entry.row.latest_revision; regenerate.hidden = true; }
+            else { showReport(true); paintTabs(); window.scrollTo(0, 0); reportStatus.textContent = !canAuthor() ? 'Preparing a preview requires developer access.' : entry.row.candidate_expired_at ? 'Generated data expired. Your source is saved.' : 'Prepare a validated native preview of this private report.'; prepare.hidden = !canAuthor() || !!entry.row.candidate_expired_at || !entry.row.candidate; regenerate.hidden = !entry.row.candidate_expired_at || root.dataset.regenerationAuthor !== '1'; }
         }
         function reopen(row, kept, fresh, exactPreparation, restoring) {
             restored = true;
+            var previous = open.get(row.id);
             if (!open.has(row.id) && open.size >= 25) open.delete(open.keys().next().value);
             open.set(row.id, { row: row, kept: kept, exact: !!exactPreparation, freshPrepare: !!fresh, number: kept ? row.kept_number : row.preview_number || row.latest_number,
+                rendererRecovery: previous && previous.rendererRecovery,
                 preparation: fresh ? null : kept ? row.kept_preparation : exactPreparation || row.pending_preparation || row.preparation });
             reportView.disabled = false; activate(row.id, restoring);
+        }
+        function reopenFromURL(row) {
+            var params = new URL(location.href).searchParams;
+            var kept = params.get('kept') === '1', preparation = params.get('preparation');
+            reopen(row, kept, false, !kept && /^[0-9a-f-]{36}$/i.test(preparation || '') ? preparation : null, true);
         }
         function loadStatus(id) {
             if (document.hidden || disposed || pane.hidden || !conversation || publication.isOpen()) return;
@@ -520,6 +555,7 @@
             var path = prefix() + (isDoc ? '/document-preparations/' : '/previews/') + encodeURIComponent(id);
             request(path, controller).then(function (j) {
                 if (serial !== reportGeneration || chatSerial !== generation || controller.signal.aborted) return;
+                if (j.work_id && j.work_id !== currentEntry.row.id) { denied(); return; }
                 if (j.state === 'ready') {
                     cancel.hidden = prepare.hidden = true;
                     if (displayed && displayed.preparation === id) {
@@ -631,7 +667,7 @@
                         if (!opening) byId('chatViewTitle').textContent = payload.title;
                         byId('privateReportVersion').textContent = revisionLabel(entry);
                         var isKept = isVersionKept(entry.row, displayed);
-                        keep.hidden = false; keep.textContent = isKept ? 'Kept this version' : 'Keep this version';
+                        keep.hidden = !canAuthor(); keep.textContent = isKept ? 'Kept this version' : 'Keep this version';
                         keep.disabled = isKept;
                         paintWorkSelection();
                         source.href = payload.source_url; byId('privateReportLicenceText').textContent = payload.licence_text; licence.hidden = false;
@@ -648,12 +684,23 @@
                     cancel.hidden = false; prepare.hidden = true; reportStatus.textContent = displayed ? 'Updating native report…' : 'Preparing native report…';
                     finishOpening();
                     pollTimer = setTimeout(function () { loadStatus(id); }, 1000);
-                } else { clearFrame(); reportStatus.textContent = j.message || 'Preparation ' + j.state + '.'; prepare.hidden = false; finishOpening(); }
+                } else { clearFrame(); reportStatus.textContent = j.message || 'Preparation ' + j.state + '.'; prepare.hidden = !canAuthor(); finishOpening(); }
             }).catch(function (e) {
                 if (serial !== reportGeneration || chatSerial !== generation || reportAbort !== controller) return;
                 clearFrame();
                 if (e.status === 401 || e.status === 403 || e.status === 404) { denied(); return; }
-                if (e.status === 409) { reportStatus.textContent = e.message; prepare.hidden = false; }
+                var entry = selection(), row = entry && entry.row;
+                if (canAuthor() && e.status === 409 && e.code === 'renderer_changed' && !isDoc && !document.hidden && !pane.hidden
+                        && !publication.isOpen() && !writing && entry && entry === currentEntry && entry.preparation === id
+                        && !entry.kept && !entry.exact && row.preparation === id && row.kept_preparation !== id
+                        && row.latest_revision && row.preview_revision === row.latest_revision
+                        && row.candidate && row.preview_candidate === row.candidate && entry.rendererRecovery !== row.candidate) {
+                    entry.rendererRecovery = row.candidate;
+                    finishOpening();
+                    prepareReport(entry, id);
+                    return;
+                }
+                if (e.status === 409) { reportStatus.textContent = e.message; prepare.hidden = !canAuthor(); }
                 else { reportStatus.textContent = 'Reconnecting to private report…'; pollTimer = setTimeout(function () { loadStatus(id); }, 2000); }
                 finishOpening();
             }).finally(function () { if (reportAbort === controller) reportAbort = null; });
@@ -740,7 +787,8 @@
                     if (r.latest_revision) {
                         var currentRefs = assistant.refs(), refsChanged = false;
                         currentRefs.forEach(function (ref) {
-                            if (ref.kind === 'work' && ref.work_id === r.id && ref.revision !== r.latest_revision) {
+                            if (ref.kind === 'work' && ref.work_id === r.id && !ref.chart && !ref.queuedOrigin &&
+                                ref.revision !== r.latest_revision) {
                                 ref.revision = r.latest_revision; refsChanged = true;
                             }
                         });
@@ -803,7 +851,7 @@
                         workCursor = reused.nextElementSibling;
                         root.querySelectorAll('.assistant-output-card').forEach(function (card) { if (card.dataset.work === r.id) { card.querySelector('.assistant-output-title').textContent = title; } });
                         if (!restored && new URL(location.href).searchParams.get('work') === r.id) {
-                            restored = true; reopen(r, new URL(location.href).searchParams.get('kept') === '1');
+                            reopenFromURL(r);
                         }
                         return;
                     }
@@ -846,9 +894,9 @@
                     if (r.preparation) button('Open preview v' + r.preview_number, function () { reopen(r, false, false, r.preparation); });
                     else if (isDoc && r.latest_revision) button('Open draft', function () { reopen(r, false); });
                     else if (r.candidate && !analysis) button('Open report', function () { reopen(r, false); });
-                    if (isDoc && r.latest_revision && r.preparation && !r.pending_preparation && r.preview_revision !== r.latest_revision)
+                    if (canAuthor() && isDoc && r.latest_revision && r.preparation && !r.pending_preparation && r.preview_revision !== r.latest_revision)
                         button('Prepare latest preview', function () { reopen(r, false, true); });
-                    else if (r.candidate && r.preparation && !r.pending_preparation && r.preview_candidate !== r.candidate)
+                    else if (canAuthor() && r.candidate && r.preparation && !r.pending_preparation && r.preview_candidate !== r.candidate)
                         button('Prepare latest result', function () { reopen(r, false, true); });
                     if (r.kept_preparation && r.kept_preparation !== r.preparation)
                         button('Open kept v' + r.kept_number, function () { reopen(r, true); });
@@ -872,7 +920,7 @@
                     actions.open = expanded.indexOf(r.id) >= 0; syncWorkMenu(actions);
                     root.querySelectorAll('.assistant-output-card').forEach(function (card) { if (card.dataset.work === r.id) { card.querySelector('.assistant-output-title').textContent = r.title || r.label || kindLabel + ' · ' + r.id.slice(0, 8); } });
                     if (!restored && new URL(location.href).searchParams.get('work') === r.id) {
-                        restored = true; reopen(r, new URL(location.href).searchParams.get('kept') === '1');
+                        reopenFromURL(r);
                     }
                 });
                 if (!restored) {
@@ -955,13 +1003,16 @@
             request(prefix() + '/work/' + row.id + '/regeneration' + (preparation ? '?preparation=' + encodeURIComponent(preparation) : ''), controller).then(function (j) {
                 if (controller.signal.aborted || serial !== generation || disposed) return;
                 var refs = assistant.refs().slice(), draft = assistant.draft();
-                var matchIdx = refs.findIndex(function (ref) { return ref.kind === j.context.kind && ref.id === j.context.id; });
+                var matchIdx = refs.findIndex(function (ref) {
+                    return ref.kind === j.context.kind && ref.id === j.context.id &&
+                        (!ref.queuedOrigin || ref.revision === j.context.revision);
+                });
                 if (matchIdx >= 0) {
                     refs[matchIdx] = Object.assign({}, refs[matchIdx], { revision: j.context.revision, label: j.context.label });
                 } else {
                     refs.push(j.context);
                 }
-                var text = draft ? draft + '\n\n' + j.prompt : j.prompt;
+                var text = row.edit ? draft : (draft ? draft + '\n\n' + j.prompt : j.prompt);
                 if (refs.length > 8 || text.length > 8000) { if (statusEl) statusEl.textContent = 'Your draft is retained. Make room in the composer before adding the regeneration request.'; return; }
                 assistant.refs(refs); assistant.draft(text); byId('assistantInput').dispatchEvent(new Event('input'));
                 showReport(false); viewURL(null); assistant.focus();
@@ -976,7 +1027,7 @@
         root.addEventListener('trellum:regenerate-work', function (e) { regenerateWork(e.detail); });
         regenerate.addEventListener('click', function () { var entry = selection(); if (entry) regenerateWork(entry.row, entry.preparation); });
         keep.addEventListener('click', function () {
-            if (!displayed || writing) return;
+            if (!canAuthor() || !displayed || writing) return;
             var pin = displayed, entry = selection(), doc = isDocWork(entry && entry.row);
             var keepPath = prefix() + (doc ? '/document-preparations/' : '/previews/') + pin.preparation + '/keep';
             action(keepPath, {}, function (j) {
@@ -1002,24 +1053,36 @@
                 paintWorkSelection(); refresh();
             });
         });
+        function prepareReport(entry, replacePreparation) {
+            if (!canAuthor()) return;
+            var doc = isDocWork(entry.row);
+            var candidate = entry.row.candidate, revision = entry.row.latest_revision;
+            var prepPath = doc
+                ? (prefix() + '/work/' + entry.row.id + '/revisions/' + revision + '/prepare')
+                : (prefix() + '/candidates/' + candidate + '/prepare');
+            var data = replacePreparation
+                ? { idempotency_key: 'renderer-refresh:' + replacePreparation, replace_preparation: replacePreparation }
+                : { idempotency_key: S.uuid() };
+            action(prepPath, data, function (j) {
+                if (replacePreparation && (selection() !== entry || entry.preparation !== replacePreparation
+                        || entry.row.candidate !== candidate || entry.row.latest_revision !== revision || publication.isOpen())) return;
+                entry.preparation = j.id; entry.kept = false; entry.freshPrepare = true; prepare.hidden = true;
+                if (selection() === entry) viewURL(entry.row.id, false, entry.exact ? j.id : null);
+                if (!replacePreparation) window.scrollTo(0, 0);
+                loadStatus(j.id);
+            });
+        }
         prepare.addEventListener('click', function () {
             var entry = selection(); if (!entry || writing) return;
             stopReport();
-            var doc = isDocWork(entry.row);
-            var key = S.uuid();
-            var prepPath = doc
-                ? (prefix() + '/work/' + entry.row.id + '/revisions/' + entry.row.latest_revision + '/prepare')
-                : (prefix() + '/candidates/' + entry.row.candidate + '/prepare');
-            action(prepPath, { idempotency_key: key }, function (j) {
-                entry.preparation = j.id; entry.kept = false; entry.freshPrepare = true; prepare.hidden = true; window.scrollTo(0, 0); loadStatus(j.id);
-            });
+            prepareReport(entry);
         });
         cancel.addEventListener('click', function () {
             var entry = selection(); if (!entry || !entry.preparation) return;
             stopReport();
             var cancelPath = prefix() + (isDocWork(entry.row) ? '/document-preparations/' : '/previews/') + entry.preparation + '/cancel';
             action(cancelPath, {}, function () {
-                reportStatus.textContent = 'Preparation cancelled.'; prepare.hidden = false;
+                reportStatus.textContent = 'Preparation cancelled.'; prepare.hidden = !canAuthor();
             });
         });
         byId('privateReportClose').addEventListener('click', function () { showReport(false); viewURL(null); chatView.focus({ preventScroll: true }); });
@@ -1086,8 +1149,9 @@
             if (!work) showReport(false);
             else if (open.has(work)) {
                 var entry = open.get(work);
-                if (entry.kept !== wantKept && isPreviewableWork(entry.row)) {
-                    reopen(visibleWork.get(work) || entry.row, wantKept, false, null, true);
+                var exact = sp.get('preparation');
+                if (isPreviewableWork(entry.row) && (entry.kept !== wantKept || (entry.exact ? entry.preparation : null) !== exact)) {
+                    reopenFromURL(visibleWork.get(work) || entry.row);
                 } else {
                     activate(work, true);
                 }
@@ -1096,7 +1160,26 @@
         window.addEventListener('pagehide', function () { disposed = true; if (regenAbort) regenAbort.abort(); regenAbort = null; select(null); });
         window.addEventListener('pageshow', function () { disposed = false; });
         mobile.addEventListener('change', function () { root.classList.toggle('show-private-report', !pane.hidden && mobile.matches); });
+        function reportContext() {
+            var entry = selection();
+            if (pane.hidden) {
+                var wanted = new URL(location.href).searchParams.get('work');
+                return !restored && wanted ? { revision: null } : null;
+            }
+            if (!entry || isDocWork(entry.row) || !isPreviewableWork(entry.row)) return null;
+            var serial = reportGeneration, workId = entry.row.id;
+            function revision() {
+                if (displayed) return displayed.revision;
+                return !entry.preparation && entry.row.latest_revision;
+            }
+            var pinned = revision();
+            return { work: workId, revision: pinned, label: entry.row.title, current: function () {
+                return !disposed && !document.hidden && !pane.hidden && !publication.isOpen() &&
+                    serial === reportGeneration && selection() === entry && revision() === pinned;
+            } };
+        }
         return { select: select, refresh: refresh, restore: restoreView, syncTreeVisibility: syncTreeVisibility,
+            reportContext: reportContext,
             showConversation: function () {
                 publication.close(); assistant.closeAnalysis();
                 if (!pane.hidden) { showReport(false); viewURL(null); }

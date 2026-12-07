@@ -155,12 +155,23 @@ def test_named_analysis_real_metadata_results_and_draft(journey):
     expect(page.locator('#assistantSend')).to_have_text('Send')
     # Resume disclosed the typed result; reload discovers it through the real
     # freshly authorized selected-chat overview, without a result-route stub.
-    work_responses = []
-    page.on('response', lambda r: work_responses.append((r.status, r.json())) if '/sessions/' in r.url and '/work?' in r.url and r.status == 200 else None)
-    page.reload()
+    overview_url = f'{base}/api/assistant/sessions/{box.session.pk}/work?page=1'
+    # A previous document's in-flight overview can finish while reload begins.
+    reloaded = False
+
+    def on_navigation(frame):
+        nonlocal reloaded
+        if frame == page.main_frame:
+            reloaded = True
+
+    page.on('framenavigated', on_navigation)
+    with page.expect_request(lambda request: reloaded and request.url == overview_url) as loaded:
+        page.reload()
+    page.remove_listener('framenavigated', on_navigation)
+    overview = loaded.value.response()
+    assert overview.status == 200
+    row, = overview.json()['work']
     expect(page.locator('#privateWorkList li[data-work]')).to_have_count(1)
-    assert work_responses and work_responses[-1][0] == 200
-    row = work_responses[-1][1]['work'][0]
     assert row['output_kind'] == 'analysis' and row['conversation'] == box.session.pk
     assert row['label']
     assert row['result_url'] == f'/s/{box.studio.org.slug}/{box.studio.slug}/api/assistant/sessions/{box.session.pk}/results/{row["candidate"]}'
@@ -187,6 +198,8 @@ def test_report_resume_durable_prep_two_named_native_tabs(journey, fast_renderer
     page, base, box, backend, calls, errors = journey
     start(box, backend, kind='report', title='Regional report')
     page.goto(base + f'/chat?conversation={box.session.pk}')
+    # Opening an output during its active turn intentionally opens Chat beside it.
+    expect(page.locator('#assistantMessages')).to_contain_text('The private report preparation is available below.')
     expect(page.locator('#assistantSend')).to_have_text('Send')
     page.locator('#assistantMessages [data-private-result] button').last.click()
     expect(page.locator('#privateReportPane')).to_be_visible()
@@ -202,6 +215,11 @@ def test_report_resume_durable_prep_two_named_native_tabs(journey, fast_renderer
     expect(page.locator('.authoring-overlay-open .assistant-msg.user .assistant-speaker').first).to_have_text('You')
     page.locator('#assistantInput').fill('Draft beside native report')
     page.locator('#privateOverlayClose').click()
+    page.get_by_role('link', name='Portal', exact=True).click()
+    page.wait_for_url(base + '/')
+    page.get_by_role('link', name='AI workspace', exact=True).click()
+    expect(native.locator('.fw-kpi-value')).to_have_text('40')
+    expect(page.locator('#assistantInput')).to_have_value('Draft beside native report')
     box.session.refresh_from_db()
     start(box, backend, kind='report', title='Channel report')
     # Reload restores the selected report and keeps its conversation draft.
@@ -246,7 +264,11 @@ def test_report_result_can_review_source_without_work_overview(journey, fast_ren
     page.goto(base + f'/chat?conversation={box.session.pk}')
     page.locator('#assistantMessages [data-private-result] button').last.click()
     expect(page.locator('#privateReportPane')).to_be_visible()
-    page.locator('#publicationReviewOpen').click()
+    assert private_preview.run_once()  # Prepare the original report pane output.
+    with page.expect_response(lambda r: r.request.method == 'POST' and r.url.endswith('/review')) as admitted:
+        page.locator('#publicationReviewOpen').click()
+    assert admitted.value.status == 202
+    assert private_preview.run_once()  # Review binds its own native preparation.
     expect(page.locator('#compactPublication')).to_be_visible()
     page.locator('#compactTechnical summary').click()
     expect(page.locator('#compactFiles li')).to_have_count(2, timeout=15000)
@@ -323,6 +345,63 @@ def test_hidden_stop_and_stale_chat_do_not_replay_or_claim_stop(journey):
 
 
 @pytest.mark.django_db(transaction=True)
+def test_workspace_departure_during_private_wait_and_provider_continuation(journey, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from django.db import connections
+    from threading import Event
+    from apps.assistant.models import AgentRun
+    from apps.assistant.private_run_models import PrivateRunContinuation
+
+    page, base, box, backend, calls, errors = journey
+    entered, finish = Event(), Event()
+    def adapter(*args, **kwargs):
+        calls.append(True)
+        entered.set()
+        assert finish.wait(20)
+        yield {'type': 'keepalive'}
+        yield response([tool(name='submit_answer', args={
+            'mode': 'help', 'text': 'Saved after leaving the workspace.'})])
+    monkeypatch.setattr(llm, '_adapter', lambda provider: adapter)
+    accepted = start(box, backend, finish=False)
+    dialogs, posts = [], []
+    page.on('dialog', lambda dialog: (dialogs.append(dialog.type), dialog.accept()))
+    page.on('request', lambda request: posts.append(request.post_data_json) if request.url.endswith('/message') else None)
+    try:
+        page.goto(base + f'/chat?conversation={box.session.pk}')
+        expect(page.locator('#assistantSend')).to_have_text('Stop')
+        page.locator('#assistantInput').fill('Keep this while I check the portal')
+        page.get_by_role('link', name='Portal', exact=True).click()
+        page.wait_for_url(base + '/')
+        assert AgentRun.objects.get(pk=accepted['run_id']).state == 'accepted'
+        def finish_build():
+            try:
+                return private_runs.process_next(runtime=backend[0])
+            finally:
+                connections.close_all()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            assert pool.submit(finish_build).result(timeout=30).code == 'succeeded'
+        with page.expect_request('**/sessions/*/message'):
+            page.go_back()
+        assert entered.wait(5)
+        page.get_by_role('link', name='Portal', exact=True).click()
+        page.wait_for_url(base + '/')
+        page.get_by_role('link', name='AI workspace', exact=True).click()
+        expect(page.locator('#assistantSend')).to_have_text('Stop')
+        expect(page.locator('#assistantInput')).to_have_value('Keep this while I check the portal')
+        finish.set()
+        expect(page.locator('#assistantMessages')).to_contain_text('Saved after leaving the workspace.')
+        expect(page.locator('#assistantSend')).to_have_text('Send')
+        page.reload()
+        expect(page.locator('#assistantMessages .assistant-msg.user')).to_have_count(1)
+        expect(page.locator('#assistantInput')).to_have_value('Keep this while I check the portal')
+        assert posts == [{'purpose': 'workspace', 'resume_private_run': accepted['run_id']}]
+        assert calls == [True] and PrivateRunContinuation.objects.get(run_id=accepted['run_id']).consumed
+        assert not dialogs and not errors
+    finally:
+        finish.set()
+
+
+@pytest.mark.django_db(transaction=True)
 def test_lost_resume_response_reconciles_without_second_provider_request(journey):
     page, base, box, backend, calls, errors = journey
     start(box, backend)
@@ -373,7 +452,7 @@ def test_two_tabs_observe_one_inflight_continuation(journey, monkeypatch):
     other = page.context.new_page()
     try:
         other.goto(base + f'/chat?conversation={box.session.pk}')
-        expect(other.locator('.assistant-source-progress')).to_contain_text('continuing')
+        expect(other.locator('.assistant-source-progress')).to_have_text('Preparing your answer…')
         release.set()
         expect(page.locator('.assistant-source-table')).to_have_count(2)
         expect(other.locator('.assistant-source-table')).to_have_count(2)
@@ -519,23 +598,18 @@ def test_delayed_normalized_read_cannot_enter_a_new_chat(journey):
 def test_successful_resume_preserves_focused_table_during_reconciliation(journey):
     page, base, box, backend, calls, errors = journey
     start(box, backend)
-    reads, held = [], []
+    held = []
     def reconcile(route):
-        reads.append(True)
-        reply = route.fetch()
-        if len(reads) == 1:
-            route.fulfill(response=reply)
-        else:
-            held.append((route, reply))
-            page.evaluate('window.__reconcileHeld = true')
-    page.route('**/api/assistant/sessions/' + str(box.session.pk), reconcile)
+        held.append(route)
+        page.evaluate('window.__reconcileHeld = true')
+    page.route(f'{base}/api/assistant/sessions/{box.session.pk}?status=1', reconcile)
     page.goto(base + f'/chat?conversation={box.session.pk}')
     page.wait_for_function('window.__reconcileHeld === true')
     expect(page.locator('.assistant-source-table')).to_have_count(2)
     page.locator('#assistantInput').fill('Keep my draft')
     page.locator('.assistant-source-table').first.evaluate('(node) => { window.__focusedTable = node; node.focus(); }')
-    for route, reply in held:
-        route.fulfill(response=reply)
+    assert len(held) == 1
+    held[0].continue_()
     expect(page.locator('#assistantSend')).to_have_text('Send')
     assert page.evaluate('window.__focusedTable.isConnected && document.activeElement === window.__focusedTable')
     expect(page.locator('#assistantInput')).to_have_value('Keep my draft')

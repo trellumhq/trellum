@@ -113,7 +113,7 @@ def test_rendered_navigation_delay_guard_history_and_native_feedback(
         page.wait_for_function("window.navigationPaint !== undefined")
         sample = page.evaluate("window.navigationPaint")
         assert sample <= 100, sample
-        assert page.url.endswith(comparison)
+        assert page.url.endswith(overview)  # History commits when the requested fragment is ready.
         assert page.locator('main h1').inner_text() == 'Metrics'
         page.wait_for_function("document.querySelector('[data-console-loading] [role=status]')?.textContent === 'Loading Metrics…'")
         wait_for(page, lambda: pending)
@@ -122,6 +122,7 @@ def test_rendered_navigation_delay_guard_history_and_native_feedback(
         payload = response.json()
         payload['html'] += '<script>window.untrustedExecuted = true</script><button id=inline-handler onclick="window.untrustedExecuted=true">Unsafe handler</button><a id=js-link href="javascript:window.untrustedExecuted=true">Unsafe link</a><input id=kept-value value="javascript:text">'
         fulfill_navigation(page, route, json.dumps(payload))
+        assert page.url.endswith(comparison)
         assert not page.evaluate('!!window.untrustedExecuted')
         assert page.locator('#inline-handler').get_attribute('onclick') is None
         assert page.locator('#js-link').get_attribute('href') is None
@@ -324,10 +325,11 @@ def test_real_delayed_django_metrics_destination(live_server, studio_tree, membe
         sample = page.evaluate('window.pendingSample')
         assert sample['ms'] <= 100, sample
         assert sample['title'] == 'Metrics' and sample['busy'] == 'true'
-        assert sample['url'] == overview + '/comparison'
+        assert sample['url'] == overview
         assert page.evaluate("document.activeElement.textContent === 'Comparison'")
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         page.wait_for_function("!document.querySelector('main').hasAttribute('aria-busy')")
+        assert page.url.endswith(overview + '/comparison')
         assert page.get_by_role('link', name='Comparison', exact=True).get_attribute('aria-current') == 'page'
         page.wait_for_function("document.activeElement.matches('h1,[data-console-page-title]') && document.activeElement.textContent === 'Metrics' && document.activeElement.getClientRects().length > 0")
         assert not errors

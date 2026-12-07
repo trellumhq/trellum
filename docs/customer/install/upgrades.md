@@ -295,3 +295,16 @@ docker compose up -d
 ```
 
 `manage.py doctor` names this exact command if it detects the problem.
+
+
+## v0.14.0 Chat updates
+
+Apply the included migrations and update all web and worker processes to the
+matching release images. The source-continuation schema adds a nullable field
+and a concurrent partial index; it does not rewrite existing query results.
+New accepted source-backed questions can finish when the chat page is closed.
+Existing pending reads keep their previous continuation path.
+
+The Chat pilot retains its opt-in configuration. Viewers can read authorized
+data and inline results; saved-report authoring requires developer access.
+Data-source queries still require explicit grants, including for administrators.

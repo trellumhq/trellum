@@ -77,7 +77,12 @@ def test_real_compact_save_activate_and_reload(native, live_server, login, monke
         expect(page.locator('#compactStatus')).to_have_text('Ready for your approval.', timeout=15000)
         expect(page.locator('#compactStatus')).to_have_attribute('data-state', 'ready')
         page.locator('#compactChange').click()
-        page.locator('input[name=compactAccess][value=private]').check()
+        with page.expect_response(lambda r: r.request.method == 'POST' and r.url.endswith('/review')) as restricted:
+            page.locator('input[name=compactAccess][value=private]').check()
+        assert restricted.value.status == 202
+        assert private_preview.run_once()
+        assert review_preparation.process_next()
+        expect(page.locator('#compactStatus')).to_have_text('Ready for your approval.', timeout=15000)
         page.locator('#compactGroups').get_by_role('button', name='Add existing groups', exact=False).first.click()
         with page.expect_response(lambda r: r.request.method == 'POST' and r.url.endswith('/review')):
             page.locator('#compactGroups').get_by_role('checkbox', name='Finance', exact=False).check()

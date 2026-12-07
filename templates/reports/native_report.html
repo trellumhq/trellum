@@ -31,6 +31,18 @@
     {% endif %}
   </div>
   {% else %}
+  {% if regeneration_url %}
+  <div data-native-regeneration data-edit-private data-actor="{{ user.pk }}" data-url="{{ regeneration_url }}" data-receipt="{{ regeneration_receipt }}">
+    <details class="native-report-options tl-console-switcher">
+      <summary>Options</summary>
+      <div class="tl-console-popover">
+        <button type="button" class="ui-btn ghost" data-regenerate>Open in Chat</button>
+      </div>
+    </details>
+    <a class="ui-btn ghost" data-regeneration-chat hidden>Resume in Chat</a>
+    <p data-regeneration-status role="status"></p>
+  </div>
+  {% endif %}
   <p class="muted">{% if report.kind == 'analysis' %}Frozen published analysis version.{% else %}Frozen validated report version. Refresh, rebuild, export, sharing and scheduled delivery are unavailable.{% endif %}</p>
   <p role="status" data-native-status>Loading {% if report.kind == 'analysis' %}analysis{% else %}report{% endif %}…</p>
   <div class="assistant-native-frame" data-native-frame></div>

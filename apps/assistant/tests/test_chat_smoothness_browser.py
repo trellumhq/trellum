@@ -11,7 +11,7 @@ from apps.assistant.tests.private_preview_fixtures import (  # noqa: F401
     synthetic_candidate,
     trusted_install,
 )
-from apps.assistant.tests.test_workspace_browser import workspace_browser  # noqa: F401
+from apps.assistant.tests.test_workspace_browser import author_workspace_browser, workspace_browser  # noqa: F401
 from trellum.preview import export_preview
 from trellum.testing.test_native_preview import synthetic_context
 
@@ -91,9 +91,9 @@ def test_clarification_done_hides_activity_before_dock_opens(workspace_browser):
 
 @pytest.mark.django_db(transaction=True)
 def test_native_frame_preserve_previous_retains_frame_until_reveal(
-    workspace_browser, fast_renderer, settings
+    author_workspace_browser, fast_renderer, settings
 ):
-    page, base, chat, _turns, errors = workspace_browser
+    page, base, chat, _turns, errors = author_workspace_browser
     settings.CSP_REPORT_ONLY = False
     ctx = {"studio": chat.studio, "actor": chat.user, "session": chat}
     item = synthetic_candidate(ctx)
@@ -168,9 +168,9 @@ def test_native_frame_preserve_previous_retains_frame_until_reveal(
 
 @pytest.mark.django_db(transaction=True)
 def test_workspace_report_header_is_compact_and_vertically_aligned(
-    workspace_browser, fast_renderer, settings
+    author_workspace_browser, fast_renderer, settings
 ):
-    page, base, chat, _turns, errors = workspace_browser
+    page, base, chat, _turns, errors = author_workspace_browser
     settings.CSP_REPORT_ONLY = False
     ctx = {"studio": chat.studio, "actor": chat.user, "session": chat}
     item = synthetic_candidate(ctx)

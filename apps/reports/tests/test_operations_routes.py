@@ -98,7 +98,6 @@ def test_whole_request_sql_and_bytes_stay_bounded_as_reports_grow(client, org_ad
     from django.test.utils import CaptureQueriesContext
 
     assert connection.vendor == 'postgresql'
-    login(org_admin)
     paths = ['api/operations/catalog', 'api/operations/status', 'api/operations/stats',
              'api/operations/sources', 'operations']
     # What the page itself reads: every report up to the cap, in one request each.
@@ -109,6 +108,10 @@ def test_whole_request_sql_and_bytes_stay_bounded_as_reports_grow(client, org_ad
     for total in (20, 200, 1000):
         existing = Report.objects.filter(studio=studio).count()
         Report.objects.bulk_create([Report(studio=studio, slug=f'r{i:04d}', name=f'Report {i}', description='d' * 1500, config={'data_sources': ['a', 'b']}) for i in range(existing, total)])
+        # Measure the same steady-state requests at each scale. Refresh the
+        # session policy and establish the shell's active studio before counting.
+        login(org_admin)
+        assert client.get(url(studio, 'operations')).status_code == 200
         for group, names in (('new', paths), ('page', page), ('legacy', legacy)):
             queries = size = 0
             for path in names:

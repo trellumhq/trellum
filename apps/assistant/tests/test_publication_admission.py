@@ -592,7 +592,7 @@ def test_review_cancellation_fences_running_preview_until_exact_stop(native, mon
     operation = review_preparation.admit(source, revision, audience='private', identity=uuid.uuid4(), **ctx)
     preview_id = operation.request['preview_preparation']
 
-    def render(payload, installed, *, alive, supervision):
+    def render(payload, installed, *, alive, supervision, max_output):
         supervision.may_be_running = True
         review_preparation.cancel(operation.pk, **ctx)
         assert PreviewReservation.objects.filter(pk=preview_id, started=True).exists()

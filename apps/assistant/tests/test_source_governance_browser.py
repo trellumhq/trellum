@@ -103,6 +103,8 @@ def _install_fake_discovery_turn(monkeypatch):
             "for payment settlement transactions and chargebacks, but you don't "
             "currently have AI read access. An Organization Admin must approve access."
         )
+        if card and card["configure_url"]:
+            reply = "You can use Configure AI access to grant access to **payment_api**."
         transcript.append({"role": "assistant", "content": [{"type": "text", "text": reply}]})
         yield {"type": "tool_use", "id": "t_suggest", "name": "suggest_source_access_request", "input": {"datasource_name": "payment_api"}}
         if card:
@@ -111,6 +113,53 @@ def _install_fake_discovery_turn(monkeypatch):
         yield {"type": "done"}
 
     monkeypatch.setattr(llm, "stream_turn", fake_turn)
+
+
+@pytest.mark.parametrize("width", [1440, pytest.param(390, marks=pytest.mark.heavy)], ids=["desktop", "mobile"])
+def test_admin_chat_source_access_card_and_placeholder(
+    width, tmp_path, live_server, org, studio, org_admin, assistant_config, monkeypatch,
+):
+    monkeypatch.setenv("DJANGO_ALLOW_ASYNC_UNSAFE", "true")
+    monkeypatch.setitem(connection.settings_dict, "CONN_MAX_AGE", 0)
+    DataSource.objects.create(
+        studio=studio, name="payment_api", type="http_api",
+        config={"base_url": "https://payments.internal.example/v1", "auth_mode": "none"},
+    )
+    _install_fake_discovery_turn(monkeypatch)
+    base = f"/s/{org.slug}/{studio.slug}"
+    destination = base + "/settings/datasources/payment_api/edit#ai-access"
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        context = browser.new_context(viewport={"width": width, "height": 900})
+        _add_cookies(context, _client_for(org_admin), live_server.url)
+        page = context.new_page()
+        page.goto(live_server.url + base + "/chat")
+        composer = page.locator("#assistantInput")
+        expect(composer).to_have_attribute("placeholder", "Type your message…")
+        expect(composer).to_have_value("")
+        composer.fill("Show me chargebacks from payment_api")
+        page.locator("#assistantSend").click()
+
+        card = page.locator(".assistant-source-access-card")
+        configure = card.get_by_role("link", name="Configure AI access")
+        expect(configure).to_have_attribute("href", destination)
+        expect(card).to_contain_text("As an administrator, you can configure it.")
+        expect(card.get_by_role("button", name="Request access")).to_have_count(0)
+        expect(card.get_by_label("Reason for access", exact=False)).to_have_count(0)
+        expect(composer).to_be_enabled()
+        expect(composer).to_have_value("")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        if width == 390:
+            assert configure.bounding_box()["height"] >= 44
+        page.screenshot(path=str(_artifacts_dir(tmp_path) / f"governance-admin-chat-{width}.png"), full_page=True)
+
+        page.reload()
+        expect(configure).to_have_attribute("href", destination)
+        configure.click()
+        expect(page).to_have_url(live_server.url + destination)
+        expect(page.locator("#ds-ai-access-form")).to_be_visible()
+        browser.close()
 
 
 def test_datasource_governance_e2e_desktop_and_group_views(

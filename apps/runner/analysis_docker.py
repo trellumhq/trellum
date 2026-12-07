@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import timedelta
+from functools import cached_property
 import hashlib
 import logging
 import os
@@ -184,6 +185,16 @@ class DockerAnalysisRuntime:
             pass
         return ("bind", str(Path(settings.DATA_DIR).resolve()))
 
+    @cached_property
+    def _installation_label(self):
+        # Docker labels are immutable. Old workers only discover the literal
+        # value "1", so they cannot mistake a scoped guest for a local orphan.
+        database = connections["default"].settings_dict
+        return digest([
+            str(database["HOST"]), str(database["PORT"]), str(database["NAME"]),
+            self._data_mount(), self.deployment_id,
+        ])
+
     def _mount_for(self, target: str, local_dir: Path, *, read_only: bool):
         from docker.types import Mount
 
@@ -291,12 +302,21 @@ class DockerAnalysisRuntime:
             INPUT_ROOT,
         )
 
-    def _destroy_and_confirm(self, container_id: str) -> None:
+    def _destroy_and_confirm(self, container_id: str, *, execution=None, attempt=None) -> None:
         import docker.errors
 
         client = self._docker()
         try:
             container = client.containers.get(container_id)
+            labels = container.labels
+            # A persisted reservation can recover its exact pre-upgrade guest.
+            # Unscoped containers without that proof remain untouched.
+            legacy = execution is not None and attempt is not None and labels.get(PRIVATE_SANDBOX_LABEL) == "1"
+            require(labels.get(PRIVATE_SANDBOX_LABEL) == self._installation_label or legacy, Code.UNCONFIRMED)
+            if execution is not None:
+                require(labels.get(PRIVATE_EXECUTION_LABEL) == str(execution), Code.UNCONFIRMED)
+            if attempt is not None:
+                require(labels.get(PRIVATE_ATTEMPT_LABEL) == str(attempt), Code.UNCONFIRMED)
             container.remove(force=True)
         except docker.errors.NotFound:
             pass
@@ -309,15 +329,15 @@ class DockerAnalysisRuntime:
 
     _guard = AnalysisController._guard
 
-    def _sweep_execution(self, exec_id) -> None:
+    def _sweep_execution(self, exec_id, attempt) -> None:
         target = str(exec_id)
         for c in self._docker().containers.list(
             all=True, filters={"label": f"{PRIVATE_EXECUTION_LABEL}={target}"}
         ):
             labels = getattr(c, "labels", None) or {}
-            if PRIVATE_EXECUTION_LABEL in labels and labels[PRIVATE_EXECUTION_LABEL] != target:
+            if labels.get(PRIVATE_EXECUTION_LABEL) != target:
                 continue
-            self._destroy_and_confirm(c.id)
+            self._destroy_and_confirm(c.id, execution=exec_id, attempt=attempt)
 
     def run_once(self, run, **context):
         _outside_transaction()
@@ -403,7 +423,7 @@ class DockerAnalysisRuntime:
                 nano_cpus=int(self.cpus * 1_000_000_000),
                 pids_limit=self.pids_limit,
                 labels={
-                    PRIVATE_SANDBOX_LABEL: "1",
+                    PRIVATE_SANDBOX_LABEL: self._installation_label,
                     PRIVATE_EXECUTION_LABEL: str(claimed.pk),
                     PRIVATE_ATTEMPT_LABEL: str(lease_token),
                 },
@@ -523,7 +543,7 @@ class DockerAnalysisRuntime:
                 if container_id is not None:
                     self._destroy_and_confirm(container_id)
                 else:
-                    self._sweep_execution(claimed.pk)
+                    self._sweep_execution(claimed.pk, lease_token)
                 runs.reconcile_stopped(claimed.pk, verify_stopped=lambda execution: execution == claimed.pk)
             except Exception:
                 pass
@@ -551,9 +571,9 @@ class DockerAnalysisRuntime:
                     row = Record.objects.filter(pk=exec_id).first()
                     saved = decode(row.receipt) if row is not None else None
                     if saved is not None and saved.sandbox_id:
-                        self._destroy_and_confirm(saved.sandbox_id)
+                        self._destroy_and_confirm(saved.sandbox_id, execution=exec_id, attempt=item["lease_token"])
                     else:
-                        self._sweep_execution(exec_id)
+                        self._sweep_execution(exec_id, item["lease_token"])
                     if runs.reconcile_stopped(exec_id, verify_stopped=lambda eid, target=exec_id: str(eid) == str(target)):
                         confirmed += 1
                 except Exception:
@@ -561,12 +581,15 @@ class DockerAnalysisRuntime:
             after = rows[-1]["id"]
         self._recovery_cursor = after
         try:
-            labeled = self._docker().containers.list(all=True, filters={"label": f"{PRIVATE_SANDBOX_LABEL}=1"})
+            labeled = self._docker().containers.list(all=True, filters={"label": f"{PRIVATE_SANDBOX_LABEL}={self._installation_label}"})
             if labeled:
                 from apps.assistant.run_models import AgentExecutionReservation
                 by_exec = {}
                 for c in labeled:
-                    eid = (getattr(c, "labels", None) or {}).get(PRIVATE_EXECUTION_LABEL)
+                    labels = getattr(c, "labels", None) or {}
+                    if labels.get(PRIVATE_SANDBOX_LABEL) != self._installation_label:
+                        continue
+                    eid = labels.get(PRIVATE_EXECUTION_LABEL)
                     if eid:
                         by_exec.setdefault(str(eid), []).append(c)
                 if by_exec:

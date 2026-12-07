@@ -70,6 +70,7 @@ selected (`EngineSpec.compose_service` in `engines.py`), runs
 `docker compose ... up -d --wait`, runs pytest with whatever Python
 interpreter invoked `run.py` (so a venv "just works"), then tears the
 containers back down (`docker compose down -v`) unless you pass `--keep`.
+Teardown includes the selected Compose profiles, even after startup fails.
 Everything after a literal `--` passes straight through to pytest.
 
 For the managed SSH bastion, Docker assigns a free host port and `run.py`
@@ -77,6 +78,12 @@ passes the actual mapping to pytest. This avoids collisions with port 52222.
 Set `ITEST_SSH_PORT` to request a fixed port; `--keep` prints the assigned port
 for subsequent manual runs. Manual Compose/pytest commands and `--no-docker`
 retain the default port 52222 unless overridden.
+
+The managed S3 emulator also uses a Docker-assigned port instead of 59000.
+`run.py` sets `ITEST_MINIO_ENDPOINT` for pytest and prints the assigned port for
+`--keep` runs. Explicit `ITEST_MINIO_PORT` and `ITEST_MINIO_ENDPOINT` overrides
+are preserved. Manual Compose/pytest and `--no-docker` keep their existing
+defaults.
 
 ## Engine matrix
 

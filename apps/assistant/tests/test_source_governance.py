@@ -290,6 +290,7 @@ def test_safe_discoverability_zero_leak_and_hidden_toggle(
     assert box.source_access_card is not None
     assert box.source_access_card["datasource_name"] == "payment_api"
     assert box.source_access_card["suggested_reason"] == "Need settlement totals"
+    assert box.source_access_card["configure_url"] == ""
     assert "payments.internal.example" not in json.dumps(box.source_access_card)
 
 
@@ -336,6 +337,80 @@ def test_sse_emits_source_access_card_and_hydrates_on_reload(
     assert card["request_status"] == "pending"
     assert card["pending_request_id"] == req["id"]
     assert card["cancel_url"]
+    assert card["configure_url"] == ""
+
+
+def test_admin_source_cards_follow_current_role_and_org_ceiling(
+    org, studio, org_admin, superuser, member, grant_studio, assistant_config, login,
+):
+    membership = grant_studio(member, studio, roles.ADMIN)
+    config = {"base_url": "https://payments.internal.example/v1", "auth_mode": "none"}
+    local = DataSource.objects.create(studio=studio, name="local_api", type="http_api", config=config)
+    shared = DataSource.objects.create(org=org, name="shared_api", type="http_api", config=config)
+    base = f"/s/{org.slug}/{studio.slug}"
+    local_url = base + "/settings/datasources/local_api/edit#ai-access"
+    org_url = f"/orgs/{org.slug}/settings/datasources/shared_api/edit#ai-access"
+    studio_grant_url = base + f"/settings/assistant-sources?source={shared.pk}"
+
+    def conversation(actor):
+        return AssistantSession.objects.create(
+            org=org, studio=studio, user=actor, scope=AssistantSession.SCOPE_FULL, purpose="workspace",
+        )
+
+    def offer(session, source, expected_url):
+        box = _workspace_box(studio, session.user, session)
+        result = json.loads(source_tools.execute(box, "suggest_source_access_request", {
+            "datasource_name": source.name,
+            "configure_url": "https://untrusted.example",
+        }))
+        assert result["offered"]
+        assert ("Configure AI access" in result.get("guidance", "")) == bool(expected_url)
+        card = box.source_access_card
+        assert card["configure_url"] == expected_url
+        assert not actor_has_source_grant(studio, session.user, source)
+        return card
+
+    for actor in (org_admin, superuser):
+        session = conversation(actor)
+        offer(session, local, local_url)
+        offer(session, shared, org_url)
+
+    session = conversation(member)
+    local_card = offer(session, local, local_url)
+    shared_card = offer(session, shared, "")
+    assert shared_card["approver_role"] == "organization_admin"
+    policy = OrgSourcePolicy.objects.create(org=org, datasource=shared, enabled=True)
+    policy.users.add(member)
+    offer(session, shared, studio_grant_url)
+
+    session.state["transcript"] = [
+        {"role": "tool", "source_access_card": card} for card in (local_card, shared_card)
+    ]
+    session.save(update_fields=["state"])
+    client = login(member)
+    detail_url = base + f"/api/assistant/sessions/{session.pk}?purpose=workspace"
+
+    def reload_cards():
+        response = client.get(detail_url)
+        assert response.status_code == 200
+        return [entry["source_access_card"] for entry in response.json()["transcript"]]
+
+    assert [card["configure_url"] for card in reload_cards()] == [local_url, studio_grant_url]
+    policy.users.remove(member)
+    cards = reload_cards()
+    assert [card["configure_url"] for card in cards] == [local_url, ""]
+    assert cards[1]["approver_role"] == "organization_admin"
+    policy.users.add(member)
+    membership.role = roles.DEVELOPER
+    membership.save(update_fields=["role"])
+    assert [card["configure_url"] for card in reload_cards()] == ["", ""]
+    offer(session, local, "")
+    assert not SourceReadGrant.objects.exists()
+    assert not SourceAccessRequest.objects.exists()
+
+    grant = SourceReadGrant.objects.create(studio=studio, datasource=shared, enabled=True)
+    grant.users.add(member)
+    assert reload_cards()[1]["already_authorized"]
 
 
 def test_access_request_api_lifecycle_and_fail_closed(

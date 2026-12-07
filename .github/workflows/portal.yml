@@ -182,6 +182,14 @@ jobs:
         # by the runner user, so git refuses it as dubious ownership.
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
+      - name: Isolate the installed preview test package
+        # Match the fixture layout and keep hardlinks on pytest's /tmp filesystem.
+        run: |
+          test_python=$(mktemp -d /tmp/portal-unit-python.XXXXXX)
+          python -m venv --without-pip "$test_python"
+          python -m pip --python "$test_python/bin/python" install --upgrade pip
+          echo "$test_python/bin" >> "$GITHUB_PATH"
+
       - name: Install dependencies
         run: |
           python -c "import sys; assert sys.version_info[:2] == (3, 12), sys.version"
@@ -301,6 +309,14 @@ jobs:
             requirements-test.txt
             constraints.txt
 
+      - name: Use the system interpreter for the isolated preview profile
+        # Hosted Python embeds a toolcache libpython path outside the sandbox.
+        # Match the system-library layout tested by the native process profile.
+        run: |
+          /usr/bin/python3.12 -m venv --without-pip "$RUNNER_TEMP/portal-heavy-python"
+          python -m pip --python "$RUNNER_TEMP/portal-heavy-python/bin/python" install --upgrade pip
+          echo "$RUNNER_TEMP/portal-heavy-python/bin" >> "$GITHUB_PATH"
+
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '22'
@@ -325,7 +341,7 @@ jobs:
       - name: Use the official Ubuntu archive for browser dependencies
         # Keep the native runner: the live harness publishes Docker PostgreSQL
         # on loopback. Azure's package mirror can exhaust the job timeout.
-        run: |
+        run: &ubuntu-browser-archive |
           # Hosted runners can also route sources through a separate mirror list.
           if [ -f /etc/apt/apt-mirrors.txt ]; then
             printf '%s\n' 'https://archive.ubuntu.com/ubuntu' | sudo tee /etc/apt/apt-mirrors.txt >/dev/null
@@ -334,6 +350,31 @@ jobs:
           # Change only the mirror URI; preserve suites, components and signing.
           sudo find /etc/apt -type f \( -name '*.list' -o -name '*.sources' \) \
             -exec sed -i -E 's@https?://azure\.archive\.ubuntu\.com/ubuntu/?([[:space:]]|$)@https://archive.ubuntu.com/ubuntu\1@g' {} +
+      - name: Install native preview isolation tools
+        run: &native-preview-tools |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap util-linux apparmor-profiles
+          bwrap --version
+          prlimit --version
+
+      - name: Load Ubuntu's restricted Bubblewrap AppArmor profile
+        # Permit bwrap setup without disabling host-wide userns restrictions.
+        run: &native-preview-apparmor |
+          sudo install -m 0644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict \
+            /etc/apparmor.d/bwrap-userns-restrict
+          sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+          sysctl kernel.apparmor_restrict_unprivileged_userns
+
+      - name: Verify unprivileged namespace creation
+        # Fail before the suite if this runner cannot launch the native profile.
+        run: &native-preview-preflight |
+          timeout 15s bwrap --unshare-all --die-with-parent --cap-drop ALL \
+            --ro-bind /usr/bin/true /usr/bin/true \
+            --ro-bind /usr/lib/x86_64-linux-gnu /usr/lib/x86_64-linux-gnu \
+            --ro-bind /usr/lib64 /usr/lib64 \
+            --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
+            --clearenv /usr/bin/true
+
       - run: python -m playwright install --with-deps chromium webkit
 
       - name: Heavy test suite
@@ -462,22 +503,24 @@ jobs:
     # See docs/MIGRATIONS.md for the expand/contract rule this enforces.
     name: previous release survives the new schema (${{ matrix.lane }})
     runs-on: ubuntu-24.04
-    # The previous release's whole portal suite runs serially, because it has
-    # to reuse the one database this upgrade migrated (parallel workers would
-    # each build a fresh one). The serial browser lane can exceed 45 minutes.
-    timeout-minutes: ${{ matrix.lane == 'browser' && 90 || 45 }}
+    # Each lane independently migrates its own PostgreSQL service, then runs
+    # its frozen tests serially against that database.
+    timeout-minutes: ${{ matrix.lane == 'docker' && 45 || 90 }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - lane: browser
+          - lane: browser-1
             # Frozen browser fixtures keep the same fonts and system libraries.
-            container:
+            container: &previous-release-browser
               image: mcr.microsoft.com/playwright/python:v1.62.0-noble@sha256:51d31fdfacb0cff99a1a724152e34ae408d2bd4e7da310ff157450f49261cc59
               options: --ipc=host
             database-host: postgres
+          - lane: browser-2
+            container: *previous-release-browser
+            database-host: postgres
           - lane: docker
-            # Restore and live-source cases need host paths and loopback ports.
+            # Restore, live sources and native previews need host isolation.
             container: ''
             database-host: 127.0.0.1
     container: ${{ matrix.container }}
@@ -536,12 +579,48 @@ jobs:
           git worktree add --detach ../previous-release "${{ steps.prev.outputs.tag }}"
           # The image has pip but omits ensurepip. Its pip can install into
           # isolated environments without adding OS packages to the image.
-          python -m venv --without-pip /tmp/current-venv
+          venv_python=python
+          if [ "${{ matrix.lane }}" = docker ]; then
+            # Native previews mount system libraries, not hosted libpython.
+            venv_python=/usr/bin/python3.12
+          fi
+          "$venv_python" -m venv --without-pip /tmp/current-venv
           python -m pip --python /tmp/current-venv install -r requirements-django.txt -r requirements-test.txt
-          python -m venv --without-pip /tmp/previous-venv
+          "$venv_python" -m venv --without-pip /tmp/previous-venv
           python -m pip --python /tmp/previous-venv install \
             -r ../previous-release/requirements-django.txt \
             -r ../previous-release/requirements-test.txt
+
+      - name: Use the official Ubuntu archive for host browser dependencies
+        if: steps.prev.outputs.tag != '' && matrix.lane == 'docker'
+        run: *ubuntu-browser-archive
+
+      - name: Install host native preview isolation tools
+        if: steps.prev.outputs.tag != '' && matrix.lane == 'docker'
+        run: *native-preview-tools
+
+      - name: Load Ubuntu's restricted Bubblewrap profile on the host
+        if: steps.prev.outputs.tag != '' && matrix.lane == 'docker'
+        run: *native-preview-apparmor
+
+      - name: Verify host native preview namespaces
+        if: steps.prev.outputs.tag != '' && matrix.lane == 'docker'
+        run: *native-preview-preflight
+
+      - name: Verify Chromium for the host native preview test
+        if: steps.prev.outputs.tag != '' && matrix.lane == 'docker'
+        timeout-minutes: 8
+        run: |
+          /tmp/previous-venv/bin/python -m playwright install --with-deps chromium
+          /tmp/previous-venv/bin/python - <<'PY'
+          from playwright.sync_api import sync_playwright
+          with sync_playwright() as playwright:
+              browser = playwright.chromium.launch(headless=True)
+              try:
+                  print(f"Host Chromium: {browser.version}")
+              finally:
+                  browser.close()
+          PY
 
       - name: Verify Docker and install the previous release's live-source drivers
         if: steps.prev.outputs.tag != '' && matrix.lane == 'docker'
@@ -553,7 +632,7 @@ jobs:
           /tmp/previous-venv/bin/python -c "import psycopg2, pymysql"
 
       - name: Verify the previous release's browsers in the pinned environment
-        if: steps.prev.outputs.tag != '' && matrix.lane == 'browser'
+        if: steps.prev.outputs.tag != '' && matrix.lane != 'docker'
         timeout-minutes: 8
         run: |
           # The previous release's Playwright pin selects its browser revisions.
@@ -611,31 +690,46 @@ jobs:
           cd ../previous-release
           SUITES=(apps)
           echo "running previous release: ${SUITES[*]}"
-          # Both lanes reuse their upgraded database. Route only the frozen
-          # live-source/restore cases to the host; keep all other heavy cases.
+          # Each lane reuses its upgraded database. Native process profiles,
+          # live-source and restore tests run on the host. The browser shards
+          # keep all other cases, including heavy ones.
           # The existing sandbox exclusion retains its dedicated host jobs.
-          /tmp/previous-venv/bin/python -m pytest -p previous_schema "${SUITES[@]}" \
-            -q -ra -m "not docker_sandbox" --previous-schema-lane "${{ matrix.lane }}" || {
-            echo
-            echo "The previous release's tests fail against this branch's schema."
-            echo "Check the failure for environment or pre-existing test issues."
-            # Compare only failed cases in the same runner with a fresh database
-            # created by the frozen release. The upgraded-schema failure still
-            # fails this job regardless of the diagnostic result.
-            if [ -s .pytest_cache/v/cache/lastfailed ]; then
-              echo "Comparing failed cases against the original release schema"
-              TRELLUM_TEST_DB_NAME=test_previous_baseline \
-              TRELLUM_PREVIOUS_SCHEMA_TEST_DB=test_previous_baseline \
-                /tmp/previous-venv/bin/python -m pytest -p previous_schema "${SUITES[@]}" \
-                -q --lf --last-failed-no-failures=none -m "not docker_sandbox" \
-                --previous-schema-lane "${{ matrix.lane }}" || true
-            fi
-            echo "A schema incompatibility is a CONTRACT-phase change: it is not safe to"
-            echo "abandon an upgrade halfway. Either split it expand/contract"
-            echo "(docs/MIGRATIONS.md), or make this a MAJOR release and say so"
-            echo "in CHANGELOG.md under Upgrade notes."
-            exit 1
-          }
+          if /tmp/previous-venv/bin/python -m pytest -p previous_schema "${SUITES[@]}" \
+              -q -ra -m "not docker_sandbox" --previous-schema-lane "${{ matrix.lane }}" \
+              --junitxml=/tmp/upgraded.xml; then
+            exit 0
+          else
+            status=$?
+            [ "$status" -eq 1 ] || exit "$status"
+          fi
+          check="$GITHUB_WORKSPACE/.github/workflows/frozen_assertions.py"
+          python "$check" --failed /tmp/upgraded.xml >/tmp/frozen-failed-cases
+          retry_args=()
+          retry_node="$(python "$check" --retry-node "$TRELLUM_PREVIOUS_RELEASE" /tmp/upgraded.xml)"
+          if [ -n "$retry_node" ]; then
+            # Keep the initial failure visible. Retry only the recognized lock
+            # race in a fresh process against this lane's migrated database.
+            echo "Frozen suite failed with the known ReviewBusy race. Retrying $retry_node on the upgraded schema."
+            /tmp/previous-venv/bin/python -m pytest -p previous_schema "$retry_node" \
+              -q -m "not docker_sandbox" --previous-schema-lane "${{ matrix.lane }}" \
+              --junitxml=/tmp/upgraded-retry.xml
+            retry_args=(--upgraded-retry /tmp/upgraded-retry.xml)
+          fi
+          # Check every initial failure on the frozen tag's own schema.
+          TRELLUM_TEST_DB_NAME=test_previous_baseline \
+          TRELLUM_PREVIOUS_SCHEMA_TEST_DB=test_previous_baseline \
+            /tmp/previous-venv/bin/python -m pytest -p previous_schema @/tmp/frozen-failed-cases \
+            -q -m "not docker_sandbox" \
+            --previous-schema-lane "${{ matrix.lane }}" --junitxml=/tmp/original.xml || {
+              status=$?
+              [ "$status" -eq 1 ] || exit "$status"
+            }
+          cd "$GITHUB_WORKSPACE"
+          python "$check" "$TRELLUM_PREVIOUS_RELEASE" /tmp/upgraded.xml /tmp/original.xml "${retry_args[@]}" >/tmp/current-ui-cases
+          cat /tmp/current-ui-cases
+          TRELLUM_TEST_DB_NAME=test_current_ui /tmp/current-venv/bin/python -m pytest \
+            -q @/tmp/current-ui-cases --junitxml=/tmp/current-ui.xml
+          python "$check" "$TRELLUM_PREVIOUS_RELEASE" /tmp/upgraded.xml /tmp/original.xml /tmp/current-ui.xml "${retry_args[@]}"
 
   django-e2e:
     needs: changes

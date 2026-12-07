@@ -69,6 +69,8 @@
         var historyAbort = null, searchTimer = null, retryTimer = null, pollTimer = null;
         var deleting = new Set();
         var draftKey = 'trellum-chat-drafts:' + root.dataset.assistantUser + ':' + location.pathname;
+        var viewKey = draftKey + ':view';
+        var viewParams = ['conversation', 'work', 'kept', 'preparation', 'regeneration', 'repositoryEdit', 'editPrivate'];
         var seenKey = 'trellum-chat-seen:' + root.dataset.assistantUser + ':' + location.pathname;
         var seenMap = {}, seenSeeded = false;
         try {
@@ -340,23 +342,44 @@
         }
         function node(tag, text) { var n = document.createElement(tag); n.textContent = text; return n; }
         function pointer() { return new URL(location.href).searchParams.get('conversation'); }
-        function rememberDraft() {
-            drafts.delete(selected || ''); drafts.set(selected || '', { text: assistant.draft().slice(0, 16000), refs: assistant.refs() });
+        function rememberDraft(fallbackText) {
+            if (draftRevalidating) return;
+            drafts.delete(selected || ''); drafts.set(selected || '', {
+                text: (assistant.draft() || (typeof fallbackText === 'string' ? fallbackText : '')).slice(0, 16000),
+                refs: assistant.refs(), clarification: assistant.clarification()
+            });
             while (drafts.size > 25) drafts.delete(drafts.keys().next().value);
             try { sessionStorage.setItem(draftKey, JSON.stringify(Array.from(drafts))); } catch (e) {}
         }
         document.getElementById('assistantInput').addEventListener('input', rememberDraft);
         function clearDrafts() { drafts.clear(); assistant.draft(''); assistant.refs([]); try { sessionStorage.removeItem(draftKey); } catch (e) {} }
-        function clearPrivateState() { clearDrafts(); list.before(document.getElementById('chatSelectedTree')); list.replaceChildren(); reports.select(null); regeneration.select(null); }
+        function clearPrivateState() {
+            clearDrafts();
+            try { sessionStorage.removeItem(viewKey); } catch (e) {}
+            list.before(document.getElementById('chatSelectedTree')); list.replaceChildren(); reports.select(null); regeneration.select(null);
+        }
+        function rememberView() {
+            var params = new URLSearchParams(location.search), saved = new URLSearchParams();
+            if (params.get('conversation')) viewParams.forEach(function (name) { if (params.has(name)) saved.set(name, params.get(name)); });
+            try { sessionStorage.setItem(viewKey, saved.toString()); } catch (e) {}
+        }
         function writeURL(id, replace) {
             url = new URL(location.href);
-            if (id !== pointer()) { url.searchParams.delete('work'); url.searchParams.delete('kept'); url.searchParams.delete('regeneration'); }
+            if (id !== pointer()) viewParams.slice(1).forEach(function (name) { url.searchParams.delete(name); });
             if (id) url.searchParams.set('conversation', id); else url.searchParams.delete('conversation');
             if (!replace) ++index;
             history[replace ? 'replaceState' : 'pushState'](Object.assign({}, history.state, { chatIndex: index }), '', url);
+            rememberView();
+        }
+        if (!url.search) {
+            try {
+                var previousView = new URLSearchParams(sessionStorage.getItem(viewKey) || '');
+                viewParams.forEach(function (name) { if (previousView.has(name)) url.searchParams.set(name, previousView.get(name)); });
+                if (url.search) history.replaceState(history.state, '', url);
+            } catch (e) {}
         }
         writeURL(pointer(), true);
-        root.addEventListener('trellum:chat-view', function () { index = (history.state || {}).chatIndex || 0; });
+        root.addEventListener('trellum:chat-view', function () { index = (history.state || {}).chatIndex || 0; rememberView(); });
         // Reads have a deadline covering the response body as well as headers.
         function read(path, controller) {
             return S.readJson(path, controller, {
@@ -395,6 +418,13 @@
             var params = new URLSearchParams({ page: page, q: search.value, purpose: 'workspace' });
             read(assistant.base + '/history?' + params, controller).then(function (j) {
                 if (disposed || serial !== historySerial || controller.signal.aborted) return;
+                if (draftRevalidating && !selected) {
+                    draftRevalidating = false;
+                    var draft = drafts.get('') || {};
+                    if (!assistant.draft()) assistant.draft(draft.text || '');
+                    if (!assistant.refs().length) assistant.refs(draft.refs || []);
+                    rememberDraft();
+                }
                 var tree = document.getElementById('chatSelectedTree');
                 var existing = new Map();
                 Array.from(list.children).forEach(function (item) {
@@ -433,9 +463,7 @@
                     }
                     var target = new URL(location.href);
                     if (id !== String(pointer() || '')) {
-                        target.searchParams.delete('work');
-                        target.searchParams.delete('kept');
-                        target.searchParams.delete('regeneration');
+                        viewParams.slice(1).forEach(function (name) { target.searchParams.delete(name); });
                     }
                     target.searchParams.set('conversation', s.id);
                     var href = target.pathname + target.search;
@@ -516,6 +544,7 @@
                 return true;
             }
             if (!options.initial || options.revalidate) rememberDraft();
+            draftRevalidating = !!options.revalidateDraft;
             if (selected !== id) reports.select(null);
             selected = id; regeneration.select(null);
             var serial = ++selectionSerial;
@@ -523,7 +552,7 @@
             markSelected();
             if (options.focus) { var close = document.querySelector('[data-console-shell].is-open [data-console-close]'); if (close) close.click(); }
             var draft = drafts.get(id || '') || {};
-            assistant.draft(draft.text || ''); assistant.refs(draft.refs || []);
+            if (!options.revalidateDraft) { assistant.draft(draft.text || ''); assistant.refs(draft.refs || []); }
             if (!id) {
                 assistant.reset({ keepRunning: true }); reports.select(null); document.getElementById('chatViewTitle').textContent = 'Conversation'; status.textContent = ''; if (options.focus) assistant.focus(); return true;
             }
@@ -531,6 +560,9 @@
             markSeen(id);
             assistant.load(id, { preserveScroll: options.preserveScroll, silent: options.silent, refsKnown: Object.prototype.hasOwnProperty.call(draft, 'refs') }).then(function (s) {
                 if (disposed || serial !== selectionSerial || !s) return;
+                draftRevalidating = false;
+                if (options.revalidateDraft) { assistant.draft(draft.text || ''); if (draft.refs) assistant.refs(draft.refs); }
+                assistant.restoreClarification(draft.clarification);
                 status.textContent = '';
                 if (!s.in_flight && !s.source_pending && !s.private_run_pending && !(assistant.isWorking && assistant.isWorking(id)) && s.updated_at) {
                     var iso = typeof s.updated_at === 'number' ? new Date(s.updated_at * 1000).toISOString() : String(s.updated_at);
@@ -546,6 +578,7 @@
                 if (options.focus) assistant.focus();
             }).catch(function (e) {
                 if (disposed || serial !== selectionSerial) return;
+                draftRevalidating = false;
                 if (e.isAuth || e.status === 401 || e.code === 'identity_changed') clearPrivateState();
                 else if (e.status === 403 || e.status === 404) {
                     drafts.delete(id || ''); assistant.draft(''); assistant.refs([]);
@@ -569,21 +602,21 @@
             var targetIndex = (history.state || {}).chatIndex || 0;
             select(pointer(), { pop: true });
             index = targetIndex;
+            rememberView();
         });
-        window.addEventListener('beforeunload', function (ev) {
-            if (assistant.occupied() || assistant.draft().trim()) { ev.preventDefault(); ev.returnValue = ''; }
-        });
+        var draftRevalidating = false;
         window.addEventListener('pagehide', function () {
-            rememberDraft();
+            rememberDraft(assistant.unsent());
             disposed = true; ++historySerial; ++selectionSerial;
             clearTimeout(searchTimer); clearTimeout(retryTimer); clearTimeout(pollTimer);
             if (historyAbort) historyAbort.abort();
             // Stored drafts contain no transcripts or report payloads.
             assistant.reset();
+            assistant.draft(''); assistant.refs([]);
         });
         window.addEventListener('pageshow', function (ev) {
             if (!ev.persisted) return;
-            disposed = false; select(pointer(), { pop: true, initial: true }); refresh();
+            disposed = false; select(pointer(), { pop: true, initial: true, revalidateDraft: true }); refresh();
         });
         document.addEventListener('visibilitychange', function () {
             if (document.hidden) {
@@ -605,6 +638,7 @@
                     if (!selected && !assistant.draft()) assistant.draft(drafts.get('').text);
                 }
             },
+            reportContext: reports.reportContext,
             openResult: function (result) { reports.openResult(result); },
             onReportResult: function (result) { reports.onReportResult(result); },
             openWork: function (row) { reports.openWork(row); },

@@ -221,16 +221,20 @@ def test_status_refuses_changed_source_access_without_dispatch(existing, assista
     assert NativeSourceImport.objects.get().state == 'pending'
 
 
-def test_expired_native_host_is_read_only_for_viewer(existing, make_user, grant_studio):
+@pytest.mark.parametrize('expired', [False, True])
+def test_native_host_is_read_only_for_viewer(existing, make_user, grant_studio, expired):
     from django.utils import timezone
     context, report = existing[:2]
-    type(report).objects.filter(pk=report.pk).update(data_expired_at=timezone.now())
+    if expired:
+        type(report).objects.filter(pk=report.pk).update(data_expired_at=timezone.now())
     viewer = make_user('view-only-regeneration@example.invalid', org=context['studio'].org)
     grant_studio(viewer, context['studio'], 'viewer')
     client = client_for(context | {'actor': viewer})
     page = client.get(url(context, 'report-page', slug=report.slug))
     assert page.status_code == 200
-    assert b'Ask a studio developer.' in page.content and b'data-regenerate>' not in page.content
+    assert b'data-regenerate>' not in page.content
+    if expired:
+        assert b'Ask a studio developer.' in page.content
     assert not NativeSourceImport.objects.exists()
     private = url(context, 'assistant-private-regeneration-context', session_id=context['session'].pk, work_id=existing[4].pk)
     assert client.get(private).status_code == 403

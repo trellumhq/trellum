@@ -8,11 +8,9 @@ import base64
 from dataclasses import replace
 from datetime import timedelta
 import hashlib
-import json
 import os
 from pathlib import Path
 import socket
-import subprocess
 import sys
 import uuid
 
@@ -276,6 +274,15 @@ def _install_receipt_decoder():
         consumer.decode = decode
 
 
+def _preview_command(installed):
+    from apps.assistant import preview_process
+    guard()
+    if installed.fingerprint != preview_process.installation().fingerprint:
+        raise PermissionDenied('Synthetic renderer identity changed.')
+    # Only the immutable installed-package worker receives typed native JSON.
+    return [str(installed.prefix / 'bin/python'), '-I', '-B', '-m', 'trellum.preview.worker']
+
+
 def install():
     profile_guard()
     # No provider/tool HTTP even if a user changes review settings in the UI.
@@ -297,20 +304,9 @@ def install():
         from apps.assistant.work import digest
         result = original_installation()
         return replace(result, fingerprint=digest([MARKER, result.fingerprint]))
-    def render(payload, installed, *, alive, supervision=None):
-        guard()
-        if not alive() or installed.fingerprint != installation().fingerprint:
-            raise PermissionDenied('Synthetic renderer identity changed.')
-        # Only immutable installed-package code runs; stdin is typed native JSON.
-        # No source path, module name or command is supplied by chat/user data.
-        result = subprocess.run([str(installed.prefix / 'bin/python'), '-I', '-m', 'trellum.preview.worker'],
-            input=payload, capture_output=True, timeout=25, cwd='/tmp', env={'PATH':'/usr/bin:/bin','LANG':'C.UTF-8'})
-        if result.returncode or len(result.stdout) > preview_process.MAX_OUTPUT:
-            raise ValueError('Synthetic native preparation failed.')
-        return json.loads(result.stdout)
     llm.stream_turn = stream
     preview_process.installation = installation
-    preview_process.render = render
+    preview_process._command = _preview_command
     remote_verify_process.run = remote
     publisher_process.run = publish
     # Fixed opening prompts in the real widget/workspace; no alternate UI.

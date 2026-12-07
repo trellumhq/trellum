@@ -101,14 +101,17 @@ def handoff(request, org_slug, studio_slug, report_id):
     from apps.orgs.models import OrgAssistantConfig
     if not OrgAssistantConfig.objects.filter(org=request.org, enabled=True, actions_enabled=True).exists():
         raise PermissionDenied
-    authorize([report_pin(report, source=True), {'id': 'studio-source', 'policy': work.digest([report.studio_id, request.studio.org_id])}],
+    pins = authorize([report_pin(report, source=True), {'id': 'studio-source', 'policy': work.digest([report.studio_id, request.studio.org_id])}],
               studio=request.studio, actor=request.user, session=None)
     try:
         # Preserve destination-before-content lock order and commit the owned
         # chat and import together. A refused source must not consume a chat.
         with quarantine.safety_lock(request.studio.pk), transaction.atomic():
             native_source.lock_scope()
-            session, _ = admit(request, key='native-regeneration:' + str(identifier), purpose='workspace', scope='full', title='Regenerate report')
+            title = 'Regenerate report' if report.data_expired_at else 'Edit ' + (report.name or report.slug)[:70]
+            # The import creates private work before the first chat turn.
+            session, _ = admit(request, key='native-regeneration:' + str(identifier), purpose='workspace',
+                scope='full', title=title, authoring_context={'version': 1, 'pins': pins, 'blocked': ''})
             ctx = dict(studio=request.studio, actor=request.user, session=session)
             native_source.admit(report.pk, expected_receipt=receipt, operation_id=identifier, **ctx)
             result = import_payload(request, identifier, ctx)

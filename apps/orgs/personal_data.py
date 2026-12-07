@@ -440,7 +440,7 @@ def _export_conversation(session, actor):
     sensitive_state_keys = (
         "_metric_reports", "_source_policies", "_source_pending",
         "_private_results", "_private_run_pending", "_private_run_continuing",
-        "_attached_context", "_turn_context_refs",
+        "_attached_context", "_turn_context_refs", "_turn_active_report_ref",
     )
     sensitive_tools = SOURCE_NAMES | AUTHORING_NAMES | {"find_context", "read_context"}
     sensitive_provenance = {"source_query", "metric_query", "analysis_result", "private_result"}

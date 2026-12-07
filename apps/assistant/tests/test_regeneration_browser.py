@@ -60,6 +60,81 @@ def test_private_regeneration_retains_keep_draft_and_never_sends(workspace_brows
 
 
 @pytest.mark.django_db(transaction=True)
+def test_edit_active_native_report_in_private_chat(live_server, existing, login, monkeypatch, settings):
+    from django.urls import reverse
+    from apps.assistant import llm
+    from apps.assistant.native_replacement_models import NativeSourceImport
+    from apps.assistant.tests.qualification_workspace import _followup
+
+    context, report, artifact = existing[:3]
+    settings.TRELLUM_GROUNDED_CHAT_ORGS = [str(report.studio.org_id)]
+    monkeypatch.setenv('DJANGO_ALLOW_ASYNC_UNSAFE', 'true')
+    monkeypatch.setitem(connection.settings_dict, 'CONN_MAX_AGE', 0)
+    prior = artifact.receipt_identity, artifact.content_digest, artifact.content
+    calls = []
+
+    def provider(config, messages, system, schemas, **kwargs):
+        if not calls:
+            draft, = _followup(system)['selected_drafts']
+            assert 'create_private_source' not in {s['name'] for s in schemas}
+            name, args = 'rename_private_report', {
+                'work_id': draft['work_id'], 'expected_revision': draft['revision_id'], 'title': 'Private edit'}
+        else:
+            assert messages[-1]['name'] == 'rename_private_report' and not messages[-1].get('is_error')
+            name, args = 'submit_answer', {'mode': 'help', 'text': 'Your renamed revision is saved privately.'}
+        calls.append(name)
+        yield {'type': 'response', 'blocks': [{'type': 'tool_use', 'id': f'call-{len(calls)}',
+               'name': name, 'input': args}], 'stop_reason': 'tool_use',
+               'usage': {'input_tokens': 0, 'output_tokens': 0}}
+
+    monkeypatch.setattr(llm, '_adapter', lambda _: provider)
+    client = login(context['actor'])
+    report_url = live_server.url + reverse('report-page', kwargs={
+        'org_slug': report.studio.org.slug, 'studio_slug': report.studio.slug, 'slug': report.slug})
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={'width': 1600, 'height': 900})
+        page.context.add_cookies([{'name': k, 'value': v.value, 'url': live_server.url} for k, v in client.cookies.items()])
+        page.goto(report_url)
+        page.get_by_text('Options', exact=True).click()
+        expect(page.get_by_role('button', name='Open in Chat', exact=True)).to_be_visible()
+        capture(page, 'native-private-edit-desktop.png')
+        page.set_viewport_size({'width': 390, 'height': 844})
+        page.goto(report_url)
+        page.get_by_text('Options', exact=True).click()
+        expect(page.get_by_role('button', name='Open in Chat', exact=True)).to_be_visible()
+        capture(page, 'native-private-edit-mobile.png')
+        page.set_viewport_size({'width': 1600, 'height': 900})
+        page.goto(report_url)
+        assert not NativeSourceImport.objects.exists()
+        page.get_by_text('Options', exact=True).click()
+        with page.expect_response(lambda r: r.request.method == 'POST' and r.url.endswith('/regenerate')) as admission:
+            page.get_by_role('button', name='Open in Chat', exact=True).click()
+        assert admission.value.status == 202
+        with patch.object(remote_verify_process, 'run', return_value={'state': 'success', 'proof': proof(FILES)}):
+            assert regeneration.process_next()
+        page.wait_for_url('**/chat?conversation=*&editPrivate=1')
+        expect(page.locator('[data-regeneration-chat-notice]')).to_contain_text('repository source is ready')
+        page.locator('#assistantInput').fill('Rename this private report to Private edit.')
+        page.get_by_role('button', name='Attach private draft').click()
+        expect(page.locator('#assistantContextChips [data-kind="work"]')).to_have_count(1)
+        expect(page.locator('#assistantInput')).to_have_value('Rename this private report to Private edit.')
+        page.locator('#assistantSend').click()
+        expect(page.locator('#assistantMessages')).to_contain_text('Your renamed revision is saved privately.')
+        browser.close()
+    assert calls == ['rename_private_report', 'submit_answer']
+    imported = NativeSourceImport.objects.get()
+    first, edited = imported.work.revisions.order_by('number')
+    assert edited.parent_id == first.pk
+    assert {f['path']: f['content'] for f in first.content} == {f['path']: f['content'] for f in FILES}
+    assert any(f['path'].endswith('/report.yaml') and 'Private edit' in f['content'] for f in edited.content)
+    artifact.refresh_from_db()
+    report.refresh_from_db()
+    assert report.name == 'Existing' and report.data_expired_at is None
+    assert (artifact.receipt_identity, artifact.content_digest, artifact.content) == prior
+
+
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize('viewport', [(1600, 900), pytest.param((390, 844), marks=pytest.mark.heavy)])
 def test_native_owned_handoff_review_replacement_and_unavailable(live_server, existing, backend, login, monkeypatch, assistant_config, viewport):
     monkeypatch.setenv('DJANGO_ALLOW_ASYNC_UNSAFE', 'true')

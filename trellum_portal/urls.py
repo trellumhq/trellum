@@ -139,6 +139,7 @@ studio_patterns = [
     path("api/assistant/available", assistant_views.studio_available, name="studio-assistant-available"),
     path("api/assistant/budget", assistant_views.budget, name="studio-assistant-budget"),
     path("api/assistant/context", assistant_context_views.context, name="studio-assistant-context"),
+    path("api/assistant/reports/<str:slug>/chat", assistant_context_views.report_chat, name="studio-assistant-report-chat"),
     path("api/assistant/sessions/<int:session_id>/handoff", assistant_context_views.handoff, name="studio-assistant-handoff"),
     path("api/assistant/sessions", assistant_views.sessions, name="studio-assistant-sessions"),
     path("api/assistant/sessions/<int:session_id>/private-runs/<uuid:run_uuid>",

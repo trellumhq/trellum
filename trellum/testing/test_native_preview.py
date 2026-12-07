@@ -8,6 +8,7 @@ import pandas as pd
 import pytest
 
 from trellum.components import (
+    BarChart,
     DataSource,
     DataTable,
     FilterBar,
@@ -44,6 +45,65 @@ def synthetic_context():
              columns=2),
     ])
     return ctx
+
+
+def ratio_context():
+    ctx = ReportContext({'name': 'Return rate by category'}, 'returns', '/unused')
+    frame = pd.DataFrame({
+        'category': ['Footwear', 'Footwear', 'Tops'], 'channel': ['Direct', 'Email', 'Email'],
+        'discount': [0.0, 0.25, 0.25], 'returned': [1, 3, 2], 'orders': [2, 8, 0],
+    })
+    ctx.add_section('Returns', [
+        DataSource('orders', frame),
+        FilterBar('orders', frame, [
+            {'column': 'channel'},
+            {'column': 'discount', 'type': 'slider', 'format': 'percent', 'label': 'Discount %'},
+        ]),
+        BarChart(frame, 'category', title='Return rate', dataset_id='orders',
+                 ratios=[{'numerator': 'returned', 'denominator': 'orders', 'label': 'Return rate'}],
+                 y_format='percent'),
+    ])
+    return ctx
+
+
+@pytest.mark.parametrize(('target', 'changes', 'problem'), [
+    ('ratio', {'denominator': None}, 'expected text'),
+    ('ratio', {'denominator': 'channel'}, 'numeric column'),
+    ('ratio', {'denominator': 'missing'}, 'actual frame'),
+    ('ratio', {'callback': HOSTILE}, 'unsupported fields'),
+    ('ratio', {'label': 'x' * 513}, 'at most 512'),
+    ('slider', {'column': 'category'}, 'numeric column'),
+    ('slider', {'default_min': -1}, 'finite number'),
+    ('slider', {'default_min': 0.2, 'default_max': 0.1}, 'finite number'),
+    ('slider', {'format': HOSTILE}, 'expected one of'),
+    ('slider', {'values': [0, 1]}, 'unsupported fields'),
+])
+def test_native_ratio_and_slider_reject_invalid_configuration(target, changes, problem):
+    doc = validate_preview(export_preview(ratio_context()))
+    _, filters, chart = doc['sections'][0]['components']
+    if target == 'ratio':
+        chart['options']['ratios'][0].update(changes)
+    else:
+        filters['options']['filters'][1].update(changes)
+    with pytest.raises(PreviewError, match=problem):
+        render_preview(doc)
+
+
+def test_native_ratio_requires_denominator_and_bound_source():
+    doc = validate_preview(export_preview(ratio_context()))
+    chart = doc['sections'][0]['components'][2]['options']
+    ratio = chart['ratios'][0]
+    del ratio['denominator']
+    with pytest.raises(PreviewError, match='missing fields: denominator'):
+        validate_preview(doc)
+    ratio['denominator'] = 'orders'
+    chart['dataset_id'] = None
+    with pytest.raises(PreviewError, match='require a bound'):
+        validate_preview(doc)
+    chart['dataset_id'] = 's1'
+    chart['ratios'] = None
+    with pytest.raises(PreviewError, match=r'options\.y: column must exist'):
+        validate_preview(doc)
 
 
 def document():
@@ -181,7 +241,7 @@ def test_dictionary_transport_rejects_cycles_and_excessive_depth():
     lambda d: d['sections'][1]['components'][1]['options'].update(columns=float('inf')),
     lambda d: d['sections'][1]['components'][1]['options'].update(min_width='1; background:url(https://invalid.example)'),
     lambda d: d['sections'][1]['components'][1]['options'].update(columns=True),
-    lambda d: d['sections'][1]['components'][0]['options']['kpis'][0].update(metric='custom'),
+    lambda d: d['sections'][1]['components'][0]['options']['kpis'][0].update(metric='../custom'),
     lambda d: d['sections'][1]['components'][0]['options']['kpis'][0].update(column='note'),
 ])
 def test_forged_document_rejected(mutation):
@@ -190,6 +250,21 @@ def test_forged_document_rejected(mutation):
     with pytest.raises(PreviewError) as exc:
         render_preview(doc)
     assert exc.value.path.startswith('$') and exc.value.code
+
+
+def test_native_metric_name_is_metadata_and_requires_explicit_operands(monkeypatch):
+    doc = document()
+    kpi = doc['sections'][1]['components'][0]['options']['kpis'][0]
+    kpi['metric'] = 'custom'
+
+    def reject_lookup(*args, **kwargs):
+        raise AssertionError('Native previews must not resolve metric names from the host catalog')
+
+    monkeypatch.setattr('trellum.metrics.expand_claim', reject_lookup)
+    assert 'custom' in render_preview(doc)
+    del kpi['column']
+    with pytest.raises(PreviewError, match='requires a numeric column'):
+        render_preview(doc)
 
 
 @pytest.mark.parametrize('options', [
@@ -425,3 +500,58 @@ def test_expanded_chart_and_comparison_components_escape_hostile_text():
     fbar['options']['propagate_to'] = {'s2': {'group': 'val'}}
     with pytest.raises(PreviewError, match='matching types'):
         validate_preview(doc)
+
+
+@pytest.mark.parametrize(('kind', 'options', 'error'), [
+    ('KpiCard', {'label': 'Profit', 'value': 9, 'card_id': HOSTILE}, 'unsupported fields'),
+    ('KpiCard', {'label': 'Profit', 'value': 9, 'delta_direction': HOSTILE}, 'expected one of'),
+    ('ScatterChart', {'df': 'd1', 'x': 'value', 'y': 'value', 'trend_line': {}}, 'unsupported fields'),
+    ('TreemapChart', {'df': 'd1', 'dataset_id': 's1', 'group_cols': ['group'], 'value': 'value',
+                      'color_col': 'note'}, 'unsupported fields'),
+    ('DoughnutChart', {'df': 'd1', 'title': 'Mix', 'label': 'group', 'value': 'value',
+                       'cross_filter': True}, 'requires a bound'),
+    ('LineChart', {'df': 'd1', 'x': 'day', 'y': '', 'ratios': [
+        {'numerator': 'value', 'denominator': 'group', 'label': 'Rate'}], 'dataset_id': 's1'},
+     'requires a numeric column'),
+    ('ComparisonTable', {'df': 'd1', 'title': 'Profit', 'value_col': 'value', 'compare_cols': ['value'],
+                         'conditional_formats': {'value': [{'op': '>', 'value': 0, 'color': 'red;display:none'}]}},
+     'expected a six-digit hex'),
+])
+def test_new_native_options_reject_unreviewed_definitions(kind, options, error):
+    doc = validate_preview(export_preview(synthetic_context()))
+    doc['sections'][-1]['components'].append({'type': kind, 'options': options})
+    with pytest.raises(PreviewError, match=error):
+        render_preview(doc)
+
+
+def test_native_event_labels_are_text_and_event_types_are_closed():
+    from trellum.preview.worker import prepare
+
+    doc = validate_preview(export_preview(synthetic_context()))
+    doc['events'] = [{'type': 'incident', 'date': '2026-01-02', 'label': HOSTILE, 'default_visible': True}]
+    html = prepare(doc)['html']
+    assert '<img src="https://invalid.example/leak"' not in html
+    assert "img-src &#x27;none&#x27;" in html
+    for changes in ({'type': '__proto__'}, {'type': HOSTILE}, {'url': 'https://invalid.example'},
+                    {'date': '2026-19-05'}, {'default_visible': 1}):
+        with pytest.raises(PreviewError):
+            render_preview({**doc, 'events': [{**doc['events'][0], **changes}]})
+
+
+@pytest.mark.parametrize("bound", [False, True], ids=["inline", "bound"])
+def test_treemap_native_rows_require_bound_source_before_rendering(bound):
+    from trellum.components import TreemapChart
+    frame = pd.DataFrame({"group": ["A", "B"], "value": [10, 20]})
+    report = ReportContext({"name": "Treemap rows"}, "synthetic", "/unused")
+    if bound:
+        report.add_section("", [DataSource("mix", frame)])
+    report.add_section("Mix", [TreemapChart(frame, ["group"], "value", title="Mix",
+                                              dataset_id="mix" if bound else None)])
+    if not bound:
+        with pytest.raises(PreviewError, match="treemap requires a bound DataSource"):
+            export_preview(report)
+        return
+    payload = export_preview(report)
+    document = validate_preview(payload)
+    assert document["sections"][-1]["components"][0]["type"] == "TreemapChart"
+    assert "fw-treemap" in render_preview(payload)

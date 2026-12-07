@@ -62,7 +62,7 @@ def boundary(toolbox):
 
 
 @transaction.atomic
-def checkpoint(session, *, release=False):
+def checkpoint(session, *, release=False, source_id=None, provider_identity=None):
     from .work import lock_scope
     lock_scope()
     # A delayed request finally must never overwrite a committed private-run
@@ -77,6 +77,9 @@ def checkpoint(session, *, release=False):
     if not owned(session).exists():
         raise StaleTurnError(STALE)
     from . import storage
+    if source_id and (durable.get("_source_pending") or {}).get("id") != source_id:
+        from .source_continuations import arm
+        arm(session, source_id, provider_identity)
     storage.write(session, title=session.title, release=release, recovery=True)
     storage.release(session, provider=True)
 
@@ -87,12 +90,17 @@ def cancel(session):
 
     Fences any still-running server turn immediately (its token no longer
     matches ``owned(session)`` so it cannot write or checkpoint), while
-    leaving approved proposals and durable background work untouched.
+    leaving approved proposals and admitted source reads untouched.
     """
     from .work import lock_scope
     lock_scope()
     if session.proposals.filter(status="approved").exists():
         return False
+    from .source_continuations import stop
+    if stop(session):
+        from . import storage
+        storage.close_unadmitted_tools(session, submit_only=False)
+        return True
     changed = AssistantSession.objects.filter(**identity(session)).filter(
         in_flight_until__isnull=False
     ).update(in_flight_until=None, turn_token=None, updated_at=timezone.now())

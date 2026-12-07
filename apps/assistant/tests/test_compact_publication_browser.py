@@ -437,6 +437,44 @@ def test_publication_back_restores_the_authorized_native_frame_and_filters(works
 
 
 @pytest.mark.django_db(transaction=True)
+def test_snapshot_review_rejection_finishes_sharing_notice(workspace_browser, fast_renderer):
+    page, base, chat, turns, errors = workspace_browser
+    StudioMembership.objects.filter(user=chat.user, studio=chat.studio).update(role='developer')
+    source, revision = work.create_work(files=FILES, studio=chat.studio, actor=chat.user, session=chat)
+    ctx = {'studio': chat.studio, 'actor': chat.user, 'session': chat}
+    _, _, candidate = synthetic_candidate(ctx, revision=revision, title='Snapshot report')
+    previews.admit(candidate, idempotency_key='snapshot-refusal-browser', **ctx)
+    assert previews.run_once()
+    api = base + f'/api/assistant/sessions/{chat.pk}'
+    reason = 'This report uses a private chat snapshot and cannot be published.'
+
+    def seam(route):
+        path = route.request.url.split(api, 1)[-1].split('?', 1)[0]
+        if path.endswith('/publication-flow'):
+            route.fulfill(json={'operation': None})
+        elif path.endswith('/review-status'):
+            route.fulfill(json={'latest_revision': str(revision.pk), 'latest_review': None})
+        elif path.endswith('/publication-access'):
+            route.fulfill(json={'can_assign_groups': False, 'default_audience': 'studio',
+                                'selected_access_available': False, 'groups_url': None})
+        elif path.endswith('/review') and route.request.method == 'POST':
+            route.fulfill(status=409, json={'error': reason})
+        else:
+            route.continue_()
+
+    page.route(f'**/api/assistant/sessions/{chat.pk}/**', seam)
+    page.goto(base + f'/chat?conversation={chat.pk}')
+    page.locator('#assistantInput').fill('Keep this unsent draft')
+    open_publication_review(page, page.locator(f'#privateWorkList li[data-work="{source.pk}"]'))
+    expect(page.locator('#compactStatus')).to_have_text(reason)
+    expect(page.locator('#compactNotice')).to_have_text(reason)
+    expect(page.locator('#compactPublish')).to_be_disabled()
+    expect(page.locator('#compactApproval')).not_to_be_checked()
+    expect(page.locator('#assistantInput')).to_have_value('Keep this unsent draft')
+    assert turns == [] and errors == []
+
+
+@pytest.mark.django_db(transaction=True)
 def test_compact_rejected_409_post_preserves_chat_without_403_wipe(workspace_browser):
     page, base, chat, turns, errors = workspace_browser
     StudioMembership.objects.filter(user=chat.user, studio=chat.studio).update(role='developer')

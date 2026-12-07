@@ -170,11 +170,11 @@ TOOL_SCHEMAS = [
         "input_schema": {
             "type": "object",
             "properties": {
-                "slug": {"type": "string", "description": "Report slug"},
+                "slug": {"type": "string", "description": "Slug of a built report from the report catalog. For a PostgreSQL source, use query_source with its numeric source_id."},
                 "dataset_id": {
                     "type": "string",
                     "description": (
-                        "Dataset id from the catalog: a DataSource id "
+                        "Dataset ID within the built report, as listed in its catalog "
                         "(e.g. 'payers_weekly') or a dotted path into a "
                         "custom dashboard data block (e.g. 'pulse.hourly_rev_gop3')"
                     ),
@@ -485,14 +485,23 @@ class AssistantToolbox:
         """Re-resolve access at each data boundary so revocation takes effect."""
         from .purposes import check_toolbox
         from django.core.exceptions import PermissionDenied
+        prechecked = self._executing_prechecked and not force
+        actor = self.actor
+        if actor is not None and not prechecked:
+            from django.contrib.auth import get_user_model
+
+            actor = get_user_model().objects.filter(pk=actor.pk, is_active=True).first()
+            if actor is None:
+                return "This account can no longer access the assistant."
+            self.actor = actor
         try:
             check_toolbox(self)
             if getattr(self, 'context_refs', None):
                 from .context_refs import resolve
-                resolve(self.context_refs, studio=self.studio, actor=self.actor, session=self.session)
+                resolve(self.context_refs, studio=self.studio, actor=actor, session=self.session)
         except PermissionDenied:
             return "Conversation context is no longer available."
-        if self.actor is not None and self.scope == "full" and slug:
+        if actor is not None and self.scope == "full" and slug:
             from apps.core.report_access import (
                 expiry_enforcement_block_reason, report_administrator,
                 selected_report_access_block_reason,
@@ -506,23 +515,17 @@ class AssistantToolbox:
                 # content cutoff; keep the manual setting's scope unchanged.
                 if report.expires_at is not None and (
                     expiry_enforcement_block_reason()
-                    or report.is_expired and not report_administrator(self.actor, report)
+                    or report.is_expired and not report_administrator(actor, report)
                 ):
                     return "Report access is temporarily unavailable."
                 if report.audience == Report.AUDIENCE_PRIVATE and selected_report_access_block_reason():
                     return "Private report access is temporarily unavailable."
-        if self._executing_prechecked and not force:
+        if prechecked:
             return None
-        if self.actor is None:  # Trusted internal callers and existing unit tests.
+        if actor is None:  # Trusted internal callers and existing unit tests.
             if self.is_report_bound and (not self.report_id or slug not in (None, self.report_slug)):
                 return "This conversation cannot access that report."
             return None
-
-        from django.contrib.auth import get_user_model
-
-        actor = get_user_model().objects.filter(pk=self.actor.pk, is_active=True).first()
-        if actor is None:
-            return "This account can no longer access the assistant."
 
         from apps.core.request_access import actor_studio_access
         from apps.core.report_access import (
@@ -580,8 +583,15 @@ class AssistantToolbox:
         from .purposes import tool_allowed
         if not tool_allowed(self, schema):
             return False
-        from apps.assistant.authoring_tools import AUTHORING_NAMES, available as authoring_available
+        from apps.assistant.authoring_tools import AUTHORING_NAMES, PRIVATE_WRITES, available as authoring_available
+        from . import table_reports
         if schema.get("name") in AUTHORING_NAMES and not authoring_available(self):
+            return False
+        if schema.get("name") in PRIVATE_WRITES and getattr(self, "private_edit_needs_target", False):
+            return False
+        if schema.get("name") == "create_private_source" and getattr(self, "private_edit_work_id", None):
+            return False
+        if schema.get("name") == table_reports.NAME and not table_reports.enabled(self):
             return False
         from apps.assistant.metric_tools import METRIC_NAMES, available as metrics_available
         if schema.get("name") in METRIC_NAMES and not metrics_available(self):
@@ -604,13 +614,31 @@ class AssistantToolbox:
 
     @property
     def schemas(self) -> list[dict]:
-        from . import private_runtime
+        from . import authoring_tools, private_runtime, table_reports
         runtime_active = private_runtime.get_runtime() is not None
+        target = getattr(self, "private_edit_work_id", None)
+        needs_target = getattr(self, "private_edit_needs_target", False)
         out = []
         for s in TOOL_SCHEMAS + [schema for schema, _ in self._extra.values()]:
             if not self.allowed(s):
                 continue
             item = {k: s[k] for k in _SCHEMA_KEYS}
+            if item["name"] in ("create_private_source", "append_private_source") and not table_reports.dataset_available(self):
+                schema = item["input_schema"]
+                item["input_schema"] = {**schema, "properties": {
+                    key: value for key, value in schema["properties"].items() if key != "report_dataset"}}
+            if target and item["name"] in authoring_tools.PRIVATE_WRITES:
+                schema = item["input_schema"]
+                props = schema["properties"]
+                copy = item["name"] == authoring_tools.COPY_REPORT
+                key = "destination_work_id" if copy else "work_id"
+                item["input_schema"] = {**schema, "properties": {**props, key: {**props[key], "enum": [target]}}}
+                if copy:
+                    item["input_schema"]["required"] = [*schema["required"], key, "expected_destination_revision"]
+                elif item["name"] == table_reports.NAME:
+                    item["input_schema"]["required"] = ["work_id", "expected_revision"]
+            if needs_target and item["name"] == "list_private_work":
+                item["description"] += " Ask the user to select a report draft before making this edit."
             if runtime_active and item["name"] == "run_private_source":
                 item["description"] = (
                     "Execute an exact saved private source revision in the isolated sandbox. "
@@ -773,6 +801,11 @@ class AssistantToolbox:
         try:
             from .turns import boundary
             boundary(self)
+            from .source_tools import route_read
+            routing_error = route_read(self, name, args)
+            if routing_error:
+                boundary(self)
+                return routing_error
             result = fn(args)
             if not result.startswith("Error") and name not in AUTHORING_NAMES:
                 from .authoring_access import reports_disclosed, remember
@@ -1250,6 +1283,18 @@ class AssistantToolbox:
         if not slug or not dataset_id:
             return "Error: 'slug' and 'dataset_id' are required."
 
+        date_col = args.get("date_column")
+        if "date_from" in args or "date_to" in args:
+            if not isinstance(date_col, str) or not date_col.strip():
+                return "Error: date_column is required for date_from or date_to."
+            for bound in ("date_from", "date_to"):
+                if bound in args and (not isinstance(args[bound], str) or not args[bound].strip()):
+                    return f"Error: {bound} must be a non-empty date string."
+
+        from . import table_reports
+        snapshot = None
+        if getattr(self.session, "purpose", None) == "workspace" and table_reports.enabled(self):
+            snapshot = table_reports.report_version(self.studio, slug)
         df, note = self.load_dataset(slug, dataset_id)
         if df is None:
             return note
@@ -1273,7 +1318,6 @@ class AssistantToolbox:
                 allowed = [allowed]
             df = df[df[col].astype(str).isin([str(v) for v in allowed])]
 
-        date_col = args.get("date_column")
         date_from, date_to = args.get("date_from"), args.get("date_to")
         if date_col:
             if date_col not in df.columns:
@@ -1306,6 +1350,11 @@ class AssistantToolbox:
             "link": link,
         }
 
+        if snapshot and table_reports.report_version(self.studio, slug) == snapshot:
+            self.provenance["private_report_version"] = snapshot
+            if all(column in df.columns for column in group_by):
+                # pandas groupby excludes rows missing any grouping key.
+                self.provenance["rows_grouped"] = int(df[group_by].notna().all(axis=1).sum()) if group_by else len(df)
         if df.empty:
             self.provenance.update(kind="report_query", status="answered", columns=list(df.columns),
                                    rows=[], truncated=False)

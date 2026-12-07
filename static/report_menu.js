@@ -409,6 +409,57 @@
             });
         }
         var apiPrefix = '/s/' + orgSlug + '/' + studioSlug + '/api/assistant';
+        if (!access || access.developer) {
+            var reportChatUrl = apiPrefix + '/reports/' + encodeURIComponent(reportSlug) + '/chat';
+            fetch(reportChatUrl, {
+                credentials: 'same-origin', cache: 'no-store', redirect: 'error',
+                signal: AbortSignal.timeout(10000), headers: {Accept: 'application/json'}
+            }).then(function (response) {
+                return response.ok ? response.json() : null;
+            }).then(function (entry) {
+                if (!entry || !entry.actor) return;
+                var busy = false, key = makeUuid();
+                var status = document.createElement('p');
+                status.hidden = true;
+                status.setAttribute('role', 'status');
+                window.__reportMenu.register({
+                    id: 'report-chat', order: 26, label: 'Open in Chat',
+                    onSelect: function () {
+                        if (busy) return;
+                        busy = true;
+                        document.getElementById('fwOptionsWrap').after(status);
+                        status.hidden = false;
+                        status.textContent = 'Opening Chat…';
+                        fetch(reportChatUrl, {
+                            method: 'POST', credentials: 'same-origin', redirect: 'error',
+                            signal: AbortSignal.timeout(15000),
+                            headers: {
+                                Accept: 'application/json', 'X-CSRFToken': readCsrf(),
+                                'X-Trellum-Chat-Actor': entry.actor, 'Idempotency-Key': key
+                            }
+                        }).then(function (response) {
+                            if (response.status === 403 || response.status === 404) {
+                                throw new Error('You no longer have access to open this report in Chat.');
+                            }
+                            return response.json().then(function (data) {
+                                if (!response.ok) throw new Error(data.error || 'Chat is unavailable.');
+                                var destination = window;
+                                try {
+                                    if (window.parent !== window && window.parent.TrellumConsoleReportHost) destination = window.parent;
+                                } catch (error) {}
+                                destination.location.assign(data.chat_url);
+                            });
+                        }).catch(function (error) {
+                            status.textContent = error.name === 'TimeoutError'
+                                ? 'Chat opening could not be confirmed. Choose Open in Chat again to resume.'
+                                : error.message;
+                            busy = false;
+                        });
+                    }
+                });
+            }).catch(function () {});
+        }
+
         fetch(apiPrefix + '/available?purpose=workspace', {
             credentials: 'same-origin',
             cache: 'no-store',

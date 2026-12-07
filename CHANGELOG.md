@@ -7,6 +7,92 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.14.0] — 2026-12-07
+
+### Added
+
+- Developers with report-source access can use Options → Open in Chat. Native reports open a private copy of verified repository source. Repository-built reports open with the published report attached for review and planning.
+- Pilot organizations can receive a table and optional chart directly from a single report or approved metric query. Chat renders the returned cells and checks the query scope before delivery. Workspace authors can turn a PostgreSQL or report-query table into a private report, open its preview, and edit the same draft.
+- Pilot workspace Chat can reconcile PostgreSQL actuals against targets from an authorized tabular source using matching keys, dates and units. The answer gives the total gap and the largest shortfall.
+- The Chat pilot can compare two periods directly in PostgreSQL and show their dates, totals and change.
+
+### Changed
+
+- Chat progress uses plain language while preparing replies.
+
+- Chat clarification uses a searchable report chooser and the main reply composer. Clarification text renders links and emphasis, and replies omit the generic assistant-explanation heading.
+- The assistant's instructions focus on analysis and reporting, allow brief requested humor, and redirect unrelated advice without querying data.
+
+- Pull request Pages previews run independently of production Pages deployments. Changes limited to approved website templates, media, styles, or the Pages workflow skip the portal runtime jobs. Pages still runs its website tests and exports the site.
+- The previous-release schema check runs two parallel browser shards and a separate Docker host lane, each with its own upgraded database.
+
+### Fixed
+
+- The integration harness uses Docker-assigned ports for managed S3 emulators and tears down selected profiles after successful or failed startup.
+
+- Clarification replies use the authorized visible report revision and preserve answers when report context cannot be resolved.
+
+- Replacing an exact private preview updates its saved link. Chat attachment controls wait for conversation restoration before accepting changes.
+
+- If AI availability changes during an open-report lookup, Chat preserves the unsent draft.
+
+- Failed queued edits retain their original target and preserve newer reply drafts. Uncertain gateway failures do not offer another submission; disabled-assistant refusals retain configuration guidance.
+
+- Retire stale source-continuation queue markers after mixed-version upgrades so later chats can proceed.
+- Recheck the current actor, report and source access, attached context and AI settings before each provider retry, including after role changes.
+- Bound private report snapshot expansion while encoding rows and preserve nullable large integer identifiers exactly.
+- Queued chart requests retain their original report revision when their text is edited.
+- Continuation progress polls read bounded status metadata and load the selected conversation once when its reply is ready.
+
+- Workspace Chat continues accepted source questions on the worker when you close the chat or leave the page. Reopening the conversation shows the saved reply.
+
+- After a private report edit, Chat uses the authorized current revision for ordinary follow-ups without carrying a stale duplicate attachment. Queued chart requests keep their captured revision.
+
+- Chat corrects analytical answers that join a column label to a numeric table value before displaying them.
+
+- Chat follow-ups use the selected inline chart's settings when answering questions or producing a revised chart.
+
+- Source-backed questions in the Chat pilot lead with a concise, evidence-backed explanation, including dates, values and change for a comparison. Explicit table or raw data requests can still display query results directly.
+
+- Viewer Chat explains which saved-report actions require developer access and can still answer permitted data questions inline. Preparing or keeping a private report preview rechecks developer access after a role change.
+
+- Chat follow-ups about the open private report edit that report, including after switching between reports. Other attached drafts can supply reference material.
+
+- Chat follow-ups can recover from a table submission by citing earlier query cells in a reviewed answer. Table answers still require a query from the current question.
+- When the model omits a required tool argument, Chat identifies the missing field and stops before running any tools in that response.
+
+- Wide Chat answer tables scroll horizontally instead of compressing dates and labels into single-character columns.
+
+- Chat links eligible administrators to AI access settings for restricted sources and shows a typing hint in the message composer.
+
+- Private report previews restore each report’s selected toggle filters when you switch between reports.
+
+- Workspace Chat copies the saved private report revision, preserving its charts, filters and data inputs. Chat can copy a kept revision after newer drafts are saved. Repairing an existing copy adds a revision to that copy.
+- Publication review shows the reason when a private snapshot cannot be published, instead of leaving sharing information loading.
+- Workspace Chat resumes completed private report builds when preview storage is low. Previews use the remaining quota, and unavailable previews no longer block the conversation.
+- Private report builds retain their original dataset loader across edits and deliver previews with snapshot annotations and metrics. Bound ratio bars can omit the separate `y` column.
+- Private previews of chart edits can retain the original Store Health theme, filters, annotations, metrics, and charts.
+- Double-clicking Send in Chat keeps the newly started reply running.
+
+- Follow-up report edits retain the selected private work and append revisions, including when a chart needs more columns from its original report dataset.
+
+- Workspace Chat continues accepted turns when you navigate away. Reopening the workspace restores the conversation, selected work, and unsent draft. Sending queued report requests never stops a running reply.
+- Short confirmations retain the selected report during private chart authoring. Complete built-report datasets can supply private interactive snapshots with filtered ratio bars and numeric sliders.
+
+- The release schema check retries the v0.13.0 frozen browser test once when private-review preparation hits the recognized advisory-lock race. The retry must pass on the upgraded schema, and the corresponding current test must pass.
+
+- Opening a current private report in Chat prepares its existing source revision again when the installed renderer changes.
+- Private publication reviews and resumed Chat report runs can prepare their original previews without a replacement request.
+- On phones, the Chat launcher leaves the Cancel loading button reachable during navigation.
+- Portal startup defers Analysis document rendering imports. Idle verification workers leave private report reviews available, and reading the upload limit no longer creates instance settings.
+- Workspace Chat queries authorized data sources by default. Published report data is available when asking about a report.
+- Chat's structured answer instructions explain that each assessed check must cite every execution used by the answer's claims or charts.
+- Chat specifies the fields for reconciling actuals with targets so table-only references do not trigger avoidable retries.
+- Chat confirms a successful private report build from the worker result. Renaming a draft preserves its data and creates a revision of the same report.
+- Pilot Chat can display a successful report query even if the model omits its presentation details. A completed PostgreSQL read can also return its authorized rows directly to the conversation.
+- Workspace Chat recognizes when a PostgreSQL source name was submitted as a report and directs the read to the authorized database. Report reads with date bounds now require a date column.
+- Private report workers identify their own build containers during recovery, so installations sharing a Docker host can build reports concurrently.
+
 ## [0.13.0] — 2026-12-04
 
 ### Added
@@ -2336,7 +2422,9 @@ and demos together in one AGPL-licensed project.
 - Owned Trellum code is released under AGPL-3.0-only. Third-party and
   contributor notices retain their own terms.
 
-[Unreleased]: https://github.com/trellumhq/trellum/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/trellumhq/trellum/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/trellumhq/trellum/compare/v0.13.0...v0.14.0
+[0.13.0]: https://github.com/trellumhq/trellum/compare/v0.12.0...v0.13.0
 [0.10.0]: https://github.com/trellumhq/trellum/compare/v0.9.5...v0.10.0
 [0.9.5]: https://github.com/trellumhq/trellum/compare/v0.9.3...v0.9.5
 [0.9.4]: https://github.com/trellumhq/trellum/compare/v0.9.3...v0.9.4

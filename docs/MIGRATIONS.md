@@ -175,14 +175,23 @@ caused by schema incompatibility means a contract-phase change — which is allo
 to be a MAJOR release with a changelog entry, not a surprise on someone's
 production instance at 2am.
 
-The current-code and previous-release suites use the same pinned Playwright
-container for consistent system libraries and font fallback. The previous
+The matrix upgrades three independent PostgreSQL services. The frozen
+Assistant and Alerts cases run in `browser-1` and the other non-Docker
+cases run in `browser-2`. The `docker` lane runs the frozen restore and
+live-source cases that need the host daemon, plus native preview process
+profiles and their real-renderer browser check. That lane uses system Python,
+Bubblewrap and Ubuntu's restricted namespace profile. Each lane runs serially
+against its own upgraded database.
+
+The current-code and previous-release browser suites use the same pinned
+Playwright container for consistent system libraries and font fallback. The previous
 release still installs its own Python requirements and browser revisions, and
 its source and assertions remain unchanged. Keep both job image pins aligned
-when updating the browser environment. Real-daemon `docker_sandbox` tests run in
-the dedicated host jobs; container jobs cannot supply the host daemon with their
-temporary filesystem paths for bind mounts. Diagnose environment or existing test
-failures separately before classifying a failed job as a schema incompatibility.
+when updating the browser environment. The dedicated host jobs provide
+the host filesystem paths and loopback ports the real-daemon tests need.
+Diagnose environment or existing test failures separately before classifying
+a failed job as a schema incompatibility.
+
 A release's tests are frozen with its tag, so a timing flake fixed on `main` keeps
 failing here until the next release. List such a test under its tag in
 `FROZEN_RELEASE_FLAKES` in `.github/workflows/previous_schema.py`; the entry

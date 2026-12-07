@@ -40,7 +40,8 @@ def host(request, report):
             'studio_slug': request.studio.slug, 'slug': report.slug})
     if report.data_expired_at is not None and report.kind == report.KIND_ANALYSIS:
         context['regeneration_reason'] = 'This analysis preview expired. Repository source is retained.'
-    elif report.data_expired_at is not None:
+    elif report.kind != report.KIND_ANALYSIS and (report.data_expired_at is not None or
+            access.full and access.role in (roles.DEVELOPER, roles.ADMIN)):
         from apps.assistant import authoring_access
         from apps.core.impersonation import is_impersonating
         from apps.orgs.models import OrgAssistantConfig

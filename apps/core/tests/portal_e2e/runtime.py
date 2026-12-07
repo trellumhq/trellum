@@ -122,7 +122,12 @@ class Runtime:
                      "-p", f"127.0.0.1:{self.dbport}:5432", "postgres:16-alpine"], stdout=subprocess.DEVNULL)
             self.container_created = True
             for _ in range(120):
-                ready = subprocess.run(["docker", "exec", self.container, "pg_isready", "-U", "postgres"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                # The image briefly starts a socket-only server during init.
+                ready = subprocess.run(
+                    ["docker", "exec", self.container, "pg_isready", "-h", "127.0.0.1",
+                     "-U", "postgres", "-d", self.template_db],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                )
                 if ready.returncode == 0:
                     break
                 time.sleep(.25)

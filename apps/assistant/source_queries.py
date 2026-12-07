@@ -271,8 +271,9 @@ def _preview_result(result, *, kind):
     return base
 
 
-def public_result(job, *, actor, studio, session):
-    recover_expired()
+def public_result(job, *, actor, studio, session, observe=False):
+    if not observe:
+        recover_expired()
     fresh = _authorized_job(job, actor=actor, studio=studio, session=session)
     payload = {"id": str(fresh.pk), "state": fresh.state, "kind": fresh.kind,
                "message": fresh.message, "cancel_requested": fresh.cancel_requested}
@@ -291,7 +292,7 @@ def public_result(job, *, actor, studio, session):
                            message='Generated query data expired. Its recipe is saved where referenced by source.')
         else:
             payload["result"] = _preview_result(fresh.result, kind=fresh.kind)
-    if fresh.state in (Job.SUCCEEDED, Job.FAILED, Job.CANCELLED):
+    if not observe and fresh.state in (Job.SUCCEEDED, Job.FAILED, Job.CANCELLED):
         from . import storage
         storage.release(session)
     return payload
@@ -313,6 +314,9 @@ def request_cancel(job, *, actor, studio, session):
         elif fresh.state == Job.RUNNING:
             fresh.cancel_requested = True
             fresh.save(update_fields=["cancel_requested"])
+        else:
+            from .source_continuations import stop
+            stop(session, query_id=fresh.pk)
     return public_result(fresh, actor=actor, studio=studio, session=session)
 
 
@@ -602,25 +606,31 @@ class SourceQueryThread:
     def __init__(self, worker_id, pools):
         self.worker_id, self.pools = worker_id, list(pools or [])
         self.shutdown = threading.Event()
-        self.thread = threading.Thread(target=self.run, name="assistant-source-queries", daemon=True)
+        from .source_continuations import process_next as continue_chat
+        self.thread = threading.Thread(target=self.run, name="assistant-source-queries", daemon=True,
+                                       args=(lambda: process_next(worker_id=self.worker_id, pools=self.pools),))
+        self.continuation_thread = threading.Thread(target=self.run, name="assistant-source-continuations",
+                                                    daemon=True, args=(lambda: continue_chat(pools=self.pools),))
 
     def start(self):
         self.thread.start()
+        self.continuation_thread.start()
 
     def is_alive(self):
-        return self.thread.is_alive()
+        return self.thread.is_alive() and self.continuation_thread.is_alive()
 
     def stop(self):
         self.shutdown.set()
         # The executor enforces connection and statement deadlines independently.
         self.thread.join(timeout=20)
+        self.continuation_thread.join(timeout=20)
 
-    def run(self):
+    def run(self, step):
         try:
             while not self.shutdown.is_set():
                 close_old_connections()
                 try:
-                    worked = process_next(worker_id=self.worker_id, pools=self.pools)
+                    worked = step()
                 except Exception:
                     worked = False  # durable lease recovery handles interrupted work
                 finally:

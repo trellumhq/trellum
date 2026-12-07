@@ -106,7 +106,8 @@ class TreemapChart(Component):
 
         return (
             '<div class="fw-treemap">'
-            + _chart_container_html(cid, self.title, header_context=self.header_context,
+            + _chart_container_html(cid, ctx.text(self.title), preview=ctx.plain_text,
+                                    header_context=self.header_context,
                                     summary=bool(summary))
             + f'<div class="fw-treemap-context" data-treemap-context="{cid}"></div>'
             + '</div>'

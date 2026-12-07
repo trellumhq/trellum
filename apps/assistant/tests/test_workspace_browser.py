@@ -7,11 +7,14 @@ import pytest
 from playwright.sync_api import expect, sync_playwright
 from django.db import connection
 
-from apps.assistant import llm
+from apps.assistant import llm, turn_stream
 from apps.assistant.models import AssistantSession
 from apps.assistant.tests.private_preview_fixtures import fast_renderer, installed_package, trusted_install  # noqa: F401
+from apps.assistant.tests.test_message_sse import fake_llm  # noqa: F401
+from apps.assistant.tests.test_source_queries import executor  # noqa: F401
 
 ARTIFACTS = Path(os.environ.get('TRELLUM_UI_ARTIFACTS', '/tmp/trellum-chat-slice-review'))
+REAL_STREAM = llm.stream_turn
 EVIDENCE = {
     'kind': 'source_query', 'query_id': '11111111-1111-1111-1111-111111111111',
     'columns': ['region', 'total'], 'rows': [['North', 42]], 'rows_returned': 1,
@@ -46,6 +49,16 @@ def open_publication_review(page, row=None):
 def workspace_browser(live_server, viewer, org, studio_tree, login, assistant_config, monkeypatch):
     monkeypatch.setenv('DJANGO_ALLOW_ASYNC_UNSAFE', 'true')
     monkeypatch.setitem(connection.settings_dict, 'CONN_MAX_AGE', 0)
+    streams = []
+    stream_type = turn_stream.TurnStream
+
+    def track_stream(events):
+        stream = stream_type(events)
+        streams.append(stream)
+        return stream
+
+    monkeypatch.setattr(turn_stream, 'TurnStream', track_stream)
+
     turns = []
     def fake_turn(config, state, message, **kwargs):
         turns.append(message)
@@ -70,16 +83,31 @@ def workspace_browser(live_server, viewer, org, studio_tree, login, assistant_co
         errors = []
         page.on('pageerror', lambda e: errors.append(str(e)))
         base = f'{live_server.url}/s/{org.slug}/{studio_tree.slug}'
-        page.goto(base + '/chat')
-        expect(page.locator('#assistantInput')).to_be_enabled()
-        yield page, base, old, turns, errors
-        browser.close()
+        try:
+            page.goto(base + '/chat')
+            expect(page.locator('#assistantInput')).to_be_enabled()
+            yield page, base, old, turns, errors
+        finally:
+            browser.close()
+            # Accepted turns can still write telemetry after the browser disconnects.
+            for stream in streams:
+                with stream._changed:
+                    finished = stream._changed.wait_for(lambda: stream._finished, timeout=20)
+                assert finished, 'Workspace chat turn did not finish before database teardown'
+
+
+@pytest.fixture
+def author_workspace_browser(viewer, studio_tree, request):
+    from apps.studios.models import StudioMembership
+
+    StudioMembership.objects.filter(user=viewer, studio=studio_tree).update(role='developer')
+    return request.getfixturevalue('workspace_browser')
 
 
 @pytest.mark.django_db(transaction=True)
 def test_new_send_inline_evidence_reopen_reload_back_and_widget(workspace_browser):
     page, base, old, turns, errors = workspace_browser
-    expect(page.locator('.assistant-empty')).to_have_text('What would you like to do?')
+    expect(page.locator('.assistant-empty')).to_contain_text('Ask about reports and data you can access.')
     assert AssistantSession.objects.count() == 1  # Loading did not POST an empty chat.
     assert page.locator('#assistantPanel').get_attribute('role') == 'region'
     assert page.locator('#assistantAsk, #assistantPill, #assistantClose').count() == 0
@@ -103,7 +131,7 @@ def test_new_send_inline_evidence_reopen_reload_back_and_widget(workspace_browse
     page.go_forward()
     expect(page.locator('#assistantMessages')).to_contain_text('Earlier private answer')
     page.locator('#chatNew').click()
-    expect(page.locator('.assistant-empty')).to_have_text('What would you like to do?')
+    expect(page.locator('.assistant-empty')).to_contain_text('Ask about reports and data you can access.')
     assert 'conversation=' not in page.url
     assert AssistantSession.objects.count() == 2
     page.locator(f'#chatHistoryList a[data-conversation="{current.pk}"]').click()
@@ -135,6 +163,55 @@ def test_submitted_new_chat_draft_is_not_restored_as_another_new_chat(workspace_
     page.locator('#chatNew').click()
     expect(page.locator('#assistantInput')).to_have_value('')
     assert turns == ['A question saved while visiting history'] and errors == []
+
+
+@pytest.mark.django_db(transaction=True)
+def test_browser_navigation_preserves_pending_source_and_draft(workspace_browser, executor, monkeypatch):
+    from apps.assistant import source_continuations, source_queries
+    from apps.assistant.models import SourceQuery, SourceReadGrant
+    from apps.datasources.models import DataSource
+    from apps.assistant.tests.test_provider_runtime import response, tool
+
+    page, base, chat, _, errors = workspace_browser
+    source = DataSource.objects.create(studio=chat.studio, name='Warehouse', type='postgres',
+        config={'host': 'synthetic.invalid'}, credentials={'user': 'synthetic', 'password': 'test-only'})
+    grant = SourceReadGrant.objects.create(studio=chat.studio, datasource=source, enabled=True,
+        relations=['analytics.sales'])
+    grant.users.add(chat.user)
+    calls = []
+    def adapter(*args, **kwargs):
+        calls.append(True)
+        if len(calls) == 1:
+            yield response([tool(name='query_source', args={
+                'source_id': grant.pk, 'sql': 'SELECT count(*) FROM analytics.sales'})])
+        else:
+            yield response([tool(name='submit_answer', args={'mode': 'limitation'})])
+    monkeypatch.setattr(llm, '_adapter', lambda provider: adapter)
+    monkeypatch.setattr(llm, 'stream_turn', REAL_STREAM)
+    dialogs, posts = [], []
+    page.on('dialog', lambda dialog: (dialogs.append(dialog.type), dialog.accept()))
+    page.on('request', lambda request: posts.append(request.post_data_json) if request.url.endswith('/message') else None)
+    page.goto(base + f'/chat?conversation={chat.pk}')
+    page.locator('#assistantInput').fill('Count sales')
+    page.locator('#assistantSend').click()
+    expect(page.locator('.assistant-source-progress')).to_contain_text(re.compile('queued|Reading'))
+    page.locator('#assistantInput').fill('Draft for later')
+    page.get_by_role('link', name='Portal', exact=True).click()
+    page.wait_for_url(base + '/')
+    job = SourceQuery.objects.get(session=chat)
+    assert job.state == SourceQuery.ACCEPTED
+    assert source_queries.process_next(worker_id='browser-navigation-synthetic')
+    assert source_continuations.process_next()
+    page.go_back()
+    expect(page.locator('.assistant-source-table td').last).to_have_text('42')
+    expect(page.locator('#assistantSend')).to_have_text('Send')
+    expect(page.locator('#assistantInput')).to_have_value('Draft for later')
+    page.reload()
+    expect(page.locator('#assistantInput')).to_have_value('Draft for later')
+    expect(page.locator('#assistantMessages .assistant-msg.user')).to_have_count(1)
+    assert len(calls) == 2 and executor.execute_query.call_count == 1
+    assert [body['message'] for body in posts] == ['Count sales']
+    assert not dialogs and not errors
 
 
 @pytest.mark.django_db(transaction=True)
@@ -213,7 +290,7 @@ def test_stale_session_read_revocation_and_scope_are_fenced(workspace_browser, d
     expect(page.locator('#assistantInput')).to_be_disabled()
     assert page.locator('.assistant-msg').count() == 0
     page.locator('#chatNew').click()
-    expect(page.locator('.assistant-empty')).to_have_text('What would you like to do?')
+    expect(page.locator('.assistant-empty')).to_contain_text('Ask about reports and data you can access.')
     assert held
     held.pop().fulfill(json={'id': old.pk, 'scope': 'full', 'transcript': [{'role': 'assistant', 'content': 'OBSOLETE PRIVATE ANSWER'}]})
     page.locator('#assistantInput').fill('A new draft')
@@ -581,7 +658,7 @@ def test_deeplink_poll_stop_context_reply_and_escape_lifecycle(workspace_browser
     page.locator('.assistant-msg.assistant .assistant-reply').first.click()
     expect(page.locator('#assistantReplyBar')).to_be_visible()
     page.locator('#assistantClarify .assistant-clarify-opt').first.click()
-    page.locator('#assistantClarify .assistant-clarify-send').click()
+    page.locator('#assistantSend').click()
     expect(page.locator('#assistantClarify')).to_be_hidden()
     expect(page.locator('#assistantReplyBar')).to_be_visible()
 
@@ -867,9 +944,8 @@ def test_layout_clarify_chips_mobile_targets_and_light_dark_contrast(workspace_b
             + '<button class="assistant-clarify-opt" type="button"><span class="assistant-clarify-key">A</span><span class="assistant-clarify-opt-text"><strong>Weekly cohorts</strong><span class="assistant-clarify-opt-desc">Group transactions by UTC ISO week with refund reconciliation notes included.</span></span></button>'
             + '<button class="assistant-clarify-opt" type="button"><span class="assistant-clarify-key">B</span><span class="assistant-clarify-opt-text"><strong>Monthly cohorts</strong><span class="assistant-clarify-opt-desc">Aggregate orders and returns by calendar month across all regions.</span></span></button>'
             + '<button class="assistant-clarify-opt" type="button"><span class="assistant-clarify-key">C</span><span class="assistant-clarify-opt-text"><strong>Quarterly cohorts</strong><span class="assistant-clarify-opt-desc">Summarize fiscal quarters with YoY comparison deltas and coverage warnings.</span></span></button>'
-            + '<div class="assistant-clarify-other"><span class="assistant-clarify-key">✎</span><input class="assistant-clarify-input" type="text" placeholder="Or type your own answer…"></div>'
             + '</div>'
-            + '<div class="assistant-clarify-foot"><div class="assistant-clarify-foot-left"></div><div class="assistant-clarify-foot-right"><button class="assistant-clarify-nav" type="button">Next</button><button class="assistant-clarify-send" type="button">Send answers</button></div></div>';
+            + '<div class="assistant-clarify-foot"><button class="assistant-clarify-nav" type="button">Next</button></div>';
           document.getElementById('assistantReplyBar').hidden = false;
           document.getElementById('assistantReplyExcerpt').textContent = 'Synthetic response for UI checks.';
           const chips = document.getElementById('assistantContextChips');
@@ -1359,6 +1435,131 @@ def test_unavailable_conversation_delete_sidebar_delete_and_kept_work_link(works
 
 
 @pytest.mark.django_db(transaction=True)
+def test_open_report_chat_captures_visible_revision_after_a_b_a(
+    workspace_browser, fast_renderer, monkeypatch, assistant_config, fake_llm,
+):
+    from apps.assistant import context_refs, private_preview as previews, work
+    from apps.assistant.tests.private_preview_fixtures import synthetic_candidate
+    from apps.assistant.tests.test_message_sse import FakeResponse, ToolUseBlock
+    from apps.assistant.tests.test_private_authoring import FILES
+    from apps.assistant.work_models import PrivateWork, WorkRevision
+    from apps.orgs.models import OrgAssistantConfig
+    from apps.studios.models import StudioMembership
+
+    page, base, old, _, errors = workspace_browser
+    old.authoring_context = {"version": 1, "pins": []}
+    old.state["transcript"] = [{"role": "assistant", "content": [{"type": "text", "text": "Earlier private answer"}]}]
+    old.save(update_fields=["authoring_context", "state"])
+    StudioMembership.objects.filter(user=old.user, studio=old.studio).update(role='developer')
+    OrgAssistantConfig.objects.filter(pk=assistant_config.pk).update(actions_enabled=True)
+    ctx = dict(studio=old.studio, actor=old.user, session=old)
+
+    def prepare(title):
+        item, revision = work.create_work(files=FILES, **ctx)
+        _, _, candidate = synthetic_candidate(ctx, title=title, revision=revision)
+        previews.admit(str(candidate.pk), idempotency_key=str(item.pk), **ctx)
+        assert previews.run_once()
+        return item, revision
+
+    a, a1 = prepare('Retail Sales Overview')
+    b, b1 = prepare('Net Sales by Region')
+    old.state['_private_edit_work_id'] = str(b.pk)
+    old.save(update_fields=['state'])
+
+    current, = context_refs.choices(kind="work", query=str(a.pk), **ctx)["results"]
+    expected = {key: current[key] for key in ("kind", "id", "revision")}
+    finish = FakeResponse([ToolUseBlock("finish", "submit_answer", {
+        "mode": "help", "text": "Synthetic answer from the model boundary.",
+    })], "tool_use")
+    monkeypatch.setattr(llm, 'stream_turn', REAL_STREAM)
+    calls = fake_llm(
+        FakeResponse([ToolUseBlock("edit", "append_private_source", {
+            "work_id": str(a.pk), "expected_revision": str(a1.pk), "files": FILES,
+        })], "tool_use"),
+        finish,
+        finish,
+    )
+    page.goto(base + f'/chat?conversation={old.pk}')
+
+    def show(item, title):
+        ensure_work_overview(page)
+        page.locator(f'#privateWorkList li[data-work="{item.pk}"] .assistant-work-open').click()
+        expect(page.locator(f'#privateReportFrame iframe[title="{title} · private native report"]')).to_be_visible()
+        expect(page.locator('#privateReportFrame iframe')).to_have_count(1)
+        expect(page.locator('#privateReportPane')).not_to_have_class(re.compile(r'\bis-opening\b'))
+        expect(page.locator('#privateReportChat')).to_be_enabled()
+
+    def open_composer():
+        chat = page.locator('#privateReportChat')
+        if chat.get_attribute('aria-expanded') != 'true':
+            chat.click()
+        expect(page.locator('#assistantInput')).to_be_visible()
+
+    show(a, 'Retail Sales Overview')
+    open_composer()
+    question = 'can you add it to this report instead?'
+    draft = page.locator('#assistantInput')
+    draft.fill(question)
+    endpoint = f'/sessions/{old.pk}/message'
+    posts = []
+    page.on('request', lambda r: posts.append(r.post_data_json) if r.url.endswith(endpoint) and r.method == 'POST' else None)
+
+    # Deliver the old reply after navigation, even after the browser aborts it.
+    page.evaluate("""() => {
+        const original = window.fetch;
+        window.fetch = async (url, opts) => {
+            if (!String(url).includes('/context?')) return original(url, opts);
+            window.fetch = original;
+            const response = await original(url, {...opts, signal: undefined});
+            return new Promise(resolve => { window.releaseReportContext = () => resolve(response); });
+        };
+    }""")
+    page.locator('#assistantSend').click()
+    page.wait_for_function('typeof window.releaseReportContext === "function"')
+    show(b, 'Net Sales by Region')
+    show(a, 'Retail Sales Overview')
+    open_composer()
+    page.evaluate('window.releaseReportContext()')
+    expect(page.locator('#assistantSend')).to_be_enabled()
+    expect(draft).to_have_value(question)
+    assert posts == []
+
+    # The sent body is already pinned to A when the user opens B again.
+    held = []
+    message_pattern = f'**{endpoint}'
+    page.route(message_pattern, lambda route: held.append(route))
+    page.locator('#assistantSend').click()
+    expect(page.locator('#assistantSend')).to_have_text('Stop')
+    show(b, 'Net Sales by Region')
+    assert len(held) == 1
+    with page.expect_response(lambda r: r.url.endswith(endpoint) and r.request.method == 'POST') as submitted:
+        held[0].continue_()
+    page.unroute(message_pattern)
+    assert submitted.value.ok
+    # SSE headers arrive before the tool loop and its saved reply finish.
+    expect(page.locator('#assistantMessages')).to_contain_text(
+        'Synthetic answer from the model boundary.', timeout=15000,
+    )
+    expect(page.locator('#assistantSend')).to_have_text('Send')
+    assert len(posts) == 1 and posts[0]['message'] == question and posts[0]['context_refs'] == []
+    assert posts[0]['active_report'] == expected
+    assert WorkRevision.objects.get(work=a, number=2).parent_id == a1.pk
+    assert WorkRevision.objects.get(work=b).pk == b1.pk
+    assert PrivateWork.objects.filter(session=old).count() == 2
+
+    page.locator('#privateChatView').click()
+    expect(page.locator('#privateReportPane')).to_be_hidden()
+    draft.fill('Add another chart')
+    with page.expect_response(lambda r: r.url.endswith(endpoint) and r.request.method == 'POST'):
+        page.locator('#assistantSend').click()
+    expect(page.locator('#assistantSend')).to_have_text('Send')
+    assert 'active_report' not in posts[1]
+    offered = {tool["name"]: tool["input_schema"] for tool in calls[-1]["tools"]}
+    assert offered["append_private_source"]["properties"]["work_id"]["enum"] == [str(a.pk)]
+    assert not errors
+
+
+@pytest.mark.django_db(transaction=True)
 def test_report_overlay_persistence_height_minimize_scroll_and_live_refresh(workspace_browser, fast_renderer):
     import json
     import uuid
@@ -1509,6 +1710,16 @@ def test_report_overlay_persistence_height_minimize_scroll_and_live_refresh(work
         else:
             route.continue_()
 
+    def simulated_context(route):
+        if route.request.url.endswith(str(one[0].pk)):
+            route.fulfill(json={'results': [{
+                'kind': 'work', 'id': 'synthetic-active-report', 'output_kind': 'report',
+                'work_id': str(one[0].pk), 'revision': str(one[1].pk),
+            }]})
+        else:
+            route.continue_()
+
+    page.route('**/api/assistant/context?*', simulated_context)
     page.route(f'**/sessions/{old.pk}/message', live_update_route)
     page.locator('#assistantInput').fill('Multiply KPI values by 10')
     page.locator('#assistantSend').click()
@@ -1525,6 +1736,7 @@ def test_report_overlay_persistence_height_minimize_scroll_and_live_refresh(work
     page.wait_for_function(
         "() => { const m = document.getElementById('assistantMessages'); return m && m.scrollHeight > m.clientHeight && (m.scrollHeight - m.scrollTop - m.clientHeight) <= 2; }"
     )
+    page.unroute('**/api/assistant/context?*', simulated_context)
     page.unroute(f'**/sessions/{old.pk}/message')
 
     # 5. Starting work in big chat and returning to report while still working auto-opens the overlay.
@@ -1552,6 +1764,37 @@ def test_report_overlay_persistence_height_minimize_scroll_and_live_refresh(work
     )
     expect(page.locator('#assistantSend')).to_have_text('Send')
     page.unroute(f'**/sessions/{old.pk}/message')
+    assert errors == []
+
+
+@pytest.mark.django_db(transaction=True)
+def test_double_click_send_preserves_turn_and_separate_stop(workspace_browser):
+    page, base, chat, turns, errors = workspace_browser
+    held, cancelled = [], []
+
+    def hold_turn(route):
+        if (route.request.post_data_json or {}).get('cancel_turn'):
+            cancelled.append(route.request.post_data_json)
+            route.fulfill(json={'cancelled': True})
+        else:
+            held.append(route)
+
+    page.route(f'**/sessions/{chat.pk}/message', hold_turn)
+    page.goto(base + f'/chat?conversation={chat.pk}')
+    page.locator('#assistantInput').fill('Keep this reply running')
+    page.locator('#assistantSend').dblclick()
+    expect(page.locator('#assistantSend')).to_have_text('Stop')
+    expect(page.locator('.assistant-msg.user').filter(has_text='Keep this reply running')).to_have_count(1)
+    assert len(held) == 1
+    assert cancelled == []
+    with page.expect_response(lambda response: response.url.endswith(f'/sessions/{chat.pk}/message')
+                              and (response.request.post_data_json or {}).get('cancel_turn')) as stopped:
+        page.locator('#assistantSend').click()
+    assert stopped.value.status == 200
+    expect(page.locator('#assistantSend')).to_have_text('Send')
+    # The explicit subsequent click still invokes the real cancellation endpoint.
+    assert cancelled == [{'cancel_turn': True, 'purpose': 'workspace'}]
+    page.unroute(f'**/sessions/{chat.pk}/message')
     assert errors == []
 
 
@@ -1585,4 +1828,46 @@ def test_clicking_active_chat_mid_stream_keeps_stream_alive(workspace_browser):
     expect(page.locator('#assistantSend')).to_have_text('Send')
     expect(page.locator('#assistantMessages')).to_contain_text('Still streaming cleanly.')
     page.unroute(f'**/sessions/{chat.pk}/message')
+    assert errors == []
+
+
+@pytest.mark.django_db(transaction=True)
+def test_saved_report_clarification_search_and_select_resumes_turn(workspace_browser, report_row, other_studio):
+    from apps.reports.models import Report
+
+    page, base, old, turns, errors = workspace_browser
+    Report.objects.filter(pk=report_row.pk).update(name='Store Health')
+    Report.objects.create(studio=other_studio, slug='hidden-store', name='Hidden Store')
+    old.state['transcript'] = [
+        {'role': 'user', 'content': 'Chart daily sales from a report'},
+        {'role': 'assistant', 'content': 'Assistant explanation (not independently verified):\n\nEarlier answer.'},
+        {'role': 'assistant', 'content': 'Clarification (assistant-authored):\n\nAssistant explanation (not independently verified):\n\nWhich report should I use?',
+         'clarification': {'fields': ['report'], 'questions': []}},
+    ]
+    old.save(update_fields=['state'])
+    page.goto(base + f'/chat?conversation={old.pk}')
+
+    choose = page.get_by_role('button', name='Choose a report')
+    expect(choose).to_be_visible()
+    expect(page.locator('#assistantMessages')).not_to_contain_text('Assistant explanation')
+    expect(page.locator('#assistantInput')).not_to_have_attribute('placeholder', 'Ask the AI assistant…')
+    choose.click()
+    picker = page.get_by_role('dialog', name='Choose a report')
+    search = picker.get_by_role('searchbox', name='Search reports')
+    expect(picker.get_by_role('button', name='Store Health')).to_be_visible()
+    expect(picker.get_by_text('Hidden Store')).to_have_count(0)
+    search.fill('missing')
+    expect(picker.get_by_role('status')).to_have_text('No matching context.')
+    search.fill('health')
+    expect(picker.get_by_role('button', name='Store Health')).to_be_visible()
+    search.press('ArrowDown')
+    page.keyboard.press('Enter')
+    expect(page.locator('#assistantSend')).to_have_text('Send')
+    expect(page.locator('#assistantMessages')).to_contain_text('Synthetic answer from the model boundary.')
+    expect(page.locator('#assistantContextChips')).to_contain_text('Store Health')
+    old.refresh_from_db()
+    ref = old.state['_turn_context_refs'][0]
+    from apps.assistant import context_refs
+    assert context_refs.resolve([ref], studio=old.studio, actor=old.user, session=old)[0]['report'] == report_row.slug
+    assert turns == ['Use the selected report.']
     assert errors == []

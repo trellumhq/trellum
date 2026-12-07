@@ -530,10 +530,10 @@ Setup guide: https://github.com/trellumhq/trellum</pre>
       ['Published automatically on merge', 'Once merged, your self-hosted Portal picks up the update, runs schedules on time, and alerts the team.', 'Portal Operations → Healthy ✓']
     ],
     portal: [
-      ['Explore data in browser AI chat', 'Teammates ask questions in plain English against approved databases, APIs, Excel files, and Google Sheets.', 'Ask → Live inline chart'],
-      ['Turn answers into full reports', 'Promote any chart into a full report, then click elements directly to request edits and watch them update.', 'Click chart → Queue & send'],
-      ['Inspect changes and commit from the UI', 'Preview the generated files and check results, then publish straight to your Git repository in one click.', 'Publish report → Git commit'],
-      ['Ready for viewers, schedules, and alerts', 'Control who can view it, schedule email or PDF deliveries, and attach plain-English alerts right away.', 'Live + Scheduled · Checked ✓']
+      ['Explore and compare data in Chat', 'Ask about data you can access. In organizations with the Chat pilot enabled, compare a PostgreSQL result with a separately authorized table on matching periods, keys, and measures.', 'Workspace → Chat'],
+      ['Create and refine private drafts', 'In organizations with the Chat pilot and private builds and previews enabled, authorized authors can turn a PostgreSQL or report-query table into a private draft and refine it in Chat.', 'Open report'],
+      ['Edit an eligible published report', 'Workspace developers with report-source access can choose Edit in Chat on an eligible native report to import its verified source into a private draft. Attach the draft to make changes and preview them.', 'Edit in Chat'],
+      ['Review and publish when ready', 'An authorized author reviews the source and confirms the destination in a separate publication step for eligible reports.', 'Review source']
     ]
   };
   var flowTabs = document.querySelectorAll('[data-flow]');

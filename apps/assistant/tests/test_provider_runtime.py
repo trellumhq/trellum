@@ -181,6 +181,24 @@ def test_malformed_calls_are_metered_but_never_executed(monkeypatch, bad):
     assert len(state["transcript"]) == 1
 
 
+@pytest.mark.parametrize(("name", "args", "path"), [
+    ("run_private_source", {"work_id": "private-value", "kind": "report"}, "run_private_source.revision_id"),
+    ("create_private_source", {"files": [{"path": "private-value"}]}, "create_private_source.files[0].content"),
+])
+def test_missing_private_tool_argument_reports_schema_path_before_execution(monkeypatch, name, args, path):
+    from apps.assistant.authoring_tools import AUTHORING_SCHEMAS
+
+    box = Toolbox()
+    box.schemas = [SCHEMA, *AUTHORING_SCHEMAS]
+    events, state, _ = run(monkeypatch, [[response([tool(), tool(args, name=name, id="malformed")])]], toolbox=box)
+    assert [event["type"] for event in events] == ["usage", "error"]
+    assert events[0]["cost_delta_usd"] > 0
+    assert "before running the tools in this response" in events[-1]["message"]
+    assert path in events[-1]["detail"]
+    assert "private-value" not in json.dumps(events) + json.dumps(state["transcript"])
+    assert not box.executed and len(state["transcript"]) == 1
+
+
 def test_duplicate_tool_ids_rejected_before_any_execution(monkeypatch):
     events, _, toolbox = run(monkeypatch, [[response([tool(), tool()])]])
     assert events[-1]["type"] == "error" and not toolbox.executed

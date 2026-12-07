@@ -4,6 +4,14 @@ The backend is exposed through the owned browser adapters described below;
 it has no assistant tool or scheduled regeneration. It does not activate generated-data policy or supply an execution runtime.
 The ordinary private execution runtime remains unavailable by default.
 
+On an active native report, an authorized developer can choose **Edit in Chat**
+to import the current repository source into a private work. **Open in Chat** opens
+its conversation. **Attach private draft** selects the authorized revision and
+preserves the user's unsent message. Editing this copy leaves the published
+artifact in place. Updating the source in the configured repository requires a
+separate repository change. Replacement then requires a fresh import of those
+bytes, a validated build and explicit replacement approval.
+
 Expired reports explain missing or disabled AI, disabled authoring, and
 unavailable source access. Organization admins can open AI settings from that
 notice; developers are directed to an organization admin. Viewers are directed

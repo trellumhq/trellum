@@ -58,7 +58,7 @@ def authorize(pins, *, studio, actor, session, limit=MAX_PINS):
             key = pin["id"]
             if key.startswith("grant:"):
                 grants[int(key[6:])] = pin["policy"]
-            elif key.startswith(("report:", "report-source:")):
+            elif key.startswith(("report:", "report-source:", "table:")):
                 reports[key] = pin["policy"]
                 int(key.split(":")[1])
                 needs_source |= key.startswith("report-source:")
@@ -109,14 +109,23 @@ def authorize(pins, *, studio, actor, session, limit=MAX_PINS):
         facts = actor_studio_access(actor, studio)
         rows = list(visible_reports(actor, Report.objects.filter(studio=studio, pk__in=ids),
             include_unavailable=facts.role == "admin").only(
-                "id", "studio_id", "slug", "first_seen_at", "audience", "expires_at", "present_in_scan", "archived_in_scan"))
+                "id", "studio_id", "slug", "first_seen_at", "audience", "expires_at", "present_in_scan", "archived_in_scan",
+                "last_built_at", "data_expired_at"))
         by_id = {row.pk: row for row in rows}
         for key, policy in reports.items():
             row = by_id.get(int(key.split(":")[1]))
             if (row is None or not (row.present_in_scan or row.archived_in_scan)
                     or row.audience == Report.AUDIENCE_PRIVATE and selected_report_access_block_reason()
-                    or row.expires_at is not None and expiry_enforcement_block_reason()
-                    or report_pin(row, source=key.startswith("report-source:"))["policy"] != policy):
+                    or row.expires_at is not None and expiry_enforcement_block_reason()):
+                raise PermissionDenied(ERROR)
+            if key.startswith("table:"):
+                from .context_refs import _report_revision
+                if not row.present_in_scan or row.data_expired_at is not None:
+                    raise PermissionDenied(ERROR)
+                current_policy = _report_revision(row)
+            else:
+                current_policy = report_pin(row, source=key.startswith("report-source:"))["policy"]
+            if current_policy != policy:
                 raise PermissionDenied(ERROR)
     if needs_source and not OrgAssistantConfig.objects.filter(org_id=studio.org_id, share_report_source=True).exists():
         raise PermissionDenied(ERROR)

@@ -118,14 +118,21 @@ def test_metadata_only_preview_and_resume(org, org_admin, studio):
         state={'secret': 'not an estimate input'}) for _ in range(101)])
     AssistantSession.objects.filter(org=org).update(updated_at=timezone.now()-timedelta(days=90))
     job = prepare(org, org_admin)
-    tick(job.pk)
+    from apps.assistant.retention import MaintenanceDeadline
+    # A worker can exhaust its time budget and retain the lease before it commits a page.
+    with patch('apps.assistant.retention_impact._process_chat_page', side_effect=MaintenanceDeadline):
+        tick(job.pk)
     job.refresh_from_db()
-    assert 0 < job.examined <= 100
-    for _ in range(5):
+    assert job.state == 'running' and job.examined == 0 and job.lease_until
+    resume_at = job.lease_until + timedelta(seconds=1)
+    for attempt in range(10):
+        previous = job.examined
+        with patch('django.utils.timezone.now', return_value=resume_at + timedelta(seconds=11 * attempt)):
+            tick(job.pk)
+        job.refresh_from_db()
+        assert 0 <= job.examined - previous <= 100
         if job.state == 'ready':
             break
-        tick(job.pk)
-        job.refresh_from_db()
     assert job.state == 'ready' and job.examined == 101
     assert AssistantSession.objects.filter(org=org, state={'secret': 'not an estimate input'}).count() == 101
 

@@ -1,4 +1,4 @@
-/* Fixed presentation bridge. No report data, network, storage or host actions. */
+/* Fixed presentation bridge. No network, storage or host actions. */
 (function () {
     'use strict';
     if (window.parent === window) return;
@@ -26,18 +26,48 @@
             fallback = setTimeout(measure, 50);
         }
     }
+    var toggleGroup = '.fw-container .fw-toggle-group[data-filter-id]';
+    function toggleGroups() {
+        return Array.from(document.querySelectorAll(toggleGroup)).slice(0, 128);
+    }
+    function toggleButtons(group) {
+        return Array.from(group.querySelectorAll('button.fw-toggle-btn'));
+    }
+    function rememberToggles(event) {
+        var button = event.target.closest('button.fw-toggle-btn');
+        if (!button || !button.closest(toggleGroup)) return;
+        port.postMessage({ type: 'toggles', value: toggleGroups().map(function (group) {
+            return toggleButtons(group).findIndex(function (option) { return option.getAttribute('aria-pressed') === 'true'; });
+        }) });
+    }
+    function restoreToggles(values) {
+        if (!Array.isArray(values) || values.length > 128) return;
+        toggleGroups().forEach(function (group, index) {
+            var choice = values[index];
+            if (!Number.isInteger(choice) || choice < 0) return;
+            var button = toggleButtons(group)[choice];
+            // Use the report's filter handler so the widget and its data agree.
+            if (button && button.getAttribute('aria-pressed') !== 'true') button.click();
+        });
+    }
     function schedule() { if (!pending) pending = requestAnimationFrame(measure); }
     window.addEventListener('message', function (event) {
         if (port || event.source !== window.parent || !event.data ||
             event.data.type !== 'trellum-native-layout' || event.data.version !== 1 || event.ports.length !== 1) return;
         port = event.ports[0];
         applyViewport(event.data.viewportHeight, event.data.stickyOffset);
+        var trackToggles = event.data.trackToggles === true;
+        if (trackToggles) document.addEventListener('click', rememberToggles);
         port.onmessage = function (msg) {
             var d = msg && msg.data;
             if (!d) return;
             if (d.type === 'viewport') {
                 applyViewport(d.height, d.sticky);
                 schedule();
+            } else if (d.type === 'restore-toggles' && trackToggles) {
+                document.removeEventListener('click', rememberToggles);
+                try { restoreToggles(d.value); }
+                finally { document.addEventListener('click', rememberToggles); }
             } else if (d.type === 'exit-presentation') {
                 document.dispatchEvent(new CustomEvent('trellum:exit-presentation'));
             }

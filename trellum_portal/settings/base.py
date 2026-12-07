@@ -341,6 +341,8 @@ TRELLUM_RUNNER_ROLE = env("TRELLUM_RUNNER_ROLE", default="all")
 # Which studio pools this runner serves. Empty (the default) means all of them,
 # which is what a single-node install wants. A fleet can dedicate high-memory
 # nodes with e.g. TRELLUM_RUNNER_POOLS=large.
+TRELLUM_GROUNDED_CHAT_ORGS = env.list("TRELLUM_GROUNDED_CHAT_ORGS", default=[])
+
 TRELLUM_RUNNER_POOLS = env.list("TRELLUM_RUNNER_POOLS", default=[])
 
 # ── Report sandboxing ──────────────────────────────────────────────────────

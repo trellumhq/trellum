@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "first_party_expected": 290,
+  "first_party_expected": 291,
   "routes": [
     {
       "id": "route-000",
@@ -11952,9 +11952,9 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "8ec1e8ced832fc5bc75634a36f0b89b9c0af191208ef69cd5fc0091867b548f4",
+      "source_sha256": "3d4b259c3fcc493425954955f4d8d2f4cdb3dd03ebecf91e6a37337c8d5d7ee8",
       "request_conditions": [],
-      "adapter_sha256": "c8666a07d473f34d4e2a2ff0fe5a107fa5385ec465962056275e048ba63efbc6",
+      "adapter_sha256": "abfe7f32cf12970c4679af8449d98093d4b23f0f72c88bd506424e783b6df6a7",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -12018,9 +12018,9 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "8a28e6bf6fddec79441ee1cabb98f4b66268444406b4365748c19a3ba7ec3a93",
+      "source_sha256": "cd715547fd22c9cac888eb2bf4211737dd080e2e5864ab699d6accb252745259",
       "request_conditions": [],
-      "adapter_sha256": "865cab229ef014e3845147871710a1ebde0916523b41612d0c9d0a03f8e35a5f",
+      "adapter_sha256": "e62eb1683253aef5e44b83339e92bd45d834d857c303412051cee595f0f2e43f",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -23537,9 +23537,9 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "9a09d38ac835c48e347f219987467528b0efd5fa9ebb271ed504896ab2bd0fe1",
+      "source_sha256": "8285f07259f5857fe3c66ebc0a9b11bfde2e80200dab4ed364a66b17407b8f10",
       "request_conditions": [],
-      "adapter_sha256": "9a09d38ac835c48e347f219987467528b0efd5fa9ebb271ed504896ab2bd0fe1",
+      "adapter_sha256": "8285f07259f5857fe3c66ebc0a9b11bfde2e80200dab4ed364a66b17407b8f10",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -23805,13 +23805,13 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "d9e0398d619bc10fbee1ef9ed7c22ec0cc372e2a82d3e6fb54771dcd4622afaf",
+      "source_sha256": "1d85ffea1aa9eacb076661a4785f0f9663f6e1885d348893dcb95bb6fcc69a4b",
       "request_conditions": [
         "Session only, current full studio visibility and same-user full private chat; deny API keys and MCP.",
         "Mutations require CSRF. Candidate bytes have no route. Output is authenticated JSON only, private/no-store/nosniff.",
         "Current source-policy and exact persisted lineage checks at preparation, completion and every prepared-content delivery."
       ],
-      "adapter_sha256": "c0608888f045bacfdc5b8331bc45a9dabf052fe4d16ddd21793bcc9a74bf100d",
+      "adapter_sha256": "49c6a4566fd5e095df853e746b1f0a2ba8ef16080b23f35dfdeb8c8e73be7c09",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -26196,6 +26196,71 @@
       "conditional_roles": {}
     },
     {
+      "id": "route-report-chat",
+      "pattern": "s/<slug:org_slug>/<slug:studio_slug>/api/assistant/reports/<str:slug>/chat",
+      "name": "studio-assistant-report-chat",
+      "view": "apps.assistant.context_views.report_chat",
+      "first_party": true,
+      "case": "C21",
+      "shard": "L5",
+      "allowed_roles": [
+        "developer",
+        "group-admin",
+        "group-member",
+        "operator",
+        "org-admin",
+        "studio-admin"
+      ],
+      "denied_roles": [
+        "anonymous",
+        "cross-org",
+        "group-selected",
+        "impersonated",
+        "inactive",
+        "private-viewer",
+        "revoked",
+        "viewer",
+        "viewer-full"
+      ],
+      "role_policy": "studio-full-developer-report-source-session-only",
+      "seeded_parameters": {
+        "org_slug": {
+          "value": "alpha"
+        },
+        "studio_slug": {
+          "value": "studio-0"
+        },
+        "slug": {
+          "value": "player-overview"
+        }
+      },
+      "disposition": "non-UI API/asset",
+      "scenarios": [
+        {
+          "method": "GET",
+          "action": null,
+          "planned_node_id": "apps/assistant/tests/test_report_chat_entry.py::test_report_chat_permissions_and_attachment",
+          "verification": "pending"
+        },
+        {
+          "method": "POST",
+          "action": null,
+          "planned_node_id": "apps/assistant/tests/test_report_chat_entry.py::test_report_chat_permissions_and_attachment",
+          "verification": "pending"
+        }
+      ],
+      "verification": "pending",
+      "verified_node_ids": [],
+      "source_sha256": "7ab7f7efe75174b3797ba19b07f749848bd2ad2690b6524f878dac6ffc5598b5",
+      "request_conditions": [
+        "Cookie session, CSRF for POST, full studio developer access, current report visibility and enabled report source and actions. Impersonation is rejected.",
+        "GET checks eligibility. POST admits an owned workspace and attaches only an authorized published report reference."
+      ],
+      "adapter_sha256": "699d9872f8d67f5373fa843aa8ca6749331af9779bc574ab29ead3afaa272509",
+      "principal_parameter_overrides": {},
+      "conditional_roles": {}
+    },
+    {
       "id": "route-400",
       "pattern": "s/<slug:org_slug>/<slug:studio_slug>/api/assistant/reports/<int:report_id>/regenerate",
       "name": "assistant-regeneration-handoff",
@@ -26246,12 +26311,12 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "440d7febacf883c16e57af7b09d5cd4145d8a7e11a9da118645699f05daa40b9",
+      "source_sha256": "baef6befd5af9619916f0f33bf422d1111c7e6fd1384a47443872473d9a1d1b3",
       "request_conditions": [
         "Cookie session, CSRF for POST, current full-studio role, owned conversation and no impersonation. Current source/action/access and expected receipt evidence are rechecked by native services.",
         "Read handlers never dispatch, recover or retry mutations. Import admits only bounded read-only repository source; no execution, model, query or Git write. Replacement requires fresh schema-4 exact-file consent and separate browser approval."
       ],
-      "adapter_sha256": "440d7febacf883c16e57af7b09d5cd4145d8a7e11a9da118645699f05daa40b9",
+      "adapter_sha256": "baef6befd5af9619916f0f33bf422d1111c7e6fd1384a47443872473d9a1d1b3",
       "principal_parameter_overrides": {},
       "conditional_roles": {}
     },

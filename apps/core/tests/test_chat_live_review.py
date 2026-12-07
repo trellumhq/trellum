@@ -148,8 +148,12 @@ def test_real_tools_enforce_scope_and_current_authorization(seeded, monkeypatch,
     names = {s['name'] for s in box.schemas}
     if purpose == 'workspace':
         assert profile.READS <= names
-        assert SOURCE_NAMES <= names
-        assert AUTHORING_NAMES <= names
+        assert SOURCE_NAMES & names == SOURCE_NAMES - {'compare_source_periods'}
+        assert AUTHORING_NAMES & names == AUTHORING_NAMES - {'save_private_table_report'}
+        with monkeypatch.context() as pilot:
+            pilot.setattr(box, 'grounded_chat_enabled', True, raising=False)
+            pilot.setattr(box, 'workspace_source_first', True, raising=False)
+            assert (SOURCE_NAMES | AUTHORING_NAMES) <= {schema['name'] for schema in box.schemas}
     else:
         assert names == profile.READS
         assert not (SOURCE_NAMES & names)

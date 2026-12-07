@@ -1,10 +1,29 @@
 # The AI assistant
 
-Open **Chat** in the studio navigation to ask questions about reports and
-authorized data in a full-page conversation. Chat is available to users with
+The assistant focuses on business analysis, data, reports and Trellum workflows.
+It can respond to greetings and a brief requested joke. Its instructions direct
+unrelated substantive questions back to analysis and reporting. For example,
+analyzing a veterinary practice's revenue fits that role, while advice about
+treating a pet falls outside it. This guidance depends on the model following
+its instructions. Source access and tool permissions are enforced separately.
+
+Open **Chat** in the studio navigation to ask questions about your connected
+data sources. For example, “How is revenue?” uses the sources you have
+permission to query. In the Chat pilot, source-backed answers lead with a short
+explanation. A period comparison gives the date ranges, values and change.
+Ask for a table or raw query results to see the returned rows directly. Ask
+about a particular report or attach it to work with its published figures. Chat is available to users with
 full studio access. The contextual AI assistant panel remains available on
 other studio pages and reports; people with access to selected reports keep
 their report-bound assistant.
+
+**Viewers** can ask about reports and source data they are authorized to read
+and see tables and charts inline in Chat. Full studio access opens the
+workspace. Direct data-source queries still require an explicit source grant.
+Creating, editing, copying, building, keeping, or publishing a saved report
+requires developer access or higher. If you ask for a saved report as a Viewer,
+Chat can still answer the data question inline and explain the role needed to
+save or publish it.
 
 Conversations are private to the person who started them. The conversation list
 shows 25 chats per page and searches titles as you type. Choose **New chat** to
@@ -27,19 +46,21 @@ anywhere until someone deliberately configures it.
 
 ## What it can and cannot do
 
-**It reads built report output.** When a report runs, it publishes its data
-alongside its charts. The assistant reads that published data — filters it,
-aggregates it, and quotes the result. It is the same data anyone with access
-to the report can already see, reached a different way.
-
 **It can explore explicitly authorized PostgreSQL sources.** In a studio
 conversation, it can discover permitted tables, inspect their columns, and run
 read-only analytical queries, including joins and aggregations. An administrator
 must first grant named users or groups access to explicit schema-qualified
 relations. Report visibility and administrator status do not grant this access.
-Queries run as durable worker jobs; the panel waits and resumes the conversation
-automatically. You can cancel a pending read. Report-bound conversations continue
+Queries run as durable worker jobs. Accepted source-backed questions continue
+when you leave the page; return to the conversation to see the saved reply.
+You can stop a pending reply. Report-bound conversations continue
 to use their report's published data.
+
+**It reads published reports on request.** Ask what a particular report
+shows or select it under **Add context**. The assistant can filter and
+aggregate the data published with that report. Developers with authoring
+access can also create a report from source results or edit an existing
+private draft.
 
 Source results include the executed SQL, execution time, returned table and
 truncation indicator. They are labeled exploratory: a successful query does not
@@ -47,12 +68,10 @@ prove that its calculation matches the business meaning of your question.
 Changes to a grant or its source configuration invalidate earlier source evidence
 in a conversation. Start a new conversation with the current permissions.
 
-**It cannot change anything on its own.** Its read operations inspect built
-reports, report documentation and accessible alerts: no creating reports, no
-editing them, no changing settings, no running builds. An organization admin can let it
-*propose* a short list of portal actions — configure or test a data source,
-build a report, publish repository changes, set up an alert — and each one
-waits for a person to approve it in the panel. It never edits the repository. See
+**Shared portal actions require approval.** An organization admin can let the
+assistant propose actions such as configuring or testing a data source, building
+a shared report, publishing repository changes, or setting up an alert. Each
+proposal waits for a person to approve it in the panel. See
 [Actions and approval](#actions-and-approval).
 
 Ask it to find an alert by report name, report slug or rule name. It returns
@@ -104,6 +123,95 @@ The result tables come from executed reads; the model's explanation can still be
 query, filters, dates, metric definition and any truncation before relying on an
 answer. There is no guarantee that every question receives a correct answer.
 
+## Single-query tables in pilot organizations
+
+An operator can enable this path for selected organizations by setting
+`TRELLUM_GROUNDED_CHAT_ORGS` to a comma-separated list of organization IDs.
+The default list is empty. Restart the portal processes after changing the
+setting. New turns use the current selection and resumed turns keep their
+original selection.
+
+For a question that one report or approved metric query can answer, Chat can
+return a table in the same model call that requests the data. The portal checks
+the requested query parameters against the executed scope and renders the
+selected columns from the returned rows. The source and filters appear below
+the result. If an optional chart cannot represent those cells, the table is
+still available. Questions that require several sources or additional
+interpretation can use the full analytical review.
+
+An eligible report result can also be presented after the query finishes.
+Trellum binds the columns and execution details to the current question. For
+a direct PostgreSQL read in workspace Chat, the worker can return the
+completed rows as an exploratory table. The portal rechecks the source grant
+and the saved query result before showing the table.
+
+For an unfiltered sum from one PostgreSQL table, Chat can compare two
+adjacent periods of the same length. The result gives both date ranges,
+totals and the difference. Percentage change is shown when the earlier
+total is positive. Unless you supply an end date, the comparison ends on
+the latest date in the source.
+
+For example, ask “Compare actual net sales by channel in the warehouse with
+the targets in the connected spreadsheet for the same week.” In the pilot,
+Chat can compare a PostgreSQL result with a separately authorized tabular
+result. Each needs one row per key, matching dates and compatible additive
+measures and units. The workspace matches the returned keys and calculates
+actual minus target. It reports the overall gap and identifies the largest
+shortfall, including ties. A matching set of returned keys does not establish that
+an upstream filter includes the entire business. Register a local data file
+as a governed source and grant access before referring to it in workspace Chat.
+
+To ask about a particular PostgreSQL connection, select it under **Add context**
+in workspace Chat. When the connection is the only attachment, report and
+metric queries are hidden and PostgreSQL reads use that connection for the
+current question.
+
+Operators can match the request ID in AI insights to the
+`grounded_chat.provider_call` and `grounded_chat.table_ready` server log
+records. The former reports duration and provider-reported token counts for
+each attempt. The latter records elapsed time just before the server sends
+the accepted table to the browser. Both use metadata only.
+
+In workspace Chat, an authorized author can ask “Turn that into a report”
+after receiving a complete PostgreSQL table or a report-query table. With
+private builds and previews enabled, select **Open report** to see the draft.
+Ask “Rename this report” with a new title or “Add a bar chart” to edit the same
+draft. A PostgreSQL draft retains the authorized query result. A draft based
+on a published report retains its reviewed snapshot. Source permissions and
+data retention still apply when opening or building the draft.
+Publishing a report requires an eligible source that can be shared with the
+intended audience.
+
+### Editing an existing report
+
+Developers with report-source access can choose **Options → Open in Chat** on
+a report. The workspace carries that report into the new private conversation.
+For eligible native reports, import the source and attach the private draft.
+For repository-built reports, the attachment lets Chat inspect the published
+data and source. Integrate layout and source edits through the studio repository.
+
+In pilot organizations, a private chart can use a complete, unchunked dataset
+from an accessible published report. Chat can carry the required columns into
+a private snapshot and preserve interactive filters. A return-rate chart uses
+the sum of returned orders divided by the sum of orders for the selected
+filters. Opening and building the snapshot rechecks access to its report and
+the exact saved build. Changed, removed or unavailable source output requires
+a fresh snapshot. The resulting private chart uses the saved reporting data.
+
+Choose the starting point that matches the change:
+
+| Starting point | What Chat edits |
+|---|---|
+| A report already built in your private workspace | Ask for the change in its conversation or attach the draft. A successful edit builds a new revision of the same private work. |
+| A published native report offering **Edit in Chat** | Import its verified source into a private draft, choose **Open in Chat**, then **Attach private draft**. Ask for the change and inspect the new preview. The published report remains available to its readers throughout. |
+| A table returned from a published report | “Turn that table into a report” creates a private snapshot of the returned values. It starts with the table, not the original report layout. |
+| A repository-managed report without a verified source import | Edit its project files using your coding agent, review the changes in Git, and use your studio’s normal publication workflow. |
+
+Editing a private copy and updating a published report are separate operations.
+To change repository-backed source for readers, review and integrate the source
+changes in the studio repository. Recovery of an expired native report has its
+own regeneration and approval flow.
+
 ## Approved metric calculations
 
 Reports can opt into an **Approved calculation** path by publishing explicit
@@ -140,6 +248,11 @@ role/database creators, replication roles and identities with write privileges
 on application tables. PostgreSQL row-level security remains applicable to the
 source login. A shared login does not automatically implement per-portal-user
 row policies; use suitably restricted sources and grants for those audiences.
+
+When Chat finds a discoverable source you cannot read, choose **Configure AI access**
+if you can manage its access policy, or **Request access** to ask an administrator.
+Administrator roles still require explicit AI access grants. Shared sources require
+both organization policy coverage and a studio grant.
 
 Grant explicit `schema.table` relations and named users or groups in source
 access settings. Enabling this access authorizes sending those relations' schema
@@ -626,6 +739,15 @@ uses fixed package guidance and saves an immutable private revision. Saving sour
 it. Keep, discard, sharing and publication are separate explicit actions; source
 tools cannot perform them. API keys, MCP and selected-report conversations cannot
 use these private tools.
+
+Ask for a separate copy of a saved private Python report in the same workspace
+conversation to preserve its charts, data inputs and filter definitions with a
+new title. To repair an existing copy, identify it as the destination and name
+the private report it should match. Chat saves a revision on that destination.
+You can name the source report's kept revision even after a newer draft is saved.
+For a repair, Chat uses the destination's latest revision. Both reports must be
+accessible to the same author.
+
 Plain retained source remains readable by its current owner with full studio
 access when an AI provider is unavailable. Source-bearing revisions additionally
 require the original governed source-read evidence and its current disclosure

@@ -348,11 +348,11 @@ class TestDeadline:
         from types import SimpleNamespace
 
         from django.db import connections
-        from apps.assistant import tools, views
+        from apps.assistant import chat_turn, tools
 
         settings.ASSISTANT_TURN_DEADLINE_S = 1
         clock = [100.0]
-        monkeypatch.setattr(views, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+        monkeypatch.setattr(chat_turn, "time", SimpleNamespace(monotonic=lambda: clock[0]))
         entered, release, finished = Event(), Event(), Event()
 
         def slow_tool(self, name, args):
@@ -499,6 +499,7 @@ class TestGuards:
         make_assistant_config(org, enabled=False)
         resp = post_message(login(viewer), prefix, session)
         assert resp.status_code == 503
+        assert resp.json()["code"] == "unavailable"
         assert "disabled" in resp.json()["error"]
 
     def test_budget_cap_blocks_the_turn_402(
@@ -641,6 +642,53 @@ class TestGuards:
         second_msgs = calls[-1]["messages"]
         last_user = next(m for m in reversed(second_msgs) if m.get("role") == "user")
         assert "Replying directly to earlier assistant message #1" in str(last_user.get("content"))
+        assert "SPOOFED" not in str(last_user.get("content"))
+        assert '"chart":' not in str(last_user.get("content"))
+
+    def test_selected_inline_chart_refinement_reaches_provider(
+        self, login, viewer, prefix, session, assistant_config, fake_llm
+    ):
+        from trellum.preview import build_inline_chart
+
+        title = "Net revenue by reporting week"
+        columns = ["week", "net_revenue"]
+        rows = [["2026-11-16", 760], ["2026-11-23", 940]]
+        spec = {"title": title, "x": "week", "y": ["net_revenue"], "value_format": "currency", "currency": "EUR"}
+        selected = build_inline_chart(dict(spec, type="bar"), columns, rows)
+        sibling = build_inline_chart(dict(spec, type="line", subtitle="Sibling chart"), columns, rows)
+        session.state["transcript"] = [
+            {"role": "user", "content": "How was revenue?"},
+            {"role": "assistant", "_internal": True, "content": [{"type": "text", "text": "Internal draft"}]},
+            {"role": "assistant", "content": [
+                {"type": "text", "text": "Earlier note"},
+                {"type": "text", "text": "Previous revenue explanation"},
+            ], "charts": [selected, sibling]},
+        ]
+        session.save(update_fields=["state"])
+
+        calls = fake_llm(FakeResponse([ToolUseBlock("finish", "submit_answer", {"mode": "limitation"})], "tool_use"))
+        message = "can we make this a bit more informational?"
+        resp = post_message(login(viewer), prefix, session, text=message, reply_to={
+            "index": 1, "chart_index": 0, "excerpt": "Forged excerpt", "chart": {"title": "Forged chart"},
+        })
+        assert resp.status_code == 200
+        assert "done" in dict(frames(resp))
+        assert len(calls) == 1
+        sent = calls[0]["messages"][-1]["content"][0]["text"]
+        data = json.loads(sent.split('<data source="reply-target">', 1)[1].split("</data>", 1)[0])
+        assert sent.startswith(message + "\n")
+        assert "Replying directly to earlier assistant message #2" in sent
+        assert "Forged" not in sent and "Sibling chart" not in sent
+        assert data["excerpt"] == f'Chart "{title}" (bar)'
+        assert data["chart"] == {k: v for k, v in selected.items() if k not in {"paletteDark", "paletteLight"}}
+        prompt = "\n".join(block["text"] for block in calls[0]["system"])
+        assert "return a revised inline chart via submit_answer" in prompt
+        assert "revise the visual only if requested" in prompt
+
+        session.refresh_from_db()
+        saved = session.visible_transcript[-2]
+        assert saved["content"] == message
+        assert saved["reply_to"] == {"index": 1, "chart_index": 0, "excerpt": data["excerpt"]}
 
     def test_other_users_session_404(self, login, other_viewer, prefix, session, assistant_config):
         assert post_message(login(other_viewer), prefix, session).status_code == 404
@@ -659,11 +707,11 @@ class TestAuditRegressions:
         from threading import Event
         from types import SimpleNamespace
         from django.db import connections
-        from apps.assistant import tools, views
+        from apps.assistant import chat_turn, tools
 
         settings.ASSISTANT_TURN_DEADLINE_S = 1
         clock = [100.0]
-        monkeypatch.setattr(views, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+        monkeypatch.setattr(chat_turn, "time", SimpleNamespace(monotonic=lambda: clock[0]))
         entered, release, finished = Event(), Event(), Event()
         orig_execute = tools.AssistantToolbox.execute
 
@@ -697,7 +745,7 @@ class TestAuditRegressions:
         follow = post_message(client, prefix, session, text="Try again")
         assert follow.status_code == 200
         follow_events = frames(follow)
-        assert any(name == "done" for name, _ in follow_events)
+        assert any(name == "done" for name, _ in follow_events), follow_events
 
     def test_multitool_batch_cancel_after_first_tool_heals_unanswered_call(
         self, login, viewer, prefix, session, assistant_config, fake_llm, settings, monkeypatch, report_row
@@ -705,11 +753,11 @@ class TestAuditRegressions:
         from threading import Event
         from types import SimpleNamespace
         from django.db import connections
-        from apps.assistant import tools, views
+        from apps.assistant import chat_turn, tools
 
         settings.ASSISTANT_TURN_DEADLINE_S = 1
         clock = [100.0]
-        monkeypatch.setattr(views, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+        monkeypatch.setattr(chat_turn, "time", SimpleNamespace(monotonic=lambda: clock[0]))
         release, finished = Event(), Event()
         orig_execute = tools.AssistantToolbox.execute
         count = [0]
@@ -748,7 +796,7 @@ class TestAuditRegressions:
         follow = post_message(client, prefix, session, text="Continue")
         assert follow.status_code == 200
         follow_events = frames(follow)
-        assert any(name == "done" for name, _ in follow_events)
+        assert any(name == "done" for name, _ in follow_events), follow_events
 
     def test_turns_release_removes_claim_and_provider_reservations(self, session):
         from apps.assistant import storage, turns
