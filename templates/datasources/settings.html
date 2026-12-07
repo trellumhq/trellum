@@ -22,7 +22,6 @@
   <div class="page-head-row">
     <h1>Data sources</h1>
     <span class="spacer"></span>
-    <a class="ui-btn ghost" data-console-nav href="/s/{{ org.slug }}/{{ studio.slug }}/settings/assistant/sources">AI source access</a>
     <a class="ui-btn primary" data-console-nav href="/s/{{ org.slug }}/{{ studio.slug }}/settings/datasources/new">Add data source</a>
   </div>
   <p class="muted page-sub">{% if has_repo %}Declared by your repository at
@@ -33,6 +32,19 @@
     <a data-console-nav href="/orgs/{{ org.slug }}/settings/datasources">Organization settings</a>.
     Credentials are stored encrypted and injected only into report builds.</p>
 </header>
+{% endif %}
+
+{% if not org_page %}
+<section class="ui-panel" aria-labelledby="datasource-ai-title">
+  <div class="page-head-row">
+    <div>
+      <h2 id="datasource-ai-title" style="margin:0 0 4px">AI access to source data</h2>
+      <p class="muted" style="margin:0">Choose which sources AI can read and who can use them.</p>
+    </div>
+    <span class="spacer"></span>
+    <a class="ui-btn primary" data-console-nav href="/s/{{ org.slug }}/{{ studio.slug }}/settings/assistant/sources">Manage AI access</a>
+  </div>
+</section>
 {% endif %}
 
 {% if banner %}
@@ -160,6 +172,9 @@
       {% else %}
         <span class="muted">{{ row.ai_label }}</span>
       {% endif %}
+      {% if row.ai_url %}
+      <div><a class="ui-btn" data-ds-ai-access data-console-nav href="{{ row.ai_url }}" aria-label="Manage AI access for {{ row.name }}">AI access <span aria-hidden="true">→</span></a></div>
+      {% endif %}
     </td>
     <td class="ui-row-actions ds-actions" data-label="Actions">
       {% if row.state.state == "needs_credentials" and row.configurable %}
@@ -169,9 +184,6 @@
       {% else %}
         <button type="button" class="ui-btn ghost" data-ds-more popovertarget="ds-actions-{{ forloop.counter }}" aria-expanded="false" aria-controls="ds-actions-{{ forloop.counter }}" aria-label="More actions for {{ row.name }}">More <span aria-hidden="true">⋯</span></button>
         <div id="ds-actions-{{ forloop.counter }}" class="ds-action-menu" data-ds-action-menu popover role="group" aria-label="Actions for {{ row.name }}">
-        {% if row.ai_url %}
-        <a class="ui-btn ghost" data-ds-ai-access data-console-nav href="{{ row.ai_url }}">AI access</a>
-        {% endif %}
         {% if row.download_url %}
         <a class="ui-btn ghost" data-ds-download href="{{ row.download_url }}">Download</a>
         {% endif %}
