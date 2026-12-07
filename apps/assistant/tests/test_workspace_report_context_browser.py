@@ -296,3 +296,49 @@ def test_report_revoked_after_lookup_preserves_composer_draft(author_workspace_b
     expect(draft).to_have_value("Add a new regional chart to this report")
     expect(page.locator("#assistantSystemStatus")).to_contain_text("unavailable or changed")
     assert turns == [] and errors == []
+
+
+@pytest.mark.parametrize('denied', [False, True])
+def test_clarification_answer_uses_visible_report_and_retains_rejected_draft(
+    author_workspace_browser, fast_renderer, monkeypatch, fake_llm, denied,
+):
+    page, base, old, _, errors = author_workspace_browser
+    OrgAssistantConfig.objects.filter(org=old.org).update(actions_enabled=True)
+    _, (one, two) = prepare_source_reports(old, 'First report', 'Second report')
+    old.state['transcript'] = [{'role': 'assistant', 'content': [{'type': 'text', 'text': 'Which orientation?'}],
+        'clarification': {'fields': ['chart'], 'questions': [{'id': 'orientation', 'question': 'Which orientation?',
+            'options': [{'label': 'Horizontal'}, {'label': 'Vertical'}]}]}}]
+    old.save(update_fields=['state'])
+    monkeypatch.setattr(llm, 'stream_turn', REAL_STREAM)
+    calls = fake_llm(FakeResponse([ToolUseBlock('finish', 'submit_answer', {
+        'mode': 'help', 'text': 'The second report is selected.',
+    })], 'tool_use'))
+    page.goto(base + f'/chat?conversation={old.pk}&work={one[0].pk}')
+    expect(page.locator('#privateReportFrame iframe[title^="First report"]')).to_be_visible()
+    choose(page, two)
+    expect(page.locator('#privateReportFrame iframe[title^="Second report"]')).to_be_visible()
+    page.locator('#privateReportChat').click()
+    dock = page.locator('#assistantClarify')
+    expect(dock).to_be_visible()
+    draft = page.locator('#assistantInput')
+    sent = []
+    page.on('request', lambda request: sent.append(request) if request.method == 'POST' and request.url.endswith('/message') else None)
+    if denied:
+        draft.fill('Horizontal, with labels')
+        page.route('**/assistant/context?*', lambda route: route.fulfill(status=403, json={}), times=1)
+        page.locator('#assistantSend').click()
+        expect(page.locator('#assistantSystemStatus')).to_contain_text('context is unavailable')
+        expect(draft).to_have_value('Horizontal, with labels')
+        expect(dock).to_be_visible()
+        assert sent == [] and calls == []
+    else:
+        dock.get_by_role('radio', name='A Horizontal').click()
+        with page.expect_request(lambda request: request.method == 'POST' and request.url.endswith('/message')) as request:
+            page.locator('#assistantSend').click()
+        body = request.value.post_data_json
+        assert body['message'] == 'Horizontal'
+        assert body['active_report']['revision'] == str(two[1].pk)
+        expect(page.locator('#assistantMessages')).to_contain_text('The second report is selected.')
+        schema = next(row['input_schema'] for row in calls[0]['tools'] if row['name'] == 'append_private_source')
+        assert schema['properties']['work_id']['enum'] == [str(two[0].pk)]
+    assert WorkRevision.objects.count() == 2 and errors == []

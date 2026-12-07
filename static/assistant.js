@@ -2760,10 +2760,7 @@
             return [st.questions.length > 1 && question.header ? question.header + ': ' + value : value];
         });
         if (!lines.length) return;
-        clearClarify();
-        input().value = '';
-        input().dispatchEvent(new Event('input'));
-        sendText(lines.join('\n'));
+        return sendDraft(false, { text: lines.join('\n'), state: st, snapshot: JSON.stringify(st) });
     }
 
     function renderClarify() {
@@ -3368,17 +3365,19 @@
         autosize();
     }
 
-    function sendDraft(fromEnter) {
+    function sendDraft(fromEnter, clarification) {
         if (sessionLoading || decisionPending || busy || _source || activeReportSend || !available) return false;
-        if (_clarifyState && !_clarifyState.needsReport) { sendClarification(fromEnter === true); return; }
-        var text = input().value.trim();
+        if (_clarifyState && !_clarifyState.needsReport && !clarification) return sendClarification(fromEnter === true);
+        var draftText = input().value.trim();
+        var text = clarification ? clarification.text : draftText;
         if (!text) return false;
         var queuedRefs = contextRefs.filter(function (ref) { return ref.queuedOrigin; });
         var queued = queuedRefs.length > 0;
         var report = !queued && workspaceUI && workspaceUI.reportContext();
         function submit(ref) {
+            if (clarification) clearClarify();
             clearSentDraft(queued);
-            sendText(text, { useReply: true, activeReport: ref, queuedRefs: queuedRefs });
+            sendText(text, { useReply: !clarification, activeReport: ref, queuedRefs: queuedRefs });
         }
         if (!report) { submit(); return true; }
         if (!report.revision) {
@@ -3389,7 +3388,8 @@
         activeReportSend = workReference(report.work, report.revision, report.label, null, report.current,
             { attach: false, report: true }).then(function (ref) {
             if (!report.current() || sid !== sessionId || decisionPending || busy || _source || sessionLoading || !available ||
-                input().value.trim() !== text || JSON.stringify(contextRefs) !== refs) return;
+                input().value.trim() !== draftText || JSON.stringify(contextRefs) !== refs ||
+                (clarification && (_clarifyState !== clarification.state || JSON.stringify(_clarifyState) !== clarification.snapshot))) return;
             // The authorized open report supersedes plain chips for the same work.
             var nextRefs = contextRefs.map(function (item) {
                 if (item.kind !== ref.kind || item.id !== ref.id || item.chart || item.queuedOrigin ||

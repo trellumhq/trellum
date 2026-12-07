@@ -28,6 +28,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed
 
+- Clarification replies use the authorized visible report revision and preserve answers when report context cannot be resolved.
+
 - Replacing an exact private preview updates its saved link. Chat attachment controls wait for conversation restoration before accepting changes.
 
 - If AI availability changes during an open-report lookup, Chat preserves the unsent draft.
