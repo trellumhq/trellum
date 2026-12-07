@@ -7,10 +7,6 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
-### Fixed
-
-- Operations preserves keyboard focus on the Upload control during a data source refresh.
-
 ## [0.14.0] — 2026-12-07
 
 ### Added
@@ -31,6 +27,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - The previous-release schema check runs two parallel browser shards and a separate Docker host lane, each with its own upgraded database.
 
 ### Fixed
+
+- Operations preserves keyboard focus on the Upload control during a data source refresh.
 
 - The integration harness uses Docker-assigned ports for managed S3 emulators and tears down selected profiles after successful or failed startup.
 
