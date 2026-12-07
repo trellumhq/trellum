@@ -165,7 +165,7 @@ def test_ssh_and_connector_changes_fail_closed(source_context):
     DataSource.objects.filter(pk=grant.datasource_id).update(config={"ssh_host": "blocked.invalid"})
     with pytest.raises(PermissionDenied):
         resolve(source_context)
-    DataSource.objects.filter(pk=grant.datasource_id).update(config={}, type="mysql")
+    DataSource.objects.filter(pk=grant.datasource_id).update(config={}, type="secret")
     with pytest.raises(PermissionDenied):
         resolve(source_context)
 

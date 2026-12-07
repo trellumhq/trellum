@@ -12,6 +12,8 @@ from django.db.models.signals import m2m_changed
 from django.dispatch import receiver
 from django.utils import timezone
 
+from trellum.data.assistant_sql import SQL_TYPES as SQL_SOURCE_TYPES
+
 MAX_RELATIONS = 100
 MAX_PRINCIPALS = 500
 RELATION = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,62}\.[A-Za-z_][A-Za-z0-9_]{0,62}\Z")
@@ -30,7 +32,7 @@ def validate_relations(value):
 
 
 TABULAR_TYPES = ("file", "google_sheets", "onedrive")
-SUPPORTED_ASSISTANT_TYPES = ("postgres", "http_api", *TABULAR_TYPES)
+SUPPORTED_ASSISTANT_TYPES = (*SQL_SOURCE_TYPES, "http_api", *TABULAR_TYPES)
 
 
 def validate_api_paths(value):
@@ -75,9 +77,15 @@ def validate_source_eligible(ds, *, studio=None, declaration=_UNSET):
 
     decl = declaration_for(ds, studio=studio) if declaration is _UNSET else declaration
     fields = effective_fields(decl, ds)
-    if ds.type == "postgres":
+    if ds.type in SQL_SOURCE_TYPES:
         if any(fields.get(k) for k in fields if k.startswith("ssh_")):
-            raise ValidationError("Only direct PostgreSQL sources without SSH support assistant reads.")
+            raise ValidationError("Chat SQL reads require a direct connection; SSH-tunneled reads are not available.")
+        if ds.type in ("sqlite", "duckdb") and not str(fields.get("path") or "").strip():
+            raise ValidationError("Configure the database file path on this connection first.")
+        if ds.type == "bigquery" and not str(fields.get("credentials_json") or "").strip():
+            raise ValidationError("BigQuery Chat reads require explicit service-account credentials JSON.")
+        if ds.type == "bigquery" and not str(fields.get("schema") or "").strip():
+            raise ValidationError("Set the BigQuery Dataset on this connection before enabling Chat reads.")
     elif ds.type == "http_api":
         from trellum.data.assistant_http_api import (
             ApiRequestRejected,
@@ -118,7 +126,7 @@ def validate_source_eligible(ds, *, studio=None, declaration=_UNSET):
             except TabularRequestRejected as exc:
                 raise ValidationError(str(exc)) from None
     else:
-        raise ValidationError("Only direct PostgreSQL, HTTP API, file, Google Sheets, and OneDrive sources support assistant reads.")
+        raise ValidationError("This source stores a value or asset rather than a Chat-readable dataset.")
 
 
 def is_source_eligible(ds, *, studio=None, declaration=_UNSET) -> bool:
@@ -130,7 +138,7 @@ def is_source_eligible(ds, *, studio=None, declaration=_UNSET) -> bool:
 
             decl = declaration_for(ds, studio=studio)
         validate_source_eligible(ds, studio=studio, declaration=decl)
-        if ds.type == "file":
+        if ds.type in ("file", "sqlite", "duckdb"):
             from apps.datasources.materialize import resolve_path
             from apps.datasources.status import effective_fields
 

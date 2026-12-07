@@ -7,6 +7,15 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- AI settings includes organization and studio source data access, with every connection listed and its Chat setup requirements explained. Administrators can open the same settings from Chat access cards.
+- Chat can run bounded, read-only analytical SQL through MySQL, Vertica, ClickHouse, SQL Server, Redshift, Trino, Databricks, Snowflake, BigQuery, SQLite and DuckDB connections, using connector-specific authorization and SQL dialect checks.
+
+### Fixed
+
+- Gemini tool conversations preserve signed function-call metadata across settings tests, streamed replies and worker continuations.
+
 ## [0.14.0] — 2026-12-07
 
 ### Added

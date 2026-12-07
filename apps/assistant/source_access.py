@@ -9,12 +9,12 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db.models import Exists, OuterRef, Prefetch, Q
-from django.urls import reverse
 
 from apps.assistant.models import AssistantSession, OrgSourcePolicy, SourceAccessRequest, SourceReadGrant
 from apps.assistant.source_models import (
     MAX_PRINCIPALS,
     SUPPORTED_ASSISTANT_TYPES,
+    SQL_SOURCE_TYPES,
     TABULAR_TYPES,
     is_source_eligible,
     source_wildcard_targets,
@@ -260,7 +260,7 @@ def policy_fingerprint(grant):
 
 def supported_sources_queryset(studio):
     """Effective studio/org DataSources of assistant-supported types without SSH tunnels."""
-    return effective_bindings(studio).filter((Q(type="postgres") & no_ssh_q()) | Q(type__in=("http_api", *TABULAR_TYPES)))
+    return effective_bindings(studio).filter((Q(type__in=SQL_SOURCE_TYPES) & no_ssh_q()) | Q(type__in=("http_api", *TABULAR_TYPES)))
 
 
 def actor_has_source_grant(studio, actor, datasource) -> bool:
@@ -304,14 +304,12 @@ def org_covered_source_ids(studio, actor, datasource_ids) -> set[int]:
 def source_configure_url(studio, datasource, access, approver_role: str) -> str:
     if access.role != roles.ADMIN or not access.full:
         return ""
-    org_kwargs = {"org_slug": studio.org.slug}
     if datasource.studio_id is None and access.is_org_admin:
-        return reverse("org-datasource-edit", kwargs={**org_kwargs, "name": datasource.name}) + "#ai-access"
-    studio_kwargs = {**org_kwargs, "studio_slug": studio.slug}
+        return f"/orgs/{studio.org.slug}/settings/assistant/sources?source={datasource.pk}"
     if datasource.studio_id == studio.pk:
-        return reverse("studio-datasource-edit", kwargs={**studio_kwargs, "name": datasource.name}) + "#ai-access"
+        return f"/s/{studio.org.slug}/{studio.slug}/settings/assistant/sources?source={datasource.pk}"
     if approver_role == "studio_admin":
-        return reverse("studio-assistant-source-grants", kwargs=studio_kwargs) + f"?source={datasource.pk}"
+        return f"/s/{studio.org.slug}/{studio.slug}/settings/assistant/sources?source={datasource.pk}"
     return ""
 
 

@@ -1,4 +1,4 @@
-"""Display the bounded worker result of one authorized PostgreSQL read."""
+"""Display the bounded worker result of one authorized SQL read."""
 from decimal import Decimal
 
 from django.core.exceptions import PermissionDenied
@@ -129,11 +129,11 @@ def submission(args, state, toolbox):
     # authorized worker payload is rendered. Scope and selection remain binding.
     if (len(answer_review.encoded(args).encode()) > answer_review.MAX_BYTES
             or set(args) - {"mode", "tool_result_id", "columns", "text", "rows"} or not available(state)):
-        raise ValueError("Use one complete PostgreSQL query result with at most sixteen columns.")
+        raise ValueError("Use one complete SQL query result with at most sixteen columns.")
     entry = current_entry(state)
     ref = answer_review.reference(entry)
     if args.get("tool_result_id", ref["tool_result_id"]) != ref["tool_result_id"]:
-        raise ValueError("Use the completed PostgreSQL query from this question.")
+        raise ValueError("Use the completed SQL query from this question.")
     if "columns" in args and args["columns"] != entry["provenance"]["columns"]:
         raise ValueError("Use the returned SQL columns in their original order, or omit columns.")
     job = recheck(toolbox, ref)

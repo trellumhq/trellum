@@ -91,6 +91,18 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends git curl bubblewrap util-linux \
     && rm -rf /var/lib/apt/lists/*
 
+# The Chat SQL Server client requires Driver 18's verified TLS; the framework's
+# existing pymssql connector remains independent of this portal-only dependency.
+RUN . /etc/os-release \
+    && curl --fail --silent --show-error --location \
+       "https://packages.microsoft.com/config/debian/${VERSION_ID%%.*}/packages-microsoft-prod.deb" \
+       --output /tmp/packages-microsoft-prod.deb \
+    && dpkg -i /tmp/packages-microsoft-prod.deb \
+    && rm /tmp/packages-microsoft-prod.deb \
+    && apt-get update \
+    && ACCEPT_EULA=Y apt-get install -y --no-install-recommends msodbcsql18 unixodbc \
+    && rm -rf /var/lib/apt/lists/*
+
 ARG PIP_INDEX_URL=https://pypi.org/simple
 
 # Dependency layer first, so source edits don't re-run pip.

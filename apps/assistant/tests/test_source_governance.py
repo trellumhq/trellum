@@ -340,17 +340,19 @@ def test_sse_emits_source_access_card_and_hydrates_on_reload(
     assert card["configure_url"] == ""
 
 
+@pytest.mark.parametrize("source_type", ["http_api", "vertica"])
 def test_admin_source_cards_follow_current_role_and_org_ceiling(
-    org, studio, org_admin, superuser, member, grant_studio, assistant_config, login,
+    org, studio, org_admin, superuser, member, grant_studio, assistant_config, login, source_type,
 ):
     membership = grant_studio(member, studio, roles.ADMIN)
-    config = {"base_url": "https://payments.internal.example/v1", "auth_mode": "none"}
-    local = DataSource.objects.create(studio=studio, name="local_api", type="http_api", config=config)
-    shared = DataSource.objects.create(org=org, name="shared_api", type="http_api", config=config)
+    config = ({"base_url": "https://payments.internal.example/v1", "auth_mode": "none"}
+              if source_type == "http_api" else {"host": "warehouse.invalid", "database": "commerce"})
+    local = DataSource.objects.create(studio=studio, name="local_api", type=source_type, config=config)
+    shared = DataSource.objects.create(org=org, name="shared_api", type=source_type, config=config)
     base = f"/s/{org.slug}/{studio.slug}"
-    local_url = base + "/settings/datasources/local_api/edit#ai-access"
-    org_url = f"/orgs/{org.slug}/settings/datasources/shared_api/edit#ai-access"
-    studio_grant_url = base + f"/settings/assistant-sources?source={shared.pk}"
+    local_url = base + f"/settings/assistant/sources?source={local.pk}"
+    org_url = f"/orgs/{org.slug}/settings/assistant/sources?source={shared.pk}"
+    studio_grant_url = base + f"/settings/assistant/sources?source={shared.pk}"
 
     def conversation(actor):
         return AssistantSession.objects.create(

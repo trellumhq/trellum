@@ -46,11 +46,10 @@ anywhere until someone deliberately configures it.
 
 ## What it can and cannot do
 
-**It can explore explicitly authorized PostgreSQL sources.** In a studio
+**It can explore explicitly authorized SQL sources.** In a studio
 conversation, it can discover permitted tables, inspect their columns, and run
 read-only analytical queries, including joins and aggregations. An administrator
-must first grant named users or groups access to explicit schema-qualified
-relations. Report visibility and administrator status do not grant this access.
+must first enable the connection for named users or groups in **AI settings → Source data access**. Report visibility and administrator status do not grant this access.
 Queries run as durable worker jobs. Accepted source-backed questions continue
 when you leave the page; return to the conversation to see the saved reply.
 You can stop a pending reply. Report-bound conversations continue
@@ -254,24 +253,54 @@ if you can manage its access policy, or **Request access** to ask an administrat
 Administrator roles still require explicit AI access grants. Shared sources require
 both organization policy coverage and a studio grant.
 
-Grant explicit `schema.table` relations and named users or groups in source
-access settings. Enabling this access authorizes sending those relations' schema
-and result data to the configured model provider. Review views before granting
-them: their definitions are trusted database code. The pilot supports direct
-PostgreSQL connections and ordinary scalar types. SSH tunnels, foreign tables,
-custom types and other database engines are not supported for assistant SQL.
-Remote PostgreSQL connections require verified TLS and a trusted certificate on
-the worker host. The worker needs psycopg3/libpq with bounded cancellation support.
+Open **AI settings → Source data access** in the organization or studio.
+Every effective connection appears in the selector, including connections that
+cannot supply analytical data. Select a connection to see its requirements and
+choose the people or groups allowed to use it. Enabling access permits schema
+and query results from that source to be sent to the configured model provider.
+Scalar values, API keys and images are not queryable datasets. Discoverability
+only controls whether an unauthorized person can see the source exists and ask
+for access; it does not permit reading its data.
+
+Shared organization connections require both an organization policy ceiling
+and a studio grant. Administrators must be included explicitly, just like other
+people. Existing Data sources links remain usable, but AI settings is the main
+place to configure this permission. Chat offers **Configure AI access** to an
+administrator who can manage the selected connection, or **Request access** to
+other people. Neither action silently grants access.
+
+Chat SQL supports PostgreSQL, MySQL, Vertica, ClickHouse, SQL Server, Redshift,
+Trino, Databricks, Snowflake, BigQuery, SQLite and DuckDB. Use the connection's
+SQL dialect and fully qualified table names. The dedicated period-comparison
+tool remains PostgreSQL-specific; other engines use analytical SQL for the
+same comparison. The executor checks the current source identity, allowed
+relations and read-only query shape before execution. Remote sources require
+verified TLS; SSH-tunneled Chat SQL is unavailable.
+
+| Connection | Setup for Chat reads |
+| --- | --- |
+| PostgreSQL | Dedicated nonowner reader with `CONNECT`, schema `USAGE` and `SELECT`; no administrator, bypass-RLS, replication or application write privileges. Reviewed views are supported. |
+| MySQL | Dedicated SELECT-only identity, verified TLS; schema qualification uses the configured database. |
+| Vertica | Dedicated nonowner reader with direct SELECT/USAGE grants and no custom roles or inherited privileges; verified TLS. Only base tables and native scalar columns are supported. |
+| ClickHouse | Dedicated SELECT-only identity and HTTPS; database resource limits remain necessary. |
+| SQL Server | Dedicated database reader, verified TLS and Microsoft ODBC Driver 18. The portal image includes the driver and `pyodbc`; custom worker installations must install both. Default schema is `dbo`. |
+| Redshift | Dedicated reader and verified TLS. Default schema is `public`. |
+| Trino | Explicit catalog and schema, dedicated reader and HTTPS. |
+| Databricks | Explicit Unity Catalog catalog and schema, reader token and permission to inspect effective grants and ownership. Legacy Hive metastore connections are unavailable. |
+| Snowflake | Explicit account, warehouse, database, reader credentials and read-only role. Default schema is `PUBLIC`. |
+| BigQuery | Explicit project, **Dataset** and inline service-account JSON with read access to that dataset. Worker ambient credentials and credentials files are not used. |
+| SQLite / DuckDB | Existing database file inside the source's storage directory; only base tables. External files, extensions and custom functions or macros are unavailable. |
 
 Run a runner worker to process reads. Admission allows one active read per
-conversation, four per organization and 32 across the installation. Each read
-has a ten-second execution deadline, at most 200 returned rows and 64 KiB of
-result evidence. Connection, DNS and cancellation have additional bounded grace
-periods. A question may perform up to 12 source reads across automatic resumptions.
-These limits do not cap scanned bytes or total database memory; use database-side
-resource controls appropriate to the warehouse. A failed worker never silently
-replays an uncertain query. A content-free execution reservation survives
-conversation or source deletion until completion or its bounded safety expiry. An unconfirmed cancellation is reported as such.
+conversation, four per organization and 32 across the installation. SQL reads
+have a ten-second client deadline, at most 5,000 returned rows and 2 MiB of
+saved evidence. The Chat preview shows up to 50 rows. Schema inspection is
+bounded and reports truncation; querying an exact table does not require the
+whole database catalog to fit the inspection preview. Connection and cleanup
+work are also bounded. Database-side runtime and memory limits remain
+necessary: terminating a client cannot always confirm that remote work stopped.
+Unconfirmed outcomes retain their reservation and are never silently replayed.
+Access is rechecked before execution and whenever a result is delivered.
 
 ## Where your data goes
 

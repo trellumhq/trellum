@@ -45,7 +45,7 @@ _CONFIG_FIELDS = [
     ("project", forms.CharField(required=False, label="Project (BigQuery)")),
     ("account", forms.CharField(required=False, label="Account (Snowflake)")),
     ("warehouse", forms.CharField(required=False)),
-    ("schema", forms.CharField(required=False)),
+    ("schema", forms.CharField(required=False, label="Schema / dataset")),
     ("catalog", forms.CharField(required=False)),
     ("http_path", forms.CharField(required=False, label="HTTP path (Databricks)")),
     ("secure", forms.BooleanField(required=False, label="Use HTTPS")),
@@ -193,6 +193,9 @@ class DataSourceForm(forms.Form):
         if not allow_secret_reference:
             self.fields["secret_reference"].widget = forms.HiddenInput()
         kind = self.data.get("type", initial.get("type")) if self.is_bound else initial.get("type")
+        if kind == "bigquery":
+            self.fields["schema"].label = "Dataset"
+            self.fields["schema"].help_text = "Dataset within the configured BigQuery project. Required for Chat reads."
         hidden_value = kind == "secret" or bool(self.data.get("secret") if self.is_bound else initial.get("secret")) or bool(self.data.get("secret_reference") if self.is_bound else initial.get("secret_reference"))
         if hidden_value:
             self.fields["value"].widget = (

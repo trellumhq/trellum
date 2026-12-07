@@ -236,7 +236,7 @@ def test_tool_error_routing_and_post_paths_and_large_grant_discovery(source_cont
     bad_api_call = source_tools.execute(
         box, "fetch_api_source", {"source_id": pg_grant.pk, "path": "/v1/items"}
     )
-    assert "PostgreSQL sources require describe_source or query_source." in bad_api_call
+    assert "SQL sources require describe_source or query_source." in bad_api_call
 
     # 2. HTTP API list_data_sources includes allowed_post_paths when allow_post is True
     api_ds = DataSource.objects.create(

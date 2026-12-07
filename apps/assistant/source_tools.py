@@ -10,6 +10,7 @@ from django.urls import reverse
 
 from apps.assistant import source_queries
 from apps.assistant.source_access import discoverable_restricted_sources, grants_for
+from apps.assistant.source_models import SQL_SOURCE_TYPES
 from apps.core import roles
 
 
@@ -19,8 +20,8 @@ def _schema(name, description, properties, required=()):
 
 
 SOURCE_SCHEMAS = [
-    _schema("list_data_sources", "List data sources you may read (PostgreSQL databases, read-only HTTP APIs, uploaded/repo files, Google Sheets, and OneDrive/SharePoint files). Source IDs are grant IDs. Use search to narrow a truncated list.", {"search": {"type": "string"}}),
-    _schema("describe_source", "Read source schema metadata: table and column names/types for a PostgreSQL source, or sheet/tab names, column headers, inferred types, and row counts for a file, Google Sheets, or OneDrive/SharePoint source. Starts a durable read; the application waits or resumes automatically. Call only ONE source read tool per turn (never in parallel). Never query or read a source before understanding its schema.",
+    _schema("list_data_sources", "List data sources you may read (SQL databases including Vertica, read-only HTTP APIs, uploaded/repo files, Google Sheets, and OneDrive/SharePoint files). Source IDs are grant IDs. Use search to narrow a truncated list.", {"search": {"type": "string"}}),
+    _schema("describe_source", "Read source schema metadata: table and column names/types for a SQL database source, or sheet/tab names, column headers, inferred types, and row counts for a file, Google Sheets, or OneDrive/SharePoint source. Starts a durable read; the application waits or resumes automatically. Call only ONE source read tool per turn (never in parallel). Never query or read a source before understanding its schema.",
             {"source_id": {"type": "integer"}}, ["source_id"]),
     _schema("compare_source_periods", "Compare two adjacent equal-length calendar periods from one authorized PostgreSQL "
             "relation. Use a documented additive numeric measure and DATE column, summing all rows without filters. "
@@ -30,7 +31,7 @@ SOURCE_SCHEMAS = [
              "date_column": {"type": "string"}, "value_column": {"type": "string"},
              "days": {"type": "integer", "minimum": 1, "maximum": 366}, "end_date": {"type": "string"}},
             ["source_id", "relation", "date_column", "value_column", "days"]),
-    _schema("query_source", "Run ONE read-only PostgreSQL analytical SELECT or CTE per turn against an authorized PostgreSQL source (never call multiple query_source, describe_source, fetch_api_source, or read_tabular_source tools in parallel — wait for the result first). Use schema-qualified table names (e.g. analytics.sales) discovered via describe_source, and return scalar columns only: JSON/array aggregators such as jsonb_agg, json_agg, array_agg, string_agg, and jsonb_build_array are not allowed. Use canonical metric definitions where available; otherwise explain the calculation. Each query fetches up to 5,000 rows (2 MiB) into the full sandbox snapshot (snapshots/<query UUID>.json) while returning a compact preview of the first 50 rows (plus total_rows and preview_truncated) in chat, so multi-dimensional breakdowns run cleanly in a single query without chunking or packing rows. The application handles waiting; do not repeatedly submit the same query.",
+    _schema("query_source", "Run ONE read-only analytical SELECT or CTE per turn against an authorized SQL database source, using that source's dialect and qualification rules (never call multiple query_source, describe_source, fetch_api_source, or read_tabular_source tools in parallel — wait for the result first). Use the exact qualified table names discovered via describe_source (including catalog/project when applicable), and return scalar columns only: JSON/array aggregators such as jsonb_agg, json_agg, array_agg, string_agg, and jsonb_build_array are not allowed. Use canonical metric definitions where available; otherwise explain the calculation. Each query fetches up to 5,000 rows (2 MiB) into the full sandbox snapshot (snapshots/<query UUID>.json) while returning a compact preview of the first 50 rows (plus total_rows and preview_truncated) in chat, so multi-dimensional breakdowns run cleanly in a single query without chunking or packing rows. The application handles waiting; do not repeatedly submit the same query.",
             {"source_id": {"type": "integer"}, "sql": {"type": "string"}}, ["source_id", "sql"]),
     _schema("fetch_api_source", "Run ONE read-only HTTPS request per turn against an authorized HTTP API data source (never call multiple source read tools in parallel — wait for the result first). Credentials are injected securely by the worker and never exposed to the model or sandbox. Specify a path starting with '/', optional scalar query params, optional json_path (dot-separated path such as 'rates', 'daily', 'data.results', or '1' to select a nested array/object), and optional method='POST' + JSON body only when allow_post is true. Results are normalized into up to 5,000 scalar rows (2 MiB) saved as a full sandbox snapshot (snapshots/<query UUID>.json) with a 50-row chat preview.",
             {"source_id": {"type": "integer"}, "path": {"type": "string"},
@@ -219,7 +220,7 @@ def route_attached_source(toolbox, review):
     if source_id and available(toolbox) and getattr(toolbox, "workspace_source_first", True):
         from .source_access import resolve_grant
         grant = resolve_grant(toolbox.studio, toolbox.actor, source_id, session=toolbox.session)
-        if grant.datasource.type == "postgres":
+        if grant.datasource.type in SQL_SOURCE_TYPES:
             review["routed_source_id"] = grant.pk
 
 
@@ -266,7 +267,7 @@ def route_read(toolbox, name, args):
             return
         try:
             matches = list(grants_for(toolbox.studio, toolbox.actor, session=toolbox.session)
-                           .filter(datasource__type="postgres", datasource__name__iexact=slug)[:2])
+                           .filter(datasource__type__in=SQL_SOURCE_TYPES, datasource__name__iexact=slug)[:2])
         except PermissionDenied:
             return
         if len(matches) != 1:
@@ -279,7 +280,7 @@ def route_read(toolbox, name, args):
         remember_grants(toolbox, [grant])
         source_id = review["routed_source_id"] = grant.pk
         toolbox.provenance = {"kind": "source_route", "source_id": source_id}
-    return (f"Error: This question uses PostgreSQL source_id={source_id}. "
+    return (f"Error: This question uses SQL source_id={source_id}. "
             "Use describe_source to inspect its tables and query_source to read them.")
 
 
@@ -336,13 +337,13 @@ def execute(toolbox, name, args):
                 except (PermissionDenied, ValidationError):
                     continue
                 fields = resolved_fields(g.datasource, toolbox.studio)
-                if g.datasource.type == "postgres":
+                if g.datasource.type in SQL_SOURCE_TYPES:
                     valid_grants.append(g)
                     if len(sources_out) < 25:
                         sources_out.append({
                             "source_id": g.pk,
                             "name": g.datasource.name,
-                            "type": "postgres",
+                            "type": g.datasource.type,
                             "description": g.datasource.description or "",
                         })
                 elif g.datasource.type == "http_api":
@@ -443,6 +444,10 @@ def execute(toolbox, name, args):
         if name == "compare_source_periods":
             if not period_comparison_available(toolbox):
                 raise PermissionDenied("This source comparison is unavailable in this conversation.")
+            from .source_access import resolve_grant
+            grant = resolve_grant(toolbox.studio, toolbox.actor, args.get("source_id"), session=toolbox.session)
+            if grant.datasource.type != "postgres":
+                return "Error: The fixed period-comparison tool supports PostgreSQL. Use query_source with this connection's SQL dialect to compare periods."
             from .source_periods import comparison_sql
             admit_kind, admit_sql = "query", comparison_sql(args)
         elif name == "fetch_api_source":
@@ -485,9 +490,9 @@ def execute(toolbox, name, args):
     except ValueError as exc:
         if name in ("fetch_api_source", "read_tabular_source", "compare_source_periods"):
             return "Error: " + (str(exc) or "Invalid source read request.")
-        return ("Error: This source query is not supported. Use one read-only PostgreSQL SELECT/CTE returning "
+        return ("Error: This source query is not supported. Use one read-only SELECT/CTE in the source dialect returning "
                 "scalar columns only (no jsonb_agg, json_agg, array_agg, string_agg, or JSON/array types) "
-                "over schema-qualified tables.")
+                "over the qualified tables discovered with describe_source.")
     except Exception:
         return "Error: Source reads are temporarily unavailable."
 

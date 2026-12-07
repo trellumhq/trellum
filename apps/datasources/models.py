@@ -123,13 +123,13 @@ TYPE_FIELDS = {
     "mysql": ["host", "port", "database", "user", "password", "new_connection_per_query", *SSH_FIELDS],
     "vertica": ["host", "port", "database", "user", "password", "new_connection_per_query", *SSH_FIELDS],
     "clickhouse": ["host", "port", "database", "user", "password", "new_connection_per_query", *SSH_FIELDS],
-    "sqlserver": ["host", "port", "database", "user", "password", "new_connection_per_query", *SSH_FIELDS],
-    "redshift": ["host", "port", "database", "user", "password", "new_connection_per_query", *SSH_FIELDS],
+    "sqlserver": ["host", "port", "database", "schema", "user", "password", "new_connection_per_query", *SSH_FIELDS],
+    "redshift": ["host", "port", "database", "schema", "user", "password", "new_connection_per_query", *SSH_FIELDS],
     "trino": ["host", "port", "user", "password", "catalog", "schema", "secure", "new_connection_per_query", *SSH_FIELDS],
 
     "databricks": ["host", "http_path", "access_token", "catalog", "schema", "new_connection_per_query"],
     "snowflake": ["account", "warehouse", "schema", "database", "user", "password", "new_connection_per_query"],
-    "bigquery": ["project", "credentials_json", "credentials_path", "new_connection_per_query"],
+    "bigquery": ["project", "schema", "credentials_json", "credentials_path", "new_connection_per_query"],
     # "path" is the spreadsheet URL or ID, not a file: the framework reads it
     # through the resolver like any other connection field. The service
     # account is either stored here (credentials_json) or a file on the

@@ -58,6 +58,30 @@ def _executor():
     return assistant_query
 
 
+def sql_executor(source_type):
+    # Keep PostgreSQL's existing executor and its cancellation guarantees intact.
+    if source_type == "postgres":
+        return _executor()
+    from trellum.data.assistant_sql import executor_for
+    return executor_for(source_type)
+
+
+def _sql_connection_info(datasource, fields):
+    if datasource.type in ("sqlite", "duckdb"):
+        keys = {"path"}
+    elif datasource.type == "postgres":
+        keys = {"host", "port", "database", "user", "password", "sslmode"}
+    else:
+        keys = {"host", "port", "database", "user", "password", "sslmode", "tlsmode",
+                "account", "warehouse", "schema", "catalog", "http_path", "access_token",
+                "project", "credentials_json", "secure", "path"}
+    info = {key: value for key, value in fields.items() if key in keys}
+    if datasource.type in ("sqlite", "duckdb"):
+        from apps.datasources.materialize import resolve_path
+        info["path"] = str(resolve_path(datasource, str(info.get("path") or "")))
+    return info
+
+
 def _http_executor():
     from trellum.data import assistant_http_api
     return assistant_http_api
@@ -186,8 +210,8 @@ def admit(*, studio, actor, session, grant_id, sql="", kind="query", idempotency
                 raise QueryAdmissionError("File, Google Sheets, and OneDrive sources require describe_source or read_tabular_source.")
         else:
             if kind in (Job.API, Job.TABULAR):
-                raise QueryAdmissionError("PostgreSQL sources require describe_source or query_source.")
-            normalized = _executor().validate_query(sql, allowed_targets) if kind == Job.QUERY else ""
+                raise QueryAdmissionError("SQL sources require describe_source or query_source.")
+            normalized = sql_executor(grant.datasource.type).validate_query(sql, allowed_targets) if kind == Job.QUERY else ""
         if len(normalized.encode()) > MAX_SQL_BYTES:
             raise QueryAdmissionError("The source query request is invalid or too large.")
         fingerprint = policy_fingerprint(grant)
@@ -451,7 +475,7 @@ def process_next(*, worker_id, pools=None):
         if not Job.objects.filter(
             pk=job.pk, state=Job.RUNNING, lease_token=job.lease_token,
             cancel_requested=False, lease_expires_at__gt=timezone.now(),
-        ).update(backend_pid=int(backend_pid)):
+        ).update(backend_pid=int(backend_pid) if backend_pid is not None else None):
             raise PermissionDenied(DENIED)
 
     def on_started(backend_pid):
@@ -551,14 +575,15 @@ def process_next(*, worker_id, pools=None):
         else:
             if job.kind == Job.TABULAR:
                 raise PermissionDenied(DENIED)
-            executor = _executor()
+            executor = sql_executor(grant.datasource.type)
             if job.kind == Job.QUERY:
                 normalized = executor.validate_query(job.sql, allowed_targets)
                 if normalized != job.sql:
                     raise PermissionDenied(MSG_REVOKED)
-            if grant.datasource.type != "postgres" or any(v for k, v in fields.items() if k.startswith("ssh_")):
+            from .source_models import SQL_SOURCE_TYPES
+            if grant.datasource.type not in SQL_SOURCE_TYPES or any(v for k, v in fields.items() if k.startswith("ssh_")):
                 raise PermissionDenied(DENIED)
-            info = {k: v for k, v in fields.items() if k in {"host", "port", "database", "user", "password", "sslmode"}}
+            info = _sql_connection_info(grant.datasource, fields)
             max_rows = MAX_DESCRIBE_ROWS if job.kind == Job.DESCRIBE else MAX_QUERY_ROWS
             kwargs = {"timeout_seconds": 10, "max_rows": max_rows, "max_bytes": MAX_RESULT_BYTES,
                       "cancelled": cancelled, "on_started": on_started}

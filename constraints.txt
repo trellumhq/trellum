@@ -54,6 +54,7 @@ django-environ==0.14.0
 docker==7.2.0
 docstring_parser==0.18.0
 duckdb==2.0.0
+pyodbc==5.5.0
 et_xmlfile==2.0.0
 filelock==4.2.10
 fonttools==4.68.0
