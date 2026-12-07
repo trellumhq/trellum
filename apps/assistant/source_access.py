@@ -262,7 +262,6 @@ def policy_fingerprint(grant):
     pin = {
         "grant": grant.pk, "studio": grant.studio_id, "enabled": grant.enabled,
         "revision": grant.revision,
-        "effective_binding": {"name": ds.name, "id": ds.pk, "studio": grant.studio_id},
         "effective_targets": sorted(eff), "org_policy": org_meta,
         "users": users, "groups": groups, "provider": _digest(config),
         "datasource": {"id": ds.pk, "studio": ds.studio_id, "org": ds.org_id,

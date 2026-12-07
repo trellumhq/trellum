@@ -36,6 +36,25 @@ def approve(client, studio, req):
     )
 
 
+def test_unshadowed_grants_keep_legacy_policy_pin(shared, studio_tree, viewer, assistant_config, monkeypatch):
+    from apps.assistant import source_access
+
+    grant = SourceReadGrant.objects.create(studio=studio_tree, datasource=shared, enabled=True, all_members=True)
+    digest = source_access._digest
+    payloads = []
+
+    def capture(value):
+        if isinstance(value, dict) and 'grant' in value:
+            payloads.append(value)
+        return digest(value)
+
+    monkeypatch.setattr(source_access, '_digest', capture)
+    pin = policy_fingerprint(grant)
+    legacy = dict(payloads[-1])
+    legacy.pop('effective_binding', None)
+    assert pin == digest(legacy)
+
+
 def test_override_disables_shared_grant_and_removal_requires_enable(shared, studio_tree, viewer, assistant_config):
     grant = SourceReadGrant.objects.create(studio=studio_tree, datasource=shared, enabled=True, all_members=True)
     session = AssistantSession.objects.create(org=studio_tree.org, studio=studio_tree, user=viewer, scope="full", purpose="workspace")
