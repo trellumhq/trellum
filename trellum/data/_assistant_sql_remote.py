@@ -16,7 +16,7 @@ from sqlglot import exp
 from sqlglot.optimizer.scope import traverse_scope
 
 from trellum.data.assistant_query import QueryRejected, QueryExecutionError
-from trellum.data._assistant_sql_policy import relation_grants, validate, parse, relation_key
+from trellum.data._assistant_sql_policy import relation_grants, validate, parse, relation_key, DIALECTS
 
 _SAFE_TYPES = frozenset('''boolean|bool|tinyint|smallint|mediumint|int|integer|bigint|
 int8|int16|int32|int64|int128|int256|uint8|uint16|uint32|uint64|uint128|uint256|
@@ -243,9 +243,18 @@ def _boundary(engine, conn, cursor, info, timeout, allowed):
             for row in rows:
                 # SHOW GRANTS: created_on, privilege, granted_on, name,
                 # granted_to, grantee_name, grant_option, granted_by.
+                # SHOW GRANTS documents these irrevocable system grants to
+                # PUBLIC with an empty grantor; custom/inherited roles still fail.
+                system_role = (len(row) >= 8 and principal == 'PUBLIC'
+                    and row[1:3] == ('USAGE', 'DATABASE_ROLE')
+                    and row[3] in {'ALERT_VIEWER', 'CLASSIFICATION_VIEWER', 'CORE_VIEWER',
+                        'DATA_PRIVACY_VIEWER', 'ML_USER', 'MONITORING_VIEWER',
+                        'NOTIFICATION_VIEWER', 'SNOWFLAKE_TEMPLATE_SNOWGIT_VIEWER',
+                        'SPCS_REGISTRY_VIEWER'}
+                    and row[4:6] == ('ROLE', 'PUBLIC') and row[7] == '')
                 if (len(row) < 7 or row[6] not in (False, 'false', 'FALSE')
-                        or (row[1], row[2]) not in {('SELECT', 'TABLE'), ('SELECT', 'VIEW'),
-                            ('USAGE', 'DATABASE'), ('USAGE', 'SCHEMA'), ('USAGE', 'WAREHOUSE')}):
+                        or (not system_role and (row[1], row[2]) not in {('SELECT', 'TABLE'), ('SELECT', 'VIEW'),
+                            ('USAGE', 'DATABASE'), ('USAGE', 'SCHEMA'), ('USAGE', 'WAREHOUSE')})):
                     raise QueryRejected('A dedicated read-only Snowflake role without inherited roles is required.')
     elif engine == 'trino':
         _trino_begin(cursor)
@@ -325,6 +334,31 @@ def _metadata(engine, cursor, info, allowed, *, describing=False):
     return result
 
 
+def _bounded_query(engine, query, maximum):
+    """Cap the outer result without moving ORDER BY or enlarging a user limit."""
+    tree = parse(engine, query)
+    limit = tree.args.get('limit')
+    if limit is not None:
+        count = limit.expression if isinstance(limit, exp.Limit) else limit.args.get('count')
+        options = limit.args.get('limit_options')
+        if (not isinstance(count, exp.Literal) or not count.is_int
+                or int(count.this) < 0 or (options and
+                    (options.args.get('percent') or options.args.get('with_ties')))):
+            raise QueryRejected('Query row limit is unsupported.')
+        maximum = min(maximum, int(count.this))
+    tree = tree.limit(maximum)
+    return tree.sql(dialect=DIALECTS[engine], identify=True, comments=False)
+
+
+def _consume_terminal(cursor, maximum):
+    # Evidence may stop at a byte boundary. Drain only the SQL-bounded tail;
+    # a failed read or an extra row cannot prove remote completion.
+    for _ in range(maximum + 1):
+        if cursor.fetchone() is None:
+            return True
+    raise QueryExecutionError('Query result exceeded its SQL bound; completion is unconfirmed.')
+
+
 def _evidence(cursor, query, request, started):
     from trellum.data._assistant_sql_embedded import evidence
     return evidence(cursor, query, request, started)
@@ -396,9 +430,10 @@ def run(request: dict, ready: callable) -> dict:
             result = _evidence(Metadata(), 'Granted source metadata', request, started)
             result['truncated'] |= listing_truncated
             return result
+        bounded = _bounded_query(engine, query, request['max_rows'] + 1)
         submitted = True
         if engine == 'snowflake':
-            cursor.execute_async(query)
+            cursor.execute_async(bounded)
             query_id = cursor.sfqid
             while conn.is_still_running(conn.get_query_status_throw_if_error(query_id)):
                 if cancelled.is_set():
@@ -408,13 +443,9 @@ def run(request: dict, ready: callable) -> dict:
                 time.sleep(0.05)
             cursor.get_results_from_sfqid(query_id)
         else:
-            cursor.execute(query)
+            cursor.execute(bounded)
         result = _evidence(cursor, query, request, started)
-        # Read through the bounded SQL result to obtain a terminal response.
-        # A truncated streaming result must never imply the remote query stopped.
-        if result['truncated']:
-            raise QueryExecutionError('Query result exceeded bounds; remote completion is unconfirmed.')
-        terminal = cursor.fetchone() is None
+        terminal = _consume_terminal(cursor, request['max_rows'] + 1)
         if cancelled.is_set():
             raise QueryExecutionError('Query cancelled.', confirmed=terminal, cancelled=True)
         return result
@@ -523,7 +554,7 @@ def _bigquery(request, ready):
                                         job_timeout_ms=timeout * 1000)
             # jobs.query accepts readonly scopes and jobTimeoutMs. Never silently
             # switch to jobs.insert, which needs broader OAuth authorization.
-            job = client.query(query, job_config=config, api_method='QUERY', retry=None,
+            job = client.query(_bounded_query('bigquery', query, request['max_rows'] + 1), job_config=config, api_method='QUERY', retry=None,
                                job_retry=None, timeout=timeout)
             while True:
                 if (callback and callback()) or time.monotonic() - started >= request['timeout_seconds']:

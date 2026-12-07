@@ -491,3 +491,175 @@ def test_mysql_tls_downgrade_refused_before_authentication(monkeypatch):
     with pytest.raises(QueryRejected, match='verified TLS'):
         remote.run(request('mysql'), lambda: pytest.fail('authority'))
     assert not cursor.statements
+
+
+@pytest.mark.parametrize('engine', ENGINES)
+@pytest.mark.parametrize('byte_cut', [False, True])
+def test_bounded_truncated_results_consume_terminal_response(monkeypatch, engine, byte_cut):
+    cursor = Cursor(engine)
+    install(monkeypatch, engine, cursor)
+    original = cursor.execute
+    def execute(sql, *args, **kwargs):
+        value = original(sql, *args, **kwargs)
+        if user_query(sql):
+            cursor.rows = iter([(str(i) * 50 if byte_cut else i,) for i in range(11)])
+        return value
+    cursor.execute = execute
+    req = request(engine, max_bytes=300 if byte_cut else 4096)
+    result = remote.run(req, lambda: None)
+    assert result['truncated']
+    assert len(result['rows']) < 10 if byte_cut else len(result['rows']) == 10
+    assert result['query'] == remote.validate(engine, req['query'], ['*'])
+    submitted = [sql for sql in cursor.statements if user_query(sql)][0]
+    tree = remote.parse(engine, submitted)
+    assert tree.args['limit'] is not None
+    assert not cursor.cancelled
+
+
+@pytest.mark.parametrize('engine', ENGINES + ['bigquery', 'vertica'])
+@pytest.mark.parametrize('suffix', ['', ' LIMIT 3', ' LIMIT 100', ' LIMIT 0', ' LIMIT 3 OFFSET 2'])
+def test_sql_row_bound_preserves_order_existing_limit_and_union(engine, suffix):
+    from trellum.data._assistant_sql_policy import DIALECTS
+    import sqlglot
+    query = 'SELECT amount FROM sales.orders UNION SELECT amount FROM sales.orders ORDER BY amount DESC' + suffix
+    sql = sqlglot.parse_one(query).sql(dialect=DIALECTS[engine])
+    bounded = remote._bounded_query(engine, sql, 11)
+    tree = remote.parse(engine, bounded)
+    # SQL Server renders a union with TOP as an outer SELECT.
+    limit = tree.args['limit']
+    count = limit.expression if isinstance(limit, remote.exp.Limit) else limit.args['count']
+    assert int(count.this) == (min(int(suffix.split()[1]), 11) if suffix else 11)
+    assert tree.args['order'] is not None
+    assert len(list(tree.find_all(remote.exp.Union))) == 1
+    if 'OFFSET' in suffix:
+        assert int(tree.args['offset'].expression.this) == 2
+    import sqlite3
+    with sqlite3.connect(':memory:') as db:
+        db.execute("ATTACH ':memory:' AS sales")
+        db.execute('CREATE TABLE sales.orders(amount integer)')
+        db.executemany('INSERT INTO sales.orders VALUES (?)', [(i,) for i in range(25)])
+        original_sql = sqlglot.transpile(sql, read=DIALECTS[engine], write='sqlite')[0]
+        bounded_sql = sqlglot.transpile(bounded, read=DIALECTS[engine], write='sqlite')[0]
+        assert db.execute(bounded_sql).fetchall() == db.execute(original_sql).fetchall()[:11]
+
+
+@pytest.mark.parametrize('failure', ['network', 'extra_rows'])
+def test_truncated_result_without_terminal_proof_fails_closed(monkeypatch, failure):
+    cursor = Cursor('trino')
+    install(monkeypatch, 'trino', cursor)
+    original = cursor.execute
+    def execute(sql):
+        value = original(sql)
+        if user_query(sql):
+            def rows():
+                yield from [(i,) for i in range(11)]
+                if failure == 'network':
+                    raise OSError('lost terminal response')
+                yield from [(1,)] * 100
+            cursor.rows = rows()
+        return value
+    cursor.execute = execute
+    with pytest.raises(QueryExecutionError) as caught:
+        remote.run(request('trino'), lambda: None)
+    assert not caught.value.confirmed
+    assert cursor.cancelled
+
+
+# Output columns and system grant rows documented by Snowflake SHOW GRANTS:
+# https://docs.snowflake.com/en/sql-reference/sql/show-grants
+@pytest.mark.parametrize('name', ['ALERT_VIEWER', 'CLASSIFICATION_VIEWER', 'CORE_VIEWER',
+    'DATA_PRIVACY_VIEWER', 'ML_USER', 'MONITORING_VIEWER', 'NOTIFICATION_VIEWER',
+    'SNOWFLAKE_TEMPLATE_SNOWGIT_VIEWER', 'SPCS_REGISTRY_VIEWER'])
+def test_snowflake_irrevocable_public_system_grants(monkeypatch, name):
+    cursor = Cursor('snowflake')
+    install(monkeypatch, 'snowflake', cursor)
+    original = cursor.execute
+    def execute(sql):
+        value = original(sql)
+        if sql == 'SHOW GRANTS TO ROLE "PUBLIC"':
+            cursor.rows = iter([(None, 'USAGE', 'DATABASE_ROLE', name, 'ROLE', 'PUBLIC', False, '')])
+        return value
+    cursor.execute = execute
+    assert remote.run(request('snowflake'), lambda: None)['rows']
+
+
+@pytest.mark.parametrize('changes', [{3:'CUSTOM_READER'}, {3:'OTHER.CORE_VIEWER'}, {1:'OWNERSHIP'},
+    {2:'ROLE'}, {4:'USER'}, {5:'READER'}, {6:True}, {7:'ACCOUNTADMIN'}])
+def test_snowflake_other_role_or_write_grants_rejected(monkeypatch, changes):
+    cursor = Cursor('snowflake')
+    install(monkeypatch, 'snowflake', cursor)
+    row = [None, 'USAGE', 'DATABASE_ROLE', 'CORE_VIEWER', 'ROLE', 'PUBLIC', False, '']
+    for key, value in changes.items():
+        row[key] = value
+    original = cursor.execute
+    def execute(sql):
+        value = original(sql)
+        if sql == 'SHOW GRANTS TO ROLE "PUBLIC"':
+            cursor.rows = iter([row])
+        return value
+    cursor.execute = execute
+    with pytest.raises(QueryRejected):
+        remote.run(request('snowflake'), lambda: pytest.fail('authority'))
+
+
+def test_snowflake_installed_sdk_grant_row_decoding(monkeypatch):
+    pytest.importorskip('snowflake.connector')
+    import pyarrow as pa
+    from pyarrow.cffi import ffi
+    from snowflake.connector.cursor import SnowflakeCursor
+    from snowflake.connector._internal.arrow_context import ArrowConverterContext
+    from snowflake.connector._internal.arrow_stream_utils import create_row_iterator
+
+    names = ['created_on', 'privilege', 'granted_on', 'name', 'granted_to',
+             'grantee_name', 'grant_option', 'granted_by']
+    values = [None, 'USAGE', 'DATABASE_ROLE', 'CORE_VIEWER', 'ROLE', 'PUBLIC', False, '']
+    fields = [pa.field(name, pa.bool_() if name == 'grant_option' else pa.string(),
+                      metadata={'logicalType': 'BOOLEAN' if name == 'grant_option' else 'TEXT'})
+              for name in names]
+    batch = pa.RecordBatch.from_arrays([pa.array([value], type=field.type)
+                                       for value, field in zip(values, fields)], schema=pa.schema(fields))
+    reader = pa.RecordBatchReader.from_batches(batch.schema, [batch])
+    stream = ffi.new('struct ArrowArrayStream*')
+    pointer = int(ffi.cast('uintptr_t', stream))
+    reader._export_to_c(pointer)
+    sdk_cursor = SnowflakeCursor(None)
+    sdk_cursor._iterator = create_row_iterator(pointer, context=ArrowConverterContext())
+    row = sdk_cursor.fetchone()
+    assert type(row) is tuple and row == tuple(values) and row[6] is False
+    assert sdk_cursor.fetchone() is None
+    cursor = Cursor('snowflake')
+    original = cursor.execute
+    def execute(sql):
+        value = original(sql)
+        if sql == 'SHOW GRANTS TO ROLE "PUBLIC"':
+            cursor.rows = iter([row])
+        return value
+    cursor.execute = execute
+    remote._boundary('snowflake', None, cursor, {}, 1, set())
+
+
+@pytest.mark.parametrize('terminal_reply', [False, True])
+def test_byte_cut_cancellation_ack_requires_terminal_response(monkeypatch, terminal_reply):
+    cursor = Cursor('trino')
+    install(monkeypatch, 'trino', cursor)
+    submitted = threading.Event()
+    cancelled = threading.Event()
+    monkeypatch.setattr(remote, '_cancel', lambda *args: cancelled.set())
+    original = cursor.execute
+    def execute(sql):
+        value = original(sql)
+        if user_query(sql):
+            def rows():
+                yield ('x' * 50,)
+                yield ('y' * 50,)
+                submitted.set()
+                assert cancelled.wait(2), 'watchdog did not request cancellation'
+                if not terminal_reply:
+                    raise OSError('cancel ACK received but terminal response lost')
+            cursor.rows = rows()
+        return value
+    cursor.execute = execute
+    with pytest.raises(QueryExecutionError) as caught:
+        remote.run(request('trino', max_bytes=300, _cancelled=submitted.is_set), lambda: None)
+    assert caught.value.confirmed is terminal_reply
+    assert caught.value.cancelled

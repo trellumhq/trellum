@@ -42,7 +42,7 @@ class Cursor:
             rows = [('main','sales')]
         elif 'FROM v_catalog.columns' in sql:
             rows = [('main','sales','id','int',1)]
-        elif 'assistant_result' in sql:
+        elif 'FROM "main"."sales"' in sql:
             if self.cancel:
                 raise FakeCancelled()
             rows = [(42,)]
@@ -72,7 +72,7 @@ def test_rejects_broad_reader_identity(bad):
     cursor = Cursor(**bad)
     with pytest.raises(QueryRejected):
         adapter._read_boundary(cursor, 1)
-    assert not any('assistant_result' in sql for sql in cursor.sql)
+    assert not any('FROM "main"."sales"' in sql for sql in cursor.sql)
 
 
 @pytest.mark.parametrize('cancel', [False, True])
@@ -87,7 +87,7 @@ def test_ordered_guard_handshake_and_terminal_result(monkeypatch, cancel):
 
     def ready():
         assert any('v_catalog.columns' in sql for sql in cursor.sql)
-        assert not any('assistant_result' in sql for sql in cursor.sql)
+        assert not any('FROM "main"."sales"' in sql for sql in cursor.sql)
 
     if cancel:
         with pytest.raises(QueryExecutionError) as exc:
@@ -115,3 +115,62 @@ def test_opt_in_disposable_vertica():
     result = executor_for('vertica').execute_query(info, 'SELECT count(*) FROM '+relation, [relation], timeout_seconds=5)
     assert result['columns'] and len(result['rows']) == 1
     assert executor_for('vertica').describe_source(info,[relation],timeout_seconds=5)['rows']
+
+
+def test_metadata_uses_installed_sdk_prepared_parameter_protocol(monkeypatch):
+    import logging
+    from vertica_python.vertica.cursor import Cursor as SDKCursor
+    conn = types.SimpleNamespace(options={'use_prepared_statements': True}, closed=lambda: False)
+    cursor = SDKCursor(conn, logging.getLogger('test-vertica-prepared'))
+    monkeypatch.setattr(cursor, 'flush_to_query_ready', lambda: None)
+    prepared, bindings = [], []
+    monkeypatch.setattr(cursor, '_prepare', prepared.append)
+    monkeypatch.setattr(cursor, '_execute_prepared_statement', bindings.extend)
+    monkeypatch.setattr(cursor, 'fetchone', lambda: None)
+    with pytest.raises(ValueError, match='question mark'):
+        cursor.execute('SELECT 1 WHERE schema=%s', ('main',))
+    # Run every parameterized catalog query through the real SDK execute path.
+    def rows(cur, sql, params=None, limit=2000):
+        if params:
+            cur.execute(sql, params)
+            if 'v_catalog.tables' in sql:
+                return [('main', 'sales')]
+            return [('main', 'sales', 'id', 'int', 1)]
+        return []
+    monkeypatch.setattr(adapter, '_rows', rows)
+    metadata, _ = adapter._metadata(cursor, {('main', 'sales')})
+    assert metadata == [('main', 'sales', 'id', 'int', 1)]
+    assert len(prepared) == 2 and bindings == [('main', 'sales')] * 2
+    assert all(sql.count('?') == 2 and '%s' not in sql for sql in prepared)
+
+
+@pytest.mark.parametrize('byte_cut', [False, True])
+@pytest.mark.parametrize('lost_terminal', [False, True])
+def test_vertica_bounded_truncation_requires_terminal_proof(monkeypatch, byte_cut, lost_terminal):
+    cursor = Cursor()
+    original = cursor.execute
+    def execute(sql, params=None):
+        value = original(sql, params)
+        if 'FROM "main"."sales"' in sql:
+            def rows():
+                yield from [(str(i) * 50 if byte_cut else i,) for i in range(11)]
+                if lost_terminal:
+                    raise OSError('terminal response lost')
+            cursor.rows = rows()
+        return value
+    cursor.execute = execute
+    conn = types.SimpleNamespace(cursor=lambda: cursor, close=lambda: None, cancel=lambda: None)
+    monkeypatch.setitem(sys.modules, 'vertica_python', types.SimpleNamespace(connect=lambda **kw:conn,
+        errors=types.SimpleNamespace(QueryCanceled=FakeCancelled, QueryError=FakeQueryError)))
+    req = dict(engine='vertica', conn_info=dict(host='warehouse.example', database='reports', user='reader', password='hidden'),
+        query='SELECT id FROM main.sales ORDER BY id', relations=['*'], timeout_seconds=1,
+        max_rows=10, max_bytes=300 if byte_cut else 4096, _cancelled=lambda: False)
+    if lost_terminal:
+        with pytest.raises(QueryExecutionError) as caught:
+            adapter.run(req, lambda: None)
+        assert not caught.value.confirmed
+    else:
+        result = adapter.run(req, lambda: None)
+        assert result['truncated']
+        assert len(result['rows']) < 10 if byte_cut else len(result['rows']) == 10
+        assert result['query'] == adapter.validate('vertica', req['query'], ['main.sales'])

@@ -88,12 +88,12 @@ def _metadata(cursor, grants, *, describe=False):
     # completeness test for an explicit subset in a large database.
     if grants is not None:
         for schema, table in grants:
-            found = _rows(cursor, 'SELECT table_schema,table_name FROM v_catalog.tables WHERE table_schema=%s AND table_name=%s AND NOT is_system_table AND NOT is_temp_table LIMIT 1', (schema, table), limit=1)
+            found = _rows(cursor, 'SELECT table_schema,table_name FROM v_catalog.tables WHERE table_schema=? AND table_name=? AND NOT is_system_table AND NOT is_temp_table LIMIT 1', (schema, table), limit=1)
             if not found:
                 raise QueryRejected('Vertica grants must refer to existing base tables.')
     metadata = []
     for schema, table in sorted(allowed):
-        rows = _rows(cursor, 'SELECT table_schema,table_name,column_name,data_type,ordinal_position FROM v_catalog.columns WHERE table_schema=%s AND table_name=%s AND NOT is_system_table ORDER BY ordinal_position LIMIT 2001', (schema, table))
+        rows = _rows(cursor, 'SELECT table_schema,table_name,column_name,data_type,ordinal_position FROM v_catalog.columns WHERE table_schema=? AND table_name=? AND NOT is_system_table ORDER BY ordinal_position LIMIT 2001', (schema, table))
         if describe and len(metadata) + len(rows) > 2000:
             rows = rows[:2000 - len(metadata)]
             more = True
@@ -151,11 +151,12 @@ def run(request, ready):
             resolved = sorted({(row[0], row[1]) for row in metadata})
             explicit = ['.'.join('"' + p.replace('"', '""') + '"' for p in pair) for pair in resolved]
             query = validate('vertica', request['query'], explicit or request['relations'])
-            query = f'SELECT * FROM ({query}) AS assistant_result LIMIT {request["max_rows"] + 1}'
-            cursor.execute(query)
+            from trellum.data._assistant_sql_remote import _bounded_query, _consume_terminal
+            cursor.execute(_bounded_query('vertica', query, request['max_rows'] + 1))
             result = evidence(cursor, query, request, started)
             # Output truncation can stop consumption early. Consume a terminal
             # response before reporting success; parent watchdog still applies.
+            _consume_terminal(cursor, request['max_rows'] + 1)
             cursor.flush_to_query_ready()
         done.set()
         if watcher:
