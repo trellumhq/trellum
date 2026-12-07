@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from django.contrib import messages
+from django.core.paginator import Paginator
 from django.db import transaction
 from django.http import Http404
 from django.shortcuts import redirect, render
@@ -21,6 +22,7 @@ from apps.core.report_access import selected_report_access_block_reason
 from apps.orgs.models import OrgMembership
 
 from .forms import DefaultAudiencesForm, StudioRepoForm
+from .member_roles import describe_role, inherited_members, member_role_summaries
 from .models import RepoPublish, Studio, StudioMembership, StudioRepo
 
 
@@ -46,6 +48,19 @@ def members(request, org_slug, studio_slug):  # noqa: ARG001
         .order_by("user__email")[: MEMBER_LIST_CAP + 1]
     )
     rows_truncated = len(rows) > MEMBER_LIST_CAP
+    rows = rows[:MEMBER_LIST_CAP]
+    summaries = {m.user_id: m for m in member_role_summaries(request.studio).filter(
+        user_id__in=[row.user_id for row in rows]
+    )}
+    for row in rows:
+        member = summaries.get(row.user_id)
+        if member:
+            for key, value in describe_role(member, request.studio, row.role).items():
+                setattr(row, key, value)
+    inherited_page = Paginator(inherited_members(request.studio), 25).get_page(request.GET.get("page"))
+    for member in inherited_page:
+        for key, value in describe_role(member, request.studio).items():
+            setattr(member, key, value)
     org_users = list(_eligible_member_choices(request)[: MEMBER_LIST_CAP + 1])
     choices_truncated = len(org_users) > MEMBER_LIST_CAP
     return render(
@@ -56,6 +71,7 @@ def members(request, org_slug, studio_slug):  # noqa: ARG001
             "studio": request.studio,
             "rows": rows[:MEMBER_LIST_CAP],
             "rows_truncated": rows_truncated,
+            "inherited_page": inherited_page,
             "org_users": org_users[:MEMBER_LIST_CAP],
             "choices_truncated": choices_truncated,
             "member_list_cap": MEMBER_LIST_CAP,
@@ -377,5 +393,5 @@ def member_set(request, org_slug, studio_slug):  # noqa: ARG001
             return settings_error(request, "Invalid role.", errors={"role": ["Invalid role."]})
         messages.error(request, "Invalid role.")
     if is_settings_request(request):
-        return settings_success(request, "Studio member role saved.")
+        return settings_success(request, "Studio member role saved.", refresh=[f"member-role-{m.user_id}"])
     return redirect(f"/s/{request.org.slug}/{request.studio.slug}/settings/members")

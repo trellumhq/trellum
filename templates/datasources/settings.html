@@ -28,8 +28,7 @@
     <code>data-sources/config.yaml</code>. Add the credentials here.{% else %}Connect a
     <a data-console-nav href="/s/{{ org.slug }}/{{ studio.slug }}/settings/repo">repository</a> to declare
     sources from git, or add a portal-only source.{% endif %}
-    Sources marked <span class="scope-chip org mini">organization</span> are managed in
-    <a data-console-nav href="/orgs/{{ org.slug }}/settings/datasources">Organization settings</a>.
+    New sources added here are studio-owned. Sources marked <span class="scope-chip org mini">Shared by organization</span> use an organization-owned binding. Contact an organization admin to change shared definitions or credentials. AI read access is managed separately below.
     Credentials are stored encrypted and injected only into report builds.</p>
 </header>
 {% endif %}
@@ -141,8 +140,8 @@
       </div>
       {% endif %}
     </td>
-    <td data-label="Scope">{% if row.ds.scope == "org" %}<span class="scope-chip org">organization</span>
-        {% elif row.ds %}<span class="scope-chip studio">studio</span>
+    <td data-label="Scope">{% if row.ds.scope == "org" %}<span class="scope-chip org">Shared</span><div class="muted">by organization</div>
+        {% elif row.ds %}<span class="scope-chip studio">Studio-owned</span>
         {% else %}<span class="muted">—</span>{% endif %}</td>
     <td data-label="Type">{{ row.type_label }}</td>
     <td data-label="Status">
@@ -195,7 +194,9 @@
           <a class="ui-btn ghost" data-ds-configure data-console-nav href="{{ row.edit_url }}">Configure</a>
           {% elif row.manage_url %}
           <a class="ui-btn ghost" href="{{ row.manage_url }}"
-             title="Shared credentials are managed at organization level.">Manage in organization →</a>
+             title="Shared credentials are managed at organization level.">Manage shared source →</a>
+          {% elif row.ds.scope == "org" %}
+          <span class="muted">Contact an organization admin to change this shared source.</span>
           {% endif %}
         {% elif row.can_manage %}
         <a class="ui-btn ghost" data-ds-edit data-console-nav href="{{ row.edit_url }}">Edit</a>
@@ -208,9 +209,9 @@
         </form>
         {% elif row.manage_url %}
         <a class="ui-btn ghost" href="{{ row.manage_url }}"
-           title="Shared sources are managed at organization level.">Manage in organization →</a>
+           title="Shared sources are managed at organization level.">Manage shared source →</a>
         {% elif row.ds %}
-        <span class="muted" title="Shared sources are managed by org admins.">org-managed</span>
+        <span class="muted">Contact an organization admin to change this shared source.</span>
         {% endif %}
         </div>
       {% endif %}
