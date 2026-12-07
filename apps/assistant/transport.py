@@ -178,6 +178,15 @@ def event_size(value, remaining):
         raise TransportError('protocol', 'The provider response exceeds its byte or structural limit.') from None
 
 
+def _google_tool_signature(call):
+    extra = _value(call, "extra_content")
+    google = _value(extra, "google")
+    signature = _value(google, "thought_signature")
+    if signature is not None and (not isinstance(signature, str) or not signature):
+        raise TransportError("protocol", "The provider returned an invalid tool signature.")
+    return signature
+
+
 def stream_openai(config, messages, system_blocks, schemas, *, max_tokens,
                   force_tool=None, timeout=None, purpose="chat"):
     from . import llm, storage
@@ -199,6 +208,10 @@ def stream_openai(config, messages, system_blocks, schemas, *, max_tokens,
             for field in ("reasoning_content", "reasoning", "reasoning_details"):
                 if field in private:
                     converted_message[field] = private[field]
+            for call in converted_message.get("tool_calls", []):
+                signature = private.get("tool_signatures", {}).get(call["id"])
+                if signature is not None:
+                    call["extra_content"] = {"google": {"thought_signature": signature}}
         kwargs = dict(model=config.model, messages=converted,
                       stream_options={"include_usage": True})
         kwargs["max_completion_tokens" if config.provider == "azure" or (config.provider == "openai" and not config.custom_endpoint) else "max_tokens"] = max_tokens
@@ -267,6 +280,11 @@ def stream_openai(config, messages, system_blocks, schemas, *, max_tokens,
                         function = _value(tc, "function")
                         call["name"] += _value(function, "name", "") or ""
                         call["arguments"] += _value(function, "arguments", "") or ""
+                        signature = _google_tool_signature(tc)
+                        if signature is not None:
+                            if call.get("signature", signature) != signature:
+                                raise TransportError("protocol", "The provider returned conflicting tool signatures.")
+                            call["signature"] = signature
             finally:
                 if hasattr(stream, "close"):
                     stream.close()
@@ -298,7 +316,7 @@ def stream_openai(config, messages, system_blocks, schemas, *, max_tokens,
             text, stop = choice.message.content or "", choice.finish_reason
             reasoning = {field: _value(choice.message, field) for field in ("reasoning_content", "reasoning", "reasoning_details")
                          if _value(choice.message, field)}
-            calls = {i: {"id": tc.id, "name": tc.function.name, "arguments": tc.function.arguments}
+            calls = {i: {"id": tc.id, "name": tc.function.name, "arguments": tc.function.arguments, "signature": _google_tool_signature(tc)}
                      for i, tc in enumerate(choice.message.tool_calls or [])}
         if stop is None:
             raise TransportError("protocol", "The stream ended before a final response.")
@@ -307,6 +325,9 @@ def stream_openai(config, messages, system_blocks, schemas, *, max_tokens,
                        "input": _tool_input(call["arguments"])} for _, call in sorted(calls.items()))
         if details:
             reasoning["reasoning_details"] = list(details.values())
+        signatures = {call["id"]: call["signature"] for call in calls.values() if call.get("signature") is not None}
+        if signatures:
+            reasoning["tool_signatures"] = signatures
         yield {"type": "response", "response_id": response_id, "blocks": blocks, "stop_reason": stop,
                "usage": _usage(usage, openai=True),
                "provider_data": reasoning or None}
