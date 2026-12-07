@@ -251,7 +251,112 @@ def credential_binding_mismatch(declaration, binding) -> str | None:
     return None
 
 
-class DataSource(models.Model):
+class BindingQuerySet(models.QuerySet):
+    def update_or_create(self, defaults=None, create_defaults=None, **kwargs):
+        from apps.datasources.source_mutations import source_binding_mutation
+        studio = kwargs.get("studio")
+        org_id = kwargs.get("org_id") or getattr(kwargs.get("org"), "pk", None)
+        if studio is None and kwargs.get("studio_id"):
+            from apps.studios.models import Studio
+            studio = Studio.objects.get(pk=kwargs["studio_id"])
+        org_id = org_id or getattr(studio, "org_id", None)
+        if org_id is None or "name" not in kwargs:
+            raise ValueError("Binding upserts require an explicit owner and name.")
+        with source_binding_mutation(org_id=org_id, name=kwargs["name"]):
+            return super().update_or_create(defaults=defaults, create_defaults=create_defaults, **kwargs)
+
+    def _mutation_locks(self, rows):
+        from contextlib import ExitStack
+        from apps.datasources.source_mutations import source_binding_mutation
+        stack = ExitStack()
+        try:
+            keys = sorted({(getattr(row, "org_id", None) or row.studio.org_id, row.name) for row in rows})
+            for org_id, name in keys:
+                stack.enter_context(source_binding_mutation(org_id=org_id, name=name))
+        except BaseException:
+            stack.close()
+            raise
+        return stack
+
+    def update(self, **kwargs):
+        if {"name", "studio", "studio_id", "org", "org_id"} & kwargs.keys():
+            raise ValueError("Binding identity changes must use save().")
+        if {"type", "config", "credentials", "present"} & kwargs.keys():
+            from django.db import transaction
+            rows = list(self.select_related("studio").order_by("pk"))
+            with transaction.atomic(), self._mutation_locks(rows):
+                targets = self._frozen_targets(rows)
+                return models.QuerySet.update(targets, **kwargs)
+        return super().update(**kwargs)
+
+    def bulk_create(self, objs, **kwargs):
+        from django.db import transaction
+        from apps.datasources.source_mutations import disable_shadowed_grants
+        objs = list(objs)
+        if kwargs.get("update_conflicts") or kwargs.get("ignore_conflicts"):
+            raise ValueError("Binding upserts must use update_or_create().")
+        with transaction.atomic(), self._mutation_locks(objs):
+            created = super().bulk_create(objs, **kwargs)
+            if self.model is DataSource:
+                for row in created:
+                    if row.pk is not None:
+                        disable_shadowed_grants(row)
+            return created
+
+    def bulk_update(self, *args, **kwargs):
+        raise ValueError("Binding changes must use save().")
+
+    def _frozen_targets(self, rows):
+        from apps.datasources.source_mutations import SourceBindingConflict
+        fields = ["pk", "name", "studio_id"] + (["org_id"] if self.model is DataSource else [])
+        expected = [tuple(getattr(row, field) for field in fields) for row in rows]
+        targets = self.model.objects.filter(pk__in=[row.pk for row in rows])
+        if list(targets.order_by("pk").values_list(*fields)) != expected:
+            raise SourceBindingConflict("Source bindings changed before the mutation. Review the current bindings.")
+        return targets
+
+    def delete(self):
+        from django.db import transaction
+        rows = list(self.select_related("studio").order_by("pk"))
+        with transaction.atomic(), self._mutation_locks(rows):
+            targets = self._frozen_targets(rows)
+            if self.model is DataSource:
+                from apps.datasources.source_mutations import disable_shadowed_grants
+                for row in rows:
+                    disable_shadowed_grants(row)
+            return models.QuerySet.delete(targets)
+
+
+class BindingMutationMixin:
+    def save(self, *args, **kwargs):
+        from apps.datasources.source_mutations import source_binding_mutation, disable_shadowed_grants, SourceBindingConflict
+        update_fields = kwargs.get("update_fields")
+        mutation_fields = {"name", "studio", "studio_id", "org", "org_id", "type", "config", "credentials", "present"}
+        if update_fields is not None and not mutation_fields.intersection(update_fields):
+            return super().save(*args, **kwargs)
+        identity = ["name", "studio_id"] + (["org_id"] if isinstance(self, DataSource) else [])
+        old = type(self).objects.filter(pk=self.pk).values(*identity).first() if self.pk else None
+        if old and (old["studio_id"] != self.studio_id or old.get("org_id") != getattr(self, "org_id", None)):
+            raise SourceBindingConflict("Changing source ownership requires an explicit supported action.")
+        org_id = getattr(self, "org_id", None) or self.studio.org_id
+        with source_binding_mutation(org_id=org_id, name=self.name, names=[old["name"]] if old else ()):
+            if old and type(self).objects.filter(pk=self.pk).values(*identity).first() != old:
+                raise SourceBindingConflict("This source changed before saving. Review the current binding.")
+            if isinstance(self, DataSource) and old and old["name"] != self.name:
+                disable_shadowed_grants(type(self).objects.select_related("studio__org").get(pk=self.pk))
+            result = super().save(*args, **kwargs)
+            if isinstance(self, DataSource) and (old is None or old["name"] != self.name):
+                disable_shadowed_grants(self)
+            return result
+
+    def delete(self, *args, **kwargs):
+        result = type(self).objects.filter(pk=self.pk).delete()
+        self.pk = None
+        return result
+
+
+class DataSource(BindingMutationMixin, models.Model):
+    objects = BindingQuerySet.as_manager()
     TYPES = [(kind, kind.title()) for kind in SCALAR_TYPES] + [
         ("postgres", "PostgreSQL"),
         ("mysql", "MySQL"),
@@ -410,7 +515,8 @@ def sources_for_studio(studio) -> list["DataSource"]:
     return [by_name[name] for name in sorted(by_name)]
 
 
-class RepoDataSource(models.Model):
+class RepoDataSource(BindingMutationMixin, models.Model):
+    objects = BindingQuerySet.as_manager()
     """A data source the studio's repository declares, mirrored from
     ``data-sources/config.yaml`` and from inline ``data_sources`` entries in
     ``report.yaml`` by git sync -- exactly as ``Report`` mirrors ``report.yaml``.

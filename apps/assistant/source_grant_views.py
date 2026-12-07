@@ -3,7 +3,7 @@ import uuid
 from urllib.parse import quote
 
 from django.contrib import messages
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -26,8 +26,30 @@ from apps.core.choice_requests import choice_id, choice_request_params, choice_r
 from apps.core.form_responses import is_settings_request, settings_error, settings_success
 from apps.core.permissions import require_org_role, require_studio_role
 from apps.datasources.models import DataSource
+from apps.datasources.source_mutations import SourceBindingConflict, source_binding_mutation, validate_effective_binding
+from apps.core.request_access import request_org_access
 from apps.orgs.models import OrgMembership, PermissionGroup, PermissionGroupMembership
 from apps.studios.models import Studio
+
+
+def _fresh_admin(request, *, studio=None):
+    from django.contrib.auth import get_user_model
+    from apps.orgs.models import Organization
+    actor = get_user_model().objects.filter(pk=request.user.pk, is_active=True).first()
+    org = Organization.objects.get(pk=request.org.pk)
+    if actor is None or not org.is_active:
+        raise PermissionDenied
+    request.user = actor
+    request._bi_request_org_access = {}
+    access = request_org_access(request, org)
+    if studio is None:
+        permitted = access.is_org_admin
+    else:
+        current = Studio.objects.get(pk=studio.pk, org=org)
+        facts = access.studio_access(current)
+        permitted = facts.role == roles.ADMIN and facts.full
+    if not permitted:
+        raise PermissionDenied
 
 
 def _parse_approve_request(raw_id, **filters):
@@ -105,6 +127,7 @@ def _ensure_studio_grant_for_user(studio, ds: DataSource, user, *, request, lock
 
     Fails closed (SOC-3) if a disabled grant already holds other principals.
     """
+    validate_effective_binding(studio, ds)
     if lock_studio:
         type(studio).objects.select_for_update().get(pk=studio.pk)
     targets = source_wildcard_targets(ds.type)
@@ -199,7 +222,9 @@ def settings_page(request, org_slug, studio_slug):
     if request.method == "POST" and form.is_valid():
         data = form.cleaned_data
         try:
-            with transaction.atomic():
+            with source_binding_mutation(org_id=studio.org_id, name=data["datasource"].name, studio_id=studio.pk):
+                _fresh_admin(request, studio=studio)
+                validate_effective_binding(studio, data["datasource"])
                 # Canonical lock order: DataSource -> OrgSourcePolicy -> Studio -> SourceReadGrant -> SourceAccessRequest
                 ds = DataSource.objects.select_for_update().get(pk=data["datasource"].pk)
                 policy = None
@@ -211,6 +236,11 @@ def settings_page(request, org_slug, studio_slug):
                         )
                 type(studio).objects.select_for_update().get(pk=studio.pk)
                 current = SourceReadGrant.objects.select_for_update().filter(studio=studio, datasource=ds).first()
+                fresh_form = SourceGrantForm(request.POST, studio=studio, grant=current, base_url=base,
+                                             approve_request=approve_req, initial={"datasource": ds.pk})
+                if not fresh_form.is_valid():
+                    raise SourceBindingConflict("Source access or its audience changed. Review the current policy before saving your draft.")
+                data = fresh_form.cleaned_data
                 if data["revision"] != (current.revision if current else 0):
                     conflict = True
                     transaction.set_rollback(True)
@@ -265,7 +295,7 @@ def settings_page(request, org_slug, studio_slug):
                                     requester_id=req.requester_id,
                                 )
         except ValidationError as exc:
-            transaction.set_rollback(True)
+            conflict = conflict or isinstance(exc, SourceBindingConflict)
             form.add_error(None, exc)
         if not conflict and not form.errors:
             if is_settings_request(request):
@@ -508,10 +538,16 @@ def org_policy_save(request, org_slug, name):
             )
         )
         try:
-            with transaction.atomic():
+            with source_binding_mutation(org_id=request.org.pk, name=ds.name):
+                _fresh_admin(request)
                 # Canonical lock order: DataSource -> OrgSourcePolicy -> Studio -> SourceReadGrant -> SourceAccessRequest
                 ds = DataSource.objects.select_for_update().get(pk=ds.pk)
                 current = OrgSourcePolicy.objects.select_for_update().filter(datasource=ds, org=request.org).first()
+                fresh_form = OrgSourcePolicyForm(request.POST, org=request.org, datasource=ds, policy=current,
+                                                 base_url=f"/orgs/{org_slug}/settings/datasources/principals")
+                if not fresh_form.is_valid():
+                    raise SourceBindingConflict("Source policy or its audience changed. Review the current policy before saving your draft.")
+                data = fresh_form.cleaned_data
                 if data["revision"] != (current.revision if current else 0):
                     conflict = True
                     transaction.set_rollback(True)
@@ -555,6 +591,12 @@ def org_policy_save(request, org_slug, name):
                         for req in pending_reqs:
                             if not current.all_members and not _requester_covered_by(req.requester_id, data["users"], data["groups"]):
                                 continue
+                            try:
+                                validate_effective_binding(req.studio, ds)
+                            except SourceBindingConflict:
+                                if approve_uuid and req.pk == approve_uuid:
+                                    raise
+                                continue
                             if approve_uuid and req.pk == approve_uuid:
                                 grants_by_studio[req.studio_id] = _ensure_studio_grant_for_user(
                                     req.studio, ds, req.requester, request=request
@@ -580,7 +622,7 @@ def org_policy_save(request, org_slug, name):
                                 requester_id=req.requester_id,
                             )
         except ValidationError as exc:
-            transaction.set_rollback(True)
+            conflict = conflict or isinstance(exc, SourceBindingConflict)
             form.add_error(None, exc)
         if not conflict and not form.errors:
             if is_settings_request(request):
@@ -617,7 +659,7 @@ def _decide_access_request(request, *, request_id, org_slug: str, studio_slug: s
         else {"pk": request_id, "studio": request.studio}
     )
     probe = get_object_or_404(
-        SourceAccessRequest.objects.values("datasource_id", "studio_id"),
+        SourceAccessRequest.objects.values("datasource_id", "datasource__name", "studio_id"),
         **scope_filters,
     )
 
@@ -628,94 +670,102 @@ def _decide_access_request(request, *, request_id, org_slug: str, studio_slug: s
         (messages.info if status == 409 else messages.error)(request, msg)
         return redirect(next_url)
 
-    with transaction.atomic():
-        # Canonical lock order: DataSource -> OrgSourcePolicy -> Studio -> SourceReadGrant -> SourceAccessRequest
-        ds = DataSource.objects.select_for_update().filter(pk=probe["datasource_id"]).first()
-        policy = None
-        if ds is not None and ds.studio_id is None:
-            policy = OrgSourcePolicy.objects.select_for_update().filter(datasource=ds, org=request.org).first()
-        studio_obj = Studio.objects.select_for_update().filter(pk=probe["studio_id"]).first()
-        if ds is not None and studio_obj is not None:
-            SourceReadGrant.objects.select_for_update().filter(studio=studio_obj, datasource=ds).first()
-        req = get_object_or_404(
-            SourceAccessRequest.objects.select_for_update().select_related("datasource", "requester", "studio"),
-            **scope_filters,
-        )
-        if req.status != SourceAccessRequest.PENDING:
-            return _fail("This access request was already handled.", status=409)
-        if action == "deny":
-            req.status = SourceAccessRequest.DENIED
+    try:
+        with source_binding_mutation(org_id=request.org.pk, name=probe["datasource__name"], studio_id=probe["studio_id"]):
+            _fresh_admin(request, studio=None if org_level else request.studio)
+            # Canonical lock order: DataSource -> OrgSourcePolicy -> Studio -> SourceReadGrant -> SourceAccessRequest
+            ds = DataSource.objects.select_for_update().filter(pk=probe["datasource_id"]).first()
+            policy = None
+            if ds is not None and ds.studio_id is None:
+                policy = OrgSourcePolicy.objects.select_for_update().filter(datasource=ds, org=request.org).first()
+            studio_obj = Studio.objects.select_for_update().filter(pk=probe["studio_id"]).first()
+            if ds is not None and studio_obj is not None:
+                SourceReadGrant.objects.select_for_update().filter(studio=studio_obj, datasource=ds).first()
+            req = get_object_or_404(
+                SourceAccessRequest.objects.select_for_update().select_related("datasource", "requester", "studio"),
+                **scope_filters,
+            )
+            if req.status != SourceAccessRequest.PENDING:
+                return _fail("This access request was already handled.", status=409)
+            if action == "deny":
+                req.status = SourceAccessRequest.DENIED
+                req.decision_note = note
+                req.decided_by = request.user
+                req.decided_at = timezone.now()
+                req.save(update_fields=["status", "decision_note", "decided_by", "decided_at"])
+                audit(
+                    request,
+                    "datasource.access_request.deny",
+                    target=req,
+                    source_id=req.datasource_id,
+                    requester_id=req.requester_id,
+                )
+                if is_settings_request(request):
+                    return settings_success(
+                        request,
+                        "Access request denied.",
+                        refresh=["source-pending-requests", "source-grant-editor", "source-studio-handoff", "datasources"],
+                    )
+                messages.success(request, "Access request denied.")
+                return redirect(next_url)
+
+            if not OrgMembership.objects.filter(org=request.org, user=req.requester, user__is_active=True).exists():
+                return _fail("Requester is no longer an active organization member.", status=400)
+
+            try:
+                validate_effective_binding(studio_obj, ds)
+                if org_level:
+                    if policy is not None and not policy.enabled and _has_existing_principals(policy):
+                        raise ValidationError(
+                            "This organization policy is currently disabled with existing people or groups; "
+                            "review and re-enable it in AI access settings before approving requests."
+                        )
+                    if policy is None:
+                        policy = OrgSourcePolicy(datasource=ds, org=request.org, revision=0)
+                    policy.enabled = True
+                    policy.relations = source_wildcard_targets(ds.type)
+                    policy.revision += 1
+                    policy.save()
+                    if not _requester_covered_by_policy(req.requester_id, policy):
+                        if policy.users.count() >= MAX_PRINCIPALS:
+                            raise ValidationError("Organization policy already has 500 direct users.")
+                        policy.users.add(req.requester)
+                    audit(
+                        request,
+                        "assistant.org_source_policy.update",
+                        target=policy,
+                        revision=policy.revision,
+                        source_id=ds.pk,
+                        enabled=policy.enabled,
+                    )
+                    _ensure_studio_grant_for_user(studio_obj, ds, req.requester, request=request)
+                else:
+                    if ds.studio_id is None:
+                        if policy is None or not policy.enabled or not _requester_covered_by_policy(req.requester_id, policy):
+                            raise ValidationError(
+                                "An organization administrator must approve AI access on the organization data source first."
+                            )
+                    _ensure_studio_grant_for_user(studio_obj, ds, req.requester, request=request)
+            except ValidationError as exc:
+                return _fail("; ".join(exc.messages), status=409 if isinstance(exc, SourceBindingConflict) else 400)
+
+            req.status = SourceAccessRequest.APPROVED
             req.decision_note = note
             req.decided_by = request.user
             req.decided_at = timezone.now()
             req.save(update_fields=["status", "decision_note", "decided_by", "decided_at"])
             audit(
                 request,
-                "datasource.access_request.deny",
+                "datasource.access_request.approve",
                 target=req,
-                source_id=req.datasource_id,
+                source_id=ds.pk,
                 requester_id=req.requester_id,
             )
-            if is_settings_request(request):
-                return settings_success(
-                    request,
-                    "Access request denied.",
-                    refresh=["source-pending-requests", "source-grant-editor", "source-studio-handoff", "datasources"],
-                )
-            messages.success(request, "Access request denied.")
-            return redirect(next_url)
-
-        if not OrgMembership.objects.filter(org=request.org, user=req.requester, user__is_active=True).exists():
-            return _fail("Requester is no longer an active organization member.", status=400)
-
-        try:
-            if org_level:
-                if policy is not None and not policy.enabled and _has_existing_principals(policy):
-                    raise ValidationError(
-                        "This organization policy is currently disabled with existing people or groups; "
-                        "review and re-enable it in AI access settings before approving requests."
-                    )
-                if policy is None:
-                    policy = OrgSourcePolicy(datasource=ds, org=request.org, revision=0)
-                policy.enabled = True
-                policy.relations = source_wildcard_targets(ds.type)
-                policy.revision += 1
-                policy.save()
-                if not _requester_covered_by_policy(req.requester_id, policy):
-                    if policy.users.count() >= MAX_PRINCIPALS:
-                        raise ValidationError("Organization policy already has 500 direct users.")
-                    policy.users.add(req.requester)
-                audit(
-                    request,
-                    "assistant.org_source_policy.update",
-                    target=policy,
-                    revision=policy.revision,
-                    source_id=ds.pk,
-                    enabled=policy.enabled,
-                )
-                _ensure_studio_grant_for_user(studio_obj, ds, req.requester, request=request)
-            else:
-                if ds.studio_id is None:
-                    if policy is None or not policy.enabled or not _requester_covered_by_policy(req.requester_id, policy):
-                        raise ValidationError(
-                            "An organization administrator must approve AI access on the organization data source first."
-                        )
-                _ensure_studio_grant_for_user(studio_obj, ds, req.requester, request=request)
-        except ValidationError as exc:
-            return _fail("; ".join(exc.messages), status=400)
-
-        req.status = SourceAccessRequest.APPROVED
-        req.decision_note = note
-        req.decided_by = request.user
-        req.decided_at = timezone.now()
-        req.save(update_fields=["status", "decision_note", "decided_by", "decided_at"])
-        audit(
-            request,
-            "datasource.access_request.approve",
-            target=req,
-            source_id=ds.pk,
-            requester_id=req.requester_id,
-        )
+    except SourceBindingConflict as exc:
+        if is_settings_request(request):
+            return settings_error(request, "; ".join(exc.messages), status=409)
+        messages.error(request, "; ".join(exc.messages))
+        return redirect(next_url)
     if is_settings_request(request):
         return settings_success(
             request,

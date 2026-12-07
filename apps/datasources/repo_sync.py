@@ -8,7 +8,6 @@ import logging
 
 import yaml
 from django.core.exceptions import ValidationError
-from django.db import transaction
 from django.utils import timezone
 
 from apps.datasources.models import CONFIG_KEYS, CREDENTIAL_KEYS, RepoDataSource, name_validator
@@ -107,7 +106,10 @@ def sync_repo_datasources(studio, text: str) -> int:
     declared = parse_declaration(text) + _inline_declarations(studio)
     now = timezone.now()
     seen: set[str] = set()
-    with transaction.atomic():
+    from apps.datasources.source_mutations import source_binding_mutation
+    existing_names = set(RepoDataSource.objects.filter(studio=studio, present=True).values_list("name", flat=True))
+    all_names = existing_names | {entry["name"] for entry in declared}
+    with source_binding_mutation(org_id=studio.org_id, name="", names=all_names):
         for entry in declared:
             if entry["name"] in seen:
                 continue
@@ -123,8 +125,8 @@ def sync_repo_datasources(studio, text: str) -> int:
                     "last_seen_at": now,
                 },
             )
-        RepoDataSource.objects.filter(studio=studio, present=True).exclude(
-            name__in=seen
-        ).update(present=False)
+        for row in RepoDataSource.objects.filter(studio=studio, present=True).exclude(name__in=seen).order_by("name"):
+            row.present = False
+            row.save(update_fields=["present"])
         clear_awaiting_first_sync(studio)
     return len(seen)

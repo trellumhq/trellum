@@ -252,8 +252,12 @@ class SourceReadGrant(models.Model):
                 raise ValidationError("Source grant users must belong to the organization.")
 
     def save(self, *args, **kwargs):
-        self.full_clean()
-        return super().save(*args, **kwargs)
+        from apps.datasources.source_mutations import source_binding_mutation, validate_effective_binding
+        with source_binding_mutation(org_id=self.studio.org_id, name=self.datasource.name):
+            if self.enabled:
+                validate_effective_binding(self.studio, self.datasource)
+            self.full_clean()
+            return super().save(*args, **kwargs)
 
 
 @receiver(m2m_changed, sender=OrgSourcePolicy.users.through)

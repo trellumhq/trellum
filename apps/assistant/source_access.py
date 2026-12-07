@@ -23,7 +23,7 @@ from apps.assistant.source_models import (
 from apps.core import roles
 from apps.core.request_access import actor_studio_access
 from apps.datasources.catalog import effective_bindings
-from apps.datasources.models import SSH_FIELDS
+from apps.datasources.models import SSH_FIELDS, DataSource
 from apps.orgs.models import OrgAssistantConfig, PermissionGroupMembership
 from apps.studios.models import Studio
 
@@ -112,12 +112,17 @@ def _grants_base_qs(studio, actor):
         group__org_source_policies__org_id=studio.org_id,
         group__org_source_policies__enabled=True,
     )
+    shadowed = DataSource.objects.filter(studio_id=OuterRef("studio_id"), name=OuterRef("datasource__name"))
     return (
         SourceReadGrant.objects.filter(
             studio=studio,
             enabled=True,
             datasource__type__in=SUPPORTED_ASSISTANT_TYPES,
         )
+        .exclude(Q(datasource__studio__isnull=True) & Exists(shadowed))
+        .annotate(_binding_effective=~Exists(DataSource.objects.filter(
+            studio_id=OuterRef("studio_id"), name=OuterRef("datasource__name")
+        ).exclude(pk=OuterRef("datasource_id"))))
         .alias(
             _direct=Exists(direct),
             _group=Exists(group_member),
@@ -190,6 +195,9 @@ def resolved_fields(ds, studio=None) -> dict:
 def validate_grant(grant):
     """Validate an already freshly authorized grant, including bulk readers."""
     try:
+        if not getattr(grant, "_binding_effective", False):
+            from apps.datasources.source_mutations import validate_effective_binding
+            validate_effective_binding(grant.studio, grant.datasource)
         effective_relations(grant)
         validate_source_eligible(grant.datasource, studio=grant.studio)
         if grant.datasource.type == "file":
@@ -254,6 +262,7 @@ def policy_fingerprint(grant):
     pin = {
         "grant": grant.pk, "studio": grant.studio_id, "enabled": grant.enabled,
         "revision": grant.revision,
+        "effective_binding": {"name": ds.name, "id": ds.pk, "studio": grant.studio_id},
         "effective_targets": sorted(eff), "org_policy": org_meta,
         "users": users, "groups": groups, "provider": _digest(config),
         "datasource": {"id": ds.pk, "studio": ds.studio_id, "org": ds.org_id,
