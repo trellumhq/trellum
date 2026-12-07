@@ -668,6 +668,13 @@ their own schema as well.
 
 ### Routing requests through your own endpoint
 
+For Gemini behind a LiteLLM proxy, choose **LiteLLM**, enter the proxy URL and
+the model alias exposed by that proxy, then use **Test connection**. Trellum
+preserves LiteLLM's private thought signatures and exact provider tool-call IDs
+across tool results and saved worker continuations. Signature-bearing IDs stay
+in private provider context rather than visible conversation history. The
+connection test checks a synthetic tool roundtrip without reading a source.
+
 Use **LiteLLM** or **Custom OpenAI-compatible endpoint** for a gateway or local
 model server. The endpoint must support Chat Completions, streaming and tools.
 **Anthropic** custom endpoints must support the Anthropic Messages format.
