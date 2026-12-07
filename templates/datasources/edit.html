@@ -57,7 +57,7 @@
     {% endfor %}
     {% if can_org %}<div class="ui-field">
       <label class="ui-check-row"><input type="checkbox" name="org_level" value="1">Store at organization level</label>
-      <span class="ui-help">Replaces shared credentials. Blank secrets keep the organization's saved values. A studio source with the same name still takes precedence.</span>
+      <span class="ui-help">Organization/shared target, using the declaration from {{ studio.name }}. This changes credentials used across the organization; the declaration stays in this studio. Blank secrets retain only existing organization credentials. A studio source with the same name still takes precedence.</span>
     </div>{% endif %}
     <div class="ui-form-actions">
       <button class="ui-btn ghost" type="button" data-ds-draft-test data-ds-connection-only{% if scalar %} hidden style="display:none"{% endif %}>Test draft</button>
@@ -65,8 +65,9 @@
       <a class="ui-btn ghost" data-ds-cancel data-settings-leave data-console-nav href="{{ list_url }}">Back to data sources</a>
     </div>
   </form>
+  {% if credentials_only %}<p class="ui-help">Default target: this studio ({{ studio.name }}). Existing effective binding: {% if state.binding %}{{ state.binding_scope }} #{{ state.binding.pk }}{% else %}unbound{% endif %}. A first local binding requires its own credentials; blank fields never copy shared secrets.</p>{% endif %}
   {% if credentials_only and state.binding.studio_id %}
-  <form method="post" class="inline" style="margin-top:12px" data-confirm="Remove the stored credentials for “{{ state.name }}”? Reports wait until new ones are added.">
+  <form method="post" class="inline" style="margin-top:12px" data-confirm="Remove this studio’s credentials for “{{ state.name }}”? An existing shared connection may become effective. Shared AI access requires fresh enablement.">
     {% csrf_token %}<input type="hidden" name="action" value="remove_credentials"><input type="hidden" name="name" value="{{ state.name }}">
     <button class="ui-btn danger" type="submit">Remove credentials</button>
   </form>{% endif %}

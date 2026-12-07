@@ -40,6 +40,38 @@ def _binding(studio, name: str):
     )
 
 
+def _source_target(studio, name, *, org_level=False, effective_only=False):
+    from dataclasses import replace
+    from apps.datasources.catalog import states_for
+    from apps.datasources.models import DataSource
+    from apps.datasources.testing import draft_revision
+
+    state = states_for(studio, [name])[name]
+    effective_revision = draft_revision(state)
+    target = state.binding if effective_only else (
+        DataSource.objects.filter(org_id=studio.org_id, name=name).first() if org_level else
+        DataSource.objects.filter(studio=studio, name=name).first()
+    )
+    return {
+        "org_id": studio.org_id, "studio_id": studio.pk,
+        "scope": "effective" if effective_only else "org" if org_level else "studio",
+        "binding_id": target.pk if target else None,
+        "declaration_id": state.declaration.pk if state.declaration else None,
+        "revision": draft_revision(replace(state, binding=target)),
+        "effective_revision": effective_revision,
+    }
+
+
+def _validate_source_target(studio, tool, args, *, proposal=False):
+    target = args.get("target")
+    if target is None and not proposal:
+        return
+    current = _source_target(studio, args["name"], org_level=bool(args.get("org_level")),
+                             effective_only=tool == "test_data_source")
+    if target != current:
+        raise ActionFailed("The source owner, binding or repository declaration changed. Review a new proposal.")
+
+
 def _repo(studio):
     repo = getattr(studio, "repo", None)
     return repo if repo is not None and repo.repo_url else None
@@ -167,7 +199,7 @@ def describe(studio, name: str, args: dict, *, actor=None) -> dict | str:
                 f"shared by every studio in the organization" if org_level else
                 f"Configure data source “{src}” ({decl.type}) with new credentials for this studio"
             ),
-            "arguments": {"name": src, "org_level": org_level},
+            "arguments": {"name": src, "org_level": org_level, "target": _source_target(studio, src, org_level=org_level)},
             "secret_fields": secrets,
             "required_role": ORG_ADMIN if org_level else roles.ADMIN,
         }
@@ -180,7 +212,7 @@ def describe(studio, name: str, args: dict, *, actor=None) -> dict | str:
             )
         return {
             "summary": f"Test the connection of data source “{src}”",
-            "arguments": {"name": src},
+            "arguments": {"name": src, "target": _source_target(studio, src, effective_only=True)},
             "secret_fields": [],
             "required_role": roles.DEVELOPER,
         }
@@ -331,54 +363,71 @@ def execute(request, tool: str, args: dict, secrets: dict, *, receipt_protocol=F
         from .views import _session_rows
         # The execution service fences purpose again, even if an adapter is
         # bypassed or its request/session object became stale.
-        if not ProposedAction.objects.filter(pk=meta['proposal_id'], tool=tool,
+        proposal_row = ProposedAction.objects.filter(pk=meta['proposal_id'], tool=tool,
                 user=request.user, org=request.org, studio=request.studio,
                 arguments=args, session__purpose='portal',
-                session__in=_session_rows(request)).exists():
+                session__in=_session_rows(request)).first()
+        if proposal_row is None:
             raise ActionFailed('This action is unavailable in the current conversation purpose.')
+        if receipt_protocol and tool == 'configure_data_source' and proposal_row.result.startswith('Credentials saved'):
+            return proposal_row.result
     _authorize_action(request, tool, args)
     studio = request.studio
     if tool == "configure_data_source":
+        from django.core.exceptions import PermissionDenied, ValidationError
         from apps.datasources.models import RepoDataSource
-        from apps.datasources.views import save_credentials
+        from apps.datasources.source_mutations import source_binding_mutation
+        from apps.datasources.views import persist_credentials, binding_state, run_state_check
 
-        decl = RepoDataSource.objects.filter(studio=studio, name=args["name"], present=True).first()
-        if decl is None:
-            raise ActionFailed(f"Data source '{args['name']}' is no longer declared.")
-        if receipt_protocol:
-            from django.db import transaction
-            from .work import lock_scope
-            from .models import ProposedAction, AssistantSession
-            from apps.datasources.views import persist_credentials, binding_state, run_state_check
-            with transaction.atomic():
-                lock_scope()
-                proposal = ProposedAction.objects.get(pk=meta['proposal_id'], status='approved')
-                AssistantSession.objects.select_for_update().get(pk=proposal.session_id)
+        try:
+            with source_binding_mutation(org_id=studio.org_id, name=args["name"]):
+                _authorize_action(request, tool, args)
+                _validate_source_target(studio, tool, args, proposal=meta.get("proposal_id") is not None)
+                decl = RepoDataSource.objects.filter(studio=studio, name=args["name"], present=True).first()
+                if decl is None:
+                    raise ActionFailed("The source is no longer declared.")
+                if receipt_protocol:
+                    from .work import lock_scope
+                    from .models import ProposedAction, AssistantSession
+                    lock_scope()
+                    proposal = ProposedAction.objects.select_for_update().get(pk=meta['proposal_id'], status='approved')
+                    if proposal.result:
+                        return proposal.result
+                    AssistantSession.objects.select_for_update().get(pk=proposal.session_id)
                 ds = persist_credentials(request, decl, secrets,
                     org_level=bool(args.get('org_level')), **meta)
-                # This factual receipt and the credentials commit together. A
-                # lost connection-check result must never repeat the save.
-                proposal.result = 'Credentials saved. Connection check outcome pending.'
-                proposal.save(update_fields=['result'])
-            ds._check_studio = studio
-            ds._admit_unblock = True
-            ok, _ = run_state_check(binding_state(ds, studio))
-            if not ok:
-                raise ActionFailed('Credentials saved; connection test failed. See the data source management page.')
-            return f'“{decl.name}” connected.'
-        ok, text = save_credentials(
-            request, decl, secrets, org_level=bool(args.get("org_level")), **meta
-        )
+                if receipt_protocol:
+                    proposal.result = 'Credentials saved. Connection check outcome pending.'
+                    proposal.save(update_fields=['result'])
+        except (ValidationError, PermissionDenied) as exc:
+            raise ActionFailed("Credentials were not saved: " + (" ".join(exc.messages) if isinstance(exc, ValidationError) else str(exc))) from exc
+        # The receipt is durable before authority is checked again for external IO.
+        try:
+            _authorize_action(request, tool, args)
+        except ActionFailed as exc:
+            raise ActionFailed('Credentials saved; connection test is no longer authorized.') from exc
+        ds._check_studio = None if ds.org_id else studio
+        ds._admit_unblock = True
+        ok, _ = run_state_check(binding_state(ds, ds._check_studio))
+        try:
+            _authorize_action(request, tool, args)
+        except ActionFailed as exc:
+            raise ActionFailed('Credentials saved; connection test outcome is no longer authorized.') from exc
         if not ok:
-            raise ActionFailed(text)
-        return text
+            raise ActionFailed('Credentials saved; connection test failed. See the data source management page.')
+        return f'“{decl.name}” connected.'
     if tool == "test_data_source":
         from apps.datasources.testing import check_binding
 
-        ds = _binding(studio, args["name"])
+        from apps.datasources.source_mutations import source_binding_mutation
+        with source_binding_mutation(org_id=studio.org_id, name=args["name"]):
+            _authorize_action(request, tool, args)
+            _validate_source_target(studio, tool, args, proposal=meta.get("proposal_id") is not None)
+            ds = _binding(studio, args["name"])
         if ds is None:
             raise ActionFailed(f"No credentials are bound for '{args['name']}'.")
         ok, detail = check_binding(ds, studio)
+        _authorize_action(request, tool, args)
         audit(request, "datasource.test", target=ds, name=ds.name, ok=ok, **meta)
         if receipt_protocol:
             if not ok:

@@ -12,6 +12,7 @@ from datetime import timedelta
 import pytest
 from django.utils import timezone
 
+from apps.assistant import actions
 from apps.assistant.models import AssistantSession, ProposedAction
 from apps.assistant.system_prompt import build_system_prompt
 from apps.assistant.tools import TOOL_SCHEMAS, AssistantToolbox
@@ -268,7 +269,10 @@ class TestProposal:
         proposal = ProposedAction.objects.get()
         assert proposal.status == "proposed"
         assert proposal.session == session and proposal.user == studio_admin
-        assert proposal.arguments == {"name": "warehouse", "org_level": False}
+        assert proposal.arguments == actions.describe(declared.studio, "configure_data_source", {"name": "warehouse"})["arguments"]
+        assert proposal.arguments["target"]["scope"] == "studio"
+        assert proposal.arguments["target"]["binding_id"] is None
+        assert proposal.arguments["target"]["studio_id"] == declared.studio_id
         assert proposal.secret_fields == ["user", "password"]
         assert proposal.required_role == roles.ADMIN
         assert timedelta(hours=23) < proposal.expires_at - timezone.now() <= timedelta(hours=24)
@@ -418,7 +422,7 @@ class TestApprove:
         monkeypatch.setattr(ds_views, "run_state_check", lambda state: (False, "timeout"))
         proposal = make_proposal(
             studio_admin, tool="configure_data_source", required_role=roles.ADMIN,
-            arguments={"name": "warehouse", "org_level": False}, secret_fields=["user", "password"],
+            arguments=actions.describe(declared.studio, "configure_data_source", {"name": "warehouse"})["arguments"], secret_fields=["user", "password"],
         )
         resp = approve(login(studio_admin), prefix, proposal, user="u", password="p")
         assert resp.status_code == 200

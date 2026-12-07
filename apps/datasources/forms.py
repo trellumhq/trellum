@@ -310,14 +310,17 @@ class DataSourceForm(forms.Form):
                 if not has_tok:
                     self.add_error("access_token", "Enter an access token / API key for this authentication mode.")
             elif auth_mode == "basic" and ("user" in self.fields or "password" in self.fields):
-                has_basic = bool(
-                    (cleaned.get("user") or "").strip()
-                    or (cleaned.get("password") or "").strip()
-                    or existing_creds.get("user")
-                    or existing_creds.get("password")
-                )
+                has_basic = all(bool((cleaned.get(k) or "").strip() or existing_creds.get(k)) for k in ("user", "password"))
                 if not has_basic:
-                    self.add_error("user", "Enter a username or password for HTTP Basic authentication.")
+                    self.add_error("user", "Enter both username and password for HTTP Basic authentication.")
+            if self.instance and "base_url" in self.fields:
+                fields = {**cleaned, **existing_creds}
+                bound = (self.instance.config or {}).get("credential_binding")
+                if bound and bound != credential_binding_for(fields):
+                    required = ("access_token",) if auth_mode in {"bearer", "header", "query_param"} else ("user", "password") if auth_mode == "basic" else ()
+                    for key in required:
+                        if not str(cleaned.get(key) or "").strip():
+                            self.add_error(key, "Supply new credentials for the changed endpoint or authentication mode.")
             if "allowed_post_paths" in self.fields:
                 raw_paths = cleaned.get("allowed_post_paths")
                 if cleaned.get("allow_post"):
