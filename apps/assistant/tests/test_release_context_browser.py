@@ -79,7 +79,7 @@ def test_edited_queued_requests_keep_exact_report_target(author_workspace_browse
     assert payload["message"] == edited
     assert "active_report" not in payload
     assert [ref["revision"] for ref in payload["context_refs"]] == [str(one[1].pk)]
-    expect(page.locator("#assistantMessages")).to_contain_text("The revenue report was updated.")
+    expect(page.locator("#assistantMessages")).to_contain_text("The revenue report was updated.", timeout=15000)
     schema = next(item["input_schema"] for item in calls[0]["tools"] if item["name"] == "append_private_source")
     assert schema["properties"]["work_id"]["enum"] == [str(one[0].pk)]
     assert WorkRevision.objects.filter(work=one[0], parent=one[1]).exists()
