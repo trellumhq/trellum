@@ -354,6 +354,7 @@ def settings_page(request, org_slug, studio_slug):
             "source_capability": capability,
             "org_policy": form.org_policy,
             "org_ceiling_missing": form.org_ceiling_missing,
+            "saved_grant_enabled": bool(current_grant and current_grant.enabled),
             "org_edit_url": org_edit_url,
             "pending_requests": pending_requests,
             "approve_request": approve_req,
@@ -437,6 +438,7 @@ def org_settings_page(request, org_slug):
     form = None
     action = ""
     pending = []
+    policy = None
     if selected is not None:
         policy = OrgSourcePolicy.objects.filter(datasource=selected, org=request.org).first()
         approve = _parse_approve_request(request.GET.get("approve_request"), org=request.org, datasource=selected)
@@ -460,6 +462,7 @@ def org_settings_page(request, org_slug):
     return render(request, "assistant/org_sources.html", {
         "org": request.org, "org_page": True, "selected_source": selected,
         "source_capability": capability,
+        "saved_org_approval": bool(policy and policy.enabled),
         "selection_form": SourceSelectionForm(sources=sources, selected=selected, choice_url=base + "/sources"),
         "ai_access_form": form, "ai_access_action": action, "ai_pending_requests": pending,
     })
@@ -585,7 +588,7 @@ def org_policy_save(request, org_slug, name):
                     request,
                     "Organization AI source access saved.",
                     values={"revision": current.revision, "approve_request": ""},
-                    refresh=["source-pending-requests", "source-grant-editor", "datasources"],
+                    refresh=["source-pending-requests", "source-grant-editor", "source-studio-handoff", "datasources"],
                 )
             messages.success(request, "Organization AI source access saved.")
             return redirect(edit_url)
@@ -657,7 +660,7 @@ def _decide_access_request(request, *, request_id, org_slug: str, studio_slug: s
                 return settings_success(
                     request,
                     "Access request denied.",
-                    refresh=["source-pending-requests", "source-grant-editor", "datasources"],
+                    refresh=["source-pending-requests", "source-grant-editor", "source-studio-handoff", "datasources"],
                 )
             messages.success(request, "Access request denied.")
             return redirect(next_url)
@@ -717,7 +720,7 @@ def _decide_access_request(request, *, request_id, org_slug: str, studio_slug: s
         return settings_success(
             request,
             "Access request approved.",
-            refresh=["source-pending-requests", "source-grant-editor", "datasources"],
+            refresh=["source-pending-requests", "source-grant-editor", "source-studio-handoff", "datasources"],
         )
     messages.success(request, f"Approved AI access to “{ds.name}”.")
     return redirect(next_url)

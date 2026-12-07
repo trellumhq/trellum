@@ -103,9 +103,14 @@ def test_canonical_ai_settings_source_entry_and_no_self_grant(grant_editor, org_
     path = old_path.replace("assistant-sources", "assistant/sources")
     response = client.get(path)
     assert response.status_code == 200
-    assert b"Enabling AI reads lets the audience you choose" in response.content
+    assert b"Enabling reads lets the audience you choose" in response.content
     assert b"AI reads supported" in response.content
     assert b"AI settings" in response.content
+    org_settings = f"/orgs/{source.studio.org.slug}/settings"
+    provider = client.get(org_settings + "/assistant")
+    assert f'href="{path}"'.encode() in provider.content
+    listing = client.get(org_settings + "/datasources")
+    assert f'href="{org_settings}/assistant/sources">Manage AI access'.encode() in listing.content
     assert not SourceReadGrant.objects.filter(datasource=source).exists()
     assert client.get(old_path).status_code == 200
     assert client.post(path, {"datasource": source.pk, "revision": 0, "enabled": "on"}, HTTP_X_TRELLUM_FORM="1").status_code == 400
@@ -120,7 +125,7 @@ def test_org_ai_sources_reuses_ceiling_form_and_keeps_studio_access_explicit(gra
     path = f"/orgs/{org.slug}/settings/assistant/sources"
     page = client.get(path + f"?source={shared.pk}")
     assert page.status_code == 200
-    assert b"organization ceiling" in page.content
+    assert b"Each studio must enable reads" in page.content
     assert b"ds-ai-access-form" in page.content
     assert b"warehouse" not in page.content
     assert not OrgSourcePolicy.objects.exists()

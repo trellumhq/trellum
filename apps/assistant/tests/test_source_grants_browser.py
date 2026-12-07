@@ -120,6 +120,12 @@ def test_org_ai_source_page_uses_shared_save_and_responsive_layout(grant_editor,
     shared = DataSource.objects.create(org=org, name="shared warehouse", type="postgres", config={"host": "db.invalid"})
     path = f"/orgs/{org.slug}/settings/assistant/sources"
     html = client.get(path + f"?source={shared.pk}").content.decode()
+    saved = client.post(f"/orgs/{org.slug}/settings/datasources/{shared.name}/access",
+                        {"revision": 0, "enabled": "on", "users": [viewer.pk]}, HTTP_X_TRELLUM_FORM="1")
+    assert saved.status_code == 200
+    approved_html = client.get(path, {"source": shared.pk}).content.decode()
+    studio_path = f"/s/{org.slug}/{source.studio.slug}/settings/assistant/sources"
+    studio_html = client.get(studio_path, {"source": shared.pk}).content.decode()
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         page = browser.new_page(viewport={"width": 1440, "height": 900})
@@ -133,6 +139,8 @@ def test_org_ai_source_page_uses_shared_save_and_responsive_layout(grant_editor,
                 request.fulfill(path=str(asset)) if asset.is_file() else request.fulfill(status=204)
             elif request.request.method == "POST":
                 saves.append(request)
+            elif parsed.path == studio_path:
+                request.fulfill(body=studio_html, content_type="text/html")
             elif parsed.path == path:
                 request.fulfill(body=html, content_type="text/html")
             else:
@@ -142,7 +150,7 @@ def test_org_ai_source_page_uses_shared_save_and_responsive_layout(grant_editor,
         try:
             page.goto("http://portal.test" + path + f"?source={shared.pk}")
             expect(page.get_by_role("heading", level=1)).to_have_text("AI settings · Source data access")
-            expect(page.get_by_text("One-time source authorization:", exact=False)).to_be_visible()
+            expect(page.get_by_role("heading", name="Organization approval")).to_be_visible()
             picker = page.locator('[data-recipient-picker]')
             picker.locator('.ui-picker-trigger').click()
             picker.locator(f'input[name="users"][value="{viewer.pk}"]').check()
@@ -162,6 +170,22 @@ def test_org_ai_source_page_uses_shared_save_and_responsive_layout(grant_editor,
             page.wait_for_function("getComputedStyle(document.body).paddingLeft === '0px'")
             page.screenshot(path=str(artifacts / 'org-source-access-mobile.png'), full_page=True)
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            # The handoff refreshes while the save button still holds focus.
+            html = approved_html
+            page.get_by_role("button", name="Save AI access", exact=True).click()
+            page.wait_for_function("document.querySelector('#ds-ai-access-form').getAttribute('aria-busy')==='true'")
+            saves[1].fulfill(json=saved.json())
+            studio_choice = page.locator('[data-choice-picker]').filter(has=page.locator('#source-access-studio'))
+            expect(studio_choice.locator('.ui-picker-trigger')).to_be_visible()
+            page.evaluate("scrollTo({top: 0, behavior: 'instant'})")
+            page.screenshot(path=str(artifacts / 'approved-source-handoff-mobile.png'), full_page=True)
+            page.set_viewport_size({"width": 1440, "height": 900})
+            page.screenshot(path=str(artifacts / 'approved-source-handoff-desktop.png'), full_page=True)
+            studio_choice.locator('.ui-picker-trigger').click()
+            studio_choice.get_by_role("button", name=source.studio.name, exact=True).press("Enter")
+            expect(page).to_have_url("http://portal.test" + studio_path + f"?source={shared.pk}")
+            expect(page.get_by_role("heading", name="Studio read access")).to_be_visible()
+            expect(page.locator('#id_enabled')).not_to_be_checked()
             assert not errors
         finally:
             browser.close()

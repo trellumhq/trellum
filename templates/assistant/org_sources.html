@@ -8,18 +8,19 @@
   <div class="page-head-row"><h1>AI settings · Source data access</h1><span class="spacer"></span>
     <a class="ui-btn ghost" data-console-nav href="{% url 'org-assistant' org.slug %}">Provider and model settings</a>
   </div>
-  <p class="muted page-sub">Authorize shared connections for AI. Organization approval sets the ceiling; each studio selects permitted people within that ceiling in its AI settings.</p>
+  <p class="muted page-sub">Choose a shared connection to review its capabilities and approve an audience for studio use.</p>
 </header>
-<div class="ui-flash warning" role="note">One-time source authorization: saving enabled AI access permits selected source data to be sent to the configured AI provider and model when approved people ask questions. This permission remains until revoked. Administrator access and provider setup alone do not grant it.</div>
 {% if selected_source %}
-<section class="ui-form-section"><div class="ui-field ui-field-wide" data-choice-picker>
-  <label for="{{ selection_form.datasource.id_for_label }}">{{ selection_form.datasource.label }}</label>{{ selection_form.datasource }}
-</div></section>
-{% include "assistant/_source_capability.html" %}
+<section class="ui-form-section">
+  <div class="ui-field ui-field-wide" data-choice-picker>
+    <label for="{{ selection_form.datasource.id_for_label }}">{{ selection_form.datasource.label }}</label>{{ selection_form.datasource }}
+  </div>
+  {% include "assistant/_source_capability.html" %}
+</section>
 {% include "assistant/_source_policy.html" %}
 <script src="{% static 'source-grants.js' %}" defer></script>
 {% else %}
-<section class="ui-empty" role="status"><h2>No shared source connections</h2><p>Add shared connections in Data sources. Studio connections are authorized in each studio's AI settings.</p></section>
+<section class="ui-empty" role="status"><h2>No shared source connections</h2><p>Add shared connections in <a data-console-nav href="{% url 'org-datasources' org.slug %}">Data sources</a>. Studio connections are authorized in each studio's AI settings.</p></section>
 {% endif %}
 </div>
 {% endblock %}

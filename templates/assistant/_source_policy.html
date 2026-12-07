@@ -1,12 +1,7 @@
   {% if ai_access_form %}
   <section id="ai-access" class="ui-form-section" aria-label="AI assistant access">
-    <h2>AI assistant access</h2>
-    {% if org_page %}
-    <p class="muted" style="margin:4px 0 16px">Set the organization ceiling for AI chat reads: choose which users and permission groups may read this shared source. Studio admins can only enable or narrow within these approved people and groups.</p>
-    {% else %}
-    <p class="muted" style="margin:4px 0 16px">Choose which people and permission groups may query this studio data source in AI chat.</p>
-    {% endif %}
-
+    <h2>{% if org_page %}Organization approval{% else %}Studio read access{% endif %}</h2>
+    <p>{% if org_page %}Choose who is eligible to use this source. Each studio must enable reads before its members can use it.{% else %}Choose who can read this source in studio conversations.{% endif %} Approved questions can send source data to your configured AI provider until you revoke access.</p>
     <div data-settings-refresh="source-pending-requests" style="margin:0 0 16px">
     {% if ai_pending_requests %}
       <h3>Pending access requests</h3>
@@ -57,32 +52,33 @@
       <input type="hidden" name="next" value="{{ request.get_full_path }}#ai-access">
       {% if ai_access_form.non_field_errors %}<div class="ui-field-error" role="alert">{{ ai_access_form.non_field_errors }}</div>{% endif %}
       <div class="ui-form-row">
-        <div class="ui-field ui-field-wide">
-          <label for="{{ ai_access_form.audience.id_for_label }}">{{ ai_access_form.audience.label }}</label>
-          {{ ai_access_form.audience }}
-          <span class="ui-help">{{ ai_access_form.audience.help_text }}</span>
-          {{ ai_access_form.audience.errors }}
-        </div>
-        <div class="ui-field ui-field-wide">
-          <label for="{{ ai_access_form.ai_discoverable.id_for_label }}">{{ ai_access_form.ai_discoverable.label }}</label>
-          {{ ai_access_form.ai_discoverable }}
-          {% if ai_access_form.ai_discoverable.errors %}<div class="ui-field-error" role="alert">{{ ai_access_form.ai_discoverable.errors }}</div>{% endif %}
-          <span class="ui-help">Discoverable sources let unauthorized users know the source exists and request access in AI chat, without exposing URLs, paths, credentials, or schemas.</span>
-        </div>
-        <div class="ui-field ui-field-wide" data-source-selected-principals{% if ai_access_form.audience.value == 'everyone' %} hidden style="display:none"{% endif %} data-recipient-picker data-picker-label="Permitted people and groups"{% if ai_access_form.recipient_source %} data-recipient-source="{{ ai_access_form.recipient_source }}" data-recipient-people-name="users" data-recipient-group-name="groups"{% endif %}>
-          <label>Permitted people and groups</label>
-          <div data-recipient-type="people">{{ ai_access_form.users }}{{ ai_access_form.users.errors }}</div>
-          <div data-recipient-type="groups">{{ ai_access_form.groups }}{{ ai_access_form.groups.errors }}</div>
-        </div>
-        <div class="ui-field ui-field-wide">
-          <label class="ui-check-row" for="{{ ai_access_form.enabled.id_for_label }}">{{ ai_access_form.enabled }} {{ ai_access_form.enabled.label }}</label>
-          {% if ai_access_form.enabled.errors %}<div class="ui-field-error" role="alert">{{ ai_access_form.enabled.errors }}</div>{% endif %}
-        </div>
+        {% include "assistant/_source_read_fields.html" with access_form=ai_access_form %}
       </div>
+      <h3>Discovery in chat</h3>
+      {% include "assistant/_source_visibility.html" with access_form=ai_access_form %}
       <div class="ui-form-actions" style="margin-top:16px">
         <button class="ui-btn primary" type="submit">Save AI access</button>
       </div>
     </form>
     </div>
   </section>
+    {% if org_page and selected_source %}
+    <div data-settings-refresh="source-studio-handoff">
+    {% if saved_org_approval %}
+    <section class="ui-form-section" aria-labelledby="studio-access-next">
+      <h2 id="studio-access-next">Enable reads in a studio</h2>
+      <p>{{ org.name }} has approved this source. Open a studio to review its audience and enable reads there.</p>
+      {% if shell_studios %}
+      <div class="ui-field" data-choice-picker>
+        <label for="source-access-studio">Open studio access for {{ selected_source.name }}</label>
+        <select id="source-access-studio" data-studio-access-url="{% url 'studio-ai-sources' org.slug '__studio__' %}?source={{ selected_source.pk }}"{% if shell_studios_more %} data-choice-source="/api/shell/scopes/?kind=studio&amp;org={{ org.slug }}"{% endif %}>
+          <option value="">Choose a studio</option>
+          {% for item in shell_studios %}<option value="{{ item.slug }}">{{ item.name }}</option>{% endfor %}
+        </select>
+      </div>
+      {% else %}<p>Create a studio to enable reads for its members.</p>{% endif %}
+    </section>
+    {% endif %}
+    </div>
+    {% endif %}
   {% endif %}

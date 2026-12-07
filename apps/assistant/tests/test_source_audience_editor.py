@@ -48,6 +48,9 @@ def test_everyone_does_not_store_hidden_individual_choices(grant_editor, viewer)
 def test_shared_everyone_requires_organization_approval(grant_editor):
     client, local, path = grant_editor
     shared = DataSource.objects.create(org=local.studio.org, name="shared", type="postgres")
+    blocked = client.get(path, {"source": shared.pk})
+    assert b"Review organization approval" in blocked.content
+    assert b"Save source access" not in blocked.content
     data = {"datasource": shared.pk, "revision": 0, "enabled": "on", "audience": "everyone"}
     assert client.post(path, data, HTTP_X_TRELLUM_FORM="1").status_code == 400
     org_path = f"/orgs/{local.studio.org.slug}/settings/datasources/{shared.name}/access"
@@ -56,6 +59,10 @@ def test_shared_everyone_requires_organization_approval(grant_editor):
     assert approved.status_code == 200, approved.content
     policy = OrgSourcePolicy.objects.get(datasource=shared)
     assert policy.all_members and not policy.users.exists() and not policy.groups.exists()
+    ready = client.get(path, {"source": shared.pk})
+    assert b"All organization members are eligible" in ready.content
+    assert b"Save source access" in ready.content
+    assert not SourceReadGrant.objects.filter(datasource=shared).exists()
     assert client.post(path, data, HTTP_X_TRELLUM_FORM="1").status_code == 200
     assert SourceReadGrant.objects.get(datasource=shared).all_members
 

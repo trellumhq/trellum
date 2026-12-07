@@ -16,10 +16,9 @@
 
 <section id="source-data-access" class="ui-form-section" aria-labelledby="source-access-title">
   <h2 id="source-access-title">Source data access</h2>
-  <p>Provider and model setup does not authorize access to your data. Give one-time permission for selected source data to be sent to your configured AI provider, and choose the people and groups allowed to use it. Administrator access does not grant this automatically.</p>
+  <p>Approve shared sources here, then enable each source in the studios that need it. For a studio-owned connection, choose its audience in that studio’s Data sources settings.</p>
   <a class="ui-btn ghost" data-console-nav href="{% url 'org-ai-sources' org.slug %}">Manage shared source access</a>
-  {% if studio %}<a class="ui-btn ghost" data-console-nav href="{% url 'studio-ai-sources' org.slug studio.slug %}">Manage studio source access</a>{% endif %}
-  <p class="muted">For studio connections, open the studio's AI settings. Shared connections also need studio approval within the organization ceiling.</p>
+  {% if shell_nav_studio %}<a class="ui-btn ghost" data-console-nav href="{% url 'studio-ai-sources' org.slug shell_nav_studio.slug %}">Manage access in {{ shell_nav_studio.name }}</a>{% endif %}
 </section>
 
 <div id="assistant-readiness" class="ui-flash {% if readiness_ok %}success{% else %}error{% endif %}" role="status">

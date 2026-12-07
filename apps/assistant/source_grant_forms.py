@@ -131,10 +131,10 @@ class SourceGrantForm(forms.Form):
         help_text="Everyone includes current and future people with full studio access. Organization approval still applies to shared sources.")
     ai_discoverable = forms.ChoiceField(
         required=False,
-        label="AI chat visibility",
+        label="Visibility to people without read access",
         choices=[
-            ("true", "Discoverable — unauthorized users can see it exists and request access"),
-            ("false", "Hidden — invisible to unauthorized users in AI chat"),
+            ("true", "Show in chat for access requests"),
+            ("false", "Hide source from chat"),
         ],
         initial="true",
     )
@@ -241,21 +241,21 @@ class SourceGrantForm(forms.Form):
 class OrgSourcePolicyForm(forms.Form):
     revision = forms.IntegerField(min_value=0, widget=forms.HiddenInput, initial=0)
     approve_request = forms.UUIDField(required=False, widget=forms.HiddenInput)
-    audience = forms.ChoiceField(required=False, label="Who can use this source?", initial="selected",
+    audience = forms.ChoiceField(required=False, label="Who is eligible for studio access?", initial="selected",
         choices=[("selected", "Selected people and groups"), ("everyone", "Everyone in this organization")],
-        help_text="Everyone includes current and future organization members. This does not allow anonymous access.")
+        help_text="Everyone includes current and future organization members. Each studio still needs to enable reads for its own audience.")
     ai_discoverable = forms.ChoiceField(
         required=False,
-        label="AI chat visibility",
+        label="Visibility to people without read access",
         choices=[
-            ("true", "Discoverable — unauthorized users can see it exists and request access"),
-            ("false", "Hidden — invisible to unauthorized users in AI chat"),
+            ("true", "Show in chat for access requests"),
+            ("false", "Hide source from chat"),
         ],
         initial="true",
     )
     users = BoundedPrincipals(queryset=get_user_model().objects.none(), required=False, widget=_RecipientCheckboxSelectMultiple)
     groups = BoundedPrincipals(queryset=PermissionGroup.objects.none(), required=False, widget=_RecipientCheckboxSelectMultiple)
-    enabled = forms.BooleanField(required=False, label="Enable AI read access")
+    enabled = forms.BooleanField(required=False, label="Approve this source for studio use")
 
     def __init__(self, *args, org, datasource, policy=None, base_url, approve_request=None, **kwargs):
         args, kwargs = _audience_post(args, kwargs)

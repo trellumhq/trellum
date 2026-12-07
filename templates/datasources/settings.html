@@ -34,18 +34,16 @@
 </header>
 {% endif %}
 
-{% if not org_page %}
 <section class="ui-panel" aria-labelledby="datasource-ai-title">
   <div class="page-head-row">
     <div>
       <h2 id="datasource-ai-title" style="margin:0 0 4px">AI access to source data</h2>
-      <p class="muted" style="margin:0">Choose which sources AI can read and who can use them.</p>
+      <p class="muted" style="margin:0">{% if org_page %}Approve shared sources and choose who can use them once a studio enables reads.{% else %}Enable AI reads for this studio and choose who can ask questions about each source.{% endif %}</p>
     </div>
     <span class="spacer"></span>
-    <a class="ui-btn primary" data-console-nav href="/s/{{ org.slug }}/{{ studio.slug }}/settings/assistant/sources">Manage AI access</a>
+    <a class="ui-btn primary" data-console-nav href="{% if org_page %}{% url 'org-ai-sources' org.slug %}{% else %}{% url 'studio-ai-sources' org.slug studio.slug %}{% endif %}">Manage AI access</a>
   </div>
 </section>
-{% endif %}
 
 {% if banner %}
 <div class="ui-flash warning" role="status">
