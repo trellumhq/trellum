@@ -12,7 +12,11 @@ from tempfile import TemporaryDirectory
 from trellum.preview.native import export_preview
 from trellum.report import BaseReport, ReportContext
 from trellum.validation.private_preview import (
-    PRESENTATION_FILE, _parse, fail, obj, validate_build_config,
+    PRESENTATION_FILE,
+    _parse,
+    fail,
+    obj,
+    validate_build_config,
 )
 
 

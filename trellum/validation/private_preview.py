@@ -10,14 +10,10 @@ import re
 from datetime import date
 
 from trellum.validation._private_preview_schema import (  # noqa: F401 -- re-exported symbols
-    EVENT_TYPES,
-    PREVIEW_THEMES,
-    _kpi_card,
-    _scatter,
-    _treemap,
     _DATA_COMPONENTS,
     _RESERVED,
     CONTAINERS,
+    EVENT_TYPES,
     FORMATS,
     MAX_BYTES,
     MAX_CELLS,
@@ -26,6 +22,7 @@ from trellum.validation._private_preview_schema import (  # noqa: F401 -- re-exp
     MAX_NESTING,
     MAX_NUMBER,
     OPTIONS,
+    PREVIEW_THEMES,
     REQUIRED,
     VERSION,
     PreviewError,
@@ -35,10 +32,13 @@ from trellum.validation._private_preview_schema import (  # noqa: F401 -- re-exp
     _common_options,
     _comparison_table,
     _doughnut,
+    _kpi_card,
     _kpis,
     _line,
+    _scatter,
     _stacked_bar,
     _table,
+    _treemap,
     array,
     boolean,
     enum,
@@ -48,7 +48,6 @@ from trellum.validation._private_preview_schema import (  # noqa: F401 -- re-exp
     obj,
     text,
 )
-
 
 PRESENTATION_FILE = "snapshot_presentation.json"
 

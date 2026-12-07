@@ -22,10 +22,10 @@ from trellum.themes import BUILTIN_THEMES, DEFAULT_THEME_NAME
 from trellum.validation.private_preview import (
     CONTAINERS,
     EVENT_TYPES,
-    PREVIEW_THEMES,
     MAX_CELLS,
     MAX_DATASETS,
     OPTIONS,
+    PREVIEW_THEMES,
     VERSION,
     fail,
     validate_events,
