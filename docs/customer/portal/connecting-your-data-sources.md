@@ -97,7 +97,9 @@ Press **Configure** on the row. The form has two halves:
   service account key, pasted as-is, so no key file has to be placed on the
   worker; leave it blank to keep using a declared `credentials_path` or the
   worker's default credentials. On a source you have already configured,
-  leaving a secret field blank keeps the stored value.
+  leaving a secret field blank keeps the stored value for that same owner.
+  The first studio-owned binding requires its own credentials; blank fields
+  never copy an organization's shared secret into the studio.
 
 **Save and test** stores the credentials encrypted and immediately makes a real
 connection with a ten-second deadline. If it fails you get the driver's own
@@ -249,6 +251,58 @@ for everyone else.
 
 Shared *files* work the same way — upload once at organization level and every
 studio's reports read the same file by name.
+
+### Organization and studio administration
+
+Organization admins manage shared organization resources and every studio in
+their organization, including new studios. Studio admins manage the sources
+and credentials owned by their assigned studios. Studio administration does
+not grant organization settings access or permission to change shared secrets.
+
+Continue using the shared binding when no independent studio credentials are
+needed. Creating a local override requires locally supplied credentials;
+subsequent blank secret fields retain only that local binding's stored values.
+An organization admin can explicitly save shared credentials from a studio's
+repository-declared Configure form, including its first shared binding. Other
+shared-source creation happens in Organization settings. A request to change
+shared credentials never silently saves a studio-owned copy instead.
+
+The Members screen distinguishes editable direct assignments from effective
+roles inherited through organization administration or permission groups.
+Removing a direct assignment does not remove another source of access.
+Developer upload, saved-connection testing and authorized downloads retain
+their existing permissions; credential editing and draft tests require admins.
+
+AI reads need separate source approval. Creating a local override disables the
+shared source's AI grant in that studio. Removing that override restores the
+shared connection for normal source resolution, but AI access must be enabled
+again explicitly. Neither the old grant nor an old pending access request
+transfers permission to the local source.
+
+### Reviewing existing local overrides
+
+Older local bindings may contain independent copies of shared credentials.
+Their per-field origin was not recorded: a matching name does not prove that
+a secret was copied. Rotating an organization credential does not revoke an
+independent local binding. Existing local secrets are not automatically
+deleted or rewritten.
+
+Operators can list overlaps and bounded audit pointers without loading
+credentials or changing access:
+
+```bash
+python manage.py source_ownership_inventory --org acme --limit 25
+```
+
+The JSON response includes `next_after` when another page is available. Pass
+that value with `--after` to continue. Review credential replacements, removal
+of local bindings and previously shadowed enabled AI grants with their owners
+before making changes. The inventory never applies a cleanup.
+
+When deploying these stricter ownership rules, drain incompatible old web and
+worker processes before reopening source mutations. Complete the approved
+review of historical shadowed grants; a mixed-version rollout does not provide
+the new write-side guarantees.
 
 ## Portal-only sources
 

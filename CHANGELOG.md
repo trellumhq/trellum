@@ -9,12 +9,14 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Added
 
+- Studio members show effective roles and their organization, direct-assignment and permission-group origins. A read-only source ownership inventory reports local/shared overlaps without reading credentials.
 - AI settings includes organization and studio source data access, with every connection listed and its Chat setup requirements explained. Administrators can open the same settings from Chat access cards.
 - Source access offers an explicit Everyone audience for current and future studio members, and Everyone in organization approval policies. Existing sources retain their selected audiences. Administrators can open source access from organization or studio Data sources, then move from shared-source approval directly to the chosen studio. Source discovery and read permissions have separate controls.
 - Chat can run bounded, read-only analytical SQL through MySQL, Vertica, ClickHouse, SQL Server, Redshift, Trino, Databricks, Snowflake, BigQuery, SQLite and DuckDB connections, using connector-specific authorization and SQL dialect checks.
 
 ### Fixed
 
+- Studio credential saves and draft tests retain secrets only from the same owner, and shared write requests cannot silently fall back to a local binding. AI grants follow the effective source binding; local overrides disable shadowed shared grants and removing an override requires explicit AI re-enablement.
 - AI source pickers and connection details share a responsive field row without crowded status badges.
 - Gemini tool conversations preserve signed function-call metadata across settings tests, streamed replies and worker continuations, including LiteLLM's private metadata and signature-bearing tool-call IDs.
 - SQLite Chat reads accept authorized common-table expressions while preserving base-table and view restrictions.
