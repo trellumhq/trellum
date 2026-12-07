@@ -31,17 +31,38 @@ def test_delete_running_session_retains_capacity_until_executor_stops(source_con
     assert source_queries._orphan_reservations(source_queries.timezone.now()).count() == 0
 
 
-def test_disconnect_at_tool_result_preserves_pending_resume(source_context, executor, fake_llm, login):
+def test_disconnect_at_tool_result_preserves_pending_resume(source_context, executor, fake_llm, login, monkeypatch):
+    from apps.assistant import turn_stream
+
+    streams = []
+    stream_type = turn_stream.TurnStream
+
+    def track_stream(events):
+        stream = stream_type(events)
+        streams.append(stream)
+        return stream
+
+    monkeypatch.setattr(turn_stream, 'TurnStream', track_stream)
     studio, user, session, grant = source_context
     fake_llm(FakeResponse([ToolUseBlock('edge1', 'query_source', {
         'source_id': grant.pk, 'sql': 'SELECT count(*) FROM analytics.sales'})], 'tool_use'))
     response = login(user).post(f'/s/{studio.org.slug}/{studio.slug}/api/assistant/sessions/{session.pk}/message',
         data=json.dumps({'message':'Count sales'}), content_type='application/json')
-    stream = iter(response.streaming_content)
-    for chunk in stream:
-        if b'event: tool_result\n' in chunk:
-            break
-    response.close()
+    try:
+        stream = iter(response.streaming_content)
+        for chunk in stream:
+            if b'event: tool_result\n' in chunk:
+                break
+        else:
+            pytest.fail('Stream ended before the tool result disconnect boundary')
+    finally:
+        response.close()
+        # Disconnect detaches the observer; the accepted turn still writes.
+        for stream in streams:
+            with stream._changed:
+                finished = stream._changed.wait_for(lambda: stream._finished, timeout=20)
+            assert finished, 'Detached turn did not finish before database teardown'
+    assert len(streams) == 1
     session.refresh_from_db()
     assert SourceQuery.objects.filter(session=session, state=SourceQuery.ACCEPTED).count() == 1
     assert session.state['_source_pending']['id'] == str(SourceQuery.objects.get(session=session).pk)
