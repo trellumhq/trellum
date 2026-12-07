@@ -145,6 +145,8 @@ def test_developer_can_upload_and_replace_studio_file(
     )
     base = f"{live_server.url}/s/{org.slug}/{studio_tree.slug}"
     with open_page(live_server, login(member)) as page:
+        # Keep interception enabled: per-action listeners can race native Enter.
+        page.on("filechooser", lambda chooser: None)
         page.goto(base + "/operations")
         expect(page.locator("#dsBody")).to_be_visible()
         budget = page.locator("#dsBody tbody tr").filter(has=page.locator(".ds-name", has_text="budget"))
