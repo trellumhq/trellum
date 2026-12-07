@@ -183,11 +183,12 @@ jobs:
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
       - name: Isolate the installed preview test package
-        # Native preview fixtures use the virtualenv's site-packages layout.
+        # Match the fixture layout and keep hardlinks on pytest's /tmp filesystem.
         run: |
-          python -m venv --without-pip "$RUNNER_TEMP/portal-unit-python"
-          python -m pip --python "$RUNNER_TEMP/portal-unit-python/bin/python" install --upgrade pip
-          echo "$RUNNER_TEMP/portal-unit-python/bin" >> "$GITHUB_PATH"
+          test_python=$(mktemp -d /tmp/portal-unit-python.XXXXXX)
+          python -m venv --without-pip "$test_python"
+          python -m pip --python "$test_python/bin/python" install --upgrade pip
+          echo "$test_python/bin" >> "$GITHUB_PATH"
 
       - name: Install dependencies
         run: |
