@@ -78,8 +78,6 @@ def effective_relations(grant: SourceReadGrant) -> list[str]:
     return source_wildcard_targets(ds.type)
 
 
-def grants_for(studio, actor, *, session=None):
-    """Eligible grants, SQL filtered and ordered; callers must slice their list."""
 def no_ssh_q(prefix: str = "config__") -> Q:
     """SQL predicate matching sources without configured SSH tunnel host fields."""
     cond = Q()
@@ -96,6 +94,10 @@ def _grants_base_qs(studio, actor):
     )
     direct = SourceReadGrant.users.through.objects.filter(
         sourcereadgrant_id=OuterRef("pk"), user_id=actor.pk
+    )
+    org_everyone = OrgSourcePolicy.objects.filter(
+        datasource_id=OuterRef("datasource_id"), org_id=studio.org_id,
+        enabled=True, all_members=True,
     )
     org_direct = OrgSourcePolicy.users.through.objects.filter(
         orgsourcepolicy__datasource_id=OuterRef("datasource_id"),
@@ -119,6 +121,7 @@ def _grants_base_qs(studio, actor):
         .alias(
             _direct=Exists(direct),
             _group=Exists(group_member),
+            _org_everyone=Exists(org_everyone),
             _org_direct=Exists(org_direct),
             _org_group=Exists(org_group),
         )
@@ -126,10 +129,10 @@ def _grants_base_qs(studio, actor):
             Q(datasource__studio=studio)
             | (
                 Q(datasource__studio__isnull=True, datasource__org_id=studio.org_id)
-                & (Q(_org_direct=True) | Q(_org_group=True))
+                & (Q(_org_everyone=True) | Q(_org_direct=True) | Q(_org_group=True))
             )
         )
-        .filter(Q(_direct=True) | Q(_group=True))
+        .filter(Q(all_members=True) | Q(_direct=True) | Q(_group=True))
     )
 
 
@@ -240,13 +243,15 @@ def policy_fingerprint(grant):
             "users": org_users,
             "groups": org_groups,
         }
+        if org_policy.all_members is True:
+            org_meta["all_members"] = True
     eff = effective_relations(grant)
     decl = _declaration_for(ds, studio=grant.studio)
     decl_meta = (
         {"id": decl.pk, "type": decl.type, "config": _digest(decl.config)}
         if decl is not None else None
     )
-    return _digest({
+    pin = {
         "grant": grant.pk, "studio": grant.studio_id, "enabled": grant.enabled,
         "revision": grant.revision,
         "effective_targets": sorted(eff), "org_policy": org_meta,
@@ -255,7 +260,10 @@ def policy_fingerprint(grant):
                        "type": ds.type, "updated_at": ds.updated_at,
                        "config": _digest(ds.config), "credentials": _digest(ds.credentials),
                        "declaration": decl_meta},
-    })
+    }
+    if grant.all_members is True:
+        pin["all_members"] = True
+    return _digest(pin)
 
 
 def supported_sources_queryset(studio):
@@ -267,7 +275,9 @@ def actor_has_source_grant(studio, actor, datasource) -> bool:
     """Return True if *actor* currently holds a valid, enabled AI read grant on *datasource*."""
     if not getattr(actor, "pk", None) or not getattr(actor, "is_authenticated", False):
         return False
-    if datasource is None:
+    actor = get_user_model().objects.filter(pk=actor.pk, is_active=True).first()
+    studio = Studio.objects.select_related("org").filter(pk=studio.pk, org__is_active=True).first()
+    if actor is None or studio is None or datasource is None:
         return False
     if not (datasource.studio_id == studio.pk or (datasource.studio_id is None and datasource.org_id == studio.org_id)):
         return False
@@ -296,7 +306,7 @@ def org_covered_source_ids(studio, actor, datasource_ids) -> set[int]:
         return set()
     return set(
         OrgSourcePolicy.objects.filter(org_id=studio.org_id, datasource_id__in=datasource_ids, enabled=True)
-        .filter(Q(users=actor) | Q(groups__memberships__user=actor))
+        .filter(Q(all_members=True) | Q(users=actor) | Q(groups__memberships__user=actor))
         .values_list("datasource_id", flat=True)
     )
 
