@@ -111,6 +111,13 @@ def test_html_report_block_has_console_shell_and_admin_actions(
                     expect(page.get_by_role("link", name="Report access settings")).to_be_visible()
                 else:
                     expect(page.get_by_text("Selected report access is temporarily unavailable.")).to_be_visible()
+                # Let Chromium present the new document before capturing it.
+                page.wait_for_function(
+                    """() => new Promise(resolve => {
+                        requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)));
+                    })""",
+                    timeout=5_000,
+                )
                 page.screenshot(
                     path=str(tmp_path / f"report-access-{variant}-{label}.png"),
                     full_page=True,
