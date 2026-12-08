@@ -4,7 +4,7 @@ from django.contrib.auth import get_user_model
 from django.db.models import Q
 
 from apps.assistant.models import OrgSourcePolicy
-from apps.assistant.source_access import supported_sources_queryset
+from apps.datasources.catalog import effective_bindings
 from apps.assistant.source_models import (
     MAX_PRINCIPALS,
     validate_source_eligible,
@@ -16,7 +16,19 @@ from apps.reports.recipient_choices import cap_model_choices
 
 
 def source_choices(studio):
-    return supported_sources_queryset(studio).order_by("name", "pk")
+    return effective_bindings(studio).order_by("name", "pk")
+
+
+class SourceSelectionForm(forms.Form):
+    datasource = forms.ModelChoiceField(queryset=DataSource.objects.none(), label="Source connection")
+
+    def __init__(self, *, sources, selected, choice_url):
+        super().__init__(initial={"datasource": selected.pk if selected else None})
+        field = self.fields["datasource"]
+        field.queryset = sources
+        field.label_from_instance = lambda ds: f"{ds.name} · {ds.get_type_display()}"
+        if cap_model_choices(field, [selected.pk] if selected else []):
+            field.widget.attrs["data-choice-source"] = choice_url
 
 
 def org_principal_choices(org):
@@ -27,7 +39,7 @@ def org_principal_choices(org):
 
 
 def principal_choices(studio, *, org_policy=None):
-    if org_policy is None:
+    if org_policy is None or org_policy.all_members:
         return org_principal_choices(studio.org)
     return (
         get_user_model()
@@ -76,6 +88,20 @@ def _selected_values(data, is_bound: bool, initial: dict, name: str):
     return (list(raw) if isinstance(raw, (list, tuple, set)) else [raw])[:MAX_PRINCIPALS]
 
 
+def _audience_post(args, kwargs):
+    data = args[0] if args else kwargs.get("data")
+    if data is None or data.get("audience") != "everyone":
+        return args, kwargs
+    # Everyone is dynamic; it does not persist an enumerated people/group list.
+    data = data.copy()
+    for name in ("users", "groups"):
+        if hasattr(data, "setlist"):
+            data.setlist(name, [])
+        else:
+            data[name] = []
+    return ((data, *args[1:]), kwargs) if args else (args, {**kwargs, "data": data})
+
+
 def _prefill_approve_request(initial: dict, approve_request, *, org_id: int) -> bool:
     """Include approve_request's requester cleanly; return True if 500-user cap blocks."""
     initial["approve_request"] = str(approve_request.pk)
@@ -100,20 +126,24 @@ class SourceGrantForm(forms.Form):
     datasource = forms.ModelChoiceField(queryset=DataSource.objects.none(), label="Source")
     revision = forms.IntegerField(min_value=0, widget=forms.HiddenInput, initial=0)
     approve_request = forms.UUIDField(required=False, widget=forms.HiddenInput)
+    audience = forms.ChoiceField(required=False, label="Who can use this source?", initial="selected",
+        choices=[("selected", "Selected people and groups"), ("everyone", "Everyone in this studio")],
+        help_text="Everyone includes current and future people with full studio access. Organization approval still applies to shared sources.")
     ai_discoverable = forms.ChoiceField(
         required=False,
-        label="AI chat visibility",
+        label="Visibility to people without read access",
         choices=[
-            ("true", "Discoverable — unauthorized users can see it exists and request access"),
-            ("false", "Hidden — invisible to unauthorized users in AI chat"),
+            ("true", "Show in chat for access requests"),
+            ("false", "Hide source from chat"),
         ],
         initial="true",
     )
     users = BoundedPrincipals(queryset=get_user_model().objects.none(), required=False, widget=_RecipientCheckboxSelectMultiple)
     groups = BoundedPrincipals(queryset=PermissionGroup.objects.none(), required=False, widget=_RecipientCheckboxSelectMultiple)
-    enabled = forms.BooleanField(required=False, label="Enable source reads for the selected people and groups")
+    enabled = forms.BooleanField(required=False, label="Enable AI read access")
 
     def __init__(self, *args, studio, grant=None, base_url, approve_request=None, **kwargs):
+        args, kwargs = _audience_post(args, kwargs)
         self.studio = studio
         self.approve_request_limit_reached = False
         initial = dict(kwargs.pop("initial", None) or {})
@@ -122,6 +152,7 @@ class SourceGrantForm(forms.Form):
                 datasource=grant.datasource_id,
                 revision=grant.revision,
                 enabled=grant.enabled,
+                audience="everyone" if grant.all_members else "selected",
                 users=list(grant.users.values_list("pk", flat=True)[:MAX_PRINCIPALS]),
                 groups=list(grant.groups.values_list("pk", flat=True)[:MAX_PRINCIPALS]),
             )
@@ -159,7 +190,7 @@ class SourceGrantForm(forms.Form):
             initial.setdefault("ai_discoverable", "false" if self.selected_source.ai_discoverable is False else "true")
         super().__init__(*args, initial=initial, **kwargs)
         self.fields["datasource"].queryset = sources_qs
-        self.fields["datasource"].label_from_instance = lambda ds: ds.name
+        self.fields["datasource"].label_from_instance = lambda ds: f"{ds.name} · {ds.get_type_display()}"
         if self.selected_source is None or self.selected_source.studio_id is None:
             self.fields["ai_discoverable"].widget = forms.HiddenInput()
         if self.selected_source is not None and self.selected_source.studio_id is None:
@@ -202,7 +233,7 @@ class SourceGrantForm(forms.Form):
                     self.add_error("users", "Selected users exceed the organization AI access policy.")
                 if data.get("groups") and allowed_groups.filter(pk__in=[g.pk for g in data["groups"]]).count() != len(data["groups"]):
                     self.add_error("groups", "Selected groups exceed the organization AI access policy.")
-        if data.get("enabled") and not (data.get("users") or data.get("groups")):
+        if data.get("enabled") and data.get("audience") != "everyone" and not (data.get("users") or data.get("groups")):
             raise forms.ValidationError("Select people or groups before enabling source reads.")
         return data
 
@@ -210,20 +241,24 @@ class SourceGrantForm(forms.Form):
 class OrgSourcePolicyForm(forms.Form):
     revision = forms.IntegerField(min_value=0, widget=forms.HiddenInput, initial=0)
     approve_request = forms.UUIDField(required=False, widget=forms.HiddenInput)
+    audience = forms.ChoiceField(required=False, label="Who is eligible for studio access?", initial="selected",
+        choices=[("selected", "Selected people and groups"), ("everyone", "Everyone in this organization")],
+        help_text="Everyone includes current and future organization members. Each studio still needs to enable reads for its own audience.")
     ai_discoverable = forms.ChoiceField(
         required=False,
-        label="AI chat visibility",
+        label="Visibility to people without read access",
         choices=[
-            ("true", "Discoverable — unauthorized users can see it exists and request access"),
-            ("false", "Hidden — invisible to unauthorized users in AI chat"),
+            ("true", "Show in chat for access requests"),
+            ("false", "Hide source from chat"),
         ],
         initial="true",
     )
     users = BoundedPrincipals(queryset=get_user_model().objects.none(), required=False, widget=_RecipientCheckboxSelectMultiple)
     groups = BoundedPrincipals(queryset=PermissionGroup.objects.none(), required=False, widget=_RecipientCheckboxSelectMultiple)
-    enabled = forms.BooleanField(required=False, label="Approve AI access for the selected people and groups")
+    enabled = forms.BooleanField(required=False, label="Approve this source for studio use")
 
     def __init__(self, *args, org, datasource, policy=None, base_url, approve_request=None, **kwargs):
+        args, kwargs = _audience_post(args, kwargs)
         self.org = org
         self.datasource = datasource
         self.approve_request_limit_reached = False
@@ -232,6 +267,7 @@ class OrgSourcePolicyForm(forms.Form):
             initial.update(
                 revision=policy.revision,
                 enabled=policy.enabled,
+                audience="everyone" if policy.all_members else "selected",
                 users=list(policy.users.values_list("pk", flat=True)[:MAX_PRINCIPALS]),
                 groups=list(policy.groups.values_list("pk", flat=True)[:MAX_PRINCIPALS]),
             )
@@ -258,6 +294,6 @@ class OrgSourcePolicyForm(forms.Form):
         data = super().clean()
         if data.get("enabled"):
             _validate_source_eligibility(self.datasource, studio=None)
-        if data.get("enabled") and not (data.get("users") or data.get("groups")):
+        if data.get("enabled") and data.get("audience") != "everyone" and not (data.get("users") or data.get("groups")):
             raise forms.ValidationError("Select people or groups before approving organization AI access.")
         return data

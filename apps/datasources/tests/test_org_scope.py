@@ -49,19 +49,18 @@ class TestResolution:
 
 
 class TestScopeManagement:
-    def test_studio_page_always_creates_studio_scope(
+    def test_studio_page_rejects_organization_scope(
         self, login, org_admin, org, studio_tree
     ):
-        # Org-wide sources are created in Organization settings; the studio
-        # page pins scope to the studio even for org admins asking for "org".
+        # Explicit shared creation belongs to Organization settings.
         url = f"/s/{org.slug}/{studio_tree.slug}/settings/datasources"
-        login(org_admin).post(
+        response = login(org_admin).post(
             url,
             {"name": "shared", "type": "postgres", "scope": "org",
              "host": "h", "user": "u", "password": "p"},
         )
-        ds = DataSource.objects.get(name="shared")
-        assert ds.scope == "studio" and ds.studio == studio_tree
+        assert response.status_code == 403
+        assert not DataSource.objects.filter(name="shared").exists()
 
     def test_org_page_creates_org_source(self, login, org_admin, org):
         login(org_admin).post(
@@ -88,18 +87,17 @@ class TestScopeManagement:
         admin = make_user("sadmin@demo.example", org=org)
         grant_studio(admin, studio_tree, roles.ADMIN)
         url = f"/s/{org.slug}/{studio_tree.slug}/settings/datasources"
-        login(admin).post(
+        response = login(admin).post(
             url, {"name": "sneaky", "type": "postgres", "scope": "org", "host": "h"}
         )
-        ds = DataSource.objects.get(name="sneaky")
-        assert ds.scope == "studio"  # silently clamped to studio
+        assert response.status_code == 403
+        assert not DataSource.objects.filter(name="sneaky").exists()
 
     def test_scope_cannot_be_moved_from_the_studio_page(
         self, login, org_admin, org, studio_tree
     ):
         # There is no move-between-scopes flow anymore: recreate the source at
-        # the other scope instead. A studio source POSTed with scope=org stays
-        # a studio source; a shared source POSTed here bounces to org settings.
+        # the other scope instead. A forged scope is denied without moving it.
         ds = DataSource.objects.create(
             studio=studio_tree, name="wh", type="postgres", config={"host": "h"},
             credentials={"user": "u", "password": "p"},
@@ -143,13 +141,14 @@ class TestScopeManagement:
     ):
         """The path is the admin's to set at either scope; only what it is
         RELATIVE TO differs (the org's own directory, not a studio project)."""
-        url = f"/s/{org.slug}/{studio_tree.slug}/settings/datasources"
+        url = f"/orgs/{org.slug}/settings/datasources"
         login(org_admin).post(
             url,
             {"name": "shared", "type": "file", "scope": "org",
              "path": "files/market-extract.csv", "upload": "on"},
         )
         ds = DataSource.objects.get(name="shared")
+        assert ds.org == org and ds.studio_id is None
         assert ds.config == {"path": "files/market-extract.csv", "upload": True}
 
     def test_studio_admin_cannot_edit_org_source(

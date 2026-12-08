@@ -121,13 +121,13 @@ def test_admin_chat_source_access_card_and_placeholder(
 ):
     monkeypatch.setenv("DJANGO_ALLOW_ASYNC_UNSAFE", "true")
     monkeypatch.setitem(connection.settings_dict, "CONN_MAX_AGE", 0)
-    DataSource.objects.create(
+    source = DataSource.objects.create(
         studio=studio, name="payment_api", type="http_api",
         config={"base_url": "https://payments.internal.example/v1", "auth_mode": "none"},
     )
     _install_fake_discovery_turn(monkeypatch)
     base = f"/s/{org.slug}/{studio.slug}"
-    destination = base + "/settings/datasources/payment_api/edit#ai-access"
+    destination = base + f"/settings/assistant/sources?source={source.pk}"
 
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
@@ -144,7 +144,7 @@ def test_admin_chat_source_access_card_and_placeholder(
         card = page.locator(".assistant-source-access-card")
         configure = card.get_by_role("link", name="Configure AI access")
         expect(configure).to_have_attribute("href", destination)
-        expect(card).to_contain_text("As an administrator, you can configure it.")
+        expect(card).to_contain_text("Your account needs explicit source authorization, even as an administrator.")
         expect(card.get_by_role("button", name="Request access")).to_have_count(0)
         expect(card.get_by_label("Reason for access", exact=False)).to_have_count(0)
         expect(composer).to_be_enabled()
@@ -158,7 +158,7 @@ def test_admin_chat_source_access_card_and_placeholder(
         expect(configure).to_have_attribute("href", destination)
         configure.click()
         expect(page).to_have_url(live_server.url + destination)
-        expect(page.locator("#ds-ai-access-form")).to_be_visible()
+        expect(page.locator("#source-grant-form")).to_be_visible()
         browser.close()
 
 

@@ -14,6 +14,13 @@
 <p class="muted page-sub">These settings choose the shared provider and model for chats, alert evaluations and report builds.
   Proposed actions wait for an organization member to approve them. Credentials are stored encrypted, used only server-side, and never sent to the browser.</p>
 
+<section id="source-data-access" class="ui-form-section" aria-labelledby="source-access-title">
+  <h2 id="source-access-title">Source data access</h2>
+  <p>Approve shared sources here, then enable each source in the studios that need it. For a studio-owned connection, choose its audience in that studio’s Data sources settings.</p>
+  <a class="ui-btn ghost" data-console-nav href="{% url 'org-ai-sources' org.slug %}">Manage shared source access</a>
+  {% if shell_nav_studio %}<a class="ui-btn ghost" data-console-nav href="{% url 'studio-ai-sources' org.slug shell_nav_studio.slug %}">Manage access in {{ shell_nav_studio.name }}</a>{% endif %}
+</section>
+
 <div id="assistant-readiness" class="ui-flash {% if readiness_ok %}success{% else %}error{% endif %}" role="status">
   <span class="ui-flash-mark" id="assistant-readiness-mark" aria-hidden="true">{% if readiness_ok %}✓{% else %}×{% endif %}</span>
   <div>

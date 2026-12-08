@@ -1,0 +1,15 @@
+<div class="ui-field ui-field-wide">
+  <label class="ui-check-row" for="{{ access_form.enabled.id_for_label }}">{{ access_form.enabled }} {{ access_form.enabled.label }}</label>
+  {% if access_form.enabled.errors %}<div class="ui-field-error" role="alert">{{ access_form.enabled.errors }}</div>{% endif %}
+</div>
+<div class="ui-field ui-field-wide">
+  <label for="{{ access_form.audience.id_for_label }}">{{ access_form.audience.label }}</label>
+  {{ access_form.audience }}
+  <span class="ui-help">{{ access_form.audience.help_text }}</span>
+  {{ access_form.audience.errors }}
+</div>
+<div class="ui-field ui-field-wide" data-source-selected-principals{% if access_form.audience.value == 'everyone' %} hidden style="display:none"{% endif %} data-recipient-picker data-picker-label="Permitted people and groups"{% if access_form.recipient_source %} data-recipient-source="{{ access_form.recipient_source }}" data-recipient-people-name="users" data-recipient-group-name="groups"{% endif %}>
+  <label>Permitted people and groups</label>
+  <div data-recipient-type="people">{{ access_form.users }}{{ access_form.users.errors }}</div>
+  <div data-recipient-type="groups">{{ access_form.groups }}{{ access_form.groups.errors }}</div>
+</div>

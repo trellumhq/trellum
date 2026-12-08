@@ -1,6 +1,7 @@
 """Wire adapters. Only the common runtime may execute model tools."""
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from contextlib import contextmanager
@@ -148,7 +149,7 @@ def _usage(raw, *, openai=False):
 
 
 def _tool_input(raw):
-    from .storage import serialized, FRAME_BYTES
+    from .storage import FRAME_BYTES, serialized
     serialized(raw, maximum=FRAME_BYTES)
     try:
         args = json.loads(raw)
@@ -171,11 +172,33 @@ def _completion_text(parts, usage):
 
 def event_size(value, remaining):
     """Bound each decoded provider event before allocating its JSON encoding."""
-    from .storage import serialized, StorageError
+    from .storage import StorageError, serialized
     try:
         return len(serialized(event_payload(value, maximum=remaining), maximum=remaining))
     except StorageError:
         raise TransportError('protocol', 'The provider response exceeds its byte or structural limit.') from None
+
+
+def _google_tool_signature(call):
+    extra = _value(call, "extra_content")
+    google = _value(extra, "google")
+    signature = _value(google, "thought_signature")
+    if signature is not None and (not isinstance(signature, str) or not signature):
+        raise TransportError("protocol", "The provider returned an invalid tool signature.")
+    return signature
+
+
+def _litellm_tool_signature(call):
+    signature = None
+    for owner in (call, _value(call, "function")):
+        value = _value(_value(owner, "provider_specific_fields"), "thought_signature")
+        if value is not None:
+            if not isinstance(value, str) or not value:
+                raise TransportError("protocol", "The provider returned an invalid tool signature.")
+            if signature is not None and value != signature:
+                raise TransportError("protocol", "The provider returned conflicting tool signatures.")
+            signature = value
+    return signature
 
 
 def stream_openai(config, messages, system_blocks, schemas, *, max_tokens,
@@ -193,12 +216,30 @@ def stream_openai(config, messages, system_blocks, schemas, *, max_tokens,
         converted = llm._transcript_to_openai_messages(
             messages, "\n\n".join(b["text"] for b in system_blocks))
         # Reasoning fields are private and must accompany tool-call continuations.
-        assistants = [m for m in converted if m["role"] == "assistant"]
-        for original, converted_message in zip((m for m in messages if m["role"] == "assistant"), assistants):
+        assistants = iter(m for m in messages if m["role"] == "assistant")
+        native_ids = {}
+        for converted_message in converted:
+            if converted_message["role"] == "tool":
+                local_id = converted_message["tool_call_id"]
+                converted_message["tool_call_id"] = native_ids.get(local_id, local_id)
+                continue
+            if converted_message["role"] != "assistant":
+                continue
+            original = next(assistants)
             private = original.get("_provider") or {}
+            native_ids = private.get("tool_call_ids", {})
             for field in ("reasoning_content", "reasoning", "reasoning_details"):
                 if field in private:
                     converted_message[field] = private[field]
+            for call in converted_message.get("tool_calls", []):
+                local_id = call["id"]
+                signature = private.get("tool_signatures", {}).get(local_id)
+                if signature is not None:
+                    call["extra_content"] = {"google": {"thought_signature": signature}}
+                signature = private.get("litellm_tool_signatures", {}).get(local_id)
+                if signature is not None:
+                    call["provider_specific_fields"] = {"thought_signature": signature}
+                call["id"] = native_ids.get(local_id, local_id)
         kwargs = dict(model=config.model, messages=converted,
                       stream_options={"include_usage": True})
         kwargs["max_completion_tokens" if config.provider == "azure" or (config.provider == "openai" and not config.custom_endpoint) else "max_tokens"] = max_tokens
@@ -267,6 +308,16 @@ def stream_openai(config, messages, system_blocks, schemas, *, max_tokens,
                         function = _value(tc, "function")
                         call["name"] += _value(function, "name", "") or ""
                         call["arguments"] += _value(function, "arguments", "") or ""
+                        signature = _google_tool_signature(tc)
+                        if signature is not None:
+                            if call.get("signature", signature) != signature:
+                                raise TransportError("protocol", "The provider returned conflicting tool signatures.")
+                            call["signature"] = signature
+                        signature = _litellm_tool_signature(tc)
+                        if signature is not None:
+                            if call.get("litellm_signature", signature) != signature:
+                                raise TransportError("protocol", "The provider returned conflicting tool signatures.")
+                            call["litellm_signature"] = signature
             finally:
                 if hasattr(stream, "close"):
                     stream.close()
@@ -298,15 +349,41 @@ def stream_openai(config, messages, system_blocks, schemas, *, max_tokens,
             text, stop = choice.message.content or "", choice.finish_reason
             reasoning = {field: _value(choice.message, field) for field in ("reasoning_content", "reasoning", "reasoning_details")
                          if _value(choice.message, field)}
-            calls = {i: {"id": tc.id, "name": tc.function.name, "arguments": tc.function.arguments}
+            calls = {i: {"id": tc.id, "name": tc.function.name, "arguments": tc.function.arguments,
+                         "signature": _google_tool_signature(tc), "litellm_signature": _litellm_tool_signature(tc)}
                      for i, tc in enumerate(choice.message.tool_calls or [])}
         if stop is None:
             raise TransportError("protocol", "The stream ended before a final response.")
+        native_ids = {}
+        for call in calls.values():
+            if (call.get("signature") is not None and call.get("litellm_signature") is not None
+                    and call["signature"] != call["litellm_signature"]):
+                raise TransportError("protocol", "The provider returned conflicting tool signatures.")
+            native_id = call["id"]
+            if config.provider == "litellm" and isinstance(native_id, str) and "__thought__" in native_id:
+                prefix, _, signature = native_id.partition("__thought__")
+                if not prefix or not signature:
+                    raise TransportError("protocol", "The provider returned an invalid signed tool identity.")
+                for field in ("signature", "litellm_signature"):
+                    if call.get(field) is not None and call[field] != signature:
+                        raise TransportError("protocol", "The provider returned conflicting tool signatures.")
+                # LiteLLM embeds private signatures in IDs, exceeding the public
+                # tool identity bound. Keep the exact wire identity private.
+                call["id"] = "litellm_" + hashlib.sha256(native_id.encode()).hexdigest()
+                native_ids[call["id"]] = native_id
         blocks = [{"type": "text", "text": text}] if text else []
         blocks.extend({"type": "tool_use", "id": call["id"], "name": call["name"],
                        "input": _tool_input(call["arguments"])} for _, call in sorted(calls.items()))
         if details:
             reasoning["reasoning_details"] = list(details.values())
+        signatures = {call["id"]: call["signature"] for call in calls.values() if call.get("signature") is not None}
+        if signatures:
+            reasoning["tool_signatures"] = signatures
+        signatures = {call["id"]: call["litellm_signature"] for call in calls.values() if call.get("litellm_signature") is not None}
+        if signatures:
+            reasoning["litellm_tool_signatures"] = signatures
+        if native_ids:
+            reasoning["tool_call_ids"] = native_ids
         yield {"type": "response", "response_id": response_id, "blocks": blocks, "stop_reason": stop,
                "usage": _usage(usage, openai=True),
                "provider_data": reasoning or None}
@@ -487,6 +564,7 @@ def event_payload(value, depth=0, budget=None, maximum=None):
     """
     import base64
     from enum import Enum
+
     from .storage import FRAME_BYTES
     if isinstance(value, Enum):
         value = value.value

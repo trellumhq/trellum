@@ -189,6 +189,10 @@ useful than turning each row into a mobile card.
 | Report/data workspace | Available width where the data needs it; contain local scrolling. | Keep workspace controls with their content; preserve the report host boundary. |
 | Read-only record | Same information order, readable values and summaries. | No active editing controls or implied save permission. Explain the relevant role restriction. |
 
+The data-source list also exposes a primary **Manage AI access** action in its
+separately labelled source-access panel. Its per-source navigation links remain
+secondary.
+
 Use the existing neutral console shell, Inter typography, semantic tokens,
 `.ui-*` controls, 8px control radius and 10px panel radius. Desktop gutters are
 24px; mobile gutters are 16px. Do not introduce another UI framework or a second

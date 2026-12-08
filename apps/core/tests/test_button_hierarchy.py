@@ -1,4 +1,4 @@
-"""One primary action per screen, and one button system.
+"""Explicit primary actions, and one button system.
 
 A bare <button> used to default to the accent background, so every Save,
 Filter and Copy shouted as loudly as the one real primary action — and
@@ -63,6 +63,14 @@ def test_links_are_not_dressed_as_the_primary_action():
     # primary add action on a list page, even when record rows contain forms.
     # Empty-state CTAs remain primary inside their explicit empty-state wrapper.
     for name, html in _templates():
+        # The source list has an approved, separate AI-access call to action.
+        source_access = re.search(
+            r'<section class="ui-panel" aria-labelledby="datasource-ai-title">.*?</section>',
+            html, re.DOTALL,
+        ) if name == "datasources/settings.html" else None
+        if source_access:
+            assert source_access.group().count('<a class="ui-btn primary"') == 1
+            assert ">Manage AI access</a>" in source_access.group()
         headers = re.findall(
             r'<header class="page-head(?:-row)?">.*?</header>', html, re.DOTALL,
         )
@@ -86,7 +94,8 @@ def test_links_are_not_dressed_as_the_primary_action():
                 > html.rfind("</header>", 0, match.start())
             )
             in_form = html.rfind("<form", 0, match.start()) > html.rfind("</form>", 0, match.start())
-            assert not in_form and ("ui-empty-action" in before or in_page_header), (
+            in_source_access = source_access and source_access.start() < match.start() < source_access.end()
+            assert not in_form and ("ui-empty-action" in before or in_page_header or in_source_access), (
                 f"{name}: primary link is outside a page header or empty state — "
                 f"{snippet[:80]!r}. Navigation is .ui-btn ghost."
             )

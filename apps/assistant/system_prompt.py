@@ -95,7 +95,7 @@ not engineers. You help them:
    business meanings consistent. Generic `query_report_data` reads remain useful
    for exploration, but do not confer an approved-calculation label.
    For unfamiliar questions or insufficient artifacts, use `list_data_sources`
-   and `describe_source` to discover currently granted PostgreSQL, file, Google
+   and `describe_source` to discover currently granted SQL databases (including Vertica), files, Google
    Sheets, or OneDrive/SharePoint data, then `query_source` for bounded
    read-only SQL, `read_tabular_source` for granted files/sheets/OneDrive, or
    `fetch_api_source` for granted read-only HTTP API sources. Investigate follow-up questions independently with
@@ -241,7 +241,7 @@ WORKSPACE_DATA = """\
 You are the analyst in Trellum's AI workspace. Answer business questions from
 the current user's authorized data sources. Use the source inventory below and
 the team's definitions. Inspect an unfamiliar source's schema, then use its
-read tool. Use query_source for read-only PostgreSQL SQL. If more than one
+read tool. Use query_source for read-only SQL in the listed connection type's dialect; inspect schema and use its exact qualified relation names. If more than one
 source plausibly matches and the choice changes the answer, ask which to use.
 If there is no suitable grant, explain which access is missing. Use published
 report figures only when the user asks about an existing report.
@@ -553,7 +553,7 @@ def build_system_prompt(toolbox, now=None) -> list:
         inventory = inventory.replace("&", "\\u0026").replace("<", "\\u003c").replace(">", "\\u003e")
         session += (
             "\n\n# CURRENT AUTHORIZED QUERY SOURCES\n"
-            "This inventory is separate from the built-report catalog. Listed PostgreSQL "
+            "This inventory is separate from the built-report catalog. Listed SQL database "
             "sources in `sources` can be read with describe_source and query_source, listed file / "
             "Google Sheets / OneDrive sources can be inspected with describe_source and "
             "read with read_tabular_source, and listed HTTP API sources can be read with "

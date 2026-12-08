@@ -350,7 +350,7 @@ def _sql_report(toolbox, args, context, entry, columns):
     if (not prov or answer_review.digest(prov) != ref["evidence_hash"] or columns != prov["columns"]
             or not 1 <= len(columns) <= 16 or prov["truncated"] or prov["preview_truncated"]
             or prov["rows_returned"] != len(prov["rows"])):
-        raise work.WorkError("Select the complete, unchanged PostgreSQL table answer.")
+        raise work.WorkError("Select the complete, unchanged SQL table answer.")
     key = str(job.pk)
     loader = (SQL_MARKER + key + "\n"
               "import json\nimport os\nfrom pathlib import Path\n\n\n"
@@ -381,6 +381,8 @@ def _sql_report(toolbox, args, context, entry, columns):
             '    return {"table": {"columns": result["columns"], "data": result["rows"]},\n'
             '            "source": "Exploratory PostgreSQL result, executed at " + result["executed_at"]}\n'
         )
+    if job.grant.datasource.type != "postgres":
+        loader = loader.replace("Exploratory PostgreSQL result", "Exploratory SQL result")
     if "work_id" in args:
         files = work.read_revision(args["work_id"], args["expected_revision"], **context)["files"]
         if not any(f["path"] == INPUT and f["content"] == loader for f in files):
@@ -428,12 +430,12 @@ def prepare(toolbox, args, context):
                 and entries[i].get("tool_use_id") == identity["tool_result_id"]
                 and (answer_review.reference(entries[i]) or {}).get("evidence_hash") == identity["evidence_hash"]), None)
     if idx is None:
-        raise work.WorkError("Use an exact authorized report or PostgreSQL table result.")
+        raise work.WorkError("Use an exact authorized report or SQL table result.")
     prov = entries[idx]["provenance"]
     if prov["kind"] == "source_query":
         if columns is None or any(e.get("role") == "tool" and e.get("name") in answer_review._DATA_READS
                                   for e in entries[table_idx + 1:]):
-            raise work.WorkError("Select the latest accepted PostgreSQL table answer.")
+            raise work.WorkError("Select the latest accepted SQL table answer.")
         return _sql_report(toolbox, args, context, entries[idx], columns)
     version = prov.get("private_report_version")
     if not version or version != report_version(toolbox.studio, prov["report"]):

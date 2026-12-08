@@ -1,0 +1,84 @@
+  {% if ai_access_form %}
+  <section id="ai-access" class="ui-form-section" aria-label="AI assistant access">
+    <h2>{% if org_page %}Organization approval{% else %}Studio read access{% endif %}</h2>
+    <p>{% if org_page %}Choose who is eligible to use this source. Each studio must enable reads before its members can use it.{% else %}Choose who can read this source in studio conversations.{% endif %} Approved questions can send source data to your configured AI provider until you revoke access.</p>
+    <div data-settings-refresh="source-pending-requests" style="margin:0 0 16px">
+    {% if ai_pending_requests %}
+      <h3>Pending access requests</h3>
+      <div class="ui-table-scroll">
+      <table class="ui-table" data-mobile-cards>
+        <thead><tr><th>Requester</th>{% if org_page %}<th>Studio</th>{% endif %}<th>Reason</th><th>Requested</th><th></th></tr></thead>
+        <tbody>
+        {% for item in ai_pending_requests %}
+          <tr>
+            <td data-label="Requester"><strong>{{ item.req.requester.display_name }}</strong>{% if item.req.requester.display_name != item.req.requester.email %}<br><span class="muted">{{ item.req.requester.email }}</span>{% endif %}</td>
+            {% if org_page %}<td data-label="Studio">{{ item.req.studio.name }}</td>{% endif %}
+            <td data-label="Reason">{{ item.req.reason|default:"No reason entered" }}</td>
+            <td data-label="Requested" class="muted">{{ item.req.created_at|timesince }} ago</td>
+            <td data-label="Actions" class="ui-row-actions">
+              {% if item.can_quick_approve %}
+              <form class="inline" method="post" action="{{ item.decide_url }}" data-settings-form data-settings-save>
+                {% csrf_token %}<input type="hidden" name="action" value="approve"><input type="hidden" name="next" value="{{ request.get_full_path }}#ai-access">
+                <button class="ui-btn primary" type="submit">Approve</button>
+              </form>
+              {% elif item.blocked_reason %}
+              <span class="ui-badge warn">{{ item.blocked_reason }}</span>
+              {% if item.configure_url %}<a class="ui-btn ghost" data-console-nav href="{{ item.configure_url }}">Review request</a>{% endif %}
+              {% endif %}
+              <form class="inline" method="post" action="{{ item.decide_url }}" data-settings-form data-settings-save>
+                {% csrf_token %}<input type="hidden" name="action" value="deny"><input type="hidden" name="next" value="{{ request.get_full_path }}#ai-access">
+                <button class="ui-btn ghost" type="submit">Deny</button>
+              </form>
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      </div>
+    {% endif %}
+    </div>
+
+    <div data-settings-refresh="source-grant-editor">
+    {% if ai_access_form.approve_request_limit_reached %}
+    <div class="ui-flash warning" role="note" style="margin-bottom:12px">
+      <div style="min-width:0;overflow-wrap:anywhere">This policy already has 500 direct people selected, so the requester was not pre-added. Remove a direct user or grant access through a permission group below before saving.</div>
+    </div>
+    {% endif %}
+    <form data-saved-source="{% if selected_source %}{{ selected_source.pk }}{% else %}{{ state.binding.pk }}{% endif %}" id="ds-ai-access-form" method="post" action="{{ ai_access_action }}" data-settings-form data-settings-save>
+      {% csrf_token %}
+      {{ ai_access_form.revision }}
+      {{ ai_access_form.approve_request }}
+      {% if not org_page %}<input type="hidden" name="datasource" value="{{ state.binding.pk }}">{% endif %}
+      <input type="hidden" name="next" value="{{ request.get_full_path }}#ai-access">
+      {% if ai_access_form.non_field_errors %}<div class="ui-field-error" role="alert">{{ ai_access_form.non_field_errors }}</div>{% endif %}
+      <div class="ui-form-row">
+        {% include "assistant/_source_read_fields.html" with access_form=ai_access_form %}
+      </div>
+      <h3>Discovery in chat</h3>
+      {% include "assistant/_source_visibility.html" with access_form=ai_access_form %}
+      <div class="ui-form-actions" style="margin-top:16px">
+        <button class="ui-btn primary" type="submit">Save AI access</button>
+      </div>
+    </form>
+    </div>
+  </section>
+    {% if org_page and selected_source %}
+    <div data-settings-refresh="source-studio-handoff">
+    {% if saved_org_approval %}
+    <section class="ui-form-section" aria-labelledby="studio-access-next">
+      <h2 id="studio-access-next">Enable reads in a studio</h2>
+      <p>{{ org.name }} has approved this source. Open a studio to review its audience and enable reads there.</p>
+      {% if shell_studios %}
+      <div class="ui-field" data-choice-picker>
+        <label for="source-access-studio">Open studio access for {{ selected_source.name }}</label>
+        <select id="source-access-studio" data-studio-access-url="{% url 'studio-ai-sources' org.slug '__studio__' %}?source={{ selected_source.pk }}"{% if shell_studios_more %} data-choice-source="/api/shell/scopes/?kind=studio&amp;org={{ org.slug }}"{% endif %}>
+          <option value="">Choose a studio</option>
+          {% for item in shell_studios %}<option value="{{ item.slug }}">{{ item.name }}</option>{% endfor %}
+        </select>
+      </div>
+      {% else %}<p>Create a studio to enable reads for its members.</p>{% endif %}
+    </section>
+    {% endif %}
+    </div>
+    {% endif %}
+  {% endif %}

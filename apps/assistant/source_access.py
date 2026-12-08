@@ -9,12 +9,12 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db.models import Exists, OuterRef, Prefetch, Q
-from django.urls import reverse
 
 from apps.assistant.models import AssistantSession, OrgSourcePolicy, SourceAccessRequest, SourceReadGrant
 from apps.assistant.source_models import (
     MAX_PRINCIPALS,
     SUPPORTED_ASSISTANT_TYPES,
+    SQL_SOURCE_TYPES,
     TABULAR_TYPES,
     is_source_eligible,
     source_wildcard_targets,
@@ -23,7 +23,7 @@ from apps.assistant.source_models import (
 from apps.core import roles
 from apps.core.request_access import actor_studio_access
 from apps.datasources.catalog import effective_bindings
-from apps.datasources.models import SSH_FIELDS
+from apps.datasources.models import SSH_FIELDS, DataSource
 from apps.orgs.models import OrgAssistantConfig, PermissionGroupMembership
 from apps.studios.models import Studio
 
@@ -78,8 +78,6 @@ def effective_relations(grant: SourceReadGrant) -> list[str]:
     return source_wildcard_targets(ds.type)
 
 
-def grants_for(studio, actor, *, session=None):
-    """Eligible grants, SQL filtered and ordered; callers must slice their list."""
 def no_ssh_q(prefix: str = "config__") -> Q:
     """SQL predicate matching sources without configured SSH tunnel host fields."""
     cond = Q()
@@ -97,6 +95,10 @@ def _grants_base_qs(studio, actor):
     direct = SourceReadGrant.users.through.objects.filter(
         sourcereadgrant_id=OuterRef("pk"), user_id=actor.pk
     )
+    org_everyone = OrgSourcePolicy.objects.filter(
+        datasource_id=OuterRef("datasource_id"), org_id=studio.org_id,
+        enabled=True, all_members=True,
+    )
     org_direct = OrgSourcePolicy.users.through.objects.filter(
         orgsourcepolicy__datasource_id=OuterRef("datasource_id"),
         orgsourcepolicy__org_id=studio.org_id,
@@ -110,15 +112,21 @@ def _grants_base_qs(studio, actor):
         group__org_source_policies__org_id=studio.org_id,
         group__org_source_policies__enabled=True,
     )
+    shadowed = DataSource.objects.filter(studio_id=OuterRef("studio_id"), name=OuterRef("datasource__name"))
     return (
         SourceReadGrant.objects.filter(
             studio=studio,
             enabled=True,
             datasource__type__in=SUPPORTED_ASSISTANT_TYPES,
         )
+        .exclude(Q(datasource__studio__isnull=True) & Exists(shadowed))
+        .annotate(_binding_effective=~Exists(DataSource.objects.filter(
+            studio_id=OuterRef("studio_id"), name=OuterRef("datasource__name")
+        ).exclude(pk=OuterRef("datasource_id"))))
         .alias(
             _direct=Exists(direct),
             _group=Exists(group_member),
+            _org_everyone=Exists(org_everyone),
             _org_direct=Exists(org_direct),
             _org_group=Exists(org_group),
         )
@@ -126,10 +134,10 @@ def _grants_base_qs(studio, actor):
             Q(datasource__studio=studio)
             | (
                 Q(datasource__studio__isnull=True, datasource__org_id=studio.org_id)
-                & (Q(_org_direct=True) | Q(_org_group=True))
+                & (Q(_org_everyone=True) | Q(_org_direct=True) | Q(_org_group=True))
             )
         )
-        .filter(Q(_direct=True) | Q(_group=True))
+        .filter(Q(all_members=True) | Q(_direct=True) | Q(_group=True))
     )
 
 
@@ -187,6 +195,9 @@ def resolved_fields(ds, studio=None) -> dict:
 def validate_grant(grant):
     """Validate an already freshly authorized grant, including bulk readers."""
     try:
+        if not getattr(grant, "_binding_effective", False):
+            from apps.datasources.source_mutations import validate_effective_binding
+            validate_effective_binding(grant.studio, grant.datasource)
         effective_relations(grant)
         validate_source_eligible(grant.datasource, studio=grant.studio)
         if grant.datasource.type == "file":
@@ -240,13 +251,15 @@ def policy_fingerprint(grant):
             "users": org_users,
             "groups": org_groups,
         }
+        if org_policy.all_members is True:
+            org_meta["all_members"] = True
     eff = effective_relations(grant)
     decl = _declaration_for(ds, studio=grant.studio)
     decl_meta = (
         {"id": decl.pk, "type": decl.type, "config": _digest(decl.config)}
         if decl is not None else None
     )
-    return _digest({
+    pin = {
         "grant": grant.pk, "studio": grant.studio_id, "enabled": grant.enabled,
         "revision": grant.revision,
         "effective_targets": sorted(eff), "org_policy": org_meta,
@@ -255,19 +268,24 @@ def policy_fingerprint(grant):
                        "type": ds.type, "updated_at": ds.updated_at,
                        "config": _digest(ds.config), "credentials": _digest(ds.credentials),
                        "declaration": decl_meta},
-    })
+    }
+    if grant.all_members is True:
+        pin["all_members"] = True
+    return _digest(pin)
 
 
 def supported_sources_queryset(studio):
     """Effective studio/org DataSources of assistant-supported types without SSH tunnels."""
-    return effective_bindings(studio).filter((Q(type="postgres") & no_ssh_q()) | Q(type__in=("http_api", *TABULAR_TYPES)))
+    return effective_bindings(studio).filter((Q(type__in=SQL_SOURCE_TYPES) & no_ssh_q()) | Q(type__in=("http_api", *TABULAR_TYPES)))
 
 
 def actor_has_source_grant(studio, actor, datasource) -> bool:
     """Return True if *actor* currently holds a valid, enabled AI read grant on *datasource*."""
     if not getattr(actor, "pk", None) or not getattr(actor, "is_authenticated", False):
         return False
-    if datasource is None:
+    actor = get_user_model().objects.filter(pk=actor.pk, is_active=True).first()
+    studio = Studio.objects.select_related("org").filter(pk=studio.pk, org__is_active=True).first()
+    if actor is None or studio is None or datasource is None:
         return False
     if not (datasource.studio_id == studio.pk or (datasource.studio_id is None and datasource.org_id == studio.org_id)):
         return False
@@ -296,7 +314,7 @@ def org_covered_source_ids(studio, actor, datasource_ids) -> set[int]:
         return set()
     return set(
         OrgSourcePolicy.objects.filter(org_id=studio.org_id, datasource_id__in=datasource_ids, enabled=True)
-        .filter(Q(users=actor) | Q(groups__memberships__user=actor))
+        .filter(Q(all_members=True) | Q(users=actor) | Q(groups__memberships__user=actor))
         .values_list("datasource_id", flat=True)
     )
 
@@ -304,14 +322,12 @@ def org_covered_source_ids(studio, actor, datasource_ids) -> set[int]:
 def source_configure_url(studio, datasource, access, approver_role: str) -> str:
     if access.role != roles.ADMIN or not access.full:
         return ""
-    org_kwargs = {"org_slug": studio.org.slug}
     if datasource.studio_id is None and access.is_org_admin:
-        return reverse("org-datasource-edit", kwargs={**org_kwargs, "name": datasource.name}) + "#ai-access"
-    studio_kwargs = {**org_kwargs, "studio_slug": studio.slug}
+        return f"/orgs/{studio.org.slug}/settings/assistant/sources?source={datasource.pk}"
     if datasource.studio_id == studio.pk:
-        return reverse("studio-datasource-edit", kwargs={**studio_kwargs, "name": datasource.name}) + "#ai-access"
+        return f"/s/{studio.org.slug}/{studio.slug}/settings/assistant/sources?source={datasource.pk}"
     if approver_role == "studio_admin":
-        return reverse("studio-assistant-source-grants", kwargs=studio_kwargs) + f"?source={datasource.pk}"
+        return f"/s/{studio.org.slug}/{studio.slug}/settings/assistant/sources?source={datasource.pk}"
     return ""
 
 

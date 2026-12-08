@@ -312,7 +312,7 @@ def test_studio_member_role_controls_align_at_desktop(mobile_browser):
     # Theme only changes colours here (the select arrow is drawn in currentColor),
     # so one theme covers the alignment.
     context, page = _rendered_management_page(
-        mobile_browser, _studio_members_html(), 1000
+        mobile_browser, _studio_members_html(), 1440
     )
     try:
         form = page.locator("tbody form[data-settings-form]")
@@ -332,6 +332,23 @@ def test_studio_member_role_controls_align_at_desktop(mobile_browser):
         assert status.text_content() == ""
         select.select_option("admin")
         assert status.text_content() == "Unsaved changes"
+        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    finally:
+        context.close()
+
+
+def test_studio_member_role_controls_wrap_whole_when_table_is_crowded(mobile_browser):
+    # Organization and effective-role columns leave less room at laptop widths.
+    context, page = _rendered_management_page(
+        mobile_browser, _studio_members_html(), 1000
+    )
+    try:
+        form = page.locator("tbody form[data-settings-form]")
+        select_box = form.locator("select").bounding_box()
+        button_box = form.locator("button").bounding_box()
+        assert abs(select_box["height"] - button_box["height"]) <= 1
+        assert abs(select_box["x"] - button_box["x"]) <= 1
+        assert button_box["y"] >= select_box["y"] + select_box["height"]
         assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     finally:
         context.close()

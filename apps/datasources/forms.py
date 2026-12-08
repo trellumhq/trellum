@@ -45,7 +45,7 @@ _CONFIG_FIELDS = [
     ("project", forms.CharField(required=False, label="Project (BigQuery)")),
     ("account", forms.CharField(required=False, label="Account (Snowflake)")),
     ("warehouse", forms.CharField(required=False)),
-    ("schema", forms.CharField(required=False)),
+    ("schema", forms.CharField(required=False, label="Schema / dataset")),
     ("catalog", forms.CharField(required=False)),
     ("http_path", forms.CharField(required=False, label="HTTP path (Databricks)")),
     ("secure", forms.BooleanField(required=False, label="Use HTTPS")),
@@ -193,6 +193,9 @@ class DataSourceForm(forms.Form):
         if not allow_secret_reference:
             self.fields["secret_reference"].widget = forms.HiddenInput()
         kind = self.data.get("type", initial.get("type")) if self.is_bound else initial.get("type")
+        if kind == "bigquery":
+            self.fields["schema"].label = "Dataset"
+            self.fields["schema"].help_text = "Dataset within the configured BigQuery project. Required for Chat reads."
         hidden_value = kind == "secret" or bool(self.data.get("secret") if self.is_bound else initial.get("secret")) or bool(self.data.get("secret_reference") if self.is_bound else initial.get("secret_reference"))
         if hidden_value:
             self.fields["value"].widget = (
@@ -307,14 +310,17 @@ class DataSourceForm(forms.Form):
                 if not has_tok:
                     self.add_error("access_token", "Enter an access token / API key for this authentication mode.")
             elif auth_mode == "basic" and ("user" in self.fields or "password" in self.fields):
-                has_basic = bool(
-                    (cleaned.get("user") or "").strip()
-                    or (cleaned.get("password") or "").strip()
-                    or existing_creds.get("user")
-                    or existing_creds.get("password")
-                )
+                has_basic = all(bool((cleaned.get(k) or "").strip() or existing_creds.get(k)) for k in ("user", "password"))
                 if not has_basic:
-                    self.add_error("user", "Enter a username or password for HTTP Basic authentication.")
+                    self.add_error("user", "Enter both username and password for HTTP Basic authentication.")
+            if self.instance and "base_url" in self.fields:
+                fields = {**cleaned, **existing_creds}
+                bound = (self.instance.config or {}).get("credential_binding")
+                if bound and bound != credential_binding_for(fields):
+                    required = ("access_token",) if auth_mode in {"bearer", "header", "query_param"} else ("user", "password") if auth_mode == "basic" else ()
+                    for key in required:
+                        if not str(cleaned.get(key) or "").strip():
+                            self.add_error(key, "Supply new credentials for the changed endpoint or authentication mode.")
             if "allowed_post_paths" in self.fields:
                 raw_paths = cleaned.get("allowed_post_paths")
                 if cleaned.get("allow_post"):

@@ -1,0 +1,11 @@
+{% if selected_source %}
+<div class="ui-field" aria-label="Connection capability">
+  <div class="ui-label">{% if selected_source.studio_id %}Studio source{% else %}Organization-shared source{% endif %}</div>
+  {% if source_capability.supported %}
+  <div>AI reads supported · {{ source_capability.query_language }}</div>
+  {% if source_capability.setup %}<div class="ui-help">{{ source_capability.setup }}</div>{% endif %}
+  {% else %}
+  <p class="ui-flash warning" role="note">AI reads unavailable. {{ source_capability.reason }}</p>
+  {% endif %}
+</div>
+{% endif %}

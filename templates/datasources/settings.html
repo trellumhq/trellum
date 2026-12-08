@@ -22,18 +22,27 @@
   <div class="page-head-row">
     <h1>Data sources</h1>
     <span class="spacer"></span>
-    <a class="ui-btn ghost" data-console-nav href="/s/{{ org.slug }}/{{ studio.slug }}/settings/assistant-sources">Assistant source access</a>
     <a class="ui-btn primary" data-console-nav href="/s/{{ org.slug }}/{{ studio.slug }}/settings/datasources/new">Add data source</a>
   </div>
   <p class="muted page-sub">{% if has_repo %}Declared by your repository at
     <code>data-sources/config.yaml</code>. Add the credentials here.{% else %}Connect a
     <a data-console-nav href="/s/{{ org.slug }}/{{ studio.slug }}/settings/repo">repository</a> to declare
     sources from git, or add a portal-only source.{% endif %}
-    Sources marked <span class="scope-chip org mini">organization</span> are managed in
-    <a data-console-nav href="/orgs/{{ org.slug }}/settings/datasources">Organization settings</a>.
+    New sources added here are studio-owned. Sources marked <span class="scope-chip org mini">Shared by organization</span> use an organization-owned binding. Contact an organization admin to change shared definitions or credentials. AI read access is managed separately below.
     Credentials are stored encrypted and injected only into report builds.</p>
 </header>
 {% endif %}
+
+<section class="ui-panel" aria-labelledby="datasource-ai-title">
+  <div class="page-head-row">
+    <div>
+      <h2 id="datasource-ai-title" style="margin:0 0 4px">AI access to source data</h2>
+      <p class="muted" style="margin:0">{% if org_page %}Approve shared sources and choose who can use them once a studio enables reads.{% else %}Enable AI reads for this studio and choose who can ask questions about each source.{% endif %}</p>
+    </div>
+    <span class="spacer"></span>
+    <a class="ui-btn primary" data-console-nav href="{% if org_page %}{% url 'org-ai-sources' org.slug %}{% else %}{% url 'studio-ai-sources' org.slug studio.slug %}{% endif %}">Manage AI access</a>
+  </div>
+</section>
 
 {% if banner %}
 <div class="ui-flash warning" role="status">
@@ -131,8 +140,8 @@
       </div>
       {% endif %}
     </td>
-    <td data-label="Scope">{% if row.ds.scope == "org" %}<span class="scope-chip org">organization</span>
-        {% elif row.ds %}<span class="scope-chip studio">studio</span>
+    <td data-label="Scope">{% if row.ds.scope == "org" %}<span class="scope-chip org">Shared</span><div class="muted">by organization</div>
+        {% elif row.ds %}<span class="scope-chip studio">Studio-owned</span>
         {% else %}<span class="muted">—</span>{% endif %}</td>
     <td data-label="Type">{{ row.type_label }}</td>
     <td data-label="Status">
@@ -160,6 +169,9 @@
       {% else %}
         <span class="muted">{{ row.ai_label }}</span>
       {% endif %}
+      {% if row.ai_url %}
+      <div><a class="ui-btn" data-ds-ai-access data-console-nav href="{{ row.ai_url }}" aria-label="Manage AI access for {{ row.name }}">AI access <span aria-hidden="true">→</span></a></div>
+      {% endif %}
     </td>
     <td class="ui-row-actions ds-actions" data-label="Actions">
       {% if row.state.state == "needs_credentials" and row.configurable %}
@@ -169,9 +181,6 @@
       {% else %}
         <button type="button" class="ui-btn ghost" data-ds-more popovertarget="ds-actions-{{ forloop.counter }}" aria-expanded="false" aria-controls="ds-actions-{{ forloop.counter }}" aria-label="More actions for {{ row.name }}">More <span aria-hidden="true">⋯</span></button>
         <div id="ds-actions-{{ forloop.counter }}" class="ds-action-menu" data-ds-action-menu popover role="group" aria-label="Actions for {{ row.name }}">
-        {% if row.ai_url %}
-        <a class="ui-btn ghost" data-ds-ai-access data-console-nav href="{{ row.ai_url }}">AI access</a>
-        {% endif %}
         {% if row.download_url %}
         <a class="ui-btn ghost" data-ds-download href="{{ row.download_url }}">Download</a>
         {% endif %}
@@ -185,7 +194,9 @@
           <a class="ui-btn ghost" data-ds-configure data-console-nav href="{{ row.edit_url }}">Configure</a>
           {% elif row.manage_url %}
           <a class="ui-btn ghost" href="{{ row.manage_url }}"
-             title="Shared credentials are managed at organization level.">Manage in organization →</a>
+             title="Shared credentials are managed at organization level.">Manage shared source →</a>
+          {% elif row.ds.scope == "org" %}
+          <span class="muted">Contact an organization admin to change this shared source.</span>
           {% endif %}
         {% elif row.can_manage %}
         <a class="ui-btn ghost" data-ds-edit data-console-nav href="{{ row.edit_url }}">Edit</a>
@@ -198,9 +209,9 @@
         </form>
         {% elif row.manage_url %}
         <a class="ui-btn ghost" href="{{ row.manage_url }}"
-           title="Shared sources are managed at organization level.">Manage in organization →</a>
+           title="Shared sources are managed at organization level.">Manage shared source →</a>
         {% elif row.ds %}
-        <span class="muted" title="Shared sources are managed by org admins.">org-managed</span>
+        <span class="muted">Contact an organization admin to change this shared source.</span>
         {% endif %}
         </div>
       {% endif %}

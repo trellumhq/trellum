@@ -4,20 +4,24 @@
 <header class="page-head">
   <div class="ui-label page-kicker scope-studio">Studio · {{ studio.name }}</div>
   <h1>Members</h1>
-  <p class="muted page-sub">Direct studio roles. Roles from
-    <a data-console-nav href="/orgs/{{ org.slug }}/settings/groups">permission groups</a> apply on top
-    (effective role is the highest of all sources).</p>
+  <p class="muted page-sub">Organization admins administer every studio in {{ org.name }}.
+    The effective studio role is the highest role from organization authority, direct assignments and permission groups.
+    Organization roles are managed by organization admins in Organization settings.</p>
 </header>
 
 <div class="panel">
 <div class="ui-table-scroll">
 <table class="ui-table" data-mobile-cards>
-  <thead><tr><th>User</th><th>Role</th><th></th></tr></thead>
+  <thead><tr><th>User</th><th>Organization role</th><th>Effective studio role</th><th>Direct assignment</th><th></th></tr></thead>
   <tbody>
   {% for sm in rows %}
   <tr>
     <td data-label="User"><strong>{{ sm.user.email }}</strong></td>
-    <td data-label="Role">
+    <td data-label="Organization role">{{ sm.organization_role }}</td>
+    <td data-label="Effective studio role" data-settings-refresh="member-role-{{ sm.user_id }}"><strong>{{ sm.effective_role|default:"No organization access" }}</strong>
+      {% for origin in sm.role_origins %}<div class="muted">{{ origin }}</div>{% endfor %}
+    </td>
+    <td data-label="Direct assignment">
       <form id="studio-member-role-{{ sm.user_id }}" class="inline" method="post" action="/s/{{ org.slug }}/{{ studio.slug }}/settings/members/set" data-settings-form data-settings-save>
         {% csrf_token %}
         <input type="hidden" name="user_id" value="{{ sm.user_id }}">
@@ -31,16 +35,16 @@
     </td>
     <td class="ui-row-actions" data-label="Actions">
       <form class="inline" method="post" action="/s/{{ org.slug }}/{{ studio.slug }}/settings/members/set"
-            onsubmit="return confirm('Remove {{ sm.user.email|escapejs }} from {{ studio.name|escapejs }}? They keep any role that comes from a permission group or from being an org admin.')">
+            onsubmit="return confirm('Remove the direct studio assignment for {{ sm.user.email|escapejs }}? Organization admin, permission group and group default roles still apply.')">
         {% csrf_token %}
         <input type="hidden" name="user_id" value="{{ sm.user_id }}">
         <input type="hidden" name="role" value="">
-        <button class="ui-btn danger" type="submit">Remove</button>
+        <button class="ui-btn danger" type="submit">Remove direct assignment</button>
       </form>
     </td>
   </tr>
   {% empty %}
-  <tr><td colspan="3"><div class="ui-empty">No direct members yet — add someone below,
+  <tr><td colspan="5"><div class="ui-empty">No direct members yet — add someone below,
     or hand out access through a
     <a data-console-nav href="/orgs/{{ org.slug }}/settings/groups">permission group</a>.</div></td></tr>
   {% endfor %}
@@ -49,6 +53,22 @@
 </div>
 </div>
 {% if rows_truncated %}<p class="muted">Showing the first {{ member_list_cap }} direct members.</p>{% endif %}
+{% if inherited_page.paginator.count %}
+<section class="ui-form-section" aria-labelledby="inherited-members-title">
+  <h2 id="inherited-members-title">Access without a direct assignment</h2>
+  <p class="muted">These people retain inherited access when a direct assignment is removed. Adding a direct role below does not replace inherited authority. AI source read access is granted separately.</p>
+  <div class="ui-table-scroll"><table class="ui-table" data-mobile-cards>
+    <thead><tr><th>User</th><th>Organization role</th><th>Effective studio role</th><th>Role origins</th></tr></thead>
+    <tbody>{% for member in inherited_page %}<tr>
+      <td data-label="User"><strong>{{ member.user.email }}</strong></td>
+      <td data-label="Organization role">{{ member.organization_role }}</td>
+      <td data-label="Effective studio role">{{ member.effective_role }}</td>
+      <td data-label="Role origins">{% for origin in member.role_origins %}<div>{{ origin }}</div>{% endfor %}</td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+  {% include "_pagination.html" with page=inherited_page %}
+</section>
+{% endif %}
 {% if org_users %}
 <form class="ui-form-section" method="post" action="/s/{{ org.slug }}/{{ studio.slug }}/settings/members/set">
   {% csrf_token %}
@@ -71,8 +91,7 @@
 </form>
 {% else %}
 <p class="muted" style="margin-top:12px">Everyone in {{ org.name }} already has a direct
-role here — <a data-console-nav href="/orgs/{{ org.slug }}/settings/invites">invite someone to the
-organization</a> first.</p>
+role here. Ask an organization admin to invite someone to the organization first.</p>
 {% endif %}
 <p class="muted">Legend: <span class="ui-badge accent">admin</span>
 <span class="ui-badge info">developer</span> <span class="ui-badge">viewer</span> —

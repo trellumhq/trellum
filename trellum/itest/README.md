@@ -313,3 +313,19 @@ Not in scope here -- product/cross-repo planning tracks these separately:
 - Real-endpoint stubs for `google_sheets`/`onedrive` (both hardcode https
   URLs today; they stay on mocks in the default suite for now).
 - `read_api` as a declarable source type with externally managed credentials.
+
+## Governed Vertica Chat reader
+
+The dedicated Chat read check is collected only with `--engines vertica`. Supply
+`TRELLUM_TEST_VERTICA_DISPOSABLE=1`, `TRELLUM_TEST_VERTICA_CONNECTION` (connection
+JSON for a dedicated read-only identity), and `TRELLUM_TEST_VERTICA_RELATION`
+(an existing granted table). The client must trust the disposable server's TLS
+certificate. Selecting this test without its explicit fixture fails rather than
+skipping or using another database:
+
+```bash
+python -m pytest itest/test_assistant_sql_vertica_live.py --engines vertica
+```
+
+Credentials reach the supervised SQL client through bounded stdin. This test
+never creates a user, pulls an image, or falls back to production credentials.

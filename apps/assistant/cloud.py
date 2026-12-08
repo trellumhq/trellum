@@ -326,11 +326,12 @@ def stream_bedrock(config, messages, system_blocks, schemas, *, max_tokens, forc
 
 
 def _vertex_messages(config, messages):
-    output, tool_names = [], {}
+    output, tool_names, native_ids = [], {}, {}
     for role, blocks, private in _entries(messages):
         for block in blocks:
             if block.get("type") == "tool_use":
                 tool_names[block["id"]] = block["name"]
+                native_ids[block["id"]] = (private or {}).get("tool_call_ids", {}).get(block["id"], block["id"])
         content = _private(config, private) if role == "assistant" else None
         if content is None:
             content = []
@@ -344,7 +345,10 @@ def _vertex_messages(config, messages):
                     call_id = block["tool_use_id"]
                     if call_id not in tool_names:
                         raise TransportError("protocol", "A tool result has no matching model tool call.")
-                    content.append({"function_response": {"id": call_id, "name": tool_names[call_id], "response": {"result": block.get("content", "")}}})
+                    result = {"name": tool_names[call_id], "response": {"result": block.get("content", "")}}
+                    if native_ids[call_id] is not None:
+                        result["id"] = native_ids[call_id]
+                    content.append({"function_response": result})
         if content:
             native_role = "model" if role == "assistant" else "user"
             if output and output[-1]["role"] == native_role:
@@ -375,7 +379,7 @@ def stream_vertex(config, messages, system_blocks, schemas, *, max_tokens, force
         serialized(event_payload({'model': config.model, 'contents': contents, 'config': options}, maximum=INPUT_BYTES), maximum=INPUT_BYTES)
         streamed_bytes = 0
         chunks = client.models.generate_content_stream(model=config.model, contents=contents, config=types.GenerateContentConfig(**options))
-        blocks, content = [], []
+        blocks, content, tool_call_ids = [], [], {}
         usage = None
         stop = None
         for chunk in chunks:
@@ -398,7 +402,8 @@ def stream_vertex(config, messages, system_blocks, schemas, *, max_tokens, force
                         if call.partial_args or call.will_continue:
                             raise TransportError("unsupported", "Incremental Vertex function arguments are not enabled for this connection.")
                         call_id = call.id or "vertex_" + uuid.uuid4().hex
-                        raw_part["function_call"]["id"] = call_id
+                        # Local execution IDs must not alter signed native parts.
+                        tool_call_ids[call_id] = call.id
                         blocks.append({"type": "tool_use", "id": call_id, "name": call.name, "input": call.args})
                     elif part.text and not part.thought:
                         if blocks and blocks[-1]["type"] == "text":
@@ -412,7 +417,8 @@ def stream_vertex(config, messages, system_blocks, schemas, *, max_tokens, force
         if stop is None:
             raise TransportError("protocol", "The cloud response ended before completion.")
         yield {"type": "response", "blocks": blocks, "stop_reason": "tool_use" if any(b["type"] == "tool_use" for b in blocks) else str(stop).lower(),
-               "usage": usage, "provider_data": {"provider": "vertex", "model": config.model, "content": content}}
+               "usage": usage, "provider_data": {"provider": "vertex", "model": config.model, "content": content,
+                                                    "tool_call_ids": tool_call_ids}}
     except Exception as exc:
         raise _failure(exc) from None
     finally:

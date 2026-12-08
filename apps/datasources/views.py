@@ -10,6 +10,7 @@ from urllib.parse import quote
 
 from django import forms
 from django.contrib import messages
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.db.models import Count, Q
 from django.db.models.functions import Collate
@@ -180,7 +181,31 @@ def _file_settings_lock(view):
                     return settings_error(request, message, errors={"__all__": [message]}, status=409)
                 messages.error(request, message)
                 return redirect(request.path)
-            return view(request, *args, **kwargs)
+            studio = getattr(request, "studio", None)
+            if studio is not None and (request.POST.get("org_level") or request.POST.get("scope") == "org"):
+                from apps.core.request_access import request_org_access
+                if not request_org_access(request, request.org).is_org_admin:
+                    raise PermissionDenied("Only organization admins may change shared sources.")
+                if request.POST.get("scope") == "org" and not request.POST.get("org_level"):
+                    raise PermissionDenied("Shared sources are managed in Organization settings.")
+            try:
+                if view.__name__ in {"api_upload", "api_org_upload"}:
+                    return view(request, *args, **kwargs)
+                from apps.datasources.source_mutations import source_binding_mutation
+                name = kwargs.get("name") or request.POST.get("name") or ""
+                names = [name]
+                if request.POST.get("id"):
+                    owned = DataSource.objects.filter(pk=request.POST["id"]).filter(
+                        Q(org=request.org) | Q(studio=studio) if studio else Q(org=request.org)
+                    ).values_list("name", flat=True).first()
+                    if owned:
+                        names.append(owned)
+                with source_binding_mutation(org_id=request.org.pk, name=name, names=names):
+                    _fresh_source_admin(request, studio)
+                    return view(request, *args, **kwargs)
+            except ValidationError as exc:
+                from apps.datasources.source_mutations import SourceBindingConflict
+                return settings_error(request, " ".join(exc.messages), status=409 if isinstance(exc, SourceBindingConflict) else 400)
     return guarded
 
 
@@ -192,8 +217,13 @@ def _store_upload(request, ds: DataSource, name: str) -> JsonResponse:
         # commit must restore the bytes as well as roll back the database.
         with UploadChange() as change:
             with transaction.atomic(durable=True):
-                ds = DataSource.objects.select_for_update().get(pk=ds.pk)
-                return _store_upload_locked(request, ds, name, change)
+                from apps.datasources.source_mutations import source_binding_mutation
+                with source_binding_mutation(org_id=request.org.pk, name=name):
+                    ds = DataSource.objects.select_for_update().get(pk=ds.pk)
+                    return _store_upload_locked(request, ds, name, change)
+    except ValidationError as exc:
+        from apps.datasources.source_mutations import SourceBindingConflict
+        return settings_error(request, " ".join(exc.messages), status=409 if isinstance(exc, SourceBindingConflict) else 400)
     except UploadRecoveryError:
         message = "The file change could not be confirmed. The previous contents need administrator recovery."
         return settings_error(request, message, errors={"__all__": [message]}, status=500)
@@ -212,6 +242,7 @@ def _store_upload_locked(request, ds: DataSource, name: str, change: UploadChang
     on it), and stage through ``.part`` so a failed 200 MB upload leaves the
     previous file intact instead of truncating it.
     """
+    _fresh_source_admin(request, getattr(request, "studio", None), minimum=roles.DEVELOPER)
     if not (ds.config or {}).get("upload"):
         return JsonResponse(
             {"ok": False, "error": f"Data source '{name}' does not allow uploads"}, status=403
@@ -221,6 +252,7 @@ def _store_upload_locked(request, ds: DataSource, name: str, change: UploadChang
     if problem:
         return settings_error(request, problem, errors={"__all__": [problem]}, status=409)
     if request.POST.get("action") == "remove":
+        _fresh_source_admin(request, getattr(request, "studio", None), minimum=roles.DEVELOPER)
         change.remove(current)
         ds.config = {**(ds.config or {}), "path": ""}
         ds.last_check_at = ds.last_check_ok = None
@@ -299,6 +331,7 @@ def _store_upload_locked(request, ds: DataSource, name: str, change: UploadChang
         change.replace(staged, target, current)
     finally:
         staged.unlink(missing_ok=True)
+    _fresh_source_admin(request, getattr(request, "studio", None), minimum=roles.DEVELOPER)
     ds.config = {**(ds.config or {}), "path": rel}
     ds.last_check_at = ds.last_check_ok = None
     ds.last_check_error = ""
@@ -540,38 +573,63 @@ def credential_fields(decl) -> list[str]:
     return [k for k in _credential_keys(decl.type) if cfg.get("ssh_host") or not k.startswith("ssh_")]
 
 
-def persist_credentials(
-    request, decl, secrets: dict, *, org_level: bool,
-    new_connection_per_query: bool | None = None,
-    allow_post: bool | None = None,
-    allowed_post_paths: list[str] | None = None,
-    **audit_meta,
-) -> DataSource:
-    """Persist credentials without connecting; blank values keep stored secrets."""
-    studio, name = request.studio, decl.name
-    if org_level and request.org_roles.is_org_admin:
-        ds = DataSource.objects.filter(org=request.org, name=name).first() or DataSource(
-            org=request.org, name=name
-        )
-    else:
-        ds = DataSource.objects.filter(studio=studio, name=name).first()
-        if ds is None:
-            # A new studio row shadows the organization's: start from what the
-            # studio has been connecting with, so a blank field keeps it.
-            shared = DataSource.objects.filter(org=request.org, name=name).first()
-            inherited_cfg = {
-                k: shared.config[k]
-                for k in ("new_connection_per_query", "allow_post", "allowed_post_paths")
-                if shared and k in (shared.config or {})
-            }
-            ds = DataSource(
-                studio=studio, name=name,
-                credentials=dict(shared.credentials or {}) if shared else None,
-                config=inherited_cfg or None,
-            )
+def _fresh_source_admin(request, studio=None, *, minimum=roles.ADMIN):
+    from django.contrib.auth import get_user_model
+    from apps.core.request_access import request_org_access
+    from apps.orgs.models import Organization
+
+    actor = get_user_model().objects.filter(pk=request.user.pk, is_active=True).first()
+    org = Organization.objects.filter(pk=request.org.pk, is_active=True).first()
+    if actor is None or org is None:
+        raise PermissionDenied("Source administration is no longer authorized.")
+    key = getattr(request, "api_key", None)
+    if key is not None:
+        from apps.accounts.models import ApiKey
+        key = ApiKey.objects.filter(pk=key.pk, org=org, user=actor).first()
+        if key is None or not key.is_active or not key.can_write or not org.api_keys_enabled:
+            raise PermissionDenied("A current write API key is required.")
+        request.api_key = key
+    request.user = actor
+    request._bi_request_org_access = {}
+    access = request_org_access(request, org)
+    if (studio is None and not access.is_org_admin) or (studio is not None and not roles.at_least(access.role_for(studio), minimum)):
+        raise PermissionDenied("Source administration is no longer authorized.")
+    return access
+
+
+def credential_target(request, decl, *, org_level):
+    """Resolve only the requested owner; never turn shared secrets into local ones."""
+    if decl.studio_id != request.studio.pk or request.studio.org_id != request.org.pk:
+        raise PermissionDenied("Invalid declaration context.")
+    access = _fresh_source_admin(request, request.studio)
+    if org_level:
+        if not access.is_org_admin:
+            raise PermissionDenied("Only organization admins may change shared credentials.")
+        return DataSource.objects.filter(org=request.org, name=decl.name).first()
+    if access.role_for(request.studio) != roles.ADMIN:
+        raise PermissionDenied("Studio administration is required.")
+    return DataSource.objects.filter(studio=request.studio, name=decl.name).first()
+
+
+def credential_candidate(request, decl, secrets, *, org_level,
+                         new_connection_per_query=None, allow_post=None, allowed_post_paths=None):
+    existing = credential_target(request, decl, org_level=org_level)
+    ds = copy(existing) if existing else DataSource(
+        name=decl.name, org=request.org if org_level else None,
+        studio=None if org_level else request.studio,
+    )
+    if ds.type != decl.type:
+        ds.credentials = None
     ds.type = decl.type
     config = dict(ds.config or {})
     relevant = TYPE_FIELDS.get(decl.type, [])
+    if existing is None and not org_level and "new_connection_per_query" in relevant:
+        # Preserve the nonsecret lifecycle option, never shared credentials or endpoints.
+        shared_config = DataSource.objects.filter(
+            org=request.org, name=decl.name, type=decl.type,
+        ).values_list("config", flat=True).first() or {}
+        if "new_connection_per_query" in shared_config:
+            config["new_connection_per_query"] = shared_config["new_connection_per_query"]
     for opt, val in (("new_connection_per_query", new_connection_per_query), ("allow_post", allow_post)):
         if opt in relevant:
             if val is not None:
@@ -588,6 +646,19 @@ def persist_credentials(
         value = str(secrets.get(key) or "").strip()
         if value:
             stored[key] = value  # blank = keep current
+    fields = {**config, **(decl.config or {}), **stored}
+    from apps.datasources.models import missing_required
+    missing = [k for k in missing_required(decl.type, stored) if k in CREDENTIAL_KEYS]
+    if decl.type == "http_api":
+        mode = str(fields.get("auth_mode") or "none").lower()
+        required = ["access_token"] if mode in {"bearer", "header", "query_param"} else ["user", "password"] if mode == "basic" else []
+        missing.extend(k for k in required if not str(stored.get(k) or "").strip())
+        bound = (ds.config or {}).get("credential_binding")
+        snap = credential_binding_for(fields)
+        if bound and bound != snap and any(not str(secrets.get(k) or "").strip() for k in required):
+            raise ValidationError("Supply new credentials for the changed endpoint or authentication mode.")
+    if missing:
+        raise ValidationError("Supply credentials for this owner: " + ", ".join(sorted(set(missing))) + ".")
     if decl.type == "http_api":
         if has_http_api_credentials(stored):
             binding_snap = credential_binding_for({**config, **(decl.config or {}), **stored})
@@ -599,12 +670,25 @@ def persist_credentials(
         config.pop("credential_binding", None)
     ds.config = config
     ds.credentials = stored or None
-    ds.updated_by = request.user
-    ds.last_check_at = ds.last_check_ok = None
-    ds.last_check_error = ""
-    ds.save()
-    audit(request, "datasource.update", target=ds, name=name, scope=ds.scope, **audit_meta)
     return ds
+
+
+def persist_credentials(request, decl, secrets, *, org_level,
+                        new_connection_per_query=None, allow_post=None, allowed_post_paths=None,
+                        **audit_meta):
+    from apps.datasources.source_mutations import source_binding_mutation
+
+    with source_binding_mutation(org_id=request.org.pk, name=decl.name):
+        decl = get_object_or_404(RepoDataSource, pk=decl.pk, studio=request.studio, present=True)
+        ds = credential_candidate(request, decl, secrets, org_level=org_level,
+                                  new_connection_per_query=new_connection_per_query,
+                                  allow_post=allow_post, allowed_post_paths=allowed_post_paths)
+        ds.updated_by = request.user
+        ds.last_check_at = ds.last_check_ok = None
+        ds.last_check_error = ""
+        ds.save()
+        audit(request, "datasource.update", target=ds, name=ds.name, scope=ds.scope, **audit_meta)
+        return ds
 
 
 def save_credentials(
@@ -623,10 +707,10 @@ def save_credentials(
         **audit_meta,
     )
     name, studio = decl.name, request.studio
-    ds._check_studio = studio
+    ds._check_studio = None if ds.org_id else studio
     ds._admit_unblock = True
 
-    ok, detail = run_state_check(binding_state(ds, studio))
+    ok, detail = run_state_check(binding_state(ds, None if ds.org_id else studio))
     if not ok:
         return False, f"“{name}” saved but the connection test failed: {detail}"
     # Waiting reports are queued by the worker, not on this request.
@@ -697,12 +781,14 @@ def _configure(request, name: str):
     decl = get_object_or_404(RepoDataSource, studio=studio, name=name, present=True)
     if decl.type in SCALAR_TYPES:
         return settings_error(request, "Use the source editor to change scalar values.")
+    org_target = bool(request.POST.get("org_level"))
+    credential_target(request, decl, org_level=org_target)
     if request.POST.get("action") == "remove_credentials":
-        ds = DataSource.objects.filter(studio=studio, name=name).first()
+        ds = credential_target(request, decl, org_level=org_target)
         if ds is None:
             messages.info(request, "Shared credentials are managed in Organization settings.")
         else:
-            audit(request, "datasource.delete", target=ds, name=name, scope="studio")
+            audit(request, "datasource.delete", target=ds, name=name, scope=ds.scope)
             ds.delete()
             messages.success(request, f"Credentials for “{name}” removed.")
         return redirect(request.path)
@@ -804,11 +890,11 @@ def _saved_response(request, ds, studio=None, *, configured=False, redirect_to=N
 
 
 def _source_supports_ai(st_type: str, fields: dict) -> bool:
-    from apps.assistant.source_models import SUPPORTED_ASSISTANT_TYPES
+    from apps.assistant.source_models import SQL_SOURCE_TYPES, SUPPORTED_ASSISTANT_TYPES
 
     if st_type not in SUPPORTED_ASSISTANT_TYPES:
         return False
-    if st_type == "postgres" and any(fields.get(k) for k in SSH_FIELDS):
+    if st_type in SQL_SOURCE_TYPES and any(fields.get(k) for k in SSH_FIELDS):
         return False
     return True
 
@@ -881,11 +967,11 @@ def _ai_access_summaries(request, rows, *, studio) -> list[dict]:
             r.update(ai_badge="", ai_label="—", ai_detail="", ai_url="")
             continue
         if studio is None:
-            r["ai_url"] = f"/orgs/{request.org.slug}/settings/datasources/{quote(ds.name, safe='')}/edit#ai-access"
+            r["ai_url"] = f"/orgs/{request.org.slug}/settings/assistant/sources?source={ds.pk}"
             p = org_policies.get(ds.pk)
             if p and p.enabled:
                 sc = studio_grant_counts.get(ds.pk, 0)
-                detail = _principal_counts_label(p.user_count, p.group_count)
+                detail = "Everyone in this organization" if p.all_members else _principal_counts_label(p.user_count, p.group_count)
                 if sc:
                     detail += f" · {sc} studio{'s' if sc != 1 else ''}"
                 if not supported:
@@ -896,16 +982,16 @@ def _ai_access_summaries(request, rows, *, studio) -> list[dict]:
                 r.update(ai_badge="", ai_label="Not approved" if supported else "Unsupported", ai_detail="")
         else:
             if ds.studio_id == studio.pk:
-                r["ai_url"] = f"/s/{request.org.slug}/{studio.slug}/settings/datasources/{quote(ds.name, safe='')}/edit#ai-access"
+                r["ai_url"] = f"/s/{request.org.slug}/{studio.slug}/settings/assistant/sources?source={ds.pk}"
             else:
-                r["ai_url"] = f"/s/{request.org.slug}/{studio.slug}/settings/assistant-sources?source={ds.pk}"
+                r["ai_url"] = f"/s/{request.org.slug}/{studio.slug}/settings/assistant/sources?source={ds.pk}"
             g = studio_grants.get(ds.pk)
             p = org_policies.get(ds.pk) if ds.studio_id is None else None
             if not supported:
                 r.update(
                     ai_badge="warn" if (g and g.enabled) else "",
                     ai_label="Unsupported",
-                    ai_detail=_principal_counts_label(g.user_count, g.group_count) if (g and g.enabled) else "",
+                    ai_detail=("Everyone in this studio" if g.all_members else _principal_counts_label(g.user_count, g.group_count)) if (g and g.enabled) else "",
                 )
             elif ds.studio_id is None and (p is None or not p.enabled):
                 r.update(
@@ -917,7 +1003,7 @@ def _ai_access_summaries(request, rows, *, studio) -> list[dict]:
                 r.update(
                     ai_badge="ok",
                     ai_label="Enabled",
-                    ai_detail=_principal_counts_label(g.user_count, g.group_count),
+                    ai_detail=("Everyone in this studio" if g.all_members else _principal_counts_label(g.user_count, g.group_count)),
                 )
             else:
                 r.update(
@@ -981,9 +1067,9 @@ def _ai_access_summaries(request, rows, *, studio) -> list[dict]:
     for req in pending_rows:
         ds = req.datasource
         configure_url = (
-            f"/orgs/{request.org.slug}/settings/datasources/{quote(ds.name, safe='')}/edit?approve_request={req.pk}#ai-access"
+            f"/orgs/{request.org.slug}/settings/assistant/sources?source={ds.pk}&approve_request={req.pk}"
             if (ds.studio_id is None and request.org_roles.is_org_admin)
-            else f"/s/{request.org.slug}/{req.studio.slug}/settings/datasources/{quote(ds.name, safe='')}/edit?approve_request={req.pk}#ai-access"
+            else f"/s/{request.org.slug}/{req.studio.slug}/settings/assistant/sources?source={ds.pk}&approve_request={req.pk}"
         )
         decide_url = (
             f"/orgs/{request.org.slug}/settings/datasources/access-requests/{req.pk}/decide"
@@ -994,9 +1080,9 @@ def _ai_access_summaries(request, rows, *, studio) -> list[dict]:
         blocked_reason = ""
         if studio is None:
             pol = req_policies.get(ds.pk)
-            if pol is not None and not pol.enabled and (pol.user_count or pol.group_count):
+            if pol is not None and not pol.enabled and (pol.all_members or pol.user_count or pol.group_count):
                 blocked_reason = "Disabled org policy has existing people or groups; review and re-enable below."
-                configure_url = f"/orgs/{request.org.slug}/settings/datasources/{quote(ds.name, safe='')}/edit?approve_request={req.pk}#ai-access"
+                configure_url = f"/orgs/{request.org.slug}/settings/assistant/sources?source={ds.pk}&approve_request={req.pk}"
             else:
                 can_quick_approve = True
         else:
@@ -1006,21 +1092,21 @@ def _ai_access_summaries(request, rows, *, studio) -> list[dict]:
                 covered = bool(
                     pol is not None
                     and pol.enabled
-                    and ((ds.pk, req.requester_id) in policy_user_pairs or (user_group_map.get(req.requester_id, set()) & pol_groups))
+                    and (pol.all_members or (ds.pk, req.requester_id) in policy_user_pairs or (user_group_map.get(req.requester_id, set()) & pol_groups))
                 )
                 if covered:
                     can_quick_approve = True
                 else:
                     blocked_reason = "Requires Org Admin approval"
-                    configure_url = f"/orgs/{request.org.slug}/settings/datasources/{quote(ds.name, safe='')}/edit?approve_request={req.pk}#ai-access" if request.org_roles.is_org_admin else ""
+                    configure_url = f"/orgs/{request.org.slug}/settings/assistant/sources?source={ds.pk}&approve_request={req.pk}" if request.org_roles.is_org_admin else ""
             else:
                 can_quick_approve = True
             if can_quick_approve:
                 grant = studio_grants.get(ds.pk)
-                if grant is not None and not grant.enabled and (grant.user_count or grant.group_count):
+                if grant is not None and not grant.enabled and (grant.all_members or grant.user_count or grant.group_count):
                     can_quick_approve = False
                     blocked_reason = "Disabled grant has existing people or groups; review and re-enable before approving."
-                    configure_url = f"/s/{request.org.slug}/{req.studio.slug}/settings/datasources/{quote(ds.name, safe='')}/edit?approve_request={req.pk}#ai-access"
+                    configure_url = f"/s/{request.org.slug}/{req.studio.slug}/settings/assistant/sources?source={ds.pk}&approve_request={req.pk}"
         out.append({
             "req": req,
             "decide_url": decide_url,
@@ -1336,7 +1422,8 @@ def _editor(request, name, studio=None, *, ai_access_form_override=None):
         return redirect(_editor_url(request, name, org_page=True))
     form_kwargs = dict(
         allow_secret_reference=request.org_roles.is_org_admin,
-        instance=state.binding,
+        instance=(credential_target(request, state.declaration, org_level=bool(request.POST.get("org_level")))
+                  if credentials_only else state.binding),
         studio=studio,
         org=request.org,
         fixed_scope="org" if org_page else "studio",
@@ -1404,28 +1491,11 @@ def _editor(request, name, studio=None, *, ai_access_form_override=None):
                 return settings_error(request, "Only organization admins may change shared credentials.", status=403)
             target_state = _editor_state(request, name, studio, org_target=org_target)
             if credentials_only:
-                from copy import copy
-
-                candidate = copy(target_state.binding) if target_state.binding else DataSource(name=name)
-                candidate.type = state.type
-                candidate.org = request.org if org_target else None
-                candidate.studio = None if org_target else studio
-                candidate.credentials = dict(candidate.credentials or {})
-                for key in _credential_keys(state.type):
-                    if form.cleaned_data.get(key):
-                        candidate.credentials[key] = form.cleaned_data[key]
-                candidate.config = dict(candidate.config or {})
-                for opt in ("new_connection_per_query", "allow_post", "allowed_post_paths"):
-                    if opt in form.cleaned_data:
-                        candidate.config[opt] = form.cleaned_data[opt]
-                if state.type == "http_api":
-                    if has_http_api_credentials(candidate.credentials):
-                        decl_cfg = (state.declaration.config or {}) if state.declaration else {}
-                        snap = credential_binding_for({**candidate.config, **decl_cfg, **candidate.credentials})
-                        if snap is not None:
-                            candidate.config["credential_binding"] = snap
-                    else:
-                        candidate.config.pop("credential_binding", None)
+                candidate = credential_candidate(
+                    request, state.declaration, form.cleaned_data, org_level=org_target,
+                    **{opt: form.cleaned_data.get(opt) for opt in
+                       ("new_connection_per_query", "allow_post", "allowed_post_paths") if opt in form.fields},
+                )
             else:
                 candidate = form.candidate()
             if request.POST.get("action") == "test_draft":

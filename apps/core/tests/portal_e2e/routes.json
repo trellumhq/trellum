@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "first_party_expected": 291,
+  "first_party_expected": 297,
   "routes": [
     {
       "id": "route-000",
@@ -10180,7 +10180,7 @@
         "Removal clears the saved path and connection-check state, keeps the source binding, records datasource.remove_file, and makes the next materialized build unable to read the old file. Repeated removal remains successful and a later upload restores the source.",
         "Shared binding/repository/normalized/symlink aliases and concurrent file-scope changes return 409 without modifying either source. Save/audit/commit failure rolls back the database and file; failed restoration returns an unconfirmed 500 and retains administrator recovery contents."
       ],
-      "adapter_sha256": "c3398af5b830a20dc83b35f548872839aab14c10684f37435882a0edd6590f31",
+      "adapter_sha256": "bcb6aeea7700a43487d295d54da356071e7ef0fc28e7b12fa6d36f2277d7e6e8",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -16720,7 +16720,7 @@
         "A repository-declared scalar keeps its declared name/type and cannot lose saved secret classification through an ordinary editor save. Scalars have no separate connection credentials to configure or remove.",
         "POST file changes share the upload/repository scope lock. Busy enhanced saves return 409 without persisting; source edits/deletion preserve files still referenced by another source."
       ],
-      "adapter_sha256": "6cb9d78d4b0a99a6ddb04a6530cfe5479eee67eb289f38cdda2a5423999a9b03",
+      "adapter_sha256": "8d89d3849f5a7f0e0fc554e5371fbc5b4353eff0ba98aed95733cf2cc7ae1d23",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -16903,7 +16903,7 @@
         "A repository-declared scalar keeps its declared name/type and cannot lose saved secret classification through an ordinary editor save. Scalars have no separate connection credentials to configure or remove.",
         "POST file changes share the upload/repository scope lock. Busy enhanced saves return 409 without persisting; source edits/deletion preserve files still referenced by another source."
       ],
-      "adapter_sha256": "ef5e5edfd1d85d3c5076bbad9389366a32b8bb41ca3dec30b4c51a94e28c33dc",
+      "adapter_sha256": "bf2c0756a648eeacd792bb047f72b7b1ba7ba52d71efa43d0c23c905ff0ef5f8",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -17087,7 +17087,7 @@
         "Removal clears the saved path and connection-check state, keeps the source binding, records datasource.remove_file, and makes the next materialized build unable to read the old file. Repeated removal remains successful and a later upload restores the source.",
         "Shared binding/repository/normalized/symlink aliases and concurrent file-scope changes return 409 without modifying either source. Save/audit/commit failure rolls back the database and file; failed restoration returns an unconfirmed 500 and retains administrator recovery contents."
       ],
-      "adapter_sha256": "c2b99cf288a5db4589634acf4345025efdd1a003768cb194f63ce640e51b4cd9",
+      "adapter_sha256": "f2ea73a22511180bcccfa68992e173ea018c87eadd51ddc1a0c26c5e8cbbe1d8",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -21137,9 +21137,9 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "2e7fe33f1d655b506c2c9cb3d4e7d73f53e628e34693c3542ec2aa47c47a098b",
+      "source_sha256": "80d34a45c862cb094b57673ed4f868f34d5debed736793fc1cc26245e34e2d29",
       "request_conditions": [],
-      "adapter_sha256": "1f9f2f00b3ed1411b9e3af65418138e5b99e0b88580131d50508752a3bddd9f6",
+      "adapter_sha256": "92718e988a07713a4bfa6e5bd145a743bf358618cdbdd480d8729e80eec80df0",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -21211,9 +21211,9 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "b11a445c93bf8345cd5516af5177e56feedf0e4ab0bde8ec4c7d441891d4b293",
+      "source_sha256": "dc81c01c9e853bc6107639dd583e6675382571fdc50544d3f958774a5b5e0912",
       "request_conditions": [],
-      "adapter_sha256": "b11a445c93bf8345cd5516af5177e56feedf0e4ab0bde8ec4c7d441891d4b293",
+      "adapter_sha256": "dc81c01c9e853bc6107639dd583e6675382571fdc50544d3f958774a5b5e0912",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -21484,7 +21484,7 @@
         "A repository-declared scalar keeps its declared name/type and cannot lose saved secret classification through an ordinary editor save. Scalars have no separate connection credentials to configure or remove.",
         "POST file changes share the upload/repository scope lock. Busy enhanced saves return 409 without persisting; source edits/deletion preserve files still referenced by another source."
       ],
-      "adapter_sha256": "fc984427857539469461225acd69859c6c0a4766b214cdfa5dd3e4d423fc7dd6",
+      "adapter_sha256": "8b60ead01bed8238d2bfc517b75cf6f88230572c635ce0a9514392c4320b234d",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -21586,7 +21586,7 @@
         "A repository-declared scalar keeps its declared name/type and cannot lose saved secret classification through an ordinary editor save. Scalars have no separate connection credentials to configure or remove.",
         "POST file changes share the upload/repository scope lock. Busy enhanced saves return 409 without persisting; source edits/deletion preserve files still referenced by another source."
       ],
-      "adapter_sha256": "7b63bd640bc5000a552d738269d93302cd3b468a7b637fe9b050b937b0555d0d",
+      "adapter_sha256": "f33f0262b8685da84c823216d49d602eb4631643011c7abb2a3d850f1ea68d8c",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -23287,9 +23287,9 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "a38a2ef11fbe2dc6bc3315766e758c7e4ff143c73a7d732e769cf09806e07328",
+      "source_sha256": "a1b7dc8baa6237a45e570f4645af59a00c3191f3bc99756b746629455ba5140d",
       "request_conditions": [],
-      "adapter_sha256": "1330912a915d8f94feac08ea02387e7fe92422acce9f5a18a7fbad3de8c03c55",
+      "adapter_sha256": "9ffd6aed2616bc0cb1e60d658708b11d11edd442de3dc6efde0e1a9787deb5d9",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -23367,9 +23367,9 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "40547e868abd27688f69a1c875a6a383c4b07209fc22f59a41ae755c4002eee0",
+      "source_sha256": "7d65ee00fe6cc45c4f3960e09e50915ceea14a67304f973576c414330152f69f",
       "request_conditions": [],
-      "adapter_sha256": "40547e868abd27688f69a1c875a6a383c4b07209fc22f59a41ae755c4002eee0",
+      "adapter_sha256": "7d65ee00fe6cc45c4f3960e09e50915ceea14a67304f973576c414330152f69f",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -28077,7 +28077,7 @@
       "verified_node_ids": [],
       "source_sha256": "8dca794139bbf483aacda3b3ac74dffa46a0e97979ac3785aadcbbbffec04551",
       "request_conditions": [],
-      "adapter_sha256": "670f636b47600df0f1c6efa3d0cec3ab935ad87b23dac420e7d9fe71bdd6cfe3",
+      "adapter_sha256": "214c55db9eeb8ba5da96bbd2ec4701c6196077375817723b6524003bd7ea9b3f",
       "principal_parameter_overrides": {},
       "conditional_roles": {}
     },
@@ -28184,9 +28184,9 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "84ec78d33d3321a0e7fdd0d7f1001b5411a4d6246051fcf9f649c6e8d39763cb",
+      "source_sha256": "a3d0b01d4601c472d6bcff14febc2f8a100b15ed4cf7f938241cc86fac883e74",
       "request_conditions": [],
-      "adapter_sha256": "b99fb7d28dbfa8cbbd314dcfcb02f90bbf86361953daa8886284094cb535d592",
+      "adapter_sha256": "b6d7e09ccf56a6f8dd40a55851bbb4b40a9b356c7a194c7cbc7b37440bd11482",
       "principal_parameter_overrides": {},
       "conditional_roles": {}
     },
@@ -28251,7 +28251,7 @@
       "verified_node_ids": [],
       "source_sha256": "4a8f7df9c3742bafedb3d90da17e4188ab11188b55ae5b1a88aa5d91aa28c07e",
       "request_conditions": [],
-      "adapter_sha256": "690d6ce81c29beb2ab9886df6b8389e3fc4d68a206a8a318e901aa11121af8da",
+      "adapter_sha256": "87b3405421a1716df29998cb81fc3bfe518e76ee8116fe7dbe022e385cbf9ffa",
       "principal_parameter_overrides": {},
       "conditional_roles": {}
     },
@@ -28396,6 +28396,420 @@
           "verification": "pending"
         }
       }
+    },
+    {
+      "id": "route-ai-sources-420",
+      "pattern": "s/<slug:org_slug>/<slug:studio_slug>/settings/assistant/sources",
+      "name": "studio-ai-sources",
+      "view": "apps.assistant.source_grant_views.settings_page",
+      "first_party": true,
+      "case": "C18",
+      "shard": "L4",
+      "allowed_roles": [
+        "group-admin",
+        "operator",
+        "org-admin",
+        "studio-admin"
+      ],
+      "denied_roles": [
+        "anonymous",
+        "developer",
+        "inactive",
+        "private-viewer",
+        "revoked",
+        "viewer",
+        "viewer-full"
+      ],
+      "role_policy": "studio-admin",
+      "seeded_parameters": {
+        "org_slug": {
+          "value": "alpha"
+        },
+        "studio_slug": {
+          "value": "studio-0"
+        }
+      },
+      "disposition": "enhanced",
+      "scenarios": [
+        {
+          "method": "GET",
+          "action": null,
+          "planned_node_id": "apps/assistant/tests/test_source_grants_views.py::test_save_explicit_principals_revision_and_audit",
+          "verification": "pending"
+        },
+        {
+          "method": "POST",
+          "action": null,
+          "planned_node_id": "apps/assistant/tests/test_source_grants_views.py::test_save_explicit_principals_revision_and_audit",
+          "verification": "pending"
+        }
+      ],
+      "verification": "pending",
+      "verified_node_ids": [],
+      "source_sha256": "a1b7dc8baa6237a45e570f4645af59a00c3191f3bc99756b746629455ba5140d",
+      "request_conditions": [],
+      "adapter_sha256": "9ffd6aed2616bc0cb1e60d658708b11d11edd442de3dc6efde0e1a9787deb5d9",
+      "principal_parameter_overrides": {
+        "viewer-full": {
+          "org_slug": "beta"
+        }
+      },
+      "conditional_roles": {
+        "group-member": {
+          "condition": "Active alpha member with group-derived all-public-reports viewer access; private report is unassigned. Policy context: studio-admin",
+          "planned_node_id": "apps/assistant/tests/test_source_grants_views.py::test_save_explicit_principals_revision_and_audit",
+          "verification": "pending"
+        },
+        "cross-org": {
+          "condition": "Active beta viewer requests primary alpha objects without alpha membership; global own-account/public entry and unconditional redirects differ from tenant data. Policy context: studio-admin",
+          "planned_node_id": "apps/assistant/tests/test_source_grants_views.py::test_save_explicit_principals_revision_and_audit",
+          "verification": "pending"
+        },
+        "impersonated": {
+          "condition": "Requires active start/stop impersonation session, not login as a named user alone. Target is alpha org member with no studio grant; apply the route predicate to that effective target. Policy context: studio-admin",
+          "planned_node_id": "apps/assistant/tests/test_source_grants_views.py::test_save_explicit_principals_revision_and_audit",
+          "verification": "pending"
+        },
+        "group-selected": {
+          "condition": "Active alpha member assigned only report-0000 through selected-report group grant; other report IDs require denial setup. Policy context: studio-admin",
+          "planned_node_id": "apps/assistant/tests/test_source_grants_views.py::test_save_explicit_principals_revision_and_audit",
+          "verification": "pending"
+        }
+      }
+    },
+    {
+      "id": "route-ai-sources-421",
+      "pattern": "s/<slug:org_slug>/<slug:studio_slug>/settings/assistant/sources/sources",
+      "name": null,
+      "view": "apps.assistant.source_grant_views.sources",
+      "first_party": true,
+      "case": "C18",
+      "shard": "L4",
+      "allowed_roles": [
+        "group-admin",
+        "operator",
+        "org-admin",
+        "studio-admin"
+      ],
+      "denied_roles": [
+        "anonymous",
+        "developer",
+        "inactive",
+        "private-viewer",
+        "revoked",
+        "viewer",
+        "viewer-full"
+      ],
+      "role_policy": "studio-admin",
+      "seeded_parameters": {
+        "org_slug": {
+          "value": "alpha"
+        },
+        "studio_slug": {
+          "value": "studio-0"
+        }
+      },
+      "disposition": "enhanced",
+      "scenarios": [
+        {
+          "method": "GET",
+          "action": null,
+          "planned_node_id": "apps/assistant/tests/test_source_grants_views.py::test_save_explicit_principals_revision_and_audit",
+          "verification": "pending"
+        },
+        {
+          "method": "POST",
+          "action": null,
+          "planned_node_id": "apps/assistant/tests/test_source_grants_views.py::test_save_explicit_principals_revision_and_audit",
+          "verification": "pending"
+        }
+      ],
+      "verification": "pending",
+      "verified_node_ids": [],
+      "source_sha256": "7d65ee00fe6cc45c4f3960e09e50915ceea14a67304f973576c414330152f69f",
+      "request_conditions": [],
+      "adapter_sha256": "7d65ee00fe6cc45c4f3960e09e50915ceea14a67304f973576c414330152f69f",
+      "principal_parameter_overrides": {
+        "viewer-full": {
+          "org_slug": "beta"
+        }
+      },
+      "conditional_roles": {
+        "group-member": {
+          "condition": "Active alpha member with group-derived all-public-reports viewer access; private report is unassigned. Policy context: studio-admin",
+          "planned_node_id": "apps/assistant/tests/test_source_grants_views.py::test_save_explicit_principals_revision_and_audit",
+          "verification": "pending"
+        },
+        "cross-org": {
+          "condition": "Active beta viewer requests primary alpha objects without alpha membership; global own-account/public entry and unconditional redirects differ from tenant data. Policy context: studio-admin",
+          "planned_node_id": "apps/assistant/tests/test_source_grants_views.py::test_save_explicit_principals_revision_and_audit",
+          "verification": "pending"
+        },
+        "impersonated": {
+          "condition": "Requires active start/stop impersonation session, not login as a named user alone. Target is alpha org member with no studio grant; apply the route predicate to that effective target. Policy context: studio-admin",
+          "planned_node_id": "apps/assistant/tests/test_source_grants_views.py::test_save_explicit_principals_revision_and_audit",
+          "verification": "pending"
+        },
+        "group-selected": {
+          "condition": "Active alpha member assigned only report-0000 through selected-report group grant; other report IDs require denial setup. Policy context: studio-admin",
+          "planned_node_id": "apps/assistant/tests/test_source_grants_views.py::test_save_explicit_principals_revision_and_audit",
+          "verification": "pending"
+        }
+      }
+    },
+    {
+      "id": "route-ai-sources-422",
+      "pattern": "s/<slug:org_slug>/<slug:studio_slug>/settings/assistant/sources/principals",
+      "name": null,
+      "view": "apps.assistant.source_grant_views.principals",
+      "first_party": true,
+      "case": "C18",
+      "shard": "L4",
+      "allowed_roles": [
+        "group-admin",
+        "operator",
+        "org-admin",
+        "studio-admin"
+      ],
+      "denied_roles": [
+        "anonymous",
+        "developer",
+        "inactive",
+        "private-viewer",
+        "revoked",
+        "viewer",
+        "viewer-full"
+      ],
+      "role_policy": "studio-admin",
+      "seeded_parameters": {
+        "org_slug": {
+          "value": "alpha"
+        },
+        "studio_slug": {
+          "value": "studio-0"
+        }
+      },
+      "disposition": "enhanced",
+      "scenarios": [
+        {
+          "method": "GET",
+          "action": null,
+          "planned_node_id": "apps/assistant/tests/test_source_grants_views.py::test_save_explicit_principals_revision_and_audit",
+          "verification": "pending"
+        },
+        {
+          "method": "POST",
+          "action": null,
+          "planned_node_id": "apps/assistant/tests/test_source_grants_views.py::test_save_explicit_principals_revision_and_audit",
+          "verification": "pending"
+        }
+      ],
+      "verification": "pending",
+      "verified_node_ids": [],
+      "source_sha256": "585d86ea0937d2d542ea472e5a5b8580a360850561e95e39e8fe90c74ec6d540",
+      "request_conditions": [],
+      "adapter_sha256": "38a00cedbd267a7dd05c2afb9f98a1d2ca65138b2b725a5f365952d8f6791c68",
+      "principal_parameter_overrides": {
+        "viewer-full": {
+          "org_slug": "beta"
+        }
+      },
+      "conditional_roles": {
+        "group-member": {
+          "condition": "Active alpha member with group-derived all-public-reports viewer access; private report is unassigned. Policy context: studio-admin",
+          "planned_node_id": "apps/assistant/tests/test_source_grants_views.py::test_save_explicit_principals_revision_and_audit",
+          "verification": "pending"
+        },
+        "cross-org": {
+          "condition": "Active beta viewer requests primary alpha objects without alpha membership; global own-account/public entry and unconditional redirects differ from tenant data. Policy context: studio-admin",
+          "planned_node_id": "apps/assistant/tests/test_source_grants_views.py::test_save_explicit_principals_revision_and_audit",
+          "verification": "pending"
+        },
+        "impersonated": {
+          "condition": "Requires active start/stop impersonation session, not login as a named user alone. Target is alpha org member with no studio grant; apply the route predicate to that effective target. Policy context: studio-admin",
+          "planned_node_id": "apps/assistant/tests/test_source_grants_views.py::test_save_explicit_principals_revision_and_audit",
+          "verification": "pending"
+        },
+        "group-selected": {
+          "condition": "Active alpha member assigned only report-0000 through selected-report group grant; other report IDs require denial setup. Policy context: studio-admin",
+          "planned_node_id": "apps/assistant/tests/test_source_grants_views.py::test_save_explicit_principals_revision_and_audit",
+          "verification": "pending"
+        }
+      }
+    },
+    {
+      "id": "route-ai-sources-423",
+      "pattern": "s/<slug:org_slug>/<slug:studio_slug>/settings/assistant/sources/access-requests/<uuid:request_id>/decide",
+      "name": null,
+      "view": "apps.assistant.source_grant_views.studio_decide_access_request",
+      "first_party": true,
+      "case": "C18",
+      "shard": "L4",
+      "allowed_roles": [
+        "group-admin",
+        "operator",
+        "org-admin",
+        "studio-admin"
+      ],
+      "denied_roles": [
+        "anonymous",
+        "cross-org",
+        "developer",
+        "group-member",
+        "group-selected",
+        "impersonated",
+        "inactive",
+        "private-viewer",
+        "revoked",
+        "viewer",
+        "viewer-full"
+      ],
+      "role_policy": "studio-admin",
+      "seeded_parameters": {
+        "org_slug": {
+          "value": "alpha"
+        },
+        "studio_slug": {
+          "value": "studio-0"
+        },
+        "request_id": {
+          "value": "11111111-1111-1111-1111-111111111111"
+        }
+      },
+      "disposition": "enhanced",
+      "scenarios": [
+        {
+          "method": "POST",
+          "action": null,
+          "planned_node_id": "apps/assistant/tests/test_source_governance.py::test_studio_and_org_access_request_decisions",
+          "verification": "pending"
+        },
+        {
+          "method": "POST",
+          "action": "action=approve",
+          "planned_node_id": "apps/assistant/tests/test_source_governance.py::test_studio_and_org_access_request_decisions",
+          "verification": "pending"
+        },
+        {
+          "method": "POST",
+          "action": "action=deny",
+          "planned_node_id": "apps/assistant/tests/test_source_governance.py::test_studio_and_org_access_request_decisions",
+          "verification": "pending"
+        }
+      ],
+      "verification": "pending",
+      "verified_node_ids": [],
+      "source_sha256": "8dca794139bbf483aacda3b3ac74dffa46a0e97979ac3785aadcbbbffec04551",
+      "request_conditions": [],
+      "adapter_sha256": "214c55db9eeb8ba5da96bbd2ec4701c6196077375817723b6524003bd7ea9b3f",
+      "principal_parameter_overrides": {},
+      "conditional_roles": {}
+    },
+    {
+      "id": "route-ai-sources-424",
+      "pattern": "orgs/<slug:org_slug>/settings/assistant/sources",
+      "name": "org-ai-sources",
+      "view": "apps.assistant.source_grant_views.org_settings_page",
+      "first_party": true,
+      "case": "C18",
+      "shard": "L4",
+      "allowed_roles": [
+        "group-admin",
+        "operator",
+        "org-admin"
+      ],
+      "denied_roles": [
+        "anonymous",
+        "cross-org",
+        "developer",
+        "group-member",
+        "group-selected",
+        "impersonated",
+        "inactive",
+        "private-viewer",
+        "revoked",
+        "studio-admin",
+        "viewer",
+        "viewer-full"
+      ],
+      "role_policy": "organization-admin",
+      "seeded_parameters": {
+        "org_slug": {
+          "value": "alpha"
+        }
+      },
+      "disposition": "enhanced",
+      "scenarios": [
+        {
+          "method": "GET",
+          "action": null,
+          "planned_node_id": "apps/assistant/tests/test_source_grants_views.py::test_org_ai_sources_reuses_ceiling_form_and_keeps_studio_access_explicit",
+          "verification": "pending"
+        }
+      ],
+      "verification": "pending",
+      "verified_node_ids": [],
+      "source_sha256": "fbdda7b41b0f9d9163e4a1a720ff33f2ef0d544db79b1d35b7daf63015007984",
+      "request_conditions": [],
+      "adapter_sha256": "c1b0ad268b83f298a3f1b6134e3a11d32ce5b3e7ae5d61cc51b1505ff9bb9685",
+      "principal_parameter_overrides": {},
+      "conditional_roles": {}
+    },
+    {
+      "id": "route-ai-sources-425",
+      "pattern": "orgs/<slug:org_slug>/settings/assistant/sources/sources",
+      "name": "org-ai-source-choices",
+      "view": "apps.assistant.source_grant_views.org_sources",
+      "first_party": true,
+      "case": "C18",
+      "shard": "L4",
+      "allowed_roles": [
+        "group-admin",
+        "operator",
+        "org-admin"
+      ],
+      "denied_roles": [
+        "anonymous",
+        "cross-org",
+        "developer",
+        "group-member",
+        "group-selected",
+        "impersonated",
+        "inactive",
+        "private-viewer",
+        "revoked",
+        "studio-admin",
+        "viewer",
+        "viewer-full"
+      ],
+      "role_policy": "organization-admin",
+      "seeded_parameters": {
+        "org_slug": {
+          "value": "alpha"
+        }
+      },
+      "disposition": "non-UI API/asset",
+      "scenarios": [
+        {
+          "method": "GET",
+          "action": null,
+          "planned_node_id": "apps/assistant/tests/test_source_grants_views.py::test_canonical_source_pages_keep_role_and_tenant_gates",
+          "verification": "pending"
+        },
+        {
+          "method": "POST",
+          "action": null,
+          "planned_node_id": "apps/assistant/tests/test_source_grants_views.py::test_canonical_source_pages_keep_role_and_tenant_gates",
+          "verification": "pending"
+        }
+      ],
+      "verification": "pending",
+      "verified_node_ids": [],
+      "source_sha256": "2a60566b513f514f664f2a269b005542d7788be958c2401a0da04c659237a6cc",
+      "request_conditions": [],
+      "adapter_sha256": "2a60566b513f514f664f2a269b005542d7788be958c2401a0da04c659237a6cc",
+      "principal_parameter_overrides": {},
+      "conditional_roles": {}
     }
   ],
   "scenario_role_policy": "inherits explicit route principal sets unless scenario overrides",
