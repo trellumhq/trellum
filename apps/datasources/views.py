@@ -623,6 +623,13 @@ def credential_candidate(request, decl, secrets, *, org_level,
     ds.type = decl.type
     config = dict(ds.config or {})
     relevant = TYPE_FIELDS.get(decl.type, [])
+    if existing is None and not org_level and "new_connection_per_query" in relevant:
+        # Preserve the nonsecret lifecycle option, never shared credentials or endpoints.
+        shared_config = DataSource.objects.filter(
+            org=request.org, name=decl.name, type=decl.type,
+        ).values_list("config", flat=True).first() or {}
+        if "new_connection_per_query" in shared_config:
+            config["new_connection_per_query"] = shared_config["new_connection_per_query"]
     for opt, val in (("new_connection_per_query", new_connection_per_query), ("allow_post", allow_post)):
         if opt in relevant:
             if val is not None:

@@ -231,3 +231,23 @@ def test_upload_failure_restores_bytes_and_preserves_developer_boundary(login, m
     assert target.read_bytes() == b'original'
     assert source.config['path'] == 'data-sources/files/file.csv'
     assert list(target.parent.iterdir()) == [target]
+
+
+@pytest.mark.parametrize('override,matching_type', [(None, True), (True, True), (None, False)])
+def test_first_local_candidate_keeps_only_matching_connection_lifecycle(action_request, setup, studio, override, matching_type):
+    from apps.datasources.views import credential_candidate
+    decl, shared = setup
+    shared.config = {'new_connection_per_query': False, 'host': 'shared-host'}
+    if not matching_type:
+        shared.type = 'mysql'
+    shared.save()
+    supplied = {'user': 'local-user', 'password': 'local-secret'}
+    candidate = credential_candidate(action_request, decl, supplied, org_level=False,
+                                     new_connection_per_query=override)
+    expected = override if override is not None else False if matching_type else None
+    assert candidate.config.get('new_connection_per_query') is expected
+    assert 'host' not in candidate.config
+    assert candidate.credentials == supplied
+    assert not DataSource.objects.filter(studio=studio, name=decl.name).exists()
+    shared.refresh_from_db()
+    assert shared.credentials == {'user': 'shared-user', 'password': 'shared-secret'}
