@@ -31,6 +31,7 @@ real|float|float32|float64|double|double precision|decimal|numeric|number|
 char|varchar|character varying|text|string|fixedstring|date|date32|datetime|datetime64|
 time|timestamp|timestamp_ntz|timestamp_ltz|timestamp_tz|timestamp with time zone|
 timestamp without time zone|uuid|uniqueidentifier|bit|money|smallmoney'''.replace('\n', '').split('|'))
+_SQLSERVER_TYPES = frozenset('nvarchar nchar ntext datetime2 datetimeoffset smalldatetime'.split())
 
 
 def _ident(value):
@@ -215,7 +216,7 @@ def _metadata(engine, cursor, info, allowed, *, describing=False):
             if engine == 'clickhouse':
                 kind = re.sub(r'^(?:nullable|lowcardinality)\((.*)\)$', r'\1', kind)
             base = re.sub(r'\([^)]*\)$', '', kind).strip()
-            if base not in _SAFE_TYPES:
+            if base not in _SAFE_TYPES and not (engine == 'sqlserver' and base in _SQLSERVER_TYPES):
                 raise QueryRejected('Source column type is unsupported.')
             result.append(list(row))
             if len(result) > 2000:

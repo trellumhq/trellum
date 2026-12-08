@@ -338,14 +338,16 @@ class BindingMutationMixin:
         old = type(self).objects.filter(pk=self.pk).values(*identity).first() if self.pk else None
         if old and (old["studio_id"] != self.studio_id or old.get("org_id") != getattr(self, "org_id", None)):
             raise SourceBindingConflict("Changing source ownership requires an explicit supported action.")
+        name = self.name if old is None or update_fields is None or "name" in update_fields else old["name"]
+        renamed = old is not None and old["name"] != name
         org_id = getattr(self, "org_id", None) or self.studio.org_id
-        with source_binding_mutation(org_id=org_id, name=self.name, names=[old["name"]] if old else ()):
+        with source_binding_mutation(org_id=org_id, name=name, names=[old["name"]] if old else ()):
             if old and type(self).objects.filter(pk=self.pk).values(*identity).first() != old:
                 raise SourceBindingConflict("This source changed before saving. Review the current binding.")
-            if isinstance(self, DataSource) and old and old["name"] != self.name:
+            if isinstance(self, DataSource) and renamed:
                 disable_shadowed_grants(type(self).objects.select_related("studio__org").get(pk=self.pk))
             result = super().save(*args, **kwargs)
-            if isinstance(self, DataSource) and (old is None or old["name"] != self.name):
+            if isinstance(self, DataSource) and (old is None or renamed):
                 disable_shadowed_grants(self)
             return result
 

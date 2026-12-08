@@ -665,3 +665,28 @@ def test_byte_cut_cancellation_ack_requires_terminal_response(monkeypatch, termi
         remote.run(request('trino', max_bytes=300, _cancelled=submitted.is_set), lambda: None)
     assert caught.value.confirmed is terminal_reply
     assert caught.value.cancelled
+
+
+@pytest.mark.parametrize('kind', ['nvarchar', 'nchar', 'ntext', 'datetime2', 'datetimeoffset', 'smalldatetime', 'geography', 'sql_variant'])
+@pytest.mark.parametrize('describing', [False, True])
+def test_sqlserver_standard_scalar_metadata_allows_reads(monkeypatch, kind, describing):
+    cursor = Cursor('sqlserver')
+    install(monkeypatch, 'sqlserver', cursor)
+    original = cursor.execute
+    def execute(sql, *args, **kwargs):
+        value = original(sql, *args, **kwargs)
+        if 'information_schema.columns' in sql.lower():
+            cursor.rows = iter([('sales', 'orders', 'amount', 'decimal(12,2)', 1),
+                                ('sales', 'orders', 'details', kind, 2)])
+        return value
+    cursor.execute = execute
+    if kind in {'geography', 'sql_variant'}:
+        with pytest.raises(QueryRejected, match='column type'):
+            remote.run(request('sqlserver', relations=['sales.orders'],
+                               query=None if describing else 'SELECT amount FROM sales.orders'),
+                       lambda: pytest.fail('unsupported metadata admitted'))
+        assert not any(user_query(sql) for sql in cursor.statements)
+        return
+    result = remote.run(request('sqlserver', relations=['sales.orders'],
+                                query=None if describing else 'SELECT amount FROM sales.orders'), lambda: None)
+    assert len(result['rows']) == 2 if describing else result['rows'] == [['12.34']]

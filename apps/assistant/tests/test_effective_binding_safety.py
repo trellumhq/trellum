@@ -221,3 +221,18 @@ def test_historical_shadow_is_unreadable_and_delete_requires_enable(shared, stud
     grant.refresh_from_db()
     assert not grant.enabled
     assert not list(grants_for(studio_tree, viewer, session=session))
+
+
+@pytest.mark.parametrize('field', ['config', 'credentials'])
+def test_partial_save_ignores_an_unpersisted_shadowing_name(shared, studio_tree, field):
+    grant = SourceReadGrant.objects.create(studio=studio_tree, datasource=shared, enabled=True, all_members=True)
+    local = override(studio_tree, 'other')
+    local.name = shared.name
+    local.config = {'host': 'changed.invalid'}
+    local.credentials = {'user': 'local', 'password': 'local-secret'}
+    local.save(update_fields=[field])
+    local.refresh_from_db()
+    grant.refresh_from_db()
+    assert local.name == 'other'
+    assert grant.enabled and grant.revision == 1
+    assert not DataSource.objects.filter(studio=studio_tree, name=shared.name).exists()
