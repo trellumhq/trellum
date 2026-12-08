@@ -572,14 +572,15 @@ def test_truncated_result_without_terminal_proof_fails_closed(monkeypatch, failu
 @pytest.mark.parametrize('name', ['ALERT_VIEWER', 'CLASSIFICATION_VIEWER', 'CORE_VIEWER',
     'DATA_PRIVACY_VIEWER', 'ML_USER', 'MONITORING_VIEWER', 'NOTIFICATION_VIEWER',
     'SNOWFLAKE_TEMPLATE_SNOWGIT_VIEWER', 'SPCS_REGISTRY_VIEWER'])
-def test_snowflake_irrevocable_public_system_grants(monkeypatch, name):
+@pytest.mark.parametrize('prefix', ['', 'SNOWFLAKE.'])
+def test_snowflake_irrevocable_public_system_grants(monkeypatch, name, prefix):
     cursor = Cursor('snowflake')
     install(monkeypatch, 'snowflake', cursor)
     original = cursor.execute
     def execute(sql):
         value = original(sql)
         if sql == 'SHOW GRANTS TO ROLE "PUBLIC"':
-            cursor.rows = iter([(None, 'USAGE', 'DATABASE_ROLE', name, 'ROLE', 'PUBLIC', False, '')])
+            cursor.rows = iter([(None, 'USAGE', 'DATABASE_ROLE', prefix + name, 'ROLE', 'PUBLIC', False, '')])
         return value
     cursor.execute = execute
     assert remote.run(request('snowflake'), lambda: None)['rows']
@@ -690,3 +691,18 @@ def test_sqlserver_standard_scalar_metadata_allows_reads(monkeypatch, kind, desc
     result = remote.run(request('sqlserver', relations=['sales.orders'],
                                 query=None if describing else 'SELECT amount FROM sales.orders'), lambda: None)
     assert len(result['rows']) == 2 if describing else result['rows'] == [['12.34']]
+
+
+@pytest.mark.parametrize('kind', ['timestamp(3) with time zone', 'timestamp(6) without time zone', 'timestamp(6)', 'decimal(12,2)'])
+def test_trino_scalar_precision_metadata_allows_reads(monkeypatch, kind):
+    cursor = Cursor('trino')
+    install(monkeypatch, 'trino', cursor)
+    original = cursor.execute
+    def execute(sql, *args, **kwargs):
+        value = original(sql, *args, **kwargs)
+        if 'information_schema.columns' in sql.lower():
+            cursor.rows = iter([('sales', 'orders', 'amount', 'decimal(12,2)', 1),
+                                ('sales', 'orders', 'details', kind, 2)])
+        return value
+    cursor.execute = execute
+    assert remote.run(request('trino'), lambda: None)['rows'] == [['12.34']]

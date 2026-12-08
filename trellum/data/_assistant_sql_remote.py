@@ -139,7 +139,8 @@ def _boundary(engine, conn, cursor, info, timeout, allowed):
                 # PUBLIC with an empty grantor; custom/inherited roles still fail.
                 system_role = (len(row) >= 8 and principal == 'PUBLIC'
                     and row[1:3] == ('USAGE', 'DATABASE_ROLE')
-                    and row[3] in {'ALERT_VIEWER', 'CLASSIFICATION_VIEWER', 'CORE_VIEWER',
+                    and isinstance(row[3], str)
+                    and row[3].removeprefix('SNOWFLAKE.') in {'ALERT_VIEWER', 'CLASSIFICATION_VIEWER', 'CORE_VIEWER',
                         'DATA_PRIVACY_VIEWER', 'ML_USER', 'MONITORING_VIEWER',
                         'NOTIFICATION_VIEWER', 'SNOWFLAKE_TEMPLATE_SNOWGIT_VIEWER',
                         'SPCS_REGISTRY_VIEWER'}
@@ -215,7 +216,7 @@ def _metadata(engine, cursor, info, allowed, *, describing=False):
             kind = str(row[3]).lower()
             if engine == 'clickhouse':
                 kind = re.sub(r'^(?:nullable|lowcardinality)\((.*)\)$', r'\1', kind)
-            base = re.sub(r'\([^)]*\)$', '', kind).strip()
+            base = re.sub(r'\(\d+(?:,\s*\d+)?\)(?= (?:with|without) time zone$)|\([^)]*\)$', '', kind).strip()
             if base not in _SAFE_TYPES and not (engine == 'sqlserver' and base in _SQLSERVER_TYPES):
                 raise QueryRejected('Source column type is unsupported.')
             result.append(list(row))
