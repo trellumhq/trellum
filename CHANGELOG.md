@@ -7,7 +7,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
-- Fixed Vertica Chat TLS connections to load system-trusted certificate authorities while retaining required encryption and hostname verification.
+## [0.15.0] — 2026-12-08
 
 ### Added
 
@@ -18,10 +18,17 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed
 
+- Vertica Chat TLS connections load system-trusted certificate authorities while retaining required encryption and hostname verification.
 - Studio credential saves and draft tests retain secrets only from the same owner, and shared write requests cannot silently fall back to a local binding. AI grants follow the effective source binding; local overrides disable shadowed shared grants and removing an override requires explicit AI re-enablement.
 - AI source pickers and connection details share a responsive field row without crowded status badges.
 - Gemini tool conversations preserve signed function-call metadata across settings tests, streamed replies and worker continuations, including LiteLLM's private metadata and signature-bearing tool-call IDs.
 - SQLite Chat reads accept authorized common-table expressions while preserving base-table and view restrictions.
+
+### Upgrade notes
+
+- Apply the additive source-audience migration and update web and worker processes together. Drain affected source mutations before upgrading; do not enable Everyone audiences while older processes are still running. Existing selected audiences are retained.
+- Review existing local/shared source overlaps with `python manage.py source_ownership_inventory --org <slug>`. This command is read-only. Independent local credential copies are not rotated or removed automatically.
+- Remote Chat SQL reads require dedicated read-only credentials, verified TLS and the connector-specific setup described in the data-source guide. Existing SSH tunnels remain unavailable to Chat reads.
 
 ## [0.14.0] — 2026-12-07
 
