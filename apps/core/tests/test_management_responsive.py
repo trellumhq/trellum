@@ -17,7 +17,7 @@ TABLE_TEMPLATES = {
     "templates/orgs/members.html": ("Member", "Org role", "Groups", "Effective access", "Actions"),
     "templates/orgs/invites.html": ("Email", "Org role", "Invited", "Expires", "Link", "Actions"),
     "templates/orgs/studios.html": ("Studio", "Name &amp; description", "Members", "Reports", "Actions"),
-    "templates/studios/members.html": ("User", "Role", "Actions"),
+    "templates/studios/members.html": ("User", "Organization role", "Effective studio role", "Direct assignment", "Actions"),
     "templates/accounts/account.html": ("Device", "IP", "Last seen", "Actions"),
     "templates/reports/analytics.html": ("Report", "Views", "Unique viewers", "Share views", "Last viewed", "Actions"),
     "templates/reports/experiments.html": ("Experiment", "Status", "Days", "Primary metric", "Lift", "Significance", "Actions"),
