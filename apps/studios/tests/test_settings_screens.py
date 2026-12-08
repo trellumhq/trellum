@@ -419,8 +419,9 @@ class TestDataSourceScreen:
         assert 'name="host"' not in form and 'name="database"' not in form
         assert "Test draft" in form and "Save source" in form
         assert 'name="org_level"' in form  # org admin
-        assert "Replaces shared credentials." in form
-        assert "Blank secrets keep the organization's saved values." in form
+        assert "Organization/shared target, using the declaration from" in form
+        assert "Blank secrets retain only existing organization credentials." in form
+        assert "A first local binding requires its own credentials; blank fields never copy shared secrets." in page
 
     def test_configure_form_for_a_sheet_asks_only_for_the_key(
         self, html, login, org_admin, prefix, studio_tree, monkeypatch
@@ -629,9 +630,7 @@ class TestSettingsHub:
 
 
 class TestConfigureAgainstSharedCredentials:
-    """A studio row shadows the organization's: creating one must not lose
-    what the studio has been connecting with, and overwriting the shared
-    row must be a knowing choice."""
+    """Local and shared credentials retain their explicit owner when configuring."""
 
     def test_blank_fields_keep_the_shared_credentials(
         self, login, org_admin, org, prefix, studio_tree, monkeypatch
@@ -644,14 +643,24 @@ class TestConfigureAgainstSharedCredentials:
             credentials={"user": "shared", "password": "sp"},
         )
         monkeypatch.setattr(testing, "test_datasource", lambda ds: (True, "ok"))
-        login(org_admin).post(
+        client = login(org_admin)
+        response = client.post(
             f"{prefix}/settings/datasources",
             {"action": "configure", "name": "warehouse", "user": "", "password": ""},
         )
-        studio_row = DataSource.objects.get(studio=studio_tree, name="warehouse")
-        assert studio_row.credentials == {"user": "shared", "password": "sp"}
+        assert response.status_code == 400
+        assert not DataSource.objects.filter(studio=studio_tree, name="warehouse").exists()
         assert DataSource.objects.get(org=org, name="warehouse").credentials == {
-            "user": "shared", "password": "sp"
+            "user": "shared", "password": "sp",
+        }
+        response = client.post(
+            f"{prefix}/settings/datasources",
+            {"action": "configure", "name": "warehouse", "user": "", "password": "", "org_level": "1"},
+        )
+        assert response.status_code == 302
+        assert not DataSource.objects.filter(studio=studio_tree, name="warehouse").exists()
+        assert DataSource.objects.get(org=org, name="warehouse").credentials == {
+            "user": "shared", "password": "sp",
         }
 
     def test_warns_before_overwriting_shared_credentials_the_form_does_not_show(
@@ -662,11 +671,13 @@ class TestConfigureAgainstSharedCredentials:
             org=org, name="warehouse", type="postgres",
             credentials={"user": "shared", "password": "sp"},
         )
-        warning = "Replaces shared credentials. Blank secrets keep the organization's saved values."
+        warning = "Blank secrets retain only existing organization credentials."
         editor = f"{prefix}/settings/datasources/warehouse/edit"
-        # Choosing the shared target always makes the replacement and retention rules explicit.
+        # Shared-target guidance must not prefill organization credentials into a local draft.
         page = html(editor)
-        assert warning in page and 'value="shared"' in page
+        assert warning in page
+        assert 'value="shared"' not in page
+        assert "A first local binding requires its own credentials; blank fields never copy shared secrets." in page
         DataSource.objects.create(
             studio=studio_tree, name="warehouse", type="postgres",
             credentials={"user": "mine", "password": "mp"},

@@ -556,7 +556,8 @@ class TestOrgUpload:
         # Shared rows are read-only here: replacing the file happens in
         # Organization settings, reached via the row's manage link.
         assert f"{org_prefix}/shared/upload" not in html
-        assert "Manage in organization" in html
+        assert "Manage shared source →" in html
+        assert f"{org_prefix}/shared/edit" in html
 
     def test_a_developer_can_download_a_shared_file(
         self, login, org_admin, developer, org_prefix, org_file, org, studio_tree
@@ -661,6 +662,12 @@ class TestManagementUI:
         assert not DataSource.objects.filter(studio=studio_tree, name="shared").exists()
         response = client.post(studio_url, {
             "name": "local", "type": "postgres", "scope": "org",
+        })
+        assert response.status_code == 403
+        assert not DataSource.objects.filter(studio=studio_tree, name="local").exists()
+        assert not DataSource.objects.filter(org=org, name="local").exists()
+        response = client.post(studio_url, {
+            "name": "local", "type": "postgres", "scope": "studio",
         })
         assert response.status_code == 302
         assert DataSource.objects.filter(studio=studio_tree, name="local").exists()
@@ -896,12 +903,17 @@ class TestManagementUI:
         )
         monkeypatch.setattr(views, "run_state_check", lambda _state: (True, "ok"))
 
-        login(org_admin).post(url, {
+        response = login(org_admin).post(url, {
             "action": "configure", "name": "warehouse", "user": "studio-user",
+            "password": "studio-password",
         })
+        assert response.status_code == 302
         ds = DataSource.objects.get(studio=studio_tree, name="warehouse")
         assert ds.config["new_connection_per_query"] is False
-        assert ds.credentials["password"] == "pw"
+        assert ds.credentials == {"user": "studio-user", "password": "studio-password"}
+        assert DataSource.objects.get(org=org, name="warehouse").credentials == {
+            "user": "shared", "password": "pw",
+        }
 
     def test_delete(self, login, org_admin, org, studio_tree, pg_source):
         url = f"/s/{org.slug}/{studio_tree.slug}/settings/datasources"
