@@ -69,8 +69,10 @@ def test_role_and_source_scope_desktop(org, studio_tree, make_user, login, org_a
         assert page.locator(f'[data-settings-refresh="member-role-{user.pk}"]').inner_text().startswith("admin")
         failure = [False]
         initial = [True]
+        posts = []
         def portal(route):
             if route.request.method == "POST":
+                posts.append(route.request.post_data)
                 if failure[0]:
                     route.fulfill(status=400, content_type="application/json", body='{"ok":false,"message":"Role save failed.","errors":{"role":["Try another role."]}}')
                 else:
@@ -93,8 +95,24 @@ def test_role_and_source_scope_desktop(org, studio_tree, make_user, login, org_a
         assert save.evaluate("element => element === document.activeElement")
         failure[0] = True
         form.locator("select").select_option("developer")
+        save.scroll_into_view_if_needed()
+        save.focus()
+        scroll = page.evaluate("scrollY")
         save.click()
         expect(form).to_contain_text("Role save failed.")
+        assert form.locator("select").input_value() == "developer"
+        assert other.locator("select").input_value() == "developer"
+        assert save.evaluate("element => element === document.activeElement")
+        assert abs(page.evaluate("scrollY") - scroll) <= 1
+        before_remove = len(posts)
+        dialogs = []
+        def cancel_remove(dialog):
+            dialogs.append(dialog.message)
+            dialog.dismiss()
+        page.once("dialog", cancel_remove)
+        form.locator("xpath=ancestor::tr").get_by_role("button", name="Remove direct assignment").click()
+        assert dialogs and "group default roles still apply" in dialogs[0]
+        assert len(posts) == before_remove
         assert form.locator("select").input_value() == "developer"
         assert other.locator("select").input_value() == "developer"
         browser.close()
