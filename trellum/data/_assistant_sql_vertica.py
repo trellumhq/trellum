@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import re
+import ssl
 import threading
 import time
 
@@ -27,7 +28,10 @@ def connection_options(info, timeout):
     port = info.get('port', 5433)
     if type(port) is not int or not 1 <= port <= 65535:
         raise QueryRejected('Vertica connection port is invalid.')
-    return dict(info, port=port, tlsmode='verify-full', connection_timeout=max(0.1, timeout),
+    options = dict(info)
+    # tlsmode takes precedence over ssl in the driver and creates an empty CA store.
+    options.pop('tlsmode', None)
+    return dict(options, port=port, ssl=ssl.create_default_context(), connection_timeout=max(0.1, timeout),
                 autocommit=False, disable_copy_local=True, use_prepared_statements=True,
                 connection_load_balance=False, backup_server_node=[],
                 request_complex_types=False, log_level=logging.CRITICAL, log_path='')

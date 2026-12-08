@@ -1,6 +1,8 @@
 """Synthetic Vertica driver contract; never claims live engine qualification."""
 import sys
 import types
+import logging
+import ssl
 
 import pytest
 
@@ -8,10 +10,25 @@ from trellum.data import _assistant_sql_vertica as adapter
 from trellum.data.assistant_query import QueryRejected, QueryExecutionError
 
 
+def test_vertica_installed_driver_loads_trusted_roots():
+    from vertica_python.vertica.connection import Connection
+
+    connection = Connection.__new__(Connection)
+    connection.options = adapter.connection_options(
+        dict(host='warehouse.example', database='reports', user='reader', password='hidden'), 1,
+    )
+    connection._logger = logging.getLogger('test-vertica-trust')
+    context, required = connection._generate_ssl_context()
+    assert required and context.check_hostname
+    assert context.verify_mode == ssl.CERT_REQUIRED
+    assert context.cert_store_stats()['x509_ca'] > 0
+
+
 def test_vertica_verified_explicit_options():
     info = dict(host='warehouse.example', database='reports', user='reader', password='hidden')
     opts = adapter.connection_options(info, 1)
-    assert opts['tlsmode'] == 'verify-full' and opts['disable_copy_local'] is True
+    assert 'tlsmode' not in opts and opts['disable_copy_local'] is True
+    assert opts['ssl'].check_hostname and opts['ssl'].verify_mode == ssl.CERT_REQUIRED
     assert opts['use_prepared_statements'] is True and not opts['connection_load_balance']
     assert opts['connection_timeout'] == 1 and opts['log_path'] == ''
     for key, value in [('tlsmode','disable'),('dsn','secret'),('host','host/path'),('user','')]:

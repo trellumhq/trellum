@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+- Fixed Vertica Chat TLS connections to load system-trusted certificate authorities while retaining required encryption and hostname verification.
+
 ### Added
 
 - Studio members show effective roles and their organization, direct-assignment and permission-group origins. A read-only source ownership inventory reports local/shared overlaps without reading credentials.
