@@ -18,4 +18,3 @@ def test_disposable_vertica_chat_reader():
     result = executor_for('vertica').execute_query(info, 'SELECT count(*) FROM '+relation, [relation], timeout_seconds=5)
     assert result['columns'] and len(result['rows']) == 1
     assert executor_for('vertica').describe_source(info,[relation],timeout_seconds=5)['rows']
-
