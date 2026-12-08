@@ -1,14 +1,12 @@
 """Offline dialect policies and disposable embedded SQL execution only."""
 import json
-from pathlib import Path
 import sqlite3
 import time
 
 import pytest
 
 from trellum.data import assistant_query
-from trellum.data.assistant_sql import SQL_TYPES, executor_for, QueryRejected, QueryExecutionError
-
+from trellum.data.assistant_sql import SQL_TYPES, QueryExecutionError, QueryRejected, executor_for
 
 ENGINES = tuple(e for e in SQL_TYPES if e != 'postgres')
 
@@ -108,7 +106,9 @@ def test_sqlite_denies_views_path_options_and_large_values(sqlite_source, tmp_pa
     with pytest.raises(QueryRejected):
         executor.execute_query(dict(sqlite_source, uri=True), 'SELECT 1', ['main.sales'])
     conn = sqlite3.connect(sqlite_source['path'])
-    conn.execute('UPDATE sales SET value=?', ('secret'*10000,));conn.commit();conn.close()
+    conn.execute('UPDATE sales SET value=?', ('secret'*10000,))
+    conn.commit()
+    conn.close()
     with pytest.raises(QueryExecutionError) as exc:
         executor.execute_query(sqlite_source, 'SELECT value FROM main.sales', ['main.sales'], max_bytes=1024)
     assert exc.value.confirmed and 'secret' not in str(exc.value)
@@ -137,12 +137,17 @@ def test_embedded_wall_deadline_kills_and_reaps(sqlite_source):
 def test_duckdb_real_read_and_macro_guards(tmp_path):
     duckdb = pytest.importorskip('duckdb')
     path = tmp_path/'sample.duckdb'
-    conn = duckdb.connect(str(path));conn.execute('CREATE TABLE sales(id INT)');conn.execute('INSERT INTO sales VALUES (2),(3)');conn.close()
+    conn = duckdb.connect(str(path))
+    conn.execute('CREATE TABLE sales(id INT)')
+    conn.execute('INSERT INTO sales VALUES (2),(3)')
+    conn.close()
     executor = executor_for('duckdb')
     info = {'path':str(path)}
     assert executor.execute_query(info,'SELECT sum(id) FROM main.sales',['main.sales'])['rows'] == [[5]]
     assert executor.describe_source(info,['*'])['rows'][0][2] == 'id'
-    conn = duckdb.connect(str(path));conn.execute('CREATE MACRO lower(x) AS x');conn.close()
+    conn = duckdb.connect(str(path))
+    conn.execute('CREATE MACRO lower(x) AS x')
+    conn.close()
     with pytest.raises(QueryRejected, match='macros'):
         executor.execute_query(info, 'SELECT lower(id) FROM main.sales',['main.sales'])
 
@@ -191,7 +196,8 @@ def test_wildcard_query_is_independent_of_unrelated_table_count(sqlite_source):
     conn = sqlite3.connect(sqlite_source['path'])
     for index in range(110):
         conn.execute(f'CREATE TABLE extra{index:03d}(id INTEGER)')
-    conn.commit();conn.close()
+    conn.commit()
+    conn.close()
     executor = executor_for('sqlite')
     result = executor.execute_query(sqlite_source,'SELECT sum(id) FROM main.sales',['*'])
     assert result['rows'] == [[6]]
@@ -204,7 +210,9 @@ def test_wildcard_query_is_independent_of_unrelated_table_count(sqlite_source):
 def test_duckdb_wildcard_query_is_independent_of_unrelated_table_count(tmp_path):
     duckdb = pytest.importorskip('duckdb')
     path = tmp_path/'many.duckdb'
-    conn = duckdb.connect(str(path));conn.execute('CREATE TABLE sales(id INT)');conn.execute('INSERT INTO sales VALUES (6)')
+    conn = duckdb.connect(str(path))
+    conn.execute('CREATE TABLE sales(id INT)')
+    conn.execute('INSERT INTO sales VALUES (6)')
     for index in range(105):
         conn.execute(f'CREATE TABLE extra{index:03d}(id INT)')
     conn.close()

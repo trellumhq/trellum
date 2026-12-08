@@ -15,8 +15,14 @@ import time
 from sqlglot import exp
 from sqlglot.optimizer.scope import traverse_scope
 
-from trellum.data.assistant_query import QueryRejected, QueryExecutionError
-from trellum.data._assistant_sql_policy import relation_grants, validate, parse, relation_key, DIALECTS
+from trellum.data._assistant_sql_policy import (
+    DIALECTS,
+    parse,
+    relation_grants,
+    relation_key,
+    validate,
+)
+from trellum.data.assistant_query import QueryExecutionError, QueryRejected
 
 _SAFE_TYPES = frozenset('''boolean|bool|tinyint|smallint|mediumint|int|integer|bigint|
 int8|int16|int32|int64|int128|int256|uint8|uint16|uint32|uint64|uint128|uint256|

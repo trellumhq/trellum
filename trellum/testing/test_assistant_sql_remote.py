@@ -1,14 +1,15 @@
 """Offline SDK contracts, not live warehouse qualification."""
-from decimal import Decimal
-from types import SimpleNamespace
 import re
 import threading
 import time
+from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 
 from trellum.data import _assistant_sql_remote as remote
-from trellum.data.assistant_query import QueryRejected, QueryExecutionError
+from trellum.data.assistant_query import QueryExecutionError, QueryRejected
+
 
 def user_query(sql):
     clean = sql.lower().translate(str.maketrans('', '', '`"[]'))
@@ -519,8 +520,9 @@ def test_bounded_truncated_results_consume_terminal_response(monkeypatch, engine
 @pytest.mark.parametrize('engine', ENGINES + ['bigquery', 'vertica'])
 @pytest.mark.parametrize('suffix', ['', ' LIMIT 3', ' LIMIT 100', ' LIMIT 0', ' LIMIT 3 OFFSET 2'])
 def test_sql_row_bound_preserves_order_existing_limit_and_union(engine, suffix):
-    from trellum.data._assistant_sql_policy import DIALECTS
     import sqlglot
+
+    from trellum.data._assistant_sql_policy import DIALECTS
     query = 'SELECT amount FROM sales.orders UNION SELECT amount FROM sales.orders ORDER BY amount DESC' + suffix
     sql = sqlglot.parse_one(query).sql(dialect=DIALECTS[engine])
     bounded = remote._bounded_query(engine, sql, 11)
@@ -606,9 +608,9 @@ def test_snowflake_installed_sdk_grant_row_decoding(monkeypatch):
     pytest.importorskip('snowflake.connector')
     import pyarrow as pa
     from pyarrow.cffi import ffi
-    from snowflake.connector.cursor import SnowflakeCursor
     from snowflake.connector._internal.arrow_context import ArrowConverterContext
     from snowflake.connector._internal.arrow_stream_utils import create_row_iterator
+    from snowflake.connector.cursor import SnowflakeCursor
 
     names = ['created_on', 'privilege', 'granted_on', 'name', 'granted_to',
              'grantee_name', 'grant_option', 'granted_by']

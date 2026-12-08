@@ -3,14 +3,14 @@ from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
 import selectors
 import signal
 import subprocess
 import sys
 import time
+from pathlib import Path
 
-from trellum.data.assistant_query import QueryRejected, QueryExecutionError
+from trellum.data.assistant_query import QueryExecutionError, QueryRejected
 
 
 def _bounded_config(value):

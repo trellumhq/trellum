@@ -5,11 +5,11 @@ import json
 import logging
 import math
 import os
-from pathlib import Path
 import resource
 import select
-import time
 import sys
+import time
+from pathlib import Path
 
 # -I ignores ambient Python paths. Only this installed package's trusted root is
 # restored, never a caller-selected import path.
@@ -44,7 +44,7 @@ def main():
         output_limit = request['max_bytes'] + 2048
         cpu = math.ceil(request['timeout_seconds']) + 2
         resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu))
-        from trellum.data.assistant_query import QueryRejected, QueryExecutionError
+        from trellum.data.assistant_query import QueryExecutionError, QueryRejected
 
         def ready():
             emit({'ready': True})
@@ -73,7 +73,7 @@ def main():
         result = run(request, ready)
         emit({'result': result})
     except Exception as exc:
-        from trellum.data.assistant_query import QueryRejected, QueryExecutionError
+        from trellum.data.assistant_query import QueryExecutionError, QueryRejected
         if isinstance(exc, QueryRejected):
             emit({'error': 'rejected', 'message': str(exc)})
         elif isinstance(exc, QueryExecutionError):

@@ -1,17 +1,23 @@
 """Read-only embedded adapters. Caller confines existing database paths."""
 from __future__ import annotations
 
-from datetime import date, datetime, time as datetime_time, timezone
-from decimal import Decimal
 import json
 import math
-from pathlib import Path
 import time
+from datetime import date, datetime, timezone
+from datetime import time as datetime_time
+from decimal import Decimal
+from pathlib import Path
 
 from sqlglot import exp
 
-from trellum.data.assistant_query import QueryRejected, QueryExecutionError
-from trellum.data._assistant_sql_policy import parse, relation_grants, referenced_relations, validate
+from trellum.data._assistant_sql_policy import (
+    parse,
+    referenced_relations,
+    relation_grants,
+    validate,
+)
+from trellum.data.assistant_query import QueryExecutionError, QueryRejected
 
 SQLITE_FUNCTIONS = frozenset('''count sum avg min max abs round ceil ceiling floor sqrt
 pow power sign coalesce nullif lower upper length trim ltrim rtrim substr substring
@@ -171,6 +177,7 @@ def _duckdb(request, path):
     # Scope the query to base tables, rejecting views even when granted.
     if request['query']:
         from sqlglot.optimizer.scope import Scope, traverse_scope
+
         from trellum.data._assistant_sql_policy import parse, relation_key
         for scope in traverse_scope(parse('duckdb', request['query'])):
             for _, (_, source) in scope.selected_sources.items():

@@ -6,7 +6,7 @@ from sqlglot import exp
 from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
 from sqlglot.optimizer.scope import Scope, traverse_scope
 
-from trellum.data.assistant_query import QueryRejected, _NODES, _TYPES, _UNITS
+from trellum.data.assistant_query import _NODES, _TYPES, _UNITS, QueryRejected
 
 # Vertica's supported subset uses ANSI/PostgreSQL syntax; SQLGlot has no Vertica
 # dialect. No PostgreSQL-specific anonymous functions are admitted for it.

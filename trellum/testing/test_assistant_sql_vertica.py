@@ -1,13 +1,13 @@
 """Synthetic Vertica driver contract; never claims live engine qualification."""
-import sys
-import types
 import logging
 import ssl
+import sys
+import types
 
 import pytest
 
 from trellum.data import _assistant_sql_vertica as adapter
-from trellum.data.assistant_query import QueryRejected, QueryExecutionError
+from trellum.data.assistant_query import QueryExecutionError, QueryRejected
 
 
 def test_vertica_installed_driver_loads_trusted_roots():
@@ -136,6 +136,7 @@ def test_opt_in_disposable_vertica():
 
 def test_metadata_uses_installed_sdk_prepared_parameter_protocol(monkeypatch):
     import logging
+
     from vertica_python.vertica.cursor import Cursor as SDKCursor
     conn = types.SimpleNamespace(options={'use_prepared_statements': True}, closed=lambda: False)
     cursor = SDKCursor(conn, logging.getLogger('test-vertica-prepared'))

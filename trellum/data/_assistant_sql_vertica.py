@@ -12,9 +12,9 @@ import ssl
 import threading
 import time
 
-from trellum.data.assistant_query import QueryRejected, QueryExecutionError
 from trellum.data._assistant_sql_embedded import MetadataCursor, evidence
-from trellum.data._assistant_sql_policy import relation_grants, referenced_relations, validate
+from trellum.data._assistant_sql_policy import referenced_relations, relation_grants, validate
+from trellum.data.assistant_query import QueryExecutionError, QueryRejected
 
 
 def connection_options(info, timeout):
