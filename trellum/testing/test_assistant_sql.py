@@ -124,13 +124,30 @@ def test_authority_cancellation_happens_before_sql(sqlite_source):
 
 
 @pytest.mark.heavy
-def test_embedded_wall_deadline_kills_and_reaps(sqlite_source):
+def test_embedded_wall_deadline_kills_and_reaps(sqlite_source, monkeypatch):
+    import os
+
+    from trellum.data import _assistant_sql_process as process
+
+    # Three rows can finish this join before the deadline on a fast runner.
+    with sqlite3.connect(sqlite_source['path']) as connection:
+        connection.executemany('INSERT INTO sales(id) VALUES (?)', [(i,) for i in range(4, 101)])
+    spawned = []
+    real_popen = process.subprocess.Popen
+    def popen(*args, **kwargs):
+        child = real_popen(*args, **kwargs)
+        spawned.append(child)
+        return child
+    monkeypatch.setattr(process.subprocess, 'Popen', popen)
     started = time.monotonic()
     sql = 'SELECT sum(a.id*b.id*c.id*d.id*e.id*f.id*g.id*h.id*i.id*j.id*k.id*l.id) FROM ' + ','.join('main.sales '+a for a in 'abcdefghijkl')
     with pytest.raises(QueryExecutionError) as exc:
         executor_for('sqlite').execute_query(sqlite_source, sql, ['main.sales'], timeout_seconds=0.2)
     assert exc.value.confirmed
     assert time.monotonic() - started < 3
+    assert len(spawned) == 1 and spawned[0].returncode is not None
+    with pytest.raises(ChildProcessError):
+        os.waitpid(spawned[0].pid, os.WNOHANG)
 
 
 @pytest.mark.heavy
