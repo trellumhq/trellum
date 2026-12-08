@@ -67,6 +67,7 @@ _NON_SQL_ENGINE_NAMES = {"file", "api", "s3"}
 # collected set, so it never shows up as "skipped" in a run's results.
 _CONDITIONAL_TESTS: tuple[tuple[str, frozenset[str]], ...] = (
     ("test_reconnect.py", frozenset({"postgres"})),
+    ("test_assistant_sql_vertica_live.py", frozenset({"vertica"})),
     # itest/test_report_build.py needs both containers up to build a report.
     ("test_report_build.py", frozenset({"postgres", "clickhouse"})),
     # itest/test_file_sources.py's s3:// lane needs MinIO (profile "s3").

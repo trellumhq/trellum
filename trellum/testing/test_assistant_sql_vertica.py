@@ -115,25 +115,6 @@ def test_ordered_guard_handshake_and_terminal_result(monkeypatch, cancel):
     assert closed == [True]
 
 
-@pytest.mark.heavy
-def test_opt_in_disposable_vertica():
-    """Explicit opt-in only: dedicated disposable DB with existing reader table.
-
-    No image pull or production fallback. The parent test environment supplies
-    configuration; the actual client receives credentials solely on bounded stdin.
-    """
-    import json
-    import os
-    if os.environ.get('TRELLUM_TEST_VERTICA_DISPOSABLE') != '1':
-        pytest.skip('Disposable Vertica credentials were not explicitly supplied.')
-    from trellum.data.assistant_sql import executor_for
-    info = json.loads(os.environ['TRELLUM_TEST_VERTICA_CONNECTION'])
-    relation = os.environ['TRELLUM_TEST_VERTICA_RELATION']
-    result = executor_for('vertica').execute_query(info, 'SELECT count(*) FROM '+relation, [relation], timeout_seconds=5)
-    assert result['columns'] and len(result['rows']) == 1
-    assert executor_for('vertica').describe_source(info,[relation],timeout_seconds=5)['rows']
-
-
 def test_metadata_uses_installed_sdk_prepared_parameter_protocol(monkeypatch):
     import logging
 

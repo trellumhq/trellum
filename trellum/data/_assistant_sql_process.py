@@ -42,6 +42,22 @@ def _bounded_config(value):
             raise QueryRejected('SQL connection configuration exceeds supported bounds.')
 
 
+def _terminal_evidence(proc, result, ready, local):
+    if proc.returncode != 0:
+        raise QueryExecutionError('SQL client failed.', confirmed=local or not ready)
+    if result.get('error') == 'rejected':
+        raise QueryRejected(result.get('message', 'SQL source is unsupported.'))
+    if result.get('error'):
+        raise QueryExecutionError(result.get('message', 'SQL query failed.'),
+                                  confirmed=bool(result.get('confirmed')), cancelled=bool(result.get('cancelled')))
+    if not ready:
+        raise QueryExecutionError('SQL client omitted execution authority handshake.', confirmed=False)
+    evidence = result.get('result')
+    if not isinstance(evidence, dict) or set(evidence) != {'columns', 'rows', 'query', 'executed_at', 'truncated', 'elapsed_ms'}:
+        raise QueryExecutionError('SQL client response is invalid.', confirmed=local)
+    return evidence
+
+
 def dispatch(engine, conn_info, query, relations, *, timeout_seconds=10,
              max_rows=200, max_bytes=65536, cancelled=None, on_started=None):
     if (type(timeout_seconds) not in (int, float) or not 0.05 <= timeout_seconds <= 60
@@ -102,18 +118,7 @@ def dispatch(engine, conn_info, query, relations, *, timeout_seconds=10,
                                           if not local else 'Query cancelled or exceeded its deadline.',
                                           confirmed=local or not ready, cancelled=stopping)
             if result is not None and proc.poll() is not None:
-                if proc.returncode != 0:
-                    raise QueryExecutionError('SQL client failed.', confirmed=local or not ready)
-                if result.get('error') == 'rejected':
-                    raise QueryRejected(result.get('message', 'SQL source is unsupported.'))
-                if result.get('error'):
-                    raise QueryExecutionError(result.get('message', 'SQL query failed.'),
-                                              confirmed=bool(result.get('confirmed')), cancelled=bool(result.get('cancelled')))
-                if not ready:
-                    raise QueryExecutionError('SQL client omitted execution authority handshake.', confirmed=False)
-                evidence = result.get('result')
-                if not isinstance(evidence, dict) or set(evidence) != {'columns', 'rows', 'query', 'executed_at', 'truncated', 'elapsed_ms'}:
-                    raise QueryExecutionError('SQL client response is invalid.', confirmed=local)
+                evidence = _terminal_evidence(proc, result, ready, local)
                 if stopping is not None:
                     raise QueryExecutionError('Query cancelled or exceeded its deadline.', confirmed=True, cancelled=stopping)
                 return evidence
