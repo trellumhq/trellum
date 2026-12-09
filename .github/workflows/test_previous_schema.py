@@ -58,6 +58,64 @@ def test_cleanup_cascades_only_on_configured_database_and_restores(flush_connect
     assert connection.ops.sql_flush is original
 
 
+def test_frozen_fake_groups_are_isolated_and_restored(monkeypatch):
+    calls = []
+
+    def original(group, sig):
+        calls.append((group, sig))
+        return "real group"
+
+    monkeypatch.setattr(previous_schema.os, "killpg", original, raising=False)
+    monkeypatch.setenv("TRELLUM_PREVIOUS_RELEASE", "v0.14.0")
+    holder = {}
+    requested = []
+    with pytest.MonkeyPatch.context() as patch:
+        def getfixturevalue(name):
+            requested.append(name)
+            return patch
+
+        request = SimpleNamespace(getfixturevalue=getfixturevalue)
+        hook = previous_schema.pytest_fixture_setup(SimpleNamespace(argname="fake_popen"), request)
+        next(hook)
+        assert requested == []  # Real fixture setup has not completed.
+        assert previous_schema.os.killpg is original
+        with pytest.raises(StopIteration) as finished:
+            hook.send(holder)
+        assert finished.value.value is holder
+        assert requested == ["monkeypatch"]
+        assert previous_schema.os.killpg(4242, 0) == "real group"
+        holder["procs"] = [SimpleNamespace(pid=4242)]
+        for sig in (0, 15, 9):
+            with pytest.raises(ProcessLookupError):
+                previous_schema.os.killpg(4242, sig)
+        assert previous_schema.os.killpg(4243, 0) == "real group"
+        assert calls == [(4242, 0), (4243, 0)]
+        patch.setattr(previous_schema.os, "killpg", original)
+        assert previous_schema.os.killpg(4242, 15) == "real group"
+    assert previous_schema.os.killpg is original
+
+
+@pytest.mark.parametrize("release, fixture", [
+    ("v0.13.0", "fake_popen"), ("v0.15.0", "fake_popen"),
+    ("", "fake_popen"), ("v0.14.0", "monkeypatch"), ("v0.14.0", "_django_db_helper"),
+])
+def test_frozen_fake_group_isolation_only_changes_target_fixture(monkeypatch, release, fixture):
+    monkeypatch.setenv("TRELLUM_PREVIOUS_RELEASE", release)
+    original = getattr(previous_schema.os, "killpg", None)
+
+    def unexpected_fixture(name):
+        pytest.fail(f"Unexpected fixture setup: {name}")
+
+    request = SimpleNamespace(getfixturevalue=unexpected_fixture)
+    hook = previous_schema.pytest_fixture_setup(SimpleNamespace(argname=fixture), request)
+    next(hook)
+    holder = object()
+    with pytest.raises(StopIteration) as finished:
+        hook.send(holder)
+    assert finished.value.value is holder
+    assert getattr(previous_schema.os, "killpg", None) is original
+
+
 def _collection(nodeids, lane="all"):
     deselected = []
     config = SimpleNamespace(
@@ -256,6 +314,37 @@ def frozen_report(tmp_path):
         return target
 
     return report
+
+
+@pytest.mark.parametrize("classname, name, node", [
+    ("apps.runner.tests.test_executor", "test_completion",
+     "apps/runner/tests/test_executor.py::test_completion"),
+    ("apps.runner.tests.test_executor.TestCompletionAndTimeouts",
+     "test_broker_cleanup_exception_does_not_prevent_stop",
+     "apps/runner/tests/test_executor.py::TestCompletionAndTimeouts::"
+     "test_broker_cleanup_exception_does_not_prevent_stop"),
+    ("apps.runner.tests.test_executor.TestCompletionAndTimeouts.TestNested",
+     "test_completion[value.with.dots/path::part]",
+     "apps/runner/tests/test_executor.py::TestCompletionAndTimeouts::TestNested::"
+     "test_completion[value.with.dots/path::part]"),
+])
+def test_frozen_junit_preserves_class_and_parameter_selectors(tmp_path, classname, name, node):
+    import frozen_assertions as verifier
+
+    root = ET.Element("testsuite")
+    case = ET.SubElement(root, "testcase", classname=classname, name=name)
+    report = tmp_path / "upgraded.xml"
+    ET.SubElement(case, "failure", message="unexpected failure").text = "AssertionError"
+    ET.ElementTree(root).write(report)
+    assert list(verifier.failed_cases(report)) == [node]
+    # Correcting a selector must not make an unknown failure acceptable.
+    with pytest.raises(ValueError, match="Unknown frozen failure"):
+        verifier.confirmed("v0.14.0", report, report)
+    case.remove(case.find("failure"))
+    ET.ElementTree(root).write(report)
+    verifier.require_current([node], report)
+    with pytest.raises(ValueError, match="current-branch"):
+        verifier.require_current([node.replace("test_executor.py", "test_other.py")], report)
 
 
 @pytest.mark.parametrize("original_hit_race", [False, True])

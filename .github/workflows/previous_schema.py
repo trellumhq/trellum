@@ -88,6 +88,26 @@ def pytest_collection_modifyitems(config, items):
             reporter.write_line(f"deselected frozen-release flake {item.nodeid}: {flakes[item.nodeid]}")
 
 
+@pytest.hookimpl(wrapper=True)
+def pytest_fixture_setup(fixturedef, request):
+    holder = yield
+    if (fixturedef.argname != "fake_popen" or os.environ.get("TRELLUM_PREVIOUS_RELEASE") != "v0.14.0"
+            or not hasattr(os, "killpg")):
+        return holder
+    killpg = os.killpg
+
+    def fake_killpg(group, sig):
+        # The frozen fixture's PID 4242 may belong to a real host group.
+        if any(proc.pid == group for proc in holder.get("procs", [])):
+            raise ProcessLookupError(group)
+        return killpg(group, sig)
+
+    # fake_popen has already requested this dependency; preserve its teardown order.
+    patch = request.getfixturevalue("monkeypatch")
+    patch.setattr(os, "killpg", fake_killpg)
+    return holder
+
+
 @pytest.fixture(scope="session", autouse=True)
 def cascade_previous_schema_flush(django_db_setup):
     from django.db import connection
