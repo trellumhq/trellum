@@ -9,7 +9,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed
 
-- Previous-release schema qualification preserves test class names when replaying JUnit failures.
+- Previous-release schema qualification preserves test class names when replaying JUnit failures. Fake executor processes cannot signal real host process groups, and metric query bounds cover warm and expired session-policy caches.
 
 ## [0.15.0] — 2026-12-08
 
