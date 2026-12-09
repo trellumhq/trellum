@@ -39,6 +39,63 @@ class _ClickCursor:
             self.stream = None
 
 
+def _connect_mysql(info, user, password, timeout, tls_mode, ca_cert):
+    sdk = importlib.import_module('pymysql')
+    kwargs = dict(
+        host=_text(info, 'host'), port=int(info.get('port', 3306)),
+        user=user, password=password, database=_text(info, 'database'),
+        connect_timeout=timeout, read_timeout=timeout, write_timeout=timeout,
+        local_infile=False, autocommit=False, defer_connect=True,
+        init_command=f'SET SESSION MAX_EXECUTION_TIME={timeout * 1000}',
+        cursorclass=sdk.cursors.SSCursor,
+    )
+    if tls_mode == 'verify-full':
+        kwargs['ssl'] = build_ssl_context('verify-full', ca_cert)
+        kwargs['ssl_verify_cert'] = True
+        kwargs['ssl_verify_identity'] = True
+    elif tls_mode == 'require':
+        kwargs['ssl'] = build_ssl_context('require')
+    conn = sdk.connect(**kwargs)
+    if tls_mode != 'disable':
+        authenticate = conn._request_authentication
+
+        def authenticate_tls():
+            if not conn.ssl or not conn.server_capabilities & 512:
+                raise QueryRejected('The MySQL server must support TLS for the selected TLS mode.')
+            return authenticate()
+
+        conn._request_authentication = authenticate_tls
+    conn.connect()
+    return conn
+
+
+def _connect_sqlserver(info, user, password, timeout, tls_mode, ca_path):
+    sdk = importlib.import_module('pyodbc')
+    sdk.pooling = False
+
+    def odbc(value):
+        return '{' + value.replace('}', '}}') + '}'
+
+    host = _text(info, 'host')
+    port = int(info.get('port', 1433))
+    if not 1 <= port <= 65535:
+        raise QueryRejected('Source port is invalid.')
+    if tls_mode == 'disable':
+        tls_part = 'Encrypt=no;'
+    elif tls_mode == 'require':
+        tls_part = 'Encrypt=yes;TrustServerCertificate=yes;'
+    else:
+        tls_part = 'Encrypt=yes;TrustServerCertificate=no;'
+        if ca_path:
+            tls_part += 'ServerCertificate=' + odbc(ca_path) + ';'
+    connection = ('DRIVER={ODBC Driver 18 for SQL Server};SERVER=' + odbc(f'tcp:{host},{port}')
+                  + ';DATABASE=' + odbc(_text(info, 'database')) + ';UID=' + odbc(user)
+                  + ';PWD=' + odbc(password) + ';' + tls_part + 'ApplicationIntent=ReadOnly;')
+    conn = sdk.connect(connection, timeout=timeout, autocommit=False)
+    conn.timeout = timeout
+    return conn
+
+
 def _connect(engine, info, timeout, request, *, ca_path=None):
     user, password = (_text(info, 'user'), _text(info, 'password')) if engine != 'databricks' else (None, None)
     try:
@@ -47,34 +104,7 @@ def _connect(engine, info, timeout, request, *, ca_path=None):
     except ValueError as exc:
         raise QueryRejected(str(exc)) from None
     if engine == 'mysql':
-        sdk = importlib.import_module('pymysql')
-        kwargs = dict(
-            host=_text(info, 'host'), port=int(info.get('port', 3306)),
-            user=user, password=password, database=_text(info, 'database'),
-            connect_timeout=timeout, read_timeout=timeout, write_timeout=timeout,
-            local_infile=False, autocommit=False, defer_connect=True,
-            init_command=f'SET SESSION MAX_EXECUTION_TIME={timeout * 1000}',
-            cursorclass=sdk.cursors.SSCursor,
-        )
-        if tls_mode == 'verify-full':
-            kwargs['ssl'] = build_ssl_context('verify-full', ca_cert)
-            kwargs['ssl_verify_cert'] = True
-            kwargs['ssl_verify_identity'] = True
-        elif tls_mode == 'require':
-            kwargs['ssl'] = build_ssl_context('require')
-        conn = sdk.connect(**kwargs)
-        if tls_mode != 'disable':
-            # Older PyMySQL releases silently downgrade when a server omits SSL.
-            # Check the handshake capability BEFORE the authentication packet.
-            authenticate = conn._request_authentication
-
-            def authenticate_tls():
-                if not conn.ssl or not conn.server_capabilities & 512:
-                    raise QueryRejected('The MySQL server must support TLS for the selected TLS mode.')
-                return authenticate()
-
-            conn._request_authentication = authenticate_tls
-        conn.connect()
+        conn = _connect_mysql(info, user, password, timeout, tls_mode, ca_cert)
     elif engine == 'redshift':
         sdk = importlib.import_module('psycopg')
         kwargs = dict(
@@ -87,30 +117,7 @@ def _connect(engine, info, timeout, request, *, ca_path=None):
             kwargs['sslrootcert'] = ca_path
         conn = sdk.connect(**kwargs)
     elif engine == 'sqlserver':
-        sdk = importlib.import_module('pyodbc')
-        sdk.pooling = False
-
-        def odbc(value):
-            return '{' + value.replace('}', '}}') + '}'
-
-        host = _text(info, 'host')
-        port = int(info.get('port', 1433))
-        if not 1 <= port <= 65535:
-            raise QueryRejected('Source port is invalid.')
-        if tls_mode == 'disable':
-            tls_part = 'Encrypt=no;'
-        elif tls_mode == 'require':
-            tls_part = 'Encrypt=yes;TrustServerCertificate=yes;'
-        else:
-            tls_part = 'Encrypt=yes;TrustServerCertificate=no;'
-            if ca_path:
-                tls_part += 'ServerCertificate=' + odbc(ca_path) + ';'
-        connection = ('DRIVER={ODBC Driver 18 for SQL Server};SERVER=' + odbc(f'tcp:{host},{port}')
-                      + ';DATABASE=' + odbc(_text(info, 'database')) + ';UID=' + odbc(user)
-                      + ';PWD=' + odbc(password) + ';' + tls_part
-                      + 'ApplicationIntent=ReadOnly;')
-        conn = sdk.connect(connection, timeout=timeout, autocommit=False)
-        conn.timeout = timeout
+        conn = _connect_sqlserver(info, user, password, timeout, tls_mode, ca_path)
     elif engine == 'snowflake':
         sdk = importlib.import_module('snowflake.connector')
         conn = sdk.connect(account=_text(info, 'account'), user=user, password=password,

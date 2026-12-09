@@ -67,9 +67,12 @@ def test_vertica_pre_execution_connect_error_is_confirmed(monkeypatch):
 
 
 class Cursor:
-    def __init__(self, *, admin=False, role='', grants=None, inherited=False, owner=False, cancel=False):
-        self.admin, self.role, self.inherited, self.owner = admin, role, inherited, owner
-        self.grants = [('TABLE','SELECT'),('SCHEMA','USAGE')] if grants is None else grants
+    def __init__(self, *, admin=False, role='', grants=None, inherited=None, owner=False, cancel=False, views=None, view_columns=None):
+        self.admin, self.role, self.owner = admin, role, owner
+        self.grants = [('TABLE', 'SELECT'), ('SCHEMA', 'USAGE')] if grants is None else grants
+        self.inherited = [] if inherited is None else inherited
+        self.views = [] if views is None else views
+        self.view_columns = [] if view_columns is None else view_columns
         self.sql = []
         self.rows = iter([])
         self.cancel = cancel
@@ -82,13 +85,17 @@ class Cursor:
         elif 'FROM v_catalog.grants' in sql:
             rows = self.grants
         elif 'FROM v_catalog.inherited_privileges' in sql:
-            rows = [(1,)] if self.inherited else []
+            rows = self.inherited
         elif 'owner_name=CURRENT_USER' in sql or 'schema_owner=CURRENT_USER' in sql:
             rows = [(1,)] if self.owner else []
         elif 'FROM v_catalog.tables' in sql:
-            rows = [('main','sales')]
+            rows = [] if self.views and params else [('main', 'sales')]
+        elif 'FROM v_catalog.views' in sql:
+            rows = self.views
         elif 'FROM v_catalog.columns' in sql:
-            rows = [('main','sales','id','int',1)]
+            rows = [] if self.view_columns else [('main', 'sales', 'id', 'int', 1)]
+        elif 'FROM v_catalog.view_columns' in sql:
+            rows = self.view_columns
         elif 'FROM "main"."sales"' in sql:
             if self.cancel:
                 raise FakeCancelled()
@@ -113,13 +120,42 @@ class FakeCancelled(FakeQueryError):
     pass
 
 
-@pytest.mark.parametrize('bad', [dict(admin=True),dict(role='dbadmin'),dict(grants=[('TABLE','SELECT,INSERT')]),
-    dict(grants=[('TABLE','SELECT*')]),dict(inherited=True),dict(owner=True)])
+@pytest.mark.parametrize('bad', [
+    dict(admin=True),
+    dict(role='dbadmin'),
+    dict(role='pseudosuperuser'),
+    dict(role='analytics_ro*'),
+    dict(grants=[('TABLE', 'SELECT,INSERT')]),
+    dict(grants=[('TABLE', 'SELECT*')]),
+    dict(inherited=[('TABLE', 'INSERT')]),
+    dict(owner=True),
+])
 def test_rejects_broad_reader_identity(bad):
     cursor = Cursor(**bad)
     with pytest.raises(QueryRejected):
         adapter._read_boundary(cursor, 1)
     assert not any('FROM "main"."sales"' in sql for sql in cursor.sql)
+
+
+def test_allows_readonly_custom_roles_and_inherited_select_and_views():
+    cursor = Cursor(
+        role='analytics_ro, public',
+        grants=[('ROLE', ''), ('TABLE', 'SELECT'), ('SCHEMA', 'USAGE'), ('FUNCTION', 'EXECUTE')],
+        inherited=[('TABLE', 'SELECT'), ('VIEW', 'SELECT')],
+    )
+    adapter._read_boundary(cursor, 1)
+    assert not any('SET ROLE NONE' in sql for sql in cursor.sql)
+
+    view_cursor = Cursor(
+        views=[('analytics', 'daily_revenue_v')],
+        view_columns=[
+            ('analytics', 'daily_revenue_v', 'event_id', 'uuid', 1),
+            ('analytics', 'daily_revenue_v', 'span', 'interval day to second', 2),
+            ('analytics', 'daily_revenue_v', 'raw_blob', 'varbinary(64)', 3),
+        ],
+    )
+    metadata, _ = adapter._metadata(view_cursor, {('analytics', 'daily_revenue_v')}, describe=True)
+    assert [row[2] for row in metadata] == ['event_id', 'span']
 
 
 @pytest.mark.parametrize('cancel', [False, True])

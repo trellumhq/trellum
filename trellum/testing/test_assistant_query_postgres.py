@@ -153,8 +153,10 @@ def test_errors_never_expose_driver_messages(source):
     reader, _ = source
     with pytest.raises(QueryExecutionError, match='^PostgreSQL query failed.$'):
         execute_query(reader, 'SELECT missing_private_column FROM analytics.sales', ['analytics.sales'])
-    with pytest.raises(QueryExecutionError, match='^PostgreSQL query failed.$'):
+    with pytest.raises(QueryExecutionError, match='PostgreSQL authentication failed') as exc_info:
         execute_query(dict(reader, password='secret-that-must-not-leak'), 'SELECT 1', ['analytics.sales'])
+    assert 'secret-that-must-not-leak' not in str(exc_info.value)
+    assert exc_info.value.confirmed is True
 
 
 def test_server_timeout_stops_work_without_the_client_watchdog(source, monkeypatch):

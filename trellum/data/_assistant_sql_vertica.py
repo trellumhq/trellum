@@ -74,26 +74,86 @@ def _rows(cursor, sql, params=None, limit=2000):
     raise QueryRejected('Vertica catalog metadata exceeds supported bounds.')
 
 
+_ADMIN_ROLES = frozenset({'dbadmin', 'pseudosuperuser', 'dbduser'})
+_ALLOWED_PRIVILEGES = {
+    'TABLE': {'SELECT'},
+    'VIEW': {'SELECT'},
+    'PROJECTION': {'SELECT'},
+    'SEQUENCE': {'SELECT'},
+    'SCHEMA': {'USAGE'},
+    'DATABASE': {'USAGE'},
+    'RESOURCEPOOL': {'USAGE'},
+    'AUTHENTICATION': {'USAGE'},
+    'SUBNET': {'USAGE'},
+    'STORAGE LOCATION': {'USAGE'},
+    'FUNCTION': {'EXECUTE'},
+    'PROCEDURE': {'EXECUTE'},
+    'TRANSFORM FUNCTION': {'EXECUTE'},
+    'LIBRARY': {'EXECUTE'},
+}
+_SCALAR_TYPE_RE = re.compile(
+    r'(?:bool(?:ean)?|int(?:eger)?|int8|bigint|smallint|tinyint|float|float4|float8|'
+    r'double precision|real|numeric|decimal|number|money|char|varchar|long varchar|uuid|'
+    r'date|time|timestamp|timestamptz|timetz|'
+    r'interval(?: (?:year|month|day|hour|minute|second)(?: to (?:year|month|day|hour|minute|second))?)?)'
+    r'(?:\([0-9 ,]+\))?(?: with(?:out)? time zone)?'
+)
+
+
+def _check_readonly_grants(rows, *, error_message):
+    for kind, privileges in rows:
+        obj_type = str(kind or '').strip().upper()
+        raw_privs = str(privileges or '')
+        if '*' in raw_privs:
+            raise QueryRejected(error_message)
+        if obj_type == 'ROLE':
+            continue
+        expected = _ALLOWED_PRIVILEGES.get(obj_type, set())
+        actual = {p.strip().upper() for p in raw_privs.split(',') if p.strip()}
+        if not actual or not actual <= expected:
+            raise QueryRejected(error_message)
+
+
+def _parse_roles(raw_roles):
+    roles = []
+    for part in str(raw_roles or '').split(','):
+        role = part.strip()
+        if not role:
+            continue
+        if role.endswith('*'):
+            raise QueryRejected('Vertica Chat reader identities must not hold administrative role grants.')
+        if role.lower() in _ADMIN_ROLES:
+            raise QueryRejected('Vertica Chat reader identities must not hold administrative roles.')
+        if role.lower() != 'public':
+            roles.append(role)
+    return roles
+
+
 def _read_boundary(cursor, seconds):
     cursor.execute("SET SESSION RUNTIMECAP '%s seconds'" % max(0.05, seconds))
     cursor.execute('SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY')
     cursor.execute('SET SEARCH_PATH TO v_catalog')
-    cursor.execute('SET ROLE NONE')
     identity = _rows(cursor, 'SELECT is_super_user, all_roles FROM v_catalog.users WHERE user_name=CURRENT_USER', limit=1)
     if len(identity) != 1 or identity[0][0] is not False:
         raise QueryRejected('Vertica Chat requires a dedicated nonadministrator reader identity.')
-    roles = str(identity[0][1] or '').strip().lower()
-    if roles not in ('', 'public'):
-        raise QueryRejected('Vertica Chat reader identities must have no custom or administrative roles.')
-    grants = _rows(cursor, "SELECT object_type,privileges_description FROM v_catalog.grants WHERE grantee IN (CURRENT_USER,'public')")
-    for kind, privileges in grants:
-        expected = {'TABLE': {'SELECT'}, 'VIEW': {'SELECT'}, 'PROJECTION': {'SELECT'}, 'SCHEMA': {'USAGE'},
-                    'DATABASE': {'USAGE'}, 'RESOURCEPOOL': {'USAGE'}}.get(str(kind).upper(), set())
-        actual = {p.strip().upper() for p in str(privileges or '').split(',') if p.strip()}
-        if not actual or not actual <= expected:
-            raise QueryRejected('Vertica Chat reader identity has unsupported effective privileges.')
-    if _rows(cursor, "SELECT 1 FROM v_catalog.inherited_privileges WHERE principal IN (CURRENT_USER,'public') LIMIT 1", limit=1):
-        raise QueryRejected('Vertica Chat requires explicit direct reader grants without inherited privileges.')
+    extra_roles = _parse_roles(identity[0][1])
+    if extra_roles:
+        placeholders = ','.join('?' for _ in extra_roles)
+        grants = _rows(
+            cursor,
+            f"SELECT DISTINCT object_type,privileges_description FROM v_catalog.grants WHERE grantee IN (CURRENT_USER,'public',{placeholders})",
+            tuple(extra_roles),
+        )
+        inherited = _rows(
+            cursor,
+            f"SELECT DISTINCT object_type,privileges_description FROM v_catalog.inherited_privileges WHERE principal IN (CURRENT_USER,'public',{placeholders})",
+            tuple(extra_roles),
+        )
+    else:
+        grants = _rows(cursor, "SELECT DISTINCT object_type,privileges_description FROM v_catalog.grants WHERE grantee IN (CURRENT_USER,'public')")
+        inherited = _rows(cursor, "SELECT DISTINCT object_type,privileges_description FROM v_catalog.inherited_privileges WHERE principal IN (CURRENT_USER,'public')")
+    _check_readonly_grants(grants, error_message='Vertica Chat reader identity has unsupported effective privileges.')
+    _check_readonly_grants(inherited, error_message='Vertica Chat reader identity has unsupported inherited privileges.')
     ownership = (
         'SELECT 1 FROM v_catalog.tables WHERE owner_name=CURRENT_USER LIMIT 1',
         'SELECT 1 FROM v_catalog.schemata WHERE schema_owner=CURRENT_USER LIMIT 1',
@@ -107,29 +167,40 @@ def _read_boundary(cursor, seconds):
 def _metadata(cursor, grants, *, describe=False):
     tables = _rows(cursor, 'SELECT table_schema,table_name FROM v_catalog.tables WHERE NOT is_system_table AND NOT is_temp_table ORDER BY 1,2 LIMIT 101', limit=101)
     available = {tuple(row) for row in tables}
+    if grants is None and len(available) <= 100:
+        views = _rows(cursor, 'SELECT table_schema,table_name FROM v_catalog.views WHERE NOT is_system_view ORDER BY 1,2 LIMIT 101', limit=101)
+        available |= {tuple(row) for row in views}
     more = grants is None and len(available) > 100
     if more:
         available = set(sorted(available)[:100])
     allowed = available if grants is None else grants
-    # Discover exact grants separately: the first 101 visible tables are not a
-    # completeness test for an explicit subset in a large database.
+    # Discover exact grants separately: the first 101 visible relations are not
+    # a completeness test for an explicit subset in a large database.
     if grants is not None:
         for schema, table in grants:
             found = _rows(cursor, 'SELECT table_schema,table_name FROM v_catalog.tables WHERE table_schema=? AND table_name=? AND NOT is_system_table AND NOT is_temp_table LIMIT 1', (schema, table), limit=1)
             if not found:
-                raise QueryRejected('Vertica grants must refer to existing base tables.')
+                found = _rows(cursor, 'SELECT table_schema,table_name FROM v_catalog.views WHERE table_schema=? AND table_name=? AND NOT is_system_view LIMIT 1', (schema, table), limit=1)
+            if not found:
+                raise QueryRejected('Vertica grants must refer to existing tables or views.')
     metadata = []
     for schema, table in sorted(allowed):
         rows = _rows(cursor, 'SELECT table_schema,table_name,column_name,data_type,ordinal_position FROM v_catalog.columns WHERE table_schema=? AND table_name=? AND NOT is_system_table ORDER BY ordinal_position LIMIT 2001', (schema, table))
-        if describe and len(metadata) + len(rows) > 2000:
-            rows = rows[:2000 - len(metadata)]
-            more = True
-        elif not rows or len(metadata) + len(rows) > 2000:
-            raise QueryRejected('Vertica source column metadata exceeds supported bounds.')
-        for row in rows:
-            kind = str(row[3]).lower()
-            if not re.fullmatch(r'(?:bool(?:ean)?|int(?:eger)?|bigint|smallint|tinyint|float|float8|double precision|real|numeric|decimal|number|money|char|varchar|long varchar|date|time|timestamp|timestamptz|timetz|interval)(?:\([0-9 ,]+\))?(?: with(?:out)? time zone)?', kind):
-                raise QueryRejected('Vertica source contains unsupported column types.')
+        if not rows:
+            rows = _rows(cursor, 'SELECT table_schema,table_name,column_name,data_type,ordinal_position FROM v_catalog.view_columns WHERE table_schema=? AND table_name=? ORDER BY ordinal_position LIMIT 2001', (schema, table))
+        if describe:
+            rows = [row for row in rows if _SCALAR_TYPE_RE.fullmatch(str(row[3]).lower())]
+            if not rows:
+                continue
+            if len(metadata) + len(rows) > 2000:
+                rows = rows[:2000 - len(metadata)]
+                more = True
+        else:
+            if not rows or len(metadata) + len(rows) > 2000:
+                raise QueryRejected('Vertica source column metadata exceeds supported bounds.')
+            for row in rows:
+                if not _SCALAR_TYPE_RE.fullmatch(str(row[3]).lower()):
+                    raise QueryRejected('Vertica source contains unsupported column types.')
         metadata.extend(rows)
         if describe and len(metadata) >= 2000:
             more = True
