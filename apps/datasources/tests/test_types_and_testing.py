@@ -541,3 +541,26 @@ class TestCheckHygiene:
         while process_next():
             pass
         assert set(Run.objects.values_list("slug", flat=True)) == {"r0", "r1", "r2", "held"}
+
+
+def test_network_sql_tls_mode_and_ca_cert_validation(login, org_admin, org, studio_tree):
+    url = f"/s/{org.slug}/{studio_tree.slug}/settings/datasources"
+    client = login(org_admin)
+
+    # Default (disable) succeeds without storing redundant tls_mode noise.
+    client.post(url, {"name": "v_default", "type": "vertica", "host": "h", "user": "u", "password": "p"})
+    ds = DataSource.objects.get(studio=studio_tree, name="v_default")
+    assert ds.config == {"host": "h"}
+
+    # Explicit require saves tls_mode cleanly.
+    client.post(url, {"name": "v_req", "type": "vertica", "host": "h", "user": "u", "password": "p", "tls_mode": "require"})
+    ds_req = DataSource.objects.get(studio=studio_tree, name="v_req")
+    assert ds_req.config == {"host": "h", "tls_mode": "require"}
+
+    # Invalid PEM CA cert is rejected on save.
+    resp = client.post(f"{url}/new", {
+        "name": "v_bad_ca", "type": "vertica", "host": "h", "user": "u", "password": "p",
+        "tls_mode": "verify-full", "tls_ca_cert": "not-a-valid-pem",
+    })
+    assert not DataSource.objects.filter(studio=studio_tree, name="v_bad_ca").exists()
+    assert "valid PEM certificate" in resp.content.decode()

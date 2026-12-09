@@ -7,10 +7,13 @@ bounded connection/statement deadline, even after recovery records uncertainty.
 from __future__ import annotations
 
 import json
+import logging
 import threading
 import time
 import uuid
 from datetime import timedelta
+
+logger = logging.getLogger(__name__)
 
 from django.conf import settings
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -70,9 +73,10 @@ def _sql_connection_info(datasource, fields):
     if datasource.type in ("sqlite", "duckdb"):
         keys = {"path"}
     elif datasource.type == "postgres":
-        keys = {"host", "port", "database", "user", "password", "sslmode"}
+        keys = {"host", "port", "database", "user", "password", "sslmode", "tls_mode", "tls_ca_cert"}
     else:
         keys = {"host", "port", "database", "user", "password", "sslmode", "tlsmode",
+                "tls_mode", "tls_ca_cert",
                 "account", "warehouse", "schema", "catalog", "http_path", "access_token",
                 "project", "credentials_json", "secure", "path"}
     info = {key: value for key, value in fields.items() if key in keys}
@@ -146,6 +150,10 @@ def recover_expired(now=None):
                    .order_by("accepted_at").values_list("pk", flat=True)[:RECOVERY_BATCH])
         Job.objects.filter(pk__in=old).update(idempotency_key="")
     for job in completed:
+        logger.warning(
+            "source_query expired query_id=%s session=%s kind=%s state=%s",
+            job.pk, job.session_id, job.kind, job.state,
+        )
         _audit(job, "finished")
     return len(completed)
 
@@ -486,8 +494,10 @@ def process_next(*, worker_id, pools=None):
                 connections.close_all()
 
     attempted = completed = False
+    source_engine = "unknown"
     try:
         grant = _current_grant(job)
+        source_engine = grant.datasource.type
         allowed_targets = effective_relations(grant)
         if cancelled():
             if revoked:
@@ -599,13 +609,15 @@ def process_next(*, worker_id, pools=None):
     except Exception as exc:
         from trellum.data.assistant_http_api import ApiExecutionError, ApiRequestRejected
         from trellum.data.assistant_tabular import TabularExecutionError, TabularRequestRejected
+        outcome_state = Job.FAILED
         if isinstance(exc, (ApiRequestRejected, TabularRequestRejected)):
             _finish(job, Job.FAILED, str(exc))
         elif isinstance(exc, (ApiExecutionError, TabularExecutionError)) and exc.confirmed:
             if exc.cancelled and revoked:
                 _finish(job, Job.FAILED, MSG_REVOKED)
             else:
-                _finish(job, Job.CANCELLED if exc.cancelled else Job.FAILED, str(exc))
+                outcome_state = Job.CANCELLED if exc.cancelled else Job.FAILED
+                _finish(job, outcome_state, str(exc))
         else:
             try:
                 from trellum.data.assistant_query import QueryExecutionError, QueryRejected
@@ -617,11 +629,17 @@ def process_next(*, worker_id, pools=None):
                 if exc.cancelled and revoked:
                     _finish(job, Job.FAILED, MSG_REVOKED)
                 else:
-                    _finish(job, Job.CANCELLED if exc.cancelled else Job.FAILED, str(exc))
+                    outcome_state = Job.CANCELLED if exc.cancelled else Job.FAILED
+                    _finish(job, outcome_state, str(exc))
             else:
-                _finish(job, Job.UNCONFIRMED if attempted and not completed else Job.FAILED, MSG_FAILED)
-        # An arbitrary executor/transport failure cannot prove remote completion.
-        # No exception text (which can contain SQL, data or credentials) is logged.
+                outcome_state = Job.UNCONFIRMED if attempted and not completed else Job.FAILED
+                _finish(job, outcome_state, MSG_FAILED)
+        # Log only safe metadata (never exception text, SQL, data, or credentials).
+        logger.warning(
+            "source_query failed query_id=%s session=%s engine=%s kind=%s state=%s error_class=%s confirmed=%s",
+            job.pk, job.session_id, source_engine, job.kind, outcome_state,
+            type(exc).__name__, bool(getattr(exc, "confirmed", False)),
+        )
     return True
 
 

@@ -23,6 +23,7 @@ from trellum.data._assistant_sql_policy import (
     relation_key,
     validate,
 )
+from trellum.data._tls import ca_cert_temp_file, classify_pre_exec_error
 from trellum.data.assistant_query import QueryExecutionError, QueryRejected
 
 _SAFE_TYPES = frozenset('''boolean|bool|tinyint|smallint|mediumint|int|integer|bigint|
@@ -285,63 +286,70 @@ def run(request: dict, ready: callable) -> dict:
     cancelled = threading.Event()
     terminal = False
     submitted = False
+    ready_reached = False
     listing_truncated = False
     try:
-        conn, cursor = _connect(engine, info, timeout, request)
-        def watch():
-            while not stop.wait(0.05):
-                callback = request.get('_cancelled')
-                if time.monotonic() - started >= request['timeout_seconds'] or (callback and callback()):
-                    cancelled.set()
-                    try:
-                        _cancel(engine, conn, cursor, info, timeout, request)
-                    except Exception:
-                        pass
-                    return
-        threading.Thread(target=watch, daemon=True).start()
-        if allowed is None:
-            if query is not None:
-                allowed = _referenced(engine, query)
+        try:
+            ca_ctx = ca_cert_temp_file(info.get('tls_ca_cert') or '')
+        except ValueError as exc:
+            raise QueryRejected(str(exc)) from None
+        with ca_ctx as ca_path:
+            conn, cursor = _connect(engine, info, timeout, request, ca_path=ca_path)
+            def watch():
+                while not stop.wait(0.05):
+                    callback = request.get('_cancelled')
+                    if time.monotonic() - started >= request['timeout_seconds'] or (callback and callback()):
+                        cancelled.set()
+                        try:
+                            _cancel(engine, conn, cursor, info, timeout, request)
+                        except Exception:
+                            pass
+                        return
+            threading.Thread(target=watch, daemon=True).start()
+            if allowed is None:
+                if query is not None:
+                    allowed = _referenced(engine, query)
+                else:
+                    discovered = _discover(engine, cursor, info)
+                    listing_truncated = len(discovered) > 100
+                    allowed = set(sorted(discovered)[:100])
+            _scope(engine, info, allowed)
+            _boundary(engine, conn, cursor, info, timeout, allowed)
+            metadata = _metadata(engine, cursor, info, allowed, describing=query is None)
+            listing_truncated |= len(metadata) > 2000
+            metadata = metadata[:2000]
+            ready()
+            ready_reached = True
+            if cancelled.is_set():
+                raise QueryExecutionError('Query cancellation is unconfirmed.')
+            if query is None:
+                class Metadata:
+                    description = [(c,) for c in ('table_schema', 'table_name', 'column_name', 'data_type', 'ordinal_position')]
+                    iterator = iter(metadata)
+                    def fetchone(self):
+                        return next(self.iterator, None)
+                result = _evidence(Metadata(), 'Granted source metadata', request, started)
+                result['truncated'] |= listing_truncated
+                return result
+            bounded = _bounded_query(engine, query, request['max_rows'] + 1)
+            submitted = True
+            if engine == 'snowflake':
+                cursor.execute_async(bounded)
+                query_id = cursor.sfqid
+                while conn.is_still_running(conn.get_query_status_throw_if_error(query_id)):
+                    if cancelled.is_set():
+                        # Wait for the terminal status; abort acknowledgement alone
+                        # cannot release the uncertainty reservation.
+                        cursor.abort_query(query_id)
+                    time.sleep(0.05)
+                cursor.get_results_from_sfqid(query_id)
             else:
-                discovered = _discover(engine, cursor, info)
-                listing_truncated = len(discovered) > 100
-                allowed = set(sorted(discovered)[:100])
-        _scope(engine, info, allowed)
-        _boundary(engine, conn, cursor, info, timeout, allowed)
-        metadata = _metadata(engine, cursor, info, allowed, describing=query is None)
-        listing_truncated |= len(metadata) > 2000
-        metadata = metadata[:2000]
-        ready()
-        if cancelled.is_set():
-            raise QueryExecutionError('Query cancellation is unconfirmed.')
-        if query is None:
-            class Metadata:
-                description = [(c,) for c in ('table_schema', 'table_name', 'column_name', 'data_type', 'ordinal_position')]
-                iterator = iter(metadata)
-                def fetchone(self):
-                    return next(self.iterator, None)
-            result = _evidence(Metadata(), 'Granted source metadata', request, started)
-            result['truncated'] |= listing_truncated
+                cursor.execute(bounded)
+            result = _evidence(cursor, query, request, started)
+            terminal = _consume_terminal(cursor, request['max_rows'] + 1)
+            if cancelled.is_set():
+                raise QueryExecutionError('Query cancelled.', confirmed=terminal, cancelled=True)
             return result
-        bounded = _bounded_query(engine, query, request['max_rows'] + 1)
-        submitted = True
-        if engine == 'snowflake':
-            cursor.execute_async(bounded)
-            query_id = cursor.sfqid
-            while conn.is_still_running(conn.get_query_status_throw_if_error(query_id)):
-                if cancelled.is_set():
-                    # Wait for the terminal status; abort acknowledgement alone
-                    # cannot release the uncertainty reservation.
-                    cursor.abort_query(query_id)
-                time.sleep(0.05)
-            cursor.get_results_from_sfqid(query_id)
-        else:
-            cursor.execute(bounded)
-        result = _evidence(cursor, query, request, started)
-        terminal = _consume_terminal(cursor, request['max_rows'] + 1)
-        if cancelled.is_set():
-            raise QueryExecutionError('Query cancelled.', confirmed=terminal, cancelled=True)
-        return result
     except QueryRejected:
         if submitted:
             raise QueryExecutionError('Remote query evidence is unsupported; completion is unconfirmed.') from None
@@ -350,7 +358,17 @@ def run(request: dict, ready: callable) -> dict:
         raise
     except ImportError:
         raise QueryRejected('The remote Chat client dependency is not installed.') from None
+    except ValueError as exc:
+        if not ready_reached and 'TLS CA certificate' in str(exc):
+            raise QueryRejected(str(exc)) from None
+        if not ready_reached:
+            raise QueryExecutionError(classify_pre_exec_error(exc, engine), confirmed=True) from None
+        confirmed = terminal or (getattr(exc, 'sqlstate', None) == '57014' and engine in {'redshift', 'snowflake'})
+        raise QueryExecutionError('Remote SQL execution failed; completion may be unconfirmed.', confirmed=confirmed,
+                                  cancelled=cancelled.is_set()) from None
     except Exception as exc:
+        if not ready_reached:
+            raise QueryExecutionError(classify_pre_exec_error(exc, engine), confirmed=True) from None
         confirmed = terminal or (getattr(exc, 'sqlstate', None) == '57014' and engine in {'redshift', 'snowflake'})
         raise QueryExecutionError('Remote SQL execution failed; completion may be unconfirmed.', confirmed=confirmed,
                                   cancelled=cancelled.is_set()) from None

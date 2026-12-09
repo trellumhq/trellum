@@ -8,33 +8,56 @@ from __future__ import annotations
 
 import logging
 import re
-import ssl
 import threading
 import time
 
 from trellum.data._assistant_sql_embedded import MetadataCursor, evidence
 from trellum.data._assistant_sql_policy import referenced_relations, relation_grants, validate
+from trellum.data._tls import (
+    build_ssl_context,
+    classify_pre_exec_error,
+    resolve_tls_mode,
+    validate_ca_cert,
+)
 from trellum.data.assistant_query import QueryExecutionError, QueryRejected
 
 
 def connection_options(info, timeout):
-    if not isinstance(info, dict) or set(info) - {'host', 'port', 'database', 'user', 'password', 'tlsmode'}:
-        raise QueryRejected('Vertica requires direct explicit password authentication and verified TLS.')
+    allowed_keys = {'host', 'port', 'database', 'user', 'password', 'tls_mode', 'tls_ca_cert', 'tlsmode'}
+    if not isinstance(info, dict) or set(info) - allowed_keys:
+        raise QueryRejected('Vertica requires direct explicit password authentication.')
     if any(not isinstance(info.get(k), str) or not info[k] or '\x00' in info[k]
            or len(info[k]) > 4096 for k in ('host', 'database', 'user', 'password')):
         raise QueryRejected('Vertica connection configuration is invalid.')
-    if any(c in info['host'] for c in ('/', ',', '=')) or info.get('tlsmode', 'verify-full') != 'verify-full':
-        raise QueryRejected('Vertica requires verified TLS with the original database hostname.')
+    if any(c in info['host'] for c in ('/', ',', '=')):
+        raise QueryRejected('Vertica connection host is invalid.')
+    try:
+        tls_mode = resolve_tls_mode(info)
+        ca_cert = validate_ca_cert(info.get('tls_ca_cert') or '')
+    except ValueError as exc:
+        raise QueryRejected(str(exc)) from None
     port = info.get('port', 5433)
     if type(port) is not int or not 1 <= port <= 65535:
         raise QueryRejected('Vertica connection port is invalid.')
-    options = dict(info)
-    # tlsmode takes precedence over ssl in the driver and creates an empty CA store.
-    options.pop('tlsmode', None)
-    return dict(options, port=port, ssl=ssl.create_default_context(), connection_timeout=max(0.1, timeout),
-                autocommit=False, disable_copy_local=True, use_prepared_statements=True,
-                connection_load_balance=False, backup_server_node=[],
-                request_complex_types=False, log_level=logging.CRITICAL, log_path='')
+    options = {k: info[k] for k in ('host', 'database', 'user', 'password')}
+    options.update(
+        port=port,
+        connection_timeout=max(0.1, timeout),
+        autocommit=False,
+        disable_copy_local=True,
+        use_prepared_statements=True,
+        connection_load_balance=False,
+        backup_server_node=[],
+        request_complex_types=False,
+        log_level=logging.CRITICAL,
+        log_path='',
+    )
+    if tls_mode == 'disable':
+        options['tlsmode'] = 'disable'
+    else:
+        # tlsmode takes precedence over ssl in the driver and creates an empty CA store.
+        options['ssl'] = build_ssl_context(tls_mode, ca_cert)
+    return options
 
 
 def _rows(cursor, sql, params=None, limit=2000):
@@ -126,6 +149,7 @@ def run(request, ready):
     done = threading.Event()
     cancel_requested = threading.Event()
     watcher = None
+    ready_reached = False
     try:
         conn = vertica_python.connect(**options)
         cursor = conn.cursor()
@@ -135,6 +159,7 @@ def run(request, ready):
             grants = referenced_relations('vertica', request['query'])
         metadata, more = _metadata(cursor, grants, describe=request['query'] is None)
         ready()
+        ready_reached = True
 
         def watch():
             while not done.wait(0.025):
@@ -173,6 +198,8 @@ def run(request, ready):
     except errors.QueryCanceled:
         raise QueryExecutionError('Vertica returned a terminal cancellation response.', confirmed=True, cancelled=True) from None
     except Exception as exc:
+        if not ready_reached:
+            raise QueryExecutionError(classify_pre_exec_error(exc, 'vertica'), confirmed=True) from None
         # Only server SQL errors prove terminal execution; network/driver failures
         # do not establish that the remote operation has stopped.
         raise QueryExecutionError('Vertica query failed.', confirmed=isinstance(exc, errors.QueryError)) from None

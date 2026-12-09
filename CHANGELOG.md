@@ -7,8 +7,15 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.15.1] — 2026-12-09
+
+### Added
+
+- Network SQL data sources (Vertica, PostgreSQL, MySQL, ClickHouse, SQL Server, Redshift, Trino) now support unified `tls_mode` (`disable` by default, `require`, or `verify-full`) and an optional PEM `tls_ca_cert` bundle shared across reports, connection tests, and AI chat.
+
 ### Fixed
 
+- Pre-execution SQL connection, DNS, TLS, and authentication failures in AI chat are now reported as confirmed failures with safe diagnostic messages instead of unconfirmed worker stops, and `source_queries` logs safe warning metadata (engine, kind, state, error class) when a source read fails or expires.
 - Previous-release schema qualification preserves test class names when replaying JUnit failures. Fake executor processes cannot signal real host process groups, and metric query bounds cover warm and expired session-policy caches.
 
 ## [0.15.0] — 2026-12-08

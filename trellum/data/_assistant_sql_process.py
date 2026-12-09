@@ -81,10 +81,16 @@ def dispatch(engine, conn_info, query, relations, *, timeout_seconds=10,
         raise QueryExecutionError('Query cancelled before execution.', confirmed=True, cancelled=True)
     child = Path(__file__).with_name('_assistant_sql_child.py')
     deadline = time.monotonic() + timeout_seconds
+    child_env = {
+        'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8', 'HOME': '/nonexistent',
+        'OPENBLAS_NUM_THREADS': '1', 'OMP_NUM_THREADS': '1',
+    }
+    for env_key in ('SSL_CERT_FILE', 'SSL_CERT_DIR'):
+        if os.environ.get(env_key):
+            child_env[env_key] = os.environ[env_key]
     proc = subprocess.Popen([sys.executable, '-I', str(child)], stdin=subprocess.PIPE,
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                            env={'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8', 'HOME': '/nonexistent',
-                                 'OPENBLAS_NUM_THREADS': '1', 'OMP_NUM_THREADS': '1'},
+                            env=child_env,
                             start_new_session=True, bufsize=0)
     local = engine in {'sqlite', 'duckdb'}
     pending = memoryview(payload)
