@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.15.2] — 2026-12-09
+
 ### Changed
 
 - Streamlined portal and framework CI test pipelines:
@@ -14,6 +16,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   - Added PR diff scoping for leaf portal apps, PR-touched browser test execution, change-gated Docker sandbox jobs, and parallel test execution (`--workers 4` in portal CI, `pytest-xdist -n 2` in framework CI).
   - Removed 22 pure UI/layout/pixel-audit, showcase, smoothness, historical migration, and line-count tests; moved remaining heavy visual/UI browser suites, mobile/WebKit matrices, and internal eval harnesses to opt-in `heavy` while keeping core functionality, security/RBAC/tenant isolation, JS runtime, and live E2E Chromium+WebKit smoke tests active.
   - Fixed `opensandbox` collection-time skipping, cached test preview installation hashes, and gated unconditional review screenshots behind `TRELLUM_WRITE_EVIDENCE`.
+
+### Fixed
+
+- Vertica AI chat now supports read-only users whose `SELECT` and `USAGE` privileges come through custom read-only roles or inherited schema privileges, while continuing to reject superusers, administrative roles (`dbadmin`, `pseudosuperuser`, `dbduser`), admin/grant options, object ownership, and any write or DDL privileges.
+- Vertica AI chat schema inspection now supports views (`v_catalog.views` / `v_catalog.view_columns`), `uuid` and qualified `interval` columns, `SELECT DISTINCT` grant checks for large catalogs, and skips unsupported exotic column types during schema discovery instead of aborting the whole read.
+- Cleaned up module/function size limits in `_assistant_sql_remote.py` and `_assistant_sql_connections.py` and aligned the PostgreSQL pre-execution auth error test.
 
 ## [0.15.1] — 2026-12-09
 
