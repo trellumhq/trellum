@@ -3,33 +3,42 @@ from datetime import timedelta
 import re
 
 import pytest
+from django.core.cache import cache
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
+from apps.accounts import session_policy
 from apps.core import roles
+from apps.core.models import InstanceConfig
 from apps.reports.models import MetricDefinition, ReportSourceSummary, ReportMetricClaim
 from apps.reports.tests.test_metrics_bounded import catalog, _source, _url
 
 pytestmark = pytest.mark.django_db
 
 
+@pytest.mark.parametrize('policy_cached', [True, False])
 @pytest.mark.parametrize('version,quality,state,fresh,automatic', [
     (1, 'verified', 'ready', True, True), (1, 'observed', 'ready', True, True),
     (0, 'verified', 'ready', True, False), (None, 'verified', 'ready', True, False),
     (2, 'verified', 'ready', True, False), (1, 'verified', 'unavailable', True, False),
     (1, 'verified', 'ready', False, True), (1, 'historical', 'ready', True, False)])
-def test_format_and_source_state_gate_before_any_frame(catalog, monkeypatch, version, quality, state, fresh, automatic):
+def test_format_and_source_state_gate_before_any_frame(catalog, monkeypatch, version, quality, state, fresh, automatic, policy_cached):
     studio, client, rows = catalog
     source = _source(studio, 'metrics', workspace_version=version)
     ReportSourceSummary.objects.filter(pk=source.pk).update(quality=quality, state=state,
         observed_at=timezone.now() if fresh else timezone.now() - timedelta(hours=1))
     monkeypatch.setattr('trellum.metrics.load_metrics_result', lambda *args, **kwargs: pytest.fail('GET parsed YAML'))
+    # Login can reuse another test's cached policy without creating the singleton.
+    # Measure both cache paths without timing-dependent first-install writes.
+    InstanceConfig.load()
+    cache.set(session_policy._POLICY_CACHE_KEY, session_policy._load_policy(), 60 if policy_cached else -1)
     with CaptureQueriesContext(connection) as sql:
         response = client.get(_url(studio) + '/metrics/comparison')
     assert response.status_code == 200
     assert ('<iframe' in response.content.decode()) is automatic
     assert len(sql) <= 28
+    assert any('FROM "core_instanceconfig"' in query['sql'] for query in sql) is not policy_cached
     if version == 0 and state == 'ready' and fresh:
         explicit = client.get(_url(studio) + '/metrics/comparison', {'legacy': '1'})
         assert b'<iframe' in explicit.content and b'Legacy artifact loaded explicitly' in explicit.content
