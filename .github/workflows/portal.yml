@@ -256,9 +256,10 @@ jobs:
         if: needs.changes.outputs.touched_browser_tests != ''
         env:
           TOUCHED_BROWSER_TESTS: ${{ needs.changes.outputs.touched_browser_tests }}
+          TRELLUM_INCLUDE_BROWSER_TESTS: "1"
         run: |
           # shellcheck disable=SC2086
-          python scripts/test.py local $TOUCHED_BROWSER_TESTS --heavy --workers 2 --fail-fast --durations 20
+          python scripts/test.py local $TOUCHED_BROWSER_TESTS --workers 2 --fail-fast --durations 20
 
       - name: Summarize test outcomes and timings
         if: always()

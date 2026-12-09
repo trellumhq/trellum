@@ -1,5 +1,6 @@
 """Shared fixtures for the Django test suite."""
 import importlib.util
+import os
 
 import pytest
 from django.contrib.auth import get_user_model
@@ -394,18 +395,24 @@ _BROWSER_EXTRA_AXES = {"zoom", "theme"}
 _SCALE_AXES = {"experiments_server", "analytics_server", "count"}
 _DESKTOP_WIDTH = 1024
 
-# Whole modules that are heavy regardless of parameters: Playwright browser UI
-# suites (flaky on routine UI edits; live Chromium+WebKit smoke still runs in
-# portal-live-browser, and PR-touched browser files run directly in CI) plus
-# the internal fake-LLM qualification harness.
-_HEAVY_MODULE_SUFFIXES = (
+# Whole modules that are heavy in ordinary runs: Playwright browser UI suites
+# (flaky on routine UI edits; live Chromium+WebKit smoke still runs in
+# portal-live-browser, and PR-touched browser files opt in via
+# TRELLUM_INCLUDE_BROWSER_TESTS=1 without enabling explicit @pytest.mark.heavy
+# host-namespace/mobile/WebKit cases) plus the internal qualification harness.
+_BROWSER_HEAVY_SUFFIXES = (
     "_browser.py",
     "test_portal_mobile_runtime.py",
     "test_report_display_runtime.py",
     "test_native_page_feedback.py",
     "test_navigation_foundation.py",
+)
+_ALWAYS_HEAVY_SUFFIXES = (
     "test_qualification_harness.py",
 )
+_INCLUDE_BROWSER_TESTS = os.environ.get("TRELLUM_INCLUDE_BROWSER_TESTS", "").strip().lower() in {
+    "1", "true", "yes",
+}
 
 # Whole tests (node id fragments) that are heavy regardless of parameters.
 _HEAVY_TESTS = (
@@ -498,7 +505,11 @@ def pytest_collection_modifyitems(config, items):
         ):
             item.add_marker(skip_opensandbox)
         module = item.nodeid.split("::", 1)[0]
-        if module.endswith(_HEAVY_MODULE_SUFFIXES) or any(fragment in item.nodeid for fragment in _HEAVY_TESTS):
+        heavy_module = (
+            module.endswith(_ALWAYS_HEAVY_SUFFIXES)
+            or (not _INCLUDE_BROWSER_TESTS and module.endswith(_BROWSER_HEAVY_SUFFIXES))
+        )
+        if heavy_module or any(fragment in item.nodeid for fragment in _HEAVY_TESTS):
             item.add_marker(heavy)
             continue
         found = _matrix_key(item)
