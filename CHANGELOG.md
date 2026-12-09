@@ -7,6 +7,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.15.3] — 2026-12-10
+
+### Fixed
+
+- Vertica AI chat privilege validation now uses a write/DDL/admin denylist (`INSERT`, `UPDATE`, `DELETE`, `TRUNCATE`, `CREATE`, `ALTER`, `DROP`, `ALL`, `SUPERUSER`, `EXTEND`, and `*` grant options) and names the offending object type and privilege if rejected, preventing false rejections on harmless Vertica read-only/UDx/catalog grants (`SCALAR FUNCTION`, `RESOURCE POOL`, `MODEL`, `REFERENCES`, etc.).
+- Vertica AI chat queries no longer fail when an unqueried column on an accessed table has an exotic non-scalar type.
+
 ## [0.15.2] — 2026-12-09
 
 ### Changed

@@ -75,22 +75,10 @@ def _rows(cursor, sql, params=None, limit=2000):
 
 
 _ADMIN_ROLES = frozenset({'dbadmin', 'pseudosuperuser', 'dbduser'})
-_ALLOWED_PRIVILEGES = {
-    'TABLE': {'SELECT'},
-    'VIEW': {'SELECT'},
-    'PROJECTION': {'SELECT'},
-    'SEQUENCE': {'SELECT'},
-    'SCHEMA': {'USAGE'},
-    'DATABASE': {'USAGE'},
-    'RESOURCEPOOL': {'USAGE'},
-    'AUTHENTICATION': {'USAGE'},
-    'SUBNET': {'USAGE'},
-    'STORAGE LOCATION': {'USAGE'},
-    'FUNCTION': {'EXECUTE'},
-    'PROCEDURE': {'EXECUTE'},
-    'TRANSFORM FUNCTION': {'EXECUTE'},
-    'LIBRARY': {'EXECUTE'},
-}
+_WRITE_PRIVILEGES = frozenset({
+    'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'CREATE', 'ALTER', 'DROP',
+    'ALL', 'SUPERUSER', 'EXTEND',
+})
 _SCALAR_TYPE_RE = re.compile(
     r'(?:bool(?:ean)?|int(?:eger)?|int8|bigint|smallint|tinyint|float|float4|float8|'
     r'double precision|real|numeric|decimal|number|money|char|varchar|long varchar|uuid|'
@@ -102,16 +90,16 @@ _SCALAR_TYPE_RE = re.compile(
 
 def _check_readonly_grants(rows, *, error_message):
     for kind, privileges in rows:
-        obj_type = str(kind or '').strip().upper()
+        obj_type = str(kind or '').strip().upper() or 'OBJECT'
         raw_privs = str(privileges or '')
         if '*' in raw_privs:
-            raise QueryRejected(error_message)
+            raise QueryRejected(f'{error_message} ({obj_type}: grant option)')
         if obj_type == 'ROLE':
             continue
-        expected = _ALLOWED_PRIVILEGES.get(obj_type, set())
         actual = {p.strip().upper() for p in raw_privs.split(',') if p.strip()}
-        if not actual or not actual <= expected:
-            raise QueryRejected(error_message)
+        blocked = sorted(actual & _WRITE_PRIVILEGES)
+        if blocked:
+            raise QueryRejected(f'{error_message} ({obj_type}: {", ".join(blocked)})')
 
 
 def _parse_roles(raw_roles):
@@ -196,11 +184,9 @@ def _metadata(cursor, grants, *, describe=False):
                 rows = rows[:2000 - len(metadata)]
                 more = True
         else:
+            rows = [row for row in rows if _SCALAR_TYPE_RE.fullmatch(str(row[3]).lower())]
             if not rows or len(metadata) + len(rows) > 2000:
                 raise QueryRejected('Vertica source column metadata exceeds supported bounds.')
-            for row in rows:
-                if not _SCALAR_TYPE_RE.fullmatch(str(row[3]).lower()):
-                    raise QueryRejected('Vertica source contains unsupported column types.')
         metadata.extend(rows)
         if describe and len(metadata) >= 2000:
             more = True
