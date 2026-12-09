@@ -23,6 +23,9 @@ import time
 from datetime import datetime, timezone
 
 import sqlglot
+from sqlglot import exp
+from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
+from sqlglot.optimizer.scope import Scope, traverse_scope
 
 from trellum.data._tls import (
     ca_cert_temp_file,
@@ -30,9 +33,6 @@ from trellum.data._tls import (
     resolve_tls_mode,
     validate_ca_cert,
 )
-from sqlglot import exp
-from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
-from sqlglot.optimizer.scope import Scope, traverse_scope
 
 
 class QueryRejected(ValueError):
