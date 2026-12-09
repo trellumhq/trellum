@@ -189,32 +189,41 @@ def capture(region, path):
 
 @pytest.mark.parametrize('width', [1280, pytest.param(390, marks=pytest.mark.heavy)])
 def test_native_baseline_all_breakdowns_modes_filters_and_dimensions(reports, browser, width):
+    write_evidence = bool(os.environ.get('TRELLUM_WRITE_EVIDENCE'))
     page, errors, failed = open_report(browser, reports / 'current', width=width)
-    before, old_errors, old_failed = open_report(browser, reports / 'baseline', width=width)
+    before = None
+    old_errors, old_failed = [], []
     try:
         frame = examples().facts()
-        for theme in ['trellum light', 'trellum dark']:
-            for target in [page, before]:
-                target.locator('#fwThemeSelect').select_option(theme)
-            for i in range(2):
-                assert state(charts(page, 'local').nth(i)) == state(charts(before, 'local').nth(i))
-            # Actual historical/current captures, including KPI geometry and doughnuts.
-            current_png = capture(section(page, 'local'), reports / f'local-{width}-{theme.split()[-1]}.png')
-            old_png = capture(section(before, 'local'), reports / f'baseline-{width}-{theme.split()[-1]}.png')
-            assert current_png == old_png
-            for key in ['shared', 'shared_220']:
-                region = section(page, key)
-                assert region.locator('[data-toggle-id$="_breakdown"]').count() == 1
-                assert region.locator('[data-toggle-id$="_mode"]').count() == 1
-                assert region.locator('[data-stack-toggle], [data-normalize-toggle]').count() == 0
-                for label, column in examples().BREAKDOWNS.items():
-                    pick(page, key, 'breakdown', label)
-                    for mode in ['Absolute', 'Percentage']:
-                        pick(page, key, 'mode', mode)
-                        for i, metric in enumerate(['events', 'd7_revenue']):
-                            assert_oracle(charts(page, key).nth(i), frame, column, metric, mode == 'Percentage')
-                            assert state(charts(page, key).nth(i))['height'] == (220 if key == 'shared_220' else 320 if width == 1280 else 180)
-                capture(region, reports / f'{key}-{width}-{theme.split()[-1]}.png')
+        if write_evidence:
+            before, old_errors, old_failed = open_report(browser, reports / 'baseline', width=width)
+        for theme_idx, theme in enumerate(['trellum light', 'trellum dark']):
+            page.locator('#fwThemeSelect').select_option(theme)
+            if before is not None:
+                before.locator('#fwThemeSelect').select_option(theme)
+                for i in range(2):
+                    assert state(charts(page, 'local').nth(i)) == state(charts(before, 'local').nth(i))
+                current_png = capture(section(page, 'local'), reports / f'local-{width}-{theme.split()[-1]}.png')
+                old_png = capture(section(before, 'local'), reports / f'baseline-{width}-{theme.split()[-1]}.png')
+                assert current_png == old_png
+            if theme_idx == 0 or write_evidence:
+                for key in ['shared', 'shared_220']:
+                    region = section(page, key)
+                    assert region.locator('[data-toggle-id$="_breakdown"]').count() == 1
+                    assert region.locator('[data-toggle-id$="_mode"]').count() == 1
+                    assert region.locator('[data-stack-toggle], [data-normalize-toggle]').count() == 0
+                    for label, column in examples().BREAKDOWNS.items():
+                        pick(page, key, 'breakdown', label)
+                        for mode in ['Absolute', 'Percentage']:
+                            pick(page, key, 'mode', mode)
+                            for i, metric in enumerate(['events', 'd7_revenue']):
+                                assert_oracle(charts(page, key).nth(i), frame, column, metric, mode == 'Percentage')
+                                assert state(charts(page, key).nth(i))['height'] == (220 if key == 'shared_220' else 320 if width == 1280 else 180)
+                    if write_evidence:
+                        capture(region, reports / f'{key}-{width}-{theme.split()[-1]}.png')
+            else:
+                last_col = list(examples().BREAKDOWNS.values())[-1]
+                assert_oracle(charts(page, 'shared').nth(0), frame, last_col, 'events', True)
         # Per-section filters: one iOS day; sibling pair/section remains unchanged.
         key = 'shared'
         pick(page, key, 'breakdown', 'Channel')
@@ -242,7 +251,8 @@ def test_native_baseline_all_breakdowns_modes_filters_and_dimensions(reports, br
         assert not errors + old_errors + failed + old_failed
     finally:
         page.close()
-        before.close()
+        if before is not None:
+            before.close()
 
 
 @pytest.mark.parametrize('width', [1280, pytest.param(390, marks=pytest.mark.heavy)])

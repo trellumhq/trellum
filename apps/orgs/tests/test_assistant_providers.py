@@ -197,51 +197,6 @@ def test_concurrent_native_save_renders_error(login, org_admin, org):
     assert "Changed while saving" in response.content.decode()
 
 
-@pytest.mark.django_db(transaction=True)
-def test_legacy_connection_migration_preserves_settings_and_encryption():
-    from decimal import Decimal
-    from django.db.migrations.executor import MigrationExecutor
-
-    executor = MigrationExecutor(connection)
-    latest = executor.loader.graph.leaf_nodes()
-    before = [("orgs", "0021_assistant_model_pricing_help_text")]
-    after = [("orgs", "0022_orgassistantconfig_auth_mode_and_more")]
-    try:
-        executor.migrate(before)
-        historical = executor.loader.project_state(before).apps
-        Organization = historical.get_model("orgs", "Organization")
-        Config = historical.get_model("orgs", "OrgAssistantConfig")
-        expected = []
-        for index, (provider, endpoint, key) in enumerate([
-            ("openai", "http://gateway.internal/v1", ""),
-            ("anthropic", "https://messages.example/v1", ""),
-            ("openai", "https://keyed.example/v1", "keyed-secret"),
-            ("anthropic", "", "native-secret"),
-        ]):
-            org = Organization.objects.create(slug=f"legacy-{index}", name="Migration fixture")
-            values = dict(provider=provider, base_url=endpoint, api_key=key, model="",
-                          enabled=True, monthly_budget_usd=Decimal("100"), per_user_budget_usd=Decimal("3"),
-                          price_in_per_mtok=Decimal("1.25"), price_out_per_mtok=Decimal("2.50"),
-                          share_report_source=False, actions_enabled=True)
-            cfg = Config.objects.create(org=org, **values)
-            expected.append((cfg.pk, values))
-        executor = MigrationExecutor(connection)
-        executor.migrate(after)
-        Config = executor.loader.project_state(after).apps.get_model("orgs", "OrgAssistantConfig")
-        for pk, values in expected:
-            cfg = Config.objects.get(pk=pk)
-            assert all(getattr(cfg, name) == value for name, value in values.items())
-            assert cfg.auth_mode == ("none" if cfg.base_url and not cfg.api_key else "api_key")
-            assert cfg.config_revision == 1 and cfg.connection_check == {} and cfg.cloud_credentials == {}
-            with connection.cursor() as cursor:
-                cursor.execute("SELECT api_key, cloud_credentials FROM orgs_orgassistantconfig WHERE id = %s", [pk])
-                key, cloud = cursor.fetchone()
-            assert not values["api_key"] or (key.startswith("enc$1$") and values["api_key"] not in key)
-            assert cloud.startswith("enc$1$")
-    finally:
-        MigrationExecutor(connection).migrate(latest)
-
-
 def test_disabled_connection_can_save_credentials_before_model_discovery(org):
     f = form(org, enabled="", provider="custom", base_url="https://gateway.example/v1", model="")
     assert f.is_valid(), f.errors

@@ -1,5 +1,6 @@
 """Real rendered rows and HTTP handlers cover file states without navigation."""
 from io import BytesIO
+import os
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -83,7 +84,11 @@ def test_rendered_file_replace_and_clear(login, org_admin, studio_tree, width, m
         more = row.locator('[data-ds-more]')
         menu = row.locator('[data-ds-action-menu]')
 
+        write_artifacts = bool(os.environ.get("TRELLUM_UI_ARTIFACTS"))
+
         def capture(state):
+            if not write_artifacts:
+                return
             row.scroll_into_view_if_needed()
             # A card on mobile; the full multirow table on desktop.
             subject = page if state == 'more' and width < 768 else row if width < 768 else page.locator('.ds-table')

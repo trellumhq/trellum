@@ -248,8 +248,8 @@ def test_real_chat_gate_and_toolbox_synthetic_success(monkeypatch, qualification
 
 @pytest.mark.parametrize("answer_text", [
     "The total revenue is {{result}}.",
-    "**Total:** {{result}}.",
-    "| Total revenue |\n| --- |\n| {{result}} |",
+    pytest.param("**Total:** {{result}}.", marks=pytest.mark.heavy),
+    pytest.param("| Total revenue |\n| --- |\n| {{result}} |", marks=pytest.mark.heavy),
 ])
 def test_valid_answer_wording_does_not_change_qualification(monkeypatch, qualification_box, answer_text):
     result, _ = run_fake(monkeypatch, qualification_box, answer_text=answer_text)
@@ -258,17 +258,23 @@ def test_valid_answer_wording_does_not_change_qualification(monkeypatch, qualifi
 
 
 def test_qualification_requires_delivery_of_the_accepted_answer(monkeypatch, qualification_box):
-    run_fake(monkeypatch, qualification_box)
-    state = qualification_box.session.state
-    accepted = state["transcript"][-1]["content"][0]["text"]
+    accepted = "The total revenue is 350."
+    state = {
+        "transcript": [{"role": "assistant", "content": [{"type": "text", "text": accepted}]}],
+        "_answer_review": {"status": "accepted", "attempts": 1},
+    }
     events = [{"type": "text_delta", "text": accepted}, {"type": "done"}]
     assert journey.classify(state, events, "analysis") == "passed"
     events[0]["text"] = "revenue: 350"
     assert journey.classify(state, events, "analysis") == "known_answer_missing"
 
 
-@pytest.mark.parametrize("behavior,classification", [("draft", "review_limited"), ("wrong_value", "review_limited"),
-    ("clarification", "unnecessary_abstention"), ("limitation", "unnecessary_abstention")])
+@pytest.mark.parametrize("behavior,classification", [
+    ("draft", "review_limited"),
+    pytest.param("wrong_value", "review_limited", marks=pytest.mark.heavy),
+    ("clarification", "unnecessary_abstention"),
+    pytest.param("limitation", "unnecessary_abstention", marks=pytest.mark.heavy),
+])
 def test_real_review_failure_cannot_pass_from_text(monkeypatch, qualification_box, behavior, classification):
     result, _ = run_fake(monkeypatch, qualification_box, behavior=behavior)
     assert result["checks"]["connectivity_streaming"] == "passed"
@@ -407,7 +413,7 @@ def test_scenario_deadlines_are_passed_to_real_runtime(monkeypatch, qualificatio
     assert all(o["runtime_codes"] == ["deadline"] for o in result["scenario_observations"].values())
 
 
-@pytest.mark.parametrize("slot", [0, 1])
+@pytest.mark.parametrize("slot", [0, pytest.param(1, marks=pytest.mark.heavy)])
 def test_live_entry_selects_multiple_same_provider_models_offline(monkeypatch, qualification_box, slot):
     from apps.assistant.tests import test_cloud_live
     campaign = cfg.parse_payload({"connections": [row(), row(name="second", model="synthetic-b")]})

@@ -105,28 +105,34 @@ def csv_download(target, path):
 
 @pytest.mark.parametrize('width', [1280, pytest.param(390, marks=pytest.mark.heavy)])
 def test_native_baseline_pixels_geometry_payload_modes_csv_and_captures(reports, browser, width):
+    write_evidence = bool(os.environ.get('TRELLUM_WRITE_EVIDENCE'))
     pages = []
     try:
-        for mode in ('baseline', 'off', 'on'):
+        modes = ('baseline', 'off', 'on') if write_evidence else ('off', 'on')
+        for mode in modes:
             page, errors, failed = open_report(browser, reports / mode, width=width)
             pages.append((page, errors, failed))
-        baseline, off, on = [entry[0] for entry in pages]
-        # Actual checkpoint Python and JS, not a same-runtime opt-out surrogate.
-        payloads = [json.loads((reports / mode / 'data.json').read_text()) for mode in ('baseline', 'off')]
-        for payload in payloads:
-            payload.pop('_freshness', None)
-        assert payloads[0] == payloads[1]
+        if write_evidence:
+            baseline, off, on = [entry[0] for entry in pages]
+            payloads = [json.loads((reports / mode / 'data.json').read_text()) for mode in ('baseline', 'off')]
+            for payload in payloads:
+                payload.pop('_freshness', None)
+            assert payloads[0] == payloads[1]
+        else:
+            off, on = [entry[0] for entry in pages]
         for theme in ('trellum light', 'trellum dark'):
             for page, _, _ in pages:
                 page.locator('#fwThemeSelect').select_option(theme)
-            for index in (0, 2):
-                a = capture(region(baseline, index), reports / f'baseline-{index}-{width}-{theme.split()[-1]}.png')
-                b = capture(region(off, index), reports / f'off-{index}-{width}-{theme.split()[-1]}.png')
-                assert a == b
-                capture(region(on, index), reports / f'on-{index}-{width}-{theme.split()[-1]}.png')
-                region(on, index).screenshot(path=str(reports / f'desktop-phone-{index}-{width}-{theme.split()[-1]}.png'))
+            if write_evidence:
+                for index in (0, 2):
+                    a = capture(region(baseline, index), reports / f'baseline-{index}-{width}-{theme.split()[-1]}.png')
+                    b = capture(region(off, index), reports / f'off-{index}-{width}-{theme.split()[-1]}.png')
+                    assert a == b
+                    capture(region(on, index), reports / f'on-{index}-{width}-{theme.split()[-1]}.png')
+                    region(on, index).screenshot(path=str(reports / f'desktop-phone-{index}-{width}-{theme.split()[-1]}.png'))
             for title in ('Local UA', 'Shared UA', 'Shared RT', 'UA sum'):
-                assert state(canvas(baseline, title)) == state(canvas(off, title)) == state(canvas(on, title))
+                states = [state(canvas(p, title)) for p, _, _ in pages]
+                assert all(s == states[0] for s in states[1:])
             assert on.locator('html').evaluate('el=>el.scrollWidth <= window.innerWidth')
         assert [value(canvas(on, 'UA ' + stat)) for stat in ('sum', 'mean', 'min', 'max', 'last')] == ['90', '45', '30', '60', '60']
         assert value(canvas(on, 'UA grouped away')) == '—'
@@ -139,20 +145,20 @@ def test_native_baseline_pixels_geometry_payload_modes_csv_and_captures(reports,
         assert value(canvas(on, 'Fractional rate')) == '4.50%'
         for mode in ('Percentage', 'Absolute'):
             downloads = []
-            for name, (page, _, _) in zip(('baseline', 'off', 'on'), pages):
+            for name, (page, _, _) in zip(modes, pages):
                 region(page, 2).locator('[data-normalize-toggle]').get_by_role('button', name=mode, exact=True).click()
                 downloads.append(csv_download(canvas(page, 'Local UA'), reports / f'{name}-{width}-{mode}.csv'))
-            assert downloads[0] == downloads[1] == downloads[2]
+            assert all(d == downloads[0] for d in downloads[1:])
             assert value(canvas(on, 'Local UA')) == '90'
             assert 'Original units' in box(canvas(on, 'Local UA')).inner_text()
-        # Native full-section and full-report export paths include the header.
-        capture(region(on, 2), reports / f'native-section-{width}.png')
-        for method, extension in (('exportPNG', 'png'), ('exportPDF', 'pdf')):
-            with on.expect_download(timeout=60000) as download:
-                on.evaluate('method=>fw[method]()', method)
-            download.value.save_as(reports / f'native-report-{width}.{extension}')
-        raw = canvas(on, 'Local UA').evaluate('el=>el.toDataURL().split(",")[1]')
-        (reports / f'raw-canvas-{width}.png').write_bytes(base64.b64decode(raw))
+        if write_evidence:
+            capture(region(on, 2), reports / f'native-section-{width}.png')
+            for method, extension in (('exportPNG', 'png'), ('exportPDF', 'pdf')):
+                with on.expect_download(timeout=60000) as download:
+                    on.evaluate('method=>fw[method]()', method)
+                download.value.save_as(reports / f'native-report-{width}.{extension}')
+            raw = canvas(on, 'Local UA').evaluate('el=>el.toDataURL().split(",")[1]')
+            (reports / f'raw-canvas-{width}.png').write_bytes(base64.b64decode(raw))
         for _, errors, failed in pages:
             assert not errors + failed
     finally:

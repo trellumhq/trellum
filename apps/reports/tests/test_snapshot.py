@@ -36,9 +36,7 @@ def _chromium_available() -> bool:
         return False
     try:
         with sync_playwright() as pw:
-            browser = pw.chromium.launch(headless=True)
-            browser.close()
-        return True
+            return os.path.isfile(pw.chromium.executable_path)
     except Exception:
         return False
 
@@ -51,19 +49,12 @@ _skip_no_chromium = pytest.mark.skipif(
 
 class TestRenderReport:
     @_skip_no_chromium
-    def test_renders_fixture_to_png(self):
-        result = render_report(_FIXTURE_DIR, want_pdf=False)
-        assert result.error == ""
-        assert isinstance(result.png, bytes)
-        assert len(result.png) > 0
-        assert result.pdf is None  # want_pdf=False
-        assert result.truncated is False
-
-    @_skip_no_chromium
     def test_renders_pdf_when_requested(self):
         result = render_report(_FIXTURE_DIR, want_pdf=True)
         assert result.error == ""
         assert isinstance(result.png, bytes)
+        assert len(result.png) > 0
+        assert result.truncated is False
         assert isinstance(result.pdf, bytes)
         assert len(result.pdf) > 0
 

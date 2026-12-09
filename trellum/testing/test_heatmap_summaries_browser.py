@@ -229,11 +229,11 @@ def test_native_heatmap_summaries_filters_ownership_exports(tmp_path, width):
                 assert _values(page,other)==['135','135']
                 assert _plot(page,off)==_plot(page,on)
                 assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
-                for loc,label in ((_section(page,off),'pair'),(section,'filtered'),(edge_section,'eligibility'),(_box(page,revealed),'rate')):
-                    loc.screenshot(path=str(EVIDENCE/f'{width}-{theme.split()[-1]}-{label}.png'))
-                # Existing capture removes sticky chrome without altering the report renderer.
-                pair_capture=_section(page,off).evaluate('el=>fw.captureElementSnapshotForAnalysis(el)')
-                (EVIDENCE/f'native-pair-{width}-{theme.split()[-1]}.png').write_bytes(base64.b64decode(pair_capture['image']['data_base64']))
+                if os.environ.get('TRELLUM_WRITE_EVIDENCE'):
+                    for loc,label in ((_section(page,off),'pair'),(section,'filtered'),(edge_section,'eligibility'),(_box(page,revealed),'rate')):
+                        loc.screenshot(path=str(EVIDENCE/f'{width}-{theme.split()[-1]}-{label}.png'))
+                    pair_capture=_section(page,off).evaluate('el=>fw.captureElementSnapshotForAnalysis(el)')
+                    (EVIDENCE/f'native-pair-{width}-{theme.split()[-1]}.png').write_bytes(base64.b64decode(pair_capture['image']['data_base64']))
             page.evaluate('renderAll();renderAll()')
             _ready(page)
             assert _values(page,ids)==['240','60','0.00','120','4']
@@ -258,15 +258,15 @@ def test_native_heatmap_summaries_filters_ownership_exports(tmp_path, width):
                 _fwRenderers.heatmap(id,cfg);const n=Object.values(_fwFilterEngine._subscribers).flat().filter(s=>s.id===id).length;
                 cfg.dataset_id=ds;_fwRenderers.heatmap(id,cfg);return n}''',other[1])
             assert count==0
-            # Normal native capture admission and real completed filtered source rows.
-            snap=section.evaluate('el=>fw.captureElementSnapshotForAnalysis(el)')
-            (EVIDENCE/f'native-section-{width}.json').write_text(json.dumps(snap,indent=2))
-            (EVIDENCE/f'native-section-{width}.png').write_bytes(base64.b64decode(snap['image']['data_base64']))
-            if width==1280:
-                for ext,fn in (('png','exportPNG'),('pdf','exportPDF')):
-                    with page.expect_download(timeout=60000) as download:
-                        page.evaluate(f'fw.{fn}()')
-                    download.value.save_as(str(EVIDENCE/f'native-report.{ext}'))
+            if os.environ.get('TRELLUM_WRITE_EVIDENCE'):
+                snap=section.evaluate('el=>fw.captureElementSnapshotForAnalysis(el)')
+                (EVIDENCE/f'native-section-{width}.json').write_text(json.dumps(snap,indent=2))
+                (EVIDENCE/f'native-section-{width}.png').write_bytes(base64.b64decode(snap['image']['data_base64']))
+                if width==1280:
+                    for ext,fn in (('png','exportPNG'),('pdf','exportPDF')):
+                        with page.expect_download(timeout=60000) as download:
+                            page.evaluate(f'fw.{fn}()')
+                        download.value.save_as(str(EVIDENCE/f'native-report.{ext}'))
             # Source replacement uses currently delivered rows, not stale chart data.
             page.evaluate("_fwFilterEngine.setLiveRows('showcase_heatmap_summary_normalization',['day','platform','x','y','units'],[['2026-08-01','iOS','09','Mon',8]])")
             assert _values(page,other)==['8','8']
@@ -281,6 +281,7 @@ def test_native_heatmap_summaries_filters_ownership_exports(tmp_path, width):
             browser.close()
 
 
+@pytest.mark.heavy
 @pytest.mark.parametrize('width',[1280,pytest.param(390,marks=pytest.mark.heavy)])
 def test_historical_baseline_off_pixels_cells_key_geometry_csv(tmp_path,width):
     from playwright.sync_api import sync_playwright

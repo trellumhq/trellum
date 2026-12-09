@@ -283,7 +283,8 @@ def test_real_hierarchy_paint_details_themes_filters_and_reinit(tmp_path, width)
         assert _details(live) == values
 
         themes = page.locator("#fwThemeSelect option").evaluate_all("els=>els.map(e=>e.value)")
-        for theme in ["trellum light"] + [t for t in themes if t not in {"trellum light", "trellum dark"}] + ["trellum dark"]:
+        assert "trellum light" in themes and "trellum dark" in themes
+        for theme in ["trellum light", "trellum dark"]:
             page.locator("#fwThemeSelect").select_option(theme)
             _reveal(page)
             assert page.evaluate("getActiveTheme()") == theme

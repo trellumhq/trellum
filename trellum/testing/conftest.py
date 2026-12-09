@@ -94,3 +94,71 @@ def _no_update_check(monkeypatch):
     the network from a test, in-process or in a build this suite spawns. The
     check's own tests lift this and replace the opener."""
     monkeypatch.setenv("FW_UPDATE_CHECK", "0")
+
+
+_MOBILE_VIEWPORT_PARAMS = {"width", "viewport", "size"}
+# Fast core browser smoke modules kept in ordinary CI (all other *_browser.py
+# modules are opt-in heavy visual/pixel-audit suites).
+_ORDINARY_BROWSER_MODULES = (
+    "test_filter_health_browser.py",
+)
+# Heavy visual-capture / historical git-show baseline pixel-diff tests inside
+# mixed unit+browser modules: opt-in heavy while keeping unit tests ordinary.
+_HEAVY_TEST_FRAGMENTS = (
+    "test_data_table_drill_down.py::test_default_off_pixels_match_required_actual_baseline",
+    "test_data_table_pinning.py::test_default_off_visual_matches_actual_dependency",
+    "test_data_table_totals.py::test_default_off_paint_matches_actual_required_dependency",
+    "test_line_chart_style.py::test_line_styles_chromium",
+    "test_month_context.py::test_month_context_chromium",
+    "test_line_chart_events.py::test_line_chart_events_chromium",
+    "test_treemap_component.py::test_real_hierarchy_paint",
+    "test_capture_colors.py::test_real_analysis_png_pdf",
+    "test_capture_colors.py::test_dependency_screen_unchanged",
+    "test_table_shading.py::test_real_",
+    "test_report_keyboard.py::test_native_keyboard",
+    "test_curated_showcase.py::test_curated_tour",
+)
+
+
+def pytest_collection_modifyitems(config, items):
+    """Mark heavy visual/browser-audit, mobile/extra-viewport, and baseline-diff tests as heavy.
+
+    Core Python unit, SQL, rendering, compatibility, and JS runtime/interaction
+    smoke tests (test_js_runtime.py, test_interactions.py) always run in ordinary
+    CI. Heavy visual-audit ``*_browser.py`` suites, mobile/extra viewport
+    duplicates, and historical baseline pixel-diff proofs are opt-in via ``heavy``.
+    """
+    heavy = pytest.mark.heavy
+    groups = {}
+    for item in items:
+        module = item.nodeid.split("::", 1)[0]
+        if (
+            (module.endswith("_browser.py") and not module.endswith(_ORDINARY_BROWSER_MODULES))
+            or any(fragment in item.nodeid for fragment in _HEAVY_TEST_FRAGMENTS)
+        ):
+            item.add_marker(heavy)
+            continue
+        name = item.originalname or item.name
+        if name.endswith(("_phone", "_phone_resources", "_chromium_desktop")):
+            item.add_marker(heavy)
+            continue
+        params = getattr(getattr(item, "callspec", None), "params", None)
+        if not params:
+            continue
+        for key in _MOBILE_VIEWPORT_PARAMS:
+            if key not in params:
+                continue
+            val = params[key]
+            width = val[0] if isinstance(val, tuple) else val
+            if isinstance(width, int):
+                if width < 1024:
+                    item.add_marker(heavy)
+                else:
+                    others = tuple(sorted((k, repr(v)) for k, v in params.items() if k != key))
+                    group = (item.nodeid.split("::", 1)[0], name, key, others)
+                    groups.setdefault(group, []).append((width, item))
+    for entries in groups.values():
+        if len(entries) > 1:
+            entries.sort(key=lambda pair: pair[0])
+            for _, item in entries[1:]:
+                item.add_marker(heavy)

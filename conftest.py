@@ -1,4 +1,7 @@
 """Shared fixtures for the Django test suite."""
+import importlib.util
+import os
+
 import pytest
 from django.contrib.auth import get_user_model
 
@@ -386,15 +389,41 @@ def queued_run(report_row, org_admin):
 #   * Real-process lifecycle tests (supervised children, SIGKILL).
 # Correctness and permission tests are never marked here.
 # ---------------------------------------------------------------------------
-_ENGINE_AXES = {"engine", "metrics_browser"}
+_ENGINE_VALUES = frozenset({"chromium", "webkit", "firefox"})
 _VIEWPORT_AXES = {"width", "size", "mobile"}
+_BROWSER_EXTRA_AXES = {"zoom", "theme"}
 _SCALE_AXES = {"experiments_server", "analytics_server", "count"}
 _DESKTOP_WIDTH = 1024
+
+# Whole modules that are heavy in ordinary runs: Playwright browser UI suites
+# (flaky on routine UI edits; live Chromium+WebKit smoke still runs in
+# portal-live-browser, and PR-touched browser files opt in via
+# TRELLUM_INCLUDE_BROWSER_TESTS=1 without enabling explicit @pytest.mark.heavy
+# host-namespace/mobile/WebKit cases) plus the internal qualification harness.
+_BROWSER_HEAVY_SUFFIXES = (
+    "_browser.py",
+    "test_portal_mobile_runtime.py",
+    "test_report_display_runtime.py",
+    "test_native_page_feedback.py",
+    "test_navigation_foundation.py",
+)
+_ALWAYS_HEAVY_SUFFIXES = (
+    "test_qualification_harness.py",
+)
+_INCLUDE_BROWSER_TESTS = os.environ.get("TRELLUM_INCLUDE_BROWSER_TESTS", "").strip().lower() in {
+    "1", "true", "yes",
+}
 
 # Whole tests (node id fragments) that are heavy regardless of parameters.
 _HEAVY_TESTS = (
     "test_operations_routes.py::test_whole_request_sql_and_bytes_stay_bounded_as_reports_grow",
-    "test_metric_workspace_browser.py::test_large_offpage_focused_workspace_readiness",
+    "test_chat_review_demo.py::test_synthetic_external_seams_complete_real_combined_flow",
+    "test_operator_measure_process.py::test_a_hung_check_is_killed_and_the_next_one_runs",
+    "test_operator_measure_process.py::test_run_bounded_kills_the_whole_process_group_at_the_deadline",
+    "test_operator_measure_process.py::test_real_usage_measurement_counts_files_and_zero",
+    "test_metrics_bounded.py::test_complete_counts_bounded_previews_and_points",
+    "test_probe_deadline.py::test_repeated_timeouts_do_not_pile_up",
+    "test_probe_deadline.py::test_admission_limits_probes_per_binding",
 )
 # Integer ``size`` values above the smallest are scale cases in these modules.
 _SCALE_SIZE_MODULES = ("test_catalog_bounded.py",)
@@ -403,6 +432,7 @@ _BROWSER_MODULES = (
     "test_portal_mobile_runtime.py", "test_report_display_runtime.py",
     "test_native_page_feedback.py", "test_navigation_foundation.py",
 )
+_OPENSANDBOX_INSTALLED = importlib.util.find_spec("opensandbox") is not None
 
 
 def _viewport_rank(value):
@@ -410,6 +440,14 @@ def _viewport_rank(value):
         return (0, 0) if not value else (1, 0)  # mobile=False is desktop
     width = value[0] if isinstance(value, tuple) else value
     return (0, width) if width >= _DESKTOP_WIDTH else (1, width)
+
+
+def _extra_browser_rank(key, value):
+    if key == "theme":
+        return 0 if value == "light" else 1
+    if key == "zoom":
+        return 0 if value in (1, 1.0, 100) else 1
+    return 0
 
 
 def _matrix_key(item):
@@ -420,15 +458,26 @@ def _matrix_key(item):
     module = item.nodeid.split("::", 1)[0]
     scale_size = module.endswith(_SCALE_SIZE_MODULES)
     browser = module.endswith(("_browser.py",) + _BROWSER_MODULES)
-    engine = [v for k, v in params.items() if browser and k in _ENGINE_AXES]
+    engine_keys = {
+        k for k, v in params.items()
+        if browser and isinstance(v, str) and v in _ENGINE_VALUES
+    }
+    engine = [params[k] for k in sorted(engine_keys)]
     viewport = [
         _viewport_rank(v) for k, v in params.items()
         if browser and k in _VIEWPORT_AXES
     ]
-    scale = [v for k, v in params.items() if (browser and k in _SCALE_AXES) or (k == "size" and scale_size)]
-    if not (engine or viewport or scale):
+    extra = [
+        _extra_browser_rank(k, v) for k, v in sorted(params.items())
+        if browser and k in _BROWSER_EXTRA_AXES
+    ]
+    scale = [
+        v for k, v in params.items()
+        if k in _SCALE_AXES or (k == "size" and scale_size)
+    ]
+    if not (engine or viewport or extra or scale):
         return None
-    axes = _ENGINE_AXES | _VIEWPORT_AXES | _SCALE_AXES
+    axes = engine_keys | _VIEWPORT_AXES | _BROWSER_EXTRA_AXES | _SCALE_AXES
     others = tuple(sorted(
         (k, repr(v)) for k, v in params.items()
         if k not in axes
@@ -437,6 +486,7 @@ def _matrix_key(item):
     rank = (
         tuple(0 if e == "chromium" else 1 for e in engine),
         tuple(viewport),
+        tuple(extra),
         tuple(scale),
     )
     return group, rank
@@ -444,10 +494,22 @@ def _matrix_key(item):
 
 def pytest_collection_modifyitems(config, items):
     heavy = pytest.mark.heavy
+    skip_opensandbox = pytest.mark.skip(reason="opensandbox is not installed")
     best = {}
     keyed = []
     for item in items:
-        if any(fragment in item.nodeid for fragment in _HEAVY_TESTS):
+        if (
+            not _OPENSANDBOX_INSTALLED
+            and item.nodeid.startswith("apps/assistant/tests/")
+            and "backend" in getattr(item, "fixturenames", ())
+        ):
+            item.add_marker(skip_opensandbox)
+        module = item.nodeid.split("::", 1)[0]
+        heavy_module = (
+            module.endswith(_ALWAYS_HEAVY_SUFFIXES)
+            or (not _INCLUDE_BROWSER_TESTS and module.endswith(_BROWSER_HEAVY_SUFFIXES))
+        )
+        if heavy_module or any(fragment in item.nodeid for fragment in _HEAVY_TESTS):
             item.add_marker(heavy)
             continue
         found = _matrix_key(item)

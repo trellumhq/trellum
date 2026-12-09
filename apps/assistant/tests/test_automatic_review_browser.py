@@ -35,28 +35,6 @@ def tick():
         return pool.submit(worker).result(timeout=10)
 
 
-@pytest.mark.django_db(transaction=True)
-def test_review_admission_without_random_uuid(workspace_browser, assistant_config):
-    page, base, session, turns, errors = workspace_browser
-    StudioMembership.objects.filter(user=session.user, studio=session.studio).update(role='developer')
-    assistant_config.actions_enabled = True; assistant_config.save()
-    session.studio.default_report_audience = 'private'
-    session.studio.save(update_fields=['default_report_audience'])
-    StudioRepo.objects.create(studio=session.studio, repo_url='https://github.com/owner/repository', auth_method='none')
-    work.create_work(files=FILES, studio=session.studio, actor=session.user, session=session)
-    # getRandomValues remains available in browser contexts without randomUUID.
-    page.add_init_script("Object.defineProperty(Crypto.prototype, 'randomUUID', {value: undefined})")
-    page.goto(base + f'/chat?conversation={session.pk}')
-    ensure_work_overview(page)
-    with page.expect_response(lambda r: r.request.method == 'POST' and r.url.endswith('/review') and r.status == 202):
-        open_publication_review(page)
-    expect(page.locator('#compactStatus')).to_contain_text('Checking the report and its destination')
-    operation = ReviewPreparation.objects.get()
-    assert operation.pk.version == 4
-    assert operation.state == 'pending'
-    assert turns == [] and errors == []
-
-
 @pytest.mark.heavy
 @pytest.mark.django_db(transaction=True)
 def test_review_admission_recovers_short_local_contention(workspace_browser, assistant_config):

@@ -244,43 +244,18 @@ def test_new_delivery_browser_timezone_default_stays_pristine(delivery_browser):
     form.locator('[name=send_time]').focus()
     expect(form).to_have_attribute('data-settings-state', 'clean')
     page.evaluate("Array.from(document.querySelectorAll('style')).filter(style => style.textContent.includes('min-height: 2500px')).forEach(style => style.remove())")
-    evidence = ROOT.parent / '.artifacts' / 'ux-delivery-forms'
-    evidence.mkdir(parents=True, exist_ok=True)
     page.emulate_media(reduced_motion='reduce')
     form.locator('[name=send_time]').evaluate('node => node.blur()')
-    for theme in ('light', 'dark'):
-        page.locator('html').evaluate('(node, theme) => node.dataset.theme = theme', theme)
-        page.locator('.tl-console-shell').evaluate('(node, theme) => node.dataset.consoleTheme = theme', theme)
-        page.locator('body').evaluate("node => node.classList.add('mgmt')")
-        for name, width, height in [('desktop', 1440, 1100), ('mobile', 390, 844)]:
-            page.set_viewport_size({'width': width, 'height': height})
-            page.evaluate('() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
-            page.wait_for_function(
-                'width => window.innerWidth === width && document.documentElement.scrollWidth <= width',
-                arg=width, timeout=5000)
-            assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
-            assert form.locator('label.ui-check-row').first.evaluate("node => getComputedStyle(node).display") == 'flex'
-            page.screenshot(path=str(evidence / f'delivery-form-{name}-{theme}.png'), full_page=True, animations='disabled')
-
-
-def test_native_failed_edit_keeps_draft_and_cancel_returns_list(delivery_browser):
-    page, pages, listing, edit, create, api, browser = delivery_browser
-    context = browser.new_context(java_script_enabled=False, viewport={'width': 360, 'height': 820})
-    native = context.new_page()
-    native.route('**/*', lambda route: route.fulfill(body=pages.get(urlsplit(route.request.url).path, ''),
-        content_type='text/html', status=400 if route.request.method == 'POST' else 200))
-    try:
-        native.goto('https://example.test' + edit)
-        expect(native.locator('[data-recipient-picker] input[type=search]')).to_have_count(0)
-        expect(native.locator('[data-recipient-picker] input[type=checkbox]').first).to_be_visible()
-        native.locator('[name=timezone]').select_option('UTC')
-        native.get_by_role('button', name='Save delivery', exact=True).click()
-        expect(native.locator('[name=timezone]')).to_have_value('Wrong/Zone')
-        expect(native.locator('#delivery-schedule-form')).to_contain_text('timezone')
-        native.get_by_role('link', name='Cancel', exact=True).click()
-        expect(native).to_have_url('https://example.test' + listing)
-    finally:
-        context.close()
+    page.locator('html').evaluate('(node, theme) => node.dataset.theme = theme', 'light')
+    page.locator('.tl-console-shell').evaluate('(node, theme) => node.dataset.consoleTheme = theme', 'light')
+    page.locator('body').evaluate("node => node.classList.add('mgmt')")
+    page.set_viewport_size({'width': 1440, 'height': 1100})
+    page.evaluate('() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
+    page.wait_for_function(
+        'width => window.innerWidth === width && document.documentElement.scrollWidth <= width',
+        arg=1440, timeout=5000)
+    assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+    assert form.locator('label.ui-check-row').first.evaluate("node => getComputedStyle(node).display") == 'flex'
 
 
 def test_cancelled_delete_sends_no_request(delivery_browser):

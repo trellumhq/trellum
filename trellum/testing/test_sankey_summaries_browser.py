@@ -239,7 +239,8 @@ def test_native_sankey_summaries_filters_lifecycle_and_capture(tmp_path,width):
                     assert _graph(page,current[0])['total'] is None
                     _,csv_rows = _csv(page,current[0])
                     assert len(csv_rows) == (2 if selection == 'Web' else 6)
-                    current[0].screenshot(path=str(EVIDENCE/f'boundary-{selection}-{i}-{width}.png'))
+                    if os.environ.get('TRELLUM_WRITE_EVIDENCE'):
+                        current[0].screenshot(path=str(EVIDENCE/f'boundary-{selection}-{i}-{width}.png'))
             edge = current[0]
             edge_id = edge.locator('canvas').get_attribute('id')
             for mutation in ["delete cfg.header_summary.from_stage", "cfg.header_summary.from_stage=[]",
@@ -266,9 +267,10 @@ def test_native_sankey_summaries_filters_lifecycle_and_capture(tmp_path,width):
             assert qcsv[0]['stage_1_availability'] == 'unavailable'
             assert qcsv[0]['stage_2_category'] == 'Unavailable' and qcsv[0]['stage_2_availability'] == 'observed'
             assert qcsv[2]['stage_1_category'] == '<safe> "quoted",\nline'
-            quantity.screenshot(path=str(EVIDENCE/f'quantity-details-{width}.png'))
-            qcapture = quantity.evaluate('el=>fw.captureElementSnapshotForAnalysis(el)')
-            (EVIDENCE/f'native-quantity-{width}.png').write_bytes(base64.b64decode(qcapture['image']['data_base64']))
+            if os.environ.get('TRELLUM_WRITE_EVIDENCE'):
+                quantity.screenshot(path=str(EVIDENCE/f'quantity-details-{width}.png'))
+                qcapture = quantity.evaluate('el=>fw.captureElementSnapshotForAnalysis(el)')
+                (EVIDENCE/f'native-quantity-{width}.png').write_bytes(base64.b64decode(qcapture['image']['data_base64']))
             qs = _section(quantity)
             quantities = [_root(page,'USD quantity '+s) for s in ('sum','max','count')]
             for r in quantities:
@@ -290,8 +292,9 @@ def test_native_sankey_summaries_filters_lifecycle_and_capture(tmp_path,width):
                 for r in current:
                     _ready(r,state)
                 assert [_value(r) for r in current] == expected
-                snap = current[0].evaluate('el=>fw.captureElementSnapshotForAnalysis(el)')
-                (EVIDENCE/f'native-{state}-{width}.png').write_bytes(base64.b64decode(snap['image']['data_base64']))
+                if os.environ.get('TRELLUM_WRITE_EVIDENCE'):
+                    snap = current[0].evaluate('el=>fw.captureElementSnapshotForAnalysis(el)')
+                    (EVIDENCE/f'native-{state}-{width}.png').write_bytes(base64.b64decode(snap['image']['data_base64']))
             scoped = _root(page,'Scoped count')
             _ready(scoped)
             ss = _section(scoped)
@@ -307,7 +310,7 @@ def test_native_sankey_summaries_filters_lifecycle_and_capture(tmp_path,width):
             _ready(revealed)
             assert _value(revealed) == '4'
 
-            if width == 1280:
+            if width == 1280 and os.environ.get('TRELLUM_WRITE_EVIDENCE'):
                 # Real section/report export admission preserves DOM header and disclosure.
                 main.scroll_into_view_if_needed()
                 before = main.evaluate('e=>({open:e.querySelector("details").open,scroll:e.querySelector(".fw-sankey-scroll").scrollLeft})')

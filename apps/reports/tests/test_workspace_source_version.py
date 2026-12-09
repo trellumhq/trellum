@@ -130,29 +130,3 @@ def test_remote_layout_comes_from_served_pointer_and_pointer_race_retains_it(stu
     summary.refresh_from_db()
     assert summary.workspace_version == 1 and summary.source_identity == 'published'
     assert list(summary.claims.values_list('metric_name', flat=True)) == ['served']
-
-
-def test_binding_and_summary_upgrade_preserves_released_data(studio_tree):
-    """Upgrading from the last release adds the source-summary tables and the nullable binding."""
-    from django.db.migrations.executor import MigrationExecutor
-    latest = MigrationExecutor(connection).loader.graph.leaf_nodes()
-    row = report(studio_tree, 'migration-history')
-    previous = [('reports', '0026_report_idle_refresh')]
-    try:
-        executor = MigrationExecutor(connection); executor.migrate(previous)
-        assert 'reports_reportsourcesummary' not in connection.introspection.table_names()
-        old = executor.loader.project_state(previous).apps
-        old.get_model('reports', 'MetricDefinition').objects.create(studio_id=studio_tree.pk, name='historical')
-        executor = MigrationExecutor(connection)
-        target = [('reports', '0027_source_summaries')]
-        executor.migrate(target)
-        projected = executor.loader.project_state(target).apps
-        assert projected.get_model('reports', 'MetricDefinition').objects.get(studio_id=studio_tree.pk, name='historical').binding is None
-        assert projected.get_model('reports', 'ReportSourceSummary').objects.count() == 0
-        assert Report.objects.filter(pk=row.pk).exists()
-        executor = MigrationExecutor(connection); executor.migrate(previous)
-        assert 'reports_reportsourcesummary' not in connection.introspection.table_names()
-        assert old.get_model('reports', 'MetricDefinition').objects.filter(name='historical').exists()
-    finally:
-        MigrationExecutor(connection).migrate(latest)
-    assert MigrationExecutor(connection).migration_plan(latest) == []

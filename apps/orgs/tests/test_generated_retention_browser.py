@@ -31,15 +31,16 @@ def exercise(live_server, login, org_admin, org, monkeypatch, tmp_path, settings
     settings.CLEANUP_ENABLED = True
     settings.RETENTION = {**settings.RETENTION, 'built_data_days': 0}
     client = login(org_admin)
+    write_artifacts = bool(os.environ.get('TRELLUM_UI_ARTIFACTS'))
     artifacts = Path(os.environ.get('TRELLUM_UI_ARTIFACTS', tmp_path))
-    artifacts.mkdir(parents=True, exist_ok=True)
+    if write_artifacts:
+        artifacts.mkdir(parents=True, exist_ok=True)
     label = 'phone' if mobile else 'desktop'
     url = f'/orgs/{org.slug}/settings/retention'
-    response = client.get(url)
-    # Only public template fixtures are extracted, never another checkout.
-    baseline_ref = _baseline_ref()
+    baseline_ref = _baseline_ref() if write_artifacts else None
     baseline = None
     if baseline_ref is not None:
+        response = client.get(url)
         baseline_dir = artifacts / 'main-template-fixtures'
         names = subprocess.run(['git', 'ls-tree', '-r', '--name-only', baseline_ref, 'templates/'],
             check=True, capture_output=True, text=True).stdout.splitlines()
@@ -79,7 +80,8 @@ def exercise(live_server, login, org_admin, org, monkeypatch, tmp_path, settings
             page.reload()
         else:
             page.goto(live_server.url+url)
-        page.screenshot(path=str(artifacts/f'inactive-{label}.png'), full_page=False)
+        if write_artifacts:
+            page.screenshot(path=str(artifacts/f'inactive-{label}.png'), full_page=False)
         expect(page.locator('#retention-built')).to_contain_text('inactive')
         page.locator('#retention-upload-days').fill('123')
         page.locator('#retention-built-days').fill('7')
@@ -105,14 +107,16 @@ def exercise(live_server, login, org_admin, org, monkeypatch, tmp_path, settings
         if mobile:
             assert page.locator('.generated-retention-settings summary').evaluate_all(
                 'nodes => nodes.every(node => node.getBoundingClientRect().height >= 44)')
-        page.locator('#generatedImpact').scroll_into_view_if_needed()
-        page.screenshot(path=str(artifacts/f'impact-{label}.png'), full_page=False)
+        if write_artifacts:
+            page.locator('#generatedImpact').scroll_into_view_if_needed()
+            page.screenshot(path=str(artifacts/f'impact-{label}.png'), full_page=False)
         page.locator('#generatedConfirmForm input[type=checkbox]').check()
         page.locator('#generatedConfirmForm button').click()
         expect(page.locator('#retention-built')).to_contain_text('scheduled')
         expect(page.locator('#retention-upload-days')).to_have_value('123')
-        page.locator('#retention-built').scroll_into_view_if_needed()
-        page.screenshot(path=str(artifacts/f'scheduled-{label}.png'), full_page=False)
+        if write_artifacts:
+            page.locator('#retention-built').scroll_into_view_if_needed()
+            page.screenshot(path=str(artifacts/f'scheduled-{label}.png'), full_page=False)
         with patch('django.utils.timezone.now', return_value=job.effective_at+timedelta(seconds=1)):
             assert activate(org.pk)
         # Simulate the elapsed notice in this isolated fixture without aging the

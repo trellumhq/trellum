@@ -473,12 +473,11 @@ def test_report_slug_routes_only_one_authorized_source_for_this_question(source_
     assert not box.session.state["_answer_review"]
 
 
-@pytest.mark.parametrize("pilot", [True, False])
-def test_signed_single_source_limits_first_provider_call(source_context, fake_llm, login, settings, pilot):
+def test_signed_single_source_limits_first_provider_call(source_context, fake_llm, login, settings):
     from apps.assistant import context_refs
 
     studio, actor, session, grant = source_context
-    settings.TRELLUM_GROUNDED_CHAT_ORGS = {str(studio.org_id)} if pilot else set()
+    settings.TRELLUM_GROUNDED_CHAT_ORGS = set()
     item = context_refs.choices(kind="source", query="", studio=studio, actor=actor, session=session)["results"][0]
     ref = {key: item[key] for key in ("kind", "id", "revision")}
     finish = FakeResponse([ToolUseBlock("help", "submit_answer",

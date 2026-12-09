@@ -177,9 +177,7 @@ def test_alert_editor_layout_desktop_mobile_and_dark(rule, login, tmp_path):
         }""")
         assert popup_rect[0] >= 0 and popup_rect[1] >= 0
         assert popup_rect[2] <= 390 and popup_rect[3] <= 844
-        page.screenshot(path=str(tmp_path / "alerts-mobile-picker.png"))
         field.locator(".ui-picker-done").click()
-        page.screenshot(path=str(tmp_path / "alerts-mobile-light.png"), full_page=True)
 
         page.locator("html").evaluate("node => node.setAttribute('data-theme', 'dark')")
         page.locator('[data-console-shell]').evaluate_all("nodes => nodes.forEach(node => node.dataset.consoleTheme = 'dark')")
@@ -187,9 +185,6 @@ def test_alert_editor_layout_desktop_mobile_and_dark(rule, login, tmp_path):
         assert not page.locator('[data-choice-picker] .ui-picker-trigger').first.is_disabled()
         assert not field.locator(".ui-picker-trigger").is_disabled()
         expect(page.locator("[data-alert-preview]")).to_be_enabled()
-        page.evaluate("scrollTo(0, 0)")
-        page.screenshot(path=str(tmp_path / "alerts-mobile-dark.png"), full_page=True, animations="disabled")
-        print(f"Alert layout screenshots: {tmp_path}")
         browser.close()
 
 

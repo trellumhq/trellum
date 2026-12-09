@@ -105,7 +105,7 @@ jobs:
           # core-only install).
           # Exercise the optional Google ASN.1 backend and LDAP compatibility
           # checks without adding test support to the framework runtime.
-          pip install -r trellum/requirements.txt -r trellum/requirements-drivers.txt pytest pytest-cov playwright rsa==4.9.1 ldap3==2.9.1
+          pip install -r trellum/requirements.txt -r trellum/requirements-drivers.txt pytest pytest-cov pytest-xdist playwright rsa==4.9.1 ldap3==2.9.1
 
       # Without a browser, test_js_runtime.py and test_interactions.py skip
       # themselves -- roughly a hundred tests quietly doing nothing. Those are
@@ -125,8 +125,9 @@ jobs:
 
       # The WHOLE suite, not a hand-listed subset -- an unlisted file is a file
       # nobody runs, which is how test_interactions.py sat dead for months.
-      # -m "not slow" drops only the browser benchmarks (minutes each); they
-      # run for relevant changes via the benchmarks job below, or manually.
+      # -m "not slow and not heavy" drops the multi-minute browser benchmarks
+      # (covered by the benchmarks job) and opt-in heavy matrix/mobile/stress
+      # tests so ordinary PR validation stays fast.
       #
       # Run from trellum/demo, whose trellum/ shim makes the checkout
       # importable as `trellum` -- the same shape a consumer gets from the
@@ -136,7 +137,7 @@ jobs:
         working-directory: trellum/demo
         run: |
           set -o pipefail
-          python -m pytest ../testing -q -m "not slow" -rs --durations=20 \
+          python -m pytest ../testing -q -n 2 --dist loadscope -m "not slow and not heavy" -rs --durations=20 \
             --junitxml="$GITHUB_WORKSPACE/.test-results/framework.xml" \
             --cov=.. --cov-config=../.coveragerc \
             --cov-report=term --cov-report=json:/tmp/coverage.json \

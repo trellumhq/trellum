@@ -75,10 +75,24 @@ def installed_package(tmp_path_factory):
     return prefix, site
 
 
+_INSTALLATION_CACHE = {}
+
+
 @pytest.fixture
 def trusted_install(installed_package, monkeypatch):
     prefix, site = installed_package
-    resolve = lambda: preview_process._installation(prefix, site)
+    marker = site / 'trellum' / 'renderer-upgrade-test.txt'
+    key = (str(prefix), str(site))
+
+    def resolve():
+        if marker.exists():
+            return preview_process._installation(prefix, site)
+        cached = _INSTALLATION_CACHE.get(key)
+        if cached is None:
+            cached = preview_process._installation(prefix, site)
+            _INSTALLATION_CACHE[key] = cached
+        return cached
+
     monkeypatch.setattr(preview_process, 'installation', resolve)
     # workspace imports the resolver at request time; uses this same package.
     return resolve()

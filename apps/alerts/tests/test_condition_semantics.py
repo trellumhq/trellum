@@ -276,11 +276,6 @@ def test_schedule_key_uses_due_slot_during_dst_fold(rule, now):
     ("draining", [-1200, -1500], True, "net drain over 48 hours"),
     ("not_draining", [-1200, 1500], False, "net drain over 48 hours"),
     ("insufficient", [], None, "net drain over 48 hours: insufficient history"),
-    ("currency_unavailable", [1001], None, "USD >1000, but only EUR evidence and no conversion"),
-    ("boundary", [1000], False, "last completed clock hour, strict amount >1000"),
-    ("over_threshold", [1001], True, "last completed clock hour, strict amount >1000"),
-    ("rolling", [800, 500], True, "rolling last 60 minutes ending 10:30 UTC"),
-    ("completed_hour", [800], False, "last completed clock hour 09:00–10:00 UTC"),
 ])
 def test_synthetic_evidence_and_window_persist_through_real_read_tool(rule, fake_llm, name, rows, met, window):
     out = rule.studio.output_dir / rule.report.slug

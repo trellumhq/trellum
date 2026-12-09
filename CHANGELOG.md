@@ -7,6 +7,14 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Changed
+
+- Streamlined portal and framework CI test pipelines:
+  - Added AST-based schema-risk classification for previous-release `migration-safety`: skips when no migrations changed since the previous release, runs a forward `migrate` smoke for purely additive migrations (new tables, nullable/`db_default` columns, indexes), and scopes frozen schema checks to affected apps (excluding browser, host-sandbox, and AI orchestration suites) when migrations alter or remove existing schema.
+  - Added PR diff scoping for leaf portal apps, PR-touched browser test execution, change-gated Docker sandbox jobs, and parallel test execution (`--workers 4` in portal CI, `pytest-xdist -n 2` in framework CI).
+  - Removed 22 pure UI/layout/pixel-audit, showcase, smoothness, historical migration, and line-count tests; moved remaining heavy visual/UI browser suites, mobile/WebKit matrices, and internal eval harnesses to opt-in `heavy` while keeping core functionality, security/RBAC/tenant isolation, JS runtime, and live E2E Chromium+WebKit smoke tests active.
+  - Fixed `opensandbox` collection-time skipping, cached test preview installation hashes, and gated unconditional review screenshots behind `TRELLUM_WRITE_EVIDENCE`.
+
 ## [0.15.1] — 2026-12-09
 
 ### Added
