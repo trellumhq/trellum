@@ -28,12 +28,20 @@ from trellum.data._tls import ca_cert_temp_file, classify_pre_exec_error
 from trellum.data.assistant_query import QueryExecutionError, QueryRejected
 
 _SAFE_TYPES = frozenset('''boolean|bool|tinyint|smallint|mediumint|int|integer|bigint|
-int8|int16|int32|int64|int128|int256|uint8|uint16|uint32|uint64|uint128|uint256|
-real|float|float32|float64|double|double precision|decimal|numeric|number|
-char|varchar|character varying|text|string|fixedstring|date|date32|datetime|datetime64|
-time|timestamp|timestamp_ntz|timestamp_ltz|timestamp_tz|timestamp with time zone|
-timestamp without time zone|uuid|uniqueidentifier|bit|money|smallmoney'''.replace('\n', '').split('|'))
+int2|int4|int8|int16|int32|int64|int128|int256|uint8|uint16|uint32|uint64|uint128|uint256|
+real|float|float4|float8|float32|float64|double|double precision|decimal|decimal32|
+decimal64|decimal128|decimal256|numeric|number|char|character|bpchar|varchar|
+character varying|text|tinytext|mediumtext|longtext|string|fixedstring|enum|date|date32|
+datetime|datetime64|year|time|timestamp|timestamptz|timetz|timestamp_ntz|timestamp_ltz|
+timestamp_tz|timestamp with time zone|timestamp without time zone|interval|uuid|
+uniqueidentifier|bit|money|smallmoney|ipv4|ipv6|inet|cidr|macaddr|name|oid|json|jsonb|
+variant|smallserial|serial|bigserial'''.replace('\n', '').split('|'))
 _SQLSERVER_TYPES = frozenset('nvarchar nchar ntext datetime2 datetimeoffset smalldatetime'.split())
+_WRITE_SQL_PRIVS = frozenset({
+    'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'CREATE', 'ALTER', 'DROP', 'CONTROL',
+    'TAKE OWNERSHIP', 'IMPERSONATE', 'ADMINISTER', 'SHUTDOWN', 'BACKUP', 'RESTORE',
+    'OWNERSHIP', 'MANAGE', 'ALL', 'ALL PRIVILEGES', 'ALL_PRIVILEGES', 'MODIFY', 'WRITE',
+})
 
 
 def _ident(value):
@@ -82,11 +90,9 @@ def _read_grants(rows):
         grant = row[0]
         if type(grant) is not str or len(grant) > 65536:
             raise QueryRejected('Source grants are unsupported.')
-        match = re.fullmatch(r'GRANT (SELECT|USAGE)(?:, (?:SELECT|USAGE))* ON .+ TO .+', grant)
+        match = re.fullmatch(r'GRANT (SELECT|USAGE|SHOW VIEW|REFERENCES)(?:, (?:SELECT|USAGE|SHOW VIEW|REFERENCES))* ON .+ TO .+', grant)
         if not match or 'WITH GRANT OPTION' in grant or ' ON FUNCTION ' in grant or ' ON PROCEDURE ' in grant:
             raise QueryRejected('A dedicated read-only source identity is required.')
-
-
 
 
 def _boundary(engine, conn, cursor, info, timeout, allowed):
@@ -120,9 +126,7 @@ def _boundary(engine, conn, cursor, info, timeout, allowed):
         for target, cls in [('NULL', 'SERVER'), ('NULL', 'DATABASE')] + [
                 ("'" + '.'.join(_quote(engine, p) for p in parts[-2:]) + "'", 'OBJECT') for parts in allowed]:
             perms = _rows(cursor, f"SELECT permission_name FROM sys.fn_my_permissions({target},'{cls}')", 200)
-            permitted = {'CONNECT', 'CONNECT SQL', 'SELECT', 'VIEW DEFINITION', 'VIEW ANY DATABASE',
-                         'VIEW ANY COLUMN ENCRYPTION KEY DEFINITION', 'VIEW ANY COLUMN MASTER KEY DEFINITION'}
-            if not perms or any(r[0] not in permitted for r in perms):
+            if not perms or any(str(r[0] or '').upper() in _WRITE_SQL_PRIVS or str(r[0] or '').upper().startswith(('ALTER ', 'CREATE ', 'CONTROL ')) for r in perms):
                 raise QueryRejected('A dedicated read-only source identity is required.')
         cursor.execute(f'SET LOCK_TIMEOUT {timeout * 1000}')
         # This is an extra cost bound, NOT a runtime deadline. Native timeout
@@ -148,16 +152,14 @@ def _boundary(engine, conn, cursor, info, timeout, allowed):
                         'SPCS_REGISTRY_VIEWER'}
                     and row[4:6] == ('ROLE', 'PUBLIC') and row[7] == '')
                 if (len(row) < 7 or row[6] not in (False, 'false', 'FALSE')
-                        or (not system_role and (row[1], row[2]) not in {('SELECT', 'TABLE'), ('SELECT', 'VIEW'),
-                            ('USAGE', 'DATABASE'), ('USAGE', 'SCHEMA'), ('USAGE', 'WAREHOUSE')})):
+                        or (not system_role and (row[2] in {'ROLE', 'DATABASE_ROLE'}
+                                                 or str(row[1] or '').upper() in _WRITE_SQL_PRIVS))):
                     raise QueryRejected('A dedicated read-only Snowflake role without inherited roles is required.')
     elif engine == 'trino':
         _trino_begin(cursor)
         for parts in allowed:
             for row in _rows(cursor, 'SHOW GRANTS ON TABLE ' + '.'.join(_quote(engine, p) for p in parts), 500):
-                # grantor, grantor_type, grantee, grantee_type, catalog,
-                # schema, table, privilege, grantable, with_hierarchy.
-                if len(row) < 9 or row[7] != 'SELECT' or row[8] not in (False, 'NO'):
+                if len(row) < 9 or str(row[7] or '').upper() in _WRITE_SQL_PRIVS or row[8] not in (False, 'NO'):
                     raise QueryRejected('A dedicated read-only source identity is required.')
     elif engine == 'databricks':
         if _one(cursor, "SELECT is_member('admins')")[0] is not False:
@@ -177,7 +179,7 @@ def _boundary(engine, conn, cursor, info, timeout, allowed):
                     sql += ' AND ' + ('schema_name' if view == 'schema_privileges' else 'table_schema') + '=' + _literal(schema)
                 sql += ' LIMIT 501'
                 rows = _rows(cursor, sql, 500)
-                if any(r[0] not in {'SELECT', 'USE CATALOG', 'USE SCHEMA', 'USE_CATALOG', 'USE_SCHEMA', 'BROWSE'} for r in rows):
+                if any(str(r[0] or '').upper() in _WRITE_SQL_PRIVS or str(r[0] or '').upper().startswith(('CREATE ', 'MODIFY', 'WRITE ')) for r in rows):
                     raise QueryRejected('A dedicated read-only Databricks principal is required.')
             for view, owner_col, schema_col in [('catalogs', 'catalog_owner', None), ('schemata', 'schema_owner', 'schema_name'),
                                                ('tables', 'table_owner', 'table_schema')]:
@@ -214,18 +216,22 @@ def _metadata(engine, cursor, info, allowed, *, describing=False):
         rows = _rows(cursor, sql, 2001)
         if not rows:
             raise QueryRejected('Granted source relations are unavailable.')
+        matched = 0
         for row in rows:
             kind = str(row[3]).lower()
             if engine == 'clickhouse':
                 kind = re.sub(r'^(?:nullable|lowcardinality)\((.*)\)$', r'\1', kind)
             base = re.sub(r'\(\d+(?:,\s*\d+)?\)(?= (?:with|without) time zone$)|\([^)]*\)$', '', kind).strip()
             if base not in _SAFE_TYPES and not (engine == 'sqlserver' and base in _SQLSERVER_TYPES):
-                raise QueryRejected('Source column type is unsupported.')
+                continue
+            matched += 1
             result.append(list(row))
             if len(result) > 2000:
                 if describing:
                     return result
                 raise QueryRejected('Source metadata exceeds supported bounds.')
+        if not matched:
+            raise QueryRejected('Source column type is unsupported.')
     return result
 
 

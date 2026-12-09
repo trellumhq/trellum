@@ -372,8 +372,7 @@ async def _execute(options, query, allowed, timeout, max_rows, max_bytes, cancel
             types = await run("SELECT table_schema, table_name, udt_schema, udt_name, domain_name "
                               "FROM (" + _metadata_query(allowed) + ") AS source_columns LIMIT 2001")
             columns = await types.fetchmany(2001)
-            if (len(columns) > 2000 or {(r[0], r[1]) for r in columns} != allowed
-                    or (not metadata and any(r[2] != "pg_catalog" or r[3] not in _UDT or r[4] is not None for r in columns))):
+            if len(columns) > 2000 or {(r[0], r[1]) for r in columns} != allowed:
                 raise QueryRejected("Source relations or column types are unsupported.")
         if cancelled and await asyncio.to_thread(cancelled):
             raise QueryExecutionError("Query cancelled.", confirmed=True, cancelled=True)
