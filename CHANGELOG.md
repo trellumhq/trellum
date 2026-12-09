@@ -7,6 +7,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed
+
+- Previous-release schema qualification preserves test class names when replaying JUnit failures.
+
 ## [0.15.0] — 2026-12-08
 
 ### Added
