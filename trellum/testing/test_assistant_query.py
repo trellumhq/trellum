@@ -138,9 +138,13 @@ def test_connection_policy(monkeypatch):
     assert 'statement_timeout=2000' in result['options']
     assert 'search_path=pg_catalog' in result['options']
     assert 'default_transaction_read_only=on' in result['options']
-    assert _connection_options(info | {'host': 'source.example'}, 2)['sslmode'] == 'verify-full'
-    with pytest.raises(QueryRejected, match='verified TLS'):
-        _connection_options(info | {'host': 'source.example', 'sslmode': 'disable'}, 2)
+    assert _connection_options(info | {'host': 'source.example'}, 2)['sslmode'] == 'disable'
+    assert _connection_options(info | {'host': 'source.example', 'tls_mode': 'require'}, 2)['sslmode'] == 'require'
+    assert _connection_options(info | {'host': 'source.example', 'tls_mode': 'verify-full'}, 2)['sslmode'] == 'verify-full'
+    with pytest.raises(QueryRejected, match='TLS mode'):
+        _connection_options(info | {'host': 'source.example', 'tls_mode': 'invalid'}, 2)
+    with pytest.raises(QueryRejected, match='TLS CA certificate'):
+        _connection_options(info | {'host': 'source.example', 'tls_mode': 'verify-full', 'tls_ca_cert': 'not-a-pem'}, 2)
     monkeypatch.setenv('PGOPTIONS', '-c role=postgres')
     with pytest.raises(QueryRejected):
         _connection_options(info, 2)
@@ -183,8 +187,9 @@ def test_hostname_resolution_is_bounded_and_safe(monkeypatch):
     monkeypatch.setattr(subprocess, 'run', resolver)
     assert _resolve_address({'host': '127.0.0.1', 'port': 5432}, 1) == '127.0.0.1'
     resolver.assert_not_called()
-    with pytest.raises(QueryExecutionError, match='^PostgreSQL address resolution failed.$'):
+    with pytest.raises(QueryExecutionError, match='^Could not resolve the PostgreSQL host address.$') as exc_info:
         _resolve_address({'host': 'invalid.example', 'port': 5432}, 1)
+    assert exc_info.value.confirmed is True
     assert resolver.call_args.kwargs['timeout'] == 1
 
 

@@ -71,6 +71,13 @@ function dsPageConfig() {
       if (reference && reference.value) relevant = relevant.filter(function (name) { return name !== 'value'; });
     }
     if (typeSelect.value === 'secret') relevant = relevant.filter(function (name) { return name !== 'secret'; });
+    var tlsMode = form.querySelector('[name="tls_mode"]');
+    var tlsCa = form.querySelector('[name="tls_ca_cert"]');
+    var tlsCaRow = form.querySelector('[data-f="tls_ca_cert"]');
+    var showCa = tlsMode && (tlsMode.value === 'verify-full' || (tlsCa && tlsCa.value.trim() !== '') || (tlsCaRow && tlsCaRow.querySelector('.ui-field-error')));
+    if (relevant.indexOf('tls_ca_cert') !== -1 && !showCa) {
+      relevant = relevant.filter(function (name) { return name !== 'tls_ca_cert'; });
+    }
     document.querySelectorAll('[data-ds-connection-only]').forEach(function (node) { node.hidden = scalar; node.style.display = scalar ? 'none' : ''; });
     var aiSupported = ['postgres', 'http_api', 'file', 'google_sheets', 'onedrive'].indexOf(typeSelect.value) !== -1;
     form.querySelectorAll('[data-ds-ai-discoverable]').forEach(function (row) {
@@ -105,7 +112,7 @@ function dsPageConfig() {
   }
 
   typeSelect.addEventListener('change', applyType);
-  ['secret', 'secret_reference'].forEach(function (name) { var control = form.querySelector('[name="' + name + '"]'); if (control) control.addEventListener('change', applyType); });
+  ['secret', 'secret_reference', 'tls_mode'].forEach(function (name) { var control = form.querySelector('[name="' + name + '"]'); if (control) control.addEventListener('change', applyType); });
   if (pathInput) pathInput.addEventListener('input', applyGitWarning);
   if (uploadBox) uploadBox.addEventListener('change', applyGitWarning);
   form.addEventListener('settings:success', applyType);

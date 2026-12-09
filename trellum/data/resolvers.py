@@ -113,6 +113,7 @@ _ENV_SUFFIXES: dict[str, str] = {
     "CLIENT_SECRET": "client_secret", "SITE_URL": "site_url",
     # File sources, and the plain-HTTP transport flag
     "PATH": "path", "SECURE": "secure",
+    "TLS_MODE": "tls_mode", "TLS_CA_CERT": "tls_ca_cert",
     "NEW_CONNECTION_PER_QUERY": "new_connection_per_query",
     # Read-only HTTP API sources
     "BASE_URL": "base_url", "AUTH_MODE": "auth_mode",

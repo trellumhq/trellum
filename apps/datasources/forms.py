@@ -49,6 +49,27 @@ _CONFIG_FIELDS = [
     ("catalog", forms.CharField(required=False)),
     ("http_path", forms.CharField(required=False, label="HTTP path (Databricks)")),
     ("secure", forms.BooleanField(required=False, label="Use HTTPS")),
+    ("tls_mode", forms.ChoiceField(
+        required=False,
+        label="TLS / SSL mode",
+        choices=[
+            ("disable", "Disabled (no TLS)"),
+            ("require", "Require TLS (no certificate check)"),
+            ("verify-full", "Verify full (TLS + certificate & hostname)"),
+        ],
+        initial="disable",
+        help_text="Applies to both reports and AI chat. Disabled by default.",
+    )),
+    ("tls_ca_cert", forms.CharField(
+        required=False,
+        label="TLS CA certificate (PEM)",
+        widget=forms.Textarea(attrs={
+            "rows": 4,
+            "placeholder": "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----",
+            "spellcheck": "false",
+        }),
+        help_text="Optional custom or internal CA certificate for Verify full mode. Leave blank to use the system trust store.",
+    )),
     ("new_connection_per_query", forms.BooleanField(
         required=False,
         label="Use a new connection for every query",
@@ -345,6 +366,24 @@ class DataSourceForm(forms.Form):
                     normalize_sharepoint_site_ref(site)
                 except TabularRequestRejected as exc:
                     self.add_error("site_url", str(exc))
+        if "tls_mode" in TYPE_FIELDS.get(ds_type or "", []):
+            from trellum.data._tls import DEFAULT_TLS_MODE, normalize_tls_mode, validate_ca_cert
+            if "tls_mode" in self.fields:
+                raw_tls = (cleaned.get("tls_mode") or "").strip()
+                if raw_tls:
+                    try:
+                        cleaned["tls_mode"] = normalize_tls_mode(raw_tls)
+                    except ValueError as exc:
+                        self.add_error("tls_mode", str(exc))
+                else:
+                    cleaned["tls_mode"] = ""
+            if "tls_ca_cert" in self.fields and (cleaned.get("tls_ca_cert") or "").strip():
+                try:
+                    cleaned["tls_ca_cert"] = validate_ca_cert(cleaned.get("tls_ca_cert"))
+                except ValueError as exc:
+                    self.add_error("tls_ca_cert", str(exc))
+            if cleaned.get("tls_mode") == DEFAULT_TLS_MODE and not self.declared_config.get("tls_mode"):
+                cleaned["tls_mode"] = ""
         if scope == "studio" and self.studio is None:
             raise forms.ValidationError("Pick a studio scope from a studio's settings page.")
         # Name unique within the TARGET scope.

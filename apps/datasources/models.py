@@ -38,6 +38,8 @@ ENV_SUFFIXES = {
     "http_path": "HTTP_PATH",
     "access_token": "ACCESS_TOKEN",
     "secure": "SECURE",
+    "tls_mode": "TLS_MODE",
+    "tls_ca_cert": "TLS_CA_CERT",
     "tenant_id": "TENANT_ID",
     "client_id": "CLIENT_ID",
     "client_secret": "CLIENT_SECRET",
@@ -66,6 +68,7 @@ CONFIG_KEYS = {
     "secret", "secret_reference", "mode",
     "host", "port", "database", "path", "upload", "project", "account",
     "warehouse", "schema", "catalog", "http_path", "secure",
+    "tls_mode", "tls_ca_cert",
     "tenant_id", "client_id", "site_url", "credentials_path",
     "ssh_host", "ssh_port", "ssh_user", "ssh_host_key",
     "new_connection_per_query",
@@ -118,14 +121,16 @@ REQUIRED_FIELDS = {
 #:
 #: Ports are left to the framework driver's default when blank (5432, 1433,
 #: 5439, 8080, ...), so no type carries a default port here.
+TLS_FIELDS = ["tls_mode", "tls_ca_cert"]
+
 TYPE_FIELDS = {
-    "postgres": ["host", "port", "database", "user", "password", "new_connection_per_query", *SSH_FIELDS],
-    "mysql": ["host", "port", "database", "user", "password", "new_connection_per_query", *SSH_FIELDS],
-    "vertica": ["host", "port", "database", "user", "password", "new_connection_per_query", *SSH_FIELDS],
-    "clickhouse": ["host", "port", "database", "user", "password", "new_connection_per_query", *SSH_FIELDS],
-    "sqlserver": ["host", "port", "database", "schema", "user", "password", "new_connection_per_query", *SSH_FIELDS],
-    "redshift": ["host", "port", "database", "schema", "user", "password", "new_connection_per_query", *SSH_FIELDS],
-    "trino": ["host", "port", "user", "password", "catalog", "schema", "secure", "new_connection_per_query", *SSH_FIELDS],
+    "postgres": ["host", "port", "database", "user", "password", *TLS_FIELDS, "new_connection_per_query", *SSH_FIELDS],
+    "mysql": ["host", "port", "database", "user", "password", *TLS_FIELDS, "new_connection_per_query", *SSH_FIELDS],
+    "vertica": ["host", "port", "database", "user", "password", *TLS_FIELDS, "new_connection_per_query", *SSH_FIELDS],
+    "clickhouse": ["host", "port", "database", "user", "password", *TLS_FIELDS, "new_connection_per_query", *SSH_FIELDS],
+    "sqlserver": ["host", "port", "database", "schema", "user", "password", *TLS_FIELDS, "new_connection_per_query", *SSH_FIELDS],
+    "redshift": ["host", "port", "database", "schema", "user", "password", *TLS_FIELDS, "new_connection_per_query", *SSH_FIELDS],
+    "trino": ["host", "port", "user", "password", "catalog", "schema", "secure", *TLS_FIELDS, "new_connection_per_query", *SSH_FIELDS],
 
     "databricks": ["host", "http_path", "access_token", "catalog", "schema", "new_connection_per_query"],
     "snowflake": ["account", "warehouse", "schema", "database", "user", "password", "new_connection_per_query"],

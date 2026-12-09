@@ -27,6 +27,13 @@ from sqlglot import exp
 from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
 from sqlglot.optimizer.scope import Scope, traverse_scope
 
+from trellum.data._tls import (
+    ca_cert_temp_file,
+    classify_pre_exec_error,
+    resolve_tls_mode,
+    validate_ca_cert,
+)
+
 
 class QueryRejected(ValueError):
     """A query or source is unsupported; messages contain no supplied values."""
@@ -194,7 +201,7 @@ def validate_query(sql: str, relations: list[str]) -> str:
 
 
 def _connection_options(conn_info, timeout):
-    keys = {"host", "port", "database", "user", "password", "sslmode"}
+    keys = {"host", "port", "database", "user", "password", "sslmode", "tls_mode", "tls_ca_cert"}
     if not isinstance(conn_info, dict) or set(conn_info) - keys:
         raise QueryRejected("Only direct PostgreSQL connections are supported.")
     if any(os.environ.get(key) for key in (
@@ -213,14 +220,10 @@ def _connection_options(conn_info, timeout):
     except (TypeError, ValueError):
         raise QueryRejected("PostgreSQL connection configuration is invalid.") from None
     try:
-        local = ipaddress.ip_address(conn_info["host"]).is_loopback
-    except ValueError:
-        local = conn_info["host"].lower() == "localhost"
-    sslmode = conn_info.get("sslmode", "prefer" if local else "verify-full")
-    if not isinstance(sslmode, str) or sslmode not in {"disable", "prefer", "require", "verify-ca", "verify-full"}:
-        raise QueryRejected("PostgreSQL connection configuration is invalid.")
-    if not local and sslmode != "verify-full":
-        raise QueryRejected("Remote PostgreSQL connections require verified TLS.")
+        sslmode = resolve_tls_mode(conn_info)
+        validate_ca_cert(conn_info.get("tls_ca_cert") or "")
+    except ValueError as exc:
+        raise QueryRejected(str(exc)) from None
     milliseconds = max(1, int(timeout * 1000))
     return dict(host=conn_info["host"], port=port, dbname=conn_info["database"],
                 user=conn_info["user"], password=conn_info["password"], sslmode=sslmode,
@@ -256,7 +259,7 @@ def _resolve_address(options, timeout):
         ipaddress.ip_address(address)
         return address
     except Exception:
-        raise QueryExecutionError("PostgreSQL address resolution failed.") from None
+        raise QueryExecutionError("Could not resolve the PostgreSQL host address.", confirmed=True) from None
 
 
 def _metadata_query(allowed):
@@ -337,7 +340,10 @@ async def _execute(options, query, allowed, timeout, max_rows, max_bytes, cancel
         raise QueryRejected("Bounded PostgreSQL cancellation is unavailable.")
     deadline = time.monotonic() + timeout
     started = time.monotonic()
-    conn = await asyncio.wait_for(psycopg.AsyncConnection.connect(**options), min(timeout, 10))
+    try:
+        conn = await asyncio.wait_for(psycopg.AsyncConnection.connect(**options), min(timeout, 10))
+    except Exception as exc:
+        raise QueryExecutionError(classify_pre_exec_error(exc, "postgres"), confirmed=True) from None
     try:
         async def run(statement, params=None):
             return await _watch(conn, conn.execute(statement, params), deadline, cancelled)
@@ -448,9 +454,13 @@ def _dispatch(conn_info, query, allowed, *, timeout_seconds=10, max_rows=200,
     else:
         raise QueryRejected("Query execution requires a synchronous worker.")
     options["hostaddr"] = _resolve_address(options, timeout_seconds)
+    ca_cert = str(conn_info.get("tls_ca_cert") or "") if options["sslmode"] == "verify-full" else ""
     try:
-        return asyncio.run(_execute(options, query, allowed, timeout_seconds, max_rows,
-                                    max_bytes, cancelled, on_started, metadata))
+        with ca_cert_temp_file(ca_cert) as ca_path:
+            if ca_path:
+                options["sslrootcert"] = ca_path
+            return asyncio.run(_execute(options, query, allowed, timeout_seconds, max_rows,
+                                        max_bytes, cancelled, on_started, metadata))
     except (QueryRejected, QueryExecutionError):
         raise
     except Exception as exc:

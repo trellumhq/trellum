@@ -37,7 +37,7 @@ def consume(session, *, actor, studio, query_id, provider_identity):
     pending = session.state.get("_source_pending") or {}
     if not pending.get("server_owned"):
         return resume(session, actor=actor, studio=studio, query_id=query_id)
-    job = SourceQuery.objects.only("state", "finished_at", "cancel_requested", "chat_resume_at").get(
+    job = SourceQuery.objects.only("state", "message", "finished_at", "cancel_requested", "chat_resume_at").get(
         pk=query_id, session=session, user=actor, studio=studio, org_id=studio.org_id,
     )
     if not job.chat_resume_at or session.state.get("_source_provider_identity") != provider_identity:
@@ -47,7 +47,7 @@ def consume(session, *, actor, studio, query_id, provider_identity):
     if job.cancel_requested or job.state == SourceQuery.CANCELLED:
         raise Discard(CANCELLED)
     if job.state == SourceQuery.UNCONFIRMED:
-        raise Discard(source_queries.MSG_UNCONFIRMED)
+        raise Discard(job.message or source_queries.MSG_UNCONFIRMED)
     if not job.finished_at or job.finished_at <= timezone.now() - source_queries.ACCEPTED_TTL:
         raise Discard(EXPIRED)
     if not resume(session, actor=actor, studio=studio, query_id=query_id):

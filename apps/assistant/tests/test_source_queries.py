@@ -422,3 +422,22 @@ def test_finish_truncates_overlong_message(source_context, executor):
     assert job.state == Job.FAILED
     assert len(job.message) == 200
     assert job.result == {}
+
+
+def test_source_query_failure_logs_safe_warning_without_secrets(source_context, executor, caplog):
+    import logging
+
+    job, _ = admit(source_context)
+    executor.execute_query.side_effect = RuntimeError("password=top-secret-value SELECT * FROM private")
+    with caplog.at_level(logging.WARNING, logger="apps.assistant.source_queries"):
+        assert service.process_next(worker_id="worker") is True
+    job.refresh_from_db()
+    assert job.state == Job.UNCONFIRMED
+    assert job.message == service.MSG_FAILED
+    warnings = [r.getMessage() for r in caplog.records if "source_query failed" in r.getMessage()]
+    assert len(warnings) == 1
+    assert f"query_id={job.pk}" in warnings[0]
+    assert "engine=postgres" in warnings[0]
+    assert "error_class=RuntimeError" in warnings[0]
+    assert "top-secret-value" not in warnings[0]
+    assert "SELECT *" not in warnings[0]

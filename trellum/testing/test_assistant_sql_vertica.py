@@ -15,7 +15,7 @@ def test_vertica_installed_driver_loads_trusted_roots():
 
     connection = Connection.__new__(Connection)
     connection.options = adapter.connection_options(
-        dict(host='warehouse.example', database='reports', user='reader', password='hidden'), 1,
+        dict(host='warehouse.example', database='reports', user='reader', password='hidden', tls_mode='verify-full'), 1,
     )
     connection._logger = logging.getLogger('test-vertica-trust')
     context, required = connection._generate_ssl_context()
@@ -26,14 +26,44 @@ def test_vertica_installed_driver_loads_trusted_roots():
 
 def test_vertica_verified_explicit_options():
     info = dict(host='warehouse.example', database='reports', user='reader', password='hidden')
-    opts = adapter.connection_options(info, 1)
+    # Default is disable (matching the portal report driver).
+    default_opts = adapter.connection_options(info, 1)
+    assert default_opts['tlsmode'] == 'disable' and 'ssl' not in default_opts
+    assert default_opts['disable_copy_local'] is True
+    assert default_opts['use_prepared_statements'] is True and not default_opts['connection_load_balance']
+    assert default_opts['connection_timeout'] == 1 and default_opts['log_path'] == ''
+
+    # Require mode uses TLS without certificate verification.
+    req_opts = adapter.connection_options(dict(info, tls_mode='require'), 1)
+    assert 'tlsmode' not in req_opts
+    assert not req_opts['ssl'].check_hostname and req_opts['ssl'].verify_mode == ssl.CERT_NONE
+
+    # Verify-full uses verified TLS with hostname check.
+    opts = adapter.connection_options(dict(info, tls_mode='verify-full'), 1)
     assert 'tlsmode' not in opts and opts['disable_copy_local'] is True
     assert opts['ssl'].check_hostname and opts['ssl'].verify_mode == ssl.CERT_REQUIRED
-    assert opts['use_prepared_statements'] is True and not opts['connection_load_balance']
-    assert opts['connection_timeout'] == 1 and opts['log_path'] == ''
-    for key, value in [('tlsmode','disable'),('dsn','secret'),('host','host/path'),('user','')]:
+
+    for key, value in [('tls_mode', 'bogus'), ('tls_ca_cert', 'not-a-pem'), ('dsn', 'secret'), ('host', 'host/path'), ('user', '')]:
         with pytest.raises(QueryRejected):
-            adapter.connection_options(dict(info, **{key:value}), 1)
+            adapter.connection_options(dict(info, **{key: value}), 1)
+
+
+def test_vertica_pre_execution_connect_error_is_confirmed(monkeypatch):
+    def fail_connect(**kw):
+        raise ssl.SSLCertVerificationError(1, 'certificate verify failed')
+
+    monkeypatch.setitem(sys.modules, 'vertica_python', types.SimpleNamespace(
+        connect=fail_connect,
+        errors=types.SimpleNamespace(QueryError=RuntimeError, QueryCanceled=InterruptedError),
+    ))
+    req = dict(
+        conn_info=dict(host='warehouse.example', database='reports', user='reader', password='hidden', tls_mode='verify-full'),
+        query=None, relations=['main.sales'], timeout_seconds=5, max_rows=10, max_bytes=4096,
+        _cancelled=lambda: False,
+    )
+    with pytest.raises(QueryExecutionError, match='TLS certificate verification failed') as exc_info:
+        adapter.run(req, lambda: pytest.fail('ready must not be called'))
+    assert exc_info.value.confirmed is True
 
 
 class Cursor:

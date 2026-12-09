@@ -15,7 +15,11 @@ class MySQLDriver:
 
     def connect(self, conn_info: dict) -> Any:
         import pymysql
-        return pymysql.connect(
+
+        from trellum.data._tls import build_ssl_context, resolve_tls_mode
+
+        tls_mode = resolve_tls_mode(conn_info)
+        kwargs: dict[str, Any] = dict(
             host=conn_info["host"],
             port=conn_info.get("port", self.default_port),
             database=conn_info.get("database"),
@@ -23,6 +27,10 @@ class MySQLDriver:
             password=conn_info["password"],
             cursorclass=pymysql.cursors.DictCursor,
         )
+        ssl_ctx = build_ssl_context(tls_mode, str(conn_info.get("tls_ca_cert") or ""))
+        if ssl_ctx is not None:
+            kwargs["ssl"] = ssl_ctx
+        return pymysql.connect(**kwargs)
 
 
 register_driver("mysql", MySQLDriver())

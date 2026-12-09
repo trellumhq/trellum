@@ -165,7 +165,9 @@ def test_real_sdk_options_boundary_and_authority_ack(monkeypatch, engine):
     def ready():
         assert not any(user_query(sql) for sql in cursor.statements)
         assert cursor.statements  # setup/permission/column probes precede authority ACK
-    result = remote.run(request(engine), ready)
+    req = request(engine)
+    req['conn_info'] = dict(req['conn_info'], tls_mode='verify-full')
+    result = remote.run(req, ready)
     assert result['rows'] == [['12.34']]
     assert conn.closed
     assert options.get('password', options.get('access_token', 'secret')) == 'secret'
@@ -489,9 +491,55 @@ def test_mysql_tls_downgrade_refused_before_authentication(monkeypatch):
     conn, _ = install(monkeypatch, 'mysql', cursor)
     conn.server_capabilities = 0
     conn._request_authentication = lambda: pytest.fail('plaintext authentication')
-    with pytest.raises(QueryRejected, match='verified TLS'):
-        remote.run(request('mysql'), lambda: pytest.fail('authority'))
+    req = request('mysql')
+    req['conn_info'] = dict(req['conn_info'], tls_mode='verify-full')
+    with pytest.raises(QueryRejected, match='must support TLS'):
+        remote.run(req, lambda: pytest.fail('authority'))
     assert not cursor.statements
+
+
+@pytest.mark.parametrize('engine', ['mysql', 'clickhouse', 'sqlserver', 'redshift', 'trino'])
+def test_network_sql_defaults_to_tls_disabled_and_supports_require(monkeypatch, engine):
+    cursor = Cursor(engine)
+    _, options = install(monkeypatch, engine, cursor)
+    result = remote.run(request(engine), lambda: None)
+    assert result['rows'] == [['12.34']]
+    if engine == 'mysql':
+        assert 'ssl' not in options
+    elif engine == 'clickhouse':
+        assert options['secure'] is False
+    elif engine == 'sqlserver':
+        assert 'Encrypt=no;' in options['args'][0]
+    elif engine == 'redshift':
+        assert options['sslmode'] == 'disable'
+    elif engine == 'trino':
+        assert options['http_scheme'] == 'http'
+
+    cursor2 = Cursor(engine)
+    _, opts_req = install(monkeypatch, engine, cursor2)
+    req2 = request(engine)
+    req2['conn_info'] = dict(req2['conn_info'], tls_mode='require')
+    remote.run(req2, lambda: None)
+    if engine == 'mysql':
+        assert 'ssl' in opts_req and 'ssl_verify_cert' not in opts_req
+    elif engine == 'clickhouse':
+        assert opts_req['secure'] is True and opts_req['verify'] is False
+    elif engine == 'sqlserver':
+        assert 'Encrypt=yes;TrustServerCertificate=yes;' in opts_req['args'][0]
+    elif engine == 'redshift':
+        assert opts_req['sslmode'] == 'require'
+    elif engine == 'trino':
+        assert opts_req['http_scheme'] == 'https' and opts_req['verify'] is False
+
+
+def test_remote_pre_execution_connect_failure_is_confirmed(monkeypatch):
+    def fail_connect(*args, **kwargs):
+        raise ConnectionRefusedError('connection refused')
+
+    monkeypatch.setattr(remote, '_connect', fail_connect)
+    with pytest.raises(QueryExecutionError, match='Connection refused') as exc_info:
+        remote.run(request('redshift'), lambda: pytest.fail('ready must not be called'))
+    assert exc_info.value.confirmed is True
 
 
 @pytest.mark.parametrize('engine', ENGINES)
