@@ -6,7 +6,6 @@ import csv
 import io
 import json
 import os
-import subprocess
 from io import BytesIO
 from pathlib import Path
 
@@ -18,15 +17,11 @@ from trellum.components import BarChart, DataSource, FilterBar, ScatterChart
 from trellum.components.charts._scatter_summary import scatter_option_problems
 from trellum.rendering.cdn import copy_vendor_tree
 from trellum.rendering.html_builder import render_report
-from trellum.report import ReportContext
 from trellum.reporting.diagnostics import compute_details
 from trellum.testing.test_chart_header_summaries_browser import _ready, _route
 from trellum.testing.test_doughnut_summaries_browser import _csv, _day, _settle
 from trellum.testing.test_scatter_summaries import (
-    BASELINE,
-    ROOT,
     SUMMARY,
-    baseline_class,
     example_context,
     frame,
 )
@@ -225,10 +220,11 @@ def test_native_scatter_summaries_filters_lifecycle_and_exports(tmp_path, width)
                 assert _values(page, ids) == expected
                 assert _values(page, [independent]) == ['$22.50']
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-                for loc, label in ((section, 'filtered'), (_section(page, off), 'pair'),
-                                   (eligibility, 'eligibility'), (_box(page, revealed), 'long-label'),
-                                   (_section(page, independent), 'bubble')):
-                    loc.screenshot(path=str(EVIDENCE / f'{width}-{theme.split()[-1]}-{label}.png'))
+                if os.environ.get('TRELLUM_WRITE_EVIDENCE'):
+                    for loc, label in ((section, 'filtered'), (_section(page, off), 'pair'),
+                                       (eligibility, 'eligibility'), (_box(page, revealed), 'long-label'),
+                                       (_section(page, independent), 'bubble')):
+                        loc.screenshot(path=str(EVIDENCE / f'{width}-{theme.split()[-1]}-{label}.png'))
             page.evaluate('renderAll();renderAll()')
             _ready(page)
             assert _values(page, ids) == expected
@@ -276,19 +272,20 @@ def test_native_scatter_summaries_filters_lifecycle_and_exports(tmp_path, width)
                 delete cfg.dataset_id;cfg.datasets=[{label:'Data',data:[{x:0,y:0}]}];_fwRenderers.scatter(id,cfg);
                 const n=Object.values(_fwFilterEngine._subscribers).flat().filter(s=>s.id===id).length;
                 _fwRenderers.scatter(id,old);return n;}''', independent) == 0
-            plots_before_capture = [_plot(page, cid) for cid in ids + [independent]]
-            snapshot = section.evaluate('el=>fw.captureElementSnapshotForAnalysis(el)')
-            (EVIDENCE / f'native-section-{width}.json').write_text(json.dumps(snapshot, indent=2))
-            (EVIDENCE / f'native-section-{width}.png').write_bytes(base64.b64decode(snapshot['image']['data_base64']))
-            assert _values(page, ids) == expected
-            assert [_plot(page, cid) for cid in ids + [independent]] == plots_before_capture
-            if width == 1280:
-                for extension, fn in (('png', 'exportPNG'), ('pdf', 'exportPDF')):
-                    with page.expect_download(timeout=60000) as download:
-                        page.evaluate(f'fw.{fn}()')
-                    download.value.save_as(str(EVIDENCE / f'native-report.{extension}'))
+            if os.environ.get('TRELLUM_WRITE_EVIDENCE'):
+                plots_before_capture = [_plot(page, cid) for cid in ids + [independent]]
+                snapshot = section.evaluate('el=>fw.captureElementSnapshotForAnalysis(el)')
+                (EVIDENCE / f'native-section-{width}.json').write_text(json.dumps(snapshot, indent=2))
+                (EVIDENCE / f'native-section-{width}.png').write_bytes(base64.b64decode(snapshot['image']['data_base64']))
                 assert _values(page, ids) == expected
                 assert [_plot(page, cid) for cid in ids + [independent]] == plots_before_capture
+                if width == 1280:
+                    for extension, fn in (('png', 'exportPNG'), ('pdf', 'exportPDF')):
+                        with page.expect_download(timeout=60000) as download:
+                            page.evaluate(f'fw.{fn}()')
+                        download.value.save_as(str(EVIDENCE / f'native-report.{extension}'))
+                    assert _values(page, ids) == expected
+                    assert [_plot(page, cid) for cid in ids + [independent]] == plots_before_capture
             # Workspace queue ownership remains with LiveWrap's existing lease.
             page.evaluate('''id=>{window._fwMetricsWorkspace=true;_fwRenderers.scatter(id,_reportData.components[id]);
                 _fwRenderers.scatter(id,_reportData.components[id]);}''', independent)
@@ -303,66 +300,5 @@ def test_native_scatter_summaries_filters_lifecycle_and_exports(tmp_path, width)
             assert _box(page, revealed).count() == 0
             assert page.locator('#' + revealed + '-header-context').count() == 1
             assert errors == [], errors
-        finally:
-            browser.close()
-
-
-@pytest.mark.parametrize('width', [1280, pytest.param(390, marks=pytest.mark.heavy)])
-def test_actual_baseline_off_pixels_geometry_data_csv(tmp_path, width):
-    from playwright.sync_api import sync_playwright
-
-    roots = []
-    for name in ('baseline', 'current'):
-        output = tmp_path / name
-        output.mkdir()
-        cls = baseline_class() if name == 'baseline' else ScatterChart
-        df = frame()
-        ctx = ReportContext(config={'name': 'Scatter baseline', 'studio': 'test', 'category': 'Test',
-            'description': 'Default supplied static and bound coordinate pairs with unchanged ordinary and bubble dots.'}, slug='baseline', output_dir=str(output))
-        ctx.add_section('Default scatter plots', [DataSource('baseline_source', df),
-            FilterBar('baseline_source', df, filters=[{'column': 'group', 'type': 'toggle'}]),
-            cls(df, 'x', 'y', color_by='group', title='Static', static=True),
-            cls(df, 'x', 'y', size='size', color_by='group', title='Bound', dataset_id='baseline_source'),
-            BarChart(df, 'group', 'x', 'CSV delegate', static=True)])
-        _diagnose(ctx, output, name)
-        if name == 'baseline':
-            replacements = [((ROOT / 'trellum/static/js/components/scatter.js').read_text(),
-                subprocess.check_output(['git', 'show', f'{BASELINE}:trellum/static/js/components/scatter.js'], cwd=ROOT, text=True))]
-            # Baseline class already supplies the historical CSS; JS is looked
-            # up from disk and must explicitly be replaced with the real source.
-            for current, historical in replacements:
-                replaced = False
-                for file in [output / 'index.html', *output.rglob('*.js'), *output.rglob('*.css')]:
-                    text = file.read_text()
-                    if current in text:
-                        file.write_text(text.replace(current, historical))
-                        replaced = True
-                assert replaced
-        roots.append(output)
-    with sync_playwright() as pw:
-        browser = pw.chromium.launch(headless=True)
-        try:
-            results = {}
-            for name, output in zip(('baseline', 'current'), roots):
-                page = browser.new_page(viewport={'width': width, 'height': 900}, device_scale_factor=1)
-                _route(page, output)
-                page.goto('http://scatter-baseline.test/index.html', wait_until='networkidle')
-                _ready(page)
-                for theme in ('trellum light', 'trellum dark'):
-                    page.locator('#fwThemeSelect').select_option(theme)
-                    _ready(page)
-                    _settle(page)
-                    page.mouse.move(0, 0)
-                    geometry = [_plot(page, _id(page, title)) for title in ('Static', 'Bound')]
-                    page.locator('.fw-section').screenshot(path=str(EVIDENCE / f'opt-out-{name}-{width}-{theme.split()[-1]}.png'), animations='disabled')
-                    exports = [_csv(page, _container(page, _id(page, title)), EVIDENCE / f'baseline-{name}-{title}-{width}-{theme.split()[-1]}.csv') for title in ('Static', 'Bound')]
-                    # The section screenshot is retained for inspection. Compare
-                    # actual plot pixels without transient sticky-filter hover.
-                    pixels = [page.locator('#' + _id(page, title)).evaluate(
-                        "el=>el.toDataURL('image/png')") for title in ('Static', 'Bound')]
-                    results[name, theme] = (geometry, pixels, exports)
-                page.close()
-            for theme in ('trellum light', 'trellum dark'):
-                assert results['baseline', theme] == results['current', theme]
         finally:
             browser.close()

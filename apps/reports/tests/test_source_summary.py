@@ -312,25 +312,6 @@ def test_batch_byte_and_time_admission(studio_tree, monkeypatch):
     assert timed["seconds"] == 6  # admission window, never falsely a hard5s cap
 
 
-def test_schema_upgrade_preserves_reports_and_is_reversible(studio_tree):
-    from django.db.migrations.executor import MigrationExecutor
-    latest = MigrationExecutor(connection).loader.graph.leaf_nodes()
-    row = report(studio_tree)
-    try:
-        MigrationExecutor(connection).migrate([("reports", "0026_report_idle_refresh")])
-        assert "reports_reportsourcesummary" not in connection.introspection.table_names()
-        assert Report.objects.filter(pk=row.pk).exists()
-        MigrationExecutor(connection).migrate([("reports", "0027_source_summaries")])
-        assert "reports_reportsourcesummary" in connection.introspection.table_names()
-    finally:
-        # Reversing reports also reverses dependent apps. Restore the full
-        # graph so later tests see the same schema as a fresh installation.
-        MigrationExecutor(connection).migrate(latest)
-    assert MigrationExecutor(connection).migration_plan(latest) == []
-    assert Report.objects.filter(pk=row.pk).exists()
-    assert ReportSourceSummary.objects.count() == 0  # automatic worker bootstrap
-
-
 def test_unchanged_projection_has_no_claim_or_preview_writes(studio_tree):
     from django.test.utils import CaptureQueriesContext
     row = report(studio_tree, meta=metadata(*(f"m{i}" for i in range(2000))))

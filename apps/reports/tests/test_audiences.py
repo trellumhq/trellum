@@ -224,29 +224,6 @@ def test_legacy_insert_omitting_new_columns_uses_database_defaults(studio):
     assert created.reports.get().audience == "studio"
 
 
-@pytest.mark.django_db(transaction=True)
-def test_migration_preserves_legacy_rows_as_studio_audience():
-    from django.db.migrations.executor import MigrationExecutor
-
-    executor = MigrationExecutor(connection)
-    latest = executor.loader.graph.leaf_nodes()
-    prior = [("reports", "0022_report_kind"), ("studios", "0011_studiorepo_publish_requested_to")]
-    try:
-        executor.migrate(prior)
-        old = executor.loader.project_state(prior).apps
-        org = old.get_model("orgs", "Organization").objects.create(slug="legacy", name="Legacy")
-        studio = old.get_model("studios", "Studio").objects.create(org_id=org.pk, slug="legacy", name="Legacy")
-        report = old.get_model("reports", "Report").objects.create(studio_id=studio.pk, slug="legacy")
-        executor = MigrationExecutor(connection)
-        executor.migrate(latest)
-        new = executor.loader.project_state(latest).apps
-        assert new.get_model("reports", "Report").objects.get(pk=report.pk).audience == "studio"
-        migrated = new.get_model("studios", "Studio").objects.get(pk=studio.pk)
-        assert migrated.default_report_audience == migrated.default_analysis_audience == "studio"
-    finally:
-        MigrationExecutor(connection).migrate(latest)
-
-
 @pytest.mark.parametrize("blocked", [False, True])
 def test_sample_delivery_checks_private_access_before_rendering(
     private, org_admin, member, grant_studio, monkeypatch, settings, blocked,

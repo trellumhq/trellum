@@ -147,7 +147,7 @@ def _login(monkeypatch, status, body):
 
     def connect(**kwargs):
         # Only the destination changes; every option comes from the driver.
-        return real_connect(host="127.0.0.1", port=port, protocol="http", login_timeout=20, **kwargs)
+        return real_connect(host="127.0.0.1", port=port, protocol="http", login_timeout=2, **kwargs)
 
     monkeypatch.setattr(snowflake_connector, "connect", connect)
     try:

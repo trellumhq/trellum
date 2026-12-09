@@ -28,7 +28,7 @@ import sqlite3
 import tempfile
 import threading
 import time
-from http.server import HTTPServer, SimpleHTTPRequestHandler
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
@@ -676,7 +676,7 @@ class _LiveStubServer:
                 inner.end_headers()
                 inner.wfile.write(payload)
 
-        self.server = HTTPServer(("", self.port), Handler)
+        self.server = ThreadingHTTPServer(("", self.port), Handler)
         self.thread = threading.Thread(target=self.server.serve_forever,
                                        daemon=True)
         self.thread.start()

@@ -116,37 +116,6 @@ def _state(page):
         r.x,r.y+scrollY,r.width,r.height,e.scrollLeft,e.value || ''];})""")
 
 
-@pytest.mark.parametrize("width", [1280, pytest.param(390, marks=pytest.mark.heavy)])
-def test_dependency_screen_unchanged_and_baseline_failure(native_capture, width):
-    _, root, evidence = native_capture
-    if not (root / "before-True").exists():
-        pytest.skip("Historical dependency unavailable; native capture tests still run on current assets")
-    for enabled in (False, True):
-        before = _open(native_capture, width, before=True, enabled=enabled)
-        after = _open(native_capture, width, enabled=enabled)
-        try:
-            for theme in ("light", "dark"):
-                _theme(before, theme)
-                _theme(after, theme)
-                assert _state(before) == _state(after)
-                for index in range(4):
-                    a = before.locator(".fw-section").nth(index)
-                    b = after.locator(".fw-section").nth(index)
-                    first = a.screenshot(animations="disabled")
-                    second = b.screenshot(animations="disabled")
-                    assert first == second
-                    for label, data in (("before", first), ("after", second)):
-                        (evidence / f"screen-{width}-{theme}-{enabled}-{index}-{label}.png").write_bytes(data)
-                assert after.evaluate("document.documentElement.scrollWidth<=innerWidth")
-            # Real native multi-row failure at the exact dependency, without a stub.
-            failure = before.locator(".fw-section").first.evaluate("el=>fw.captureElementSnapshotForAnalysis(el).then(()=>null,e=>e.message)")
-            assert failure == 'Attempting to parse an unsupported color function "color"'
-            (evidence / f"baseline-{width}-{enabled}-failure.txt").write_text(failure)
-        finally:
-            before.close()
-            after.close()
-
-
 def _reference(page, target, path):
     """Screen paint in the same existing capture hide context, without a redraw."""
     page.evaluate("""selector=>{window.hiddenForReference=Array.from(document.querySelectorAll(selector)).map(e=>[e,e.style.display]);

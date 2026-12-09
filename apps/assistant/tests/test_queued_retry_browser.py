@@ -15,7 +15,10 @@ from apps.orgs.models import OrgAssistantConfig
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("new_draft", ["A new question about audience", ""], ids=["typed", "reply-only"])
+@pytest.mark.parametrize("new_draft", [
+    pytest.param("A new question about audience", id="typed"),
+    pytest.param("", id="reply-only", marks=pytest.mark.heavy),
+])
 def test_queued_retry_retains_report_revision_and_new_draft(
     author_workspace_browser, fast_renderer, monkeypatch, fake_llm, new_draft,
 ):
@@ -128,7 +131,11 @@ def test_queued_retry_retains_report_revision_and_new_draft(
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("status", [500, 502, 504])
+@pytest.mark.parametrize("status", [
+    pytest.param(504),
+    pytest.param(500, marks=pytest.mark.heavy),
+    pytest.param(502, marks=pytest.mark.heavy),
+])
 def test_uncertain_gateway_failure_does_not_offer_message_retry(author_workspace_browser, status):
     page, base, chat, _, errors = author_workspace_browser
     page.goto(base + f"/chat?conversation={chat.pk}")

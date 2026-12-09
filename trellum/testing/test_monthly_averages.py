@@ -211,18 +211,25 @@ def test_static_raw_input_evidence_preserves_plot_and_dataframe(cls):
     pd.testing.assert_frame_equal(df, before)
 
 
-@pytest.fixture
-def runtime_page():
+@pytest.fixture(scope='module')
+def _module_browser():
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
-        page = browser.new_page()
-        page.set_content('<html><body></body></html>')
-        for name in ['month_context', 'filter_engine', 'monthly_averages']:
-            page.add_script_tag(content=load_js('runtime/' + name + '.js'))
-        yield page
+        yield browser
         browser.close()
+
+
+@pytest.fixture(scope='module')
+def runtime_page(_module_browser):
+    context = _module_browser.new_context()
+    page = context.new_page()
+    page.set_content('<html><body></body></html>')
+    for name in ['month_context', 'filter_engine', 'monthly_averages']:
+        page.add_script_tag(content=load_js('runtime/' + name + '.js'))
+    yield page
+    context.close()
 
 
 def compute(
@@ -608,19 +615,18 @@ STATE = '''id=>{const c=window._chartInstances[id];return JSON.parse(JSON.string
  scales:Object.fromEntries(Object.entries(c.scales).map(([k,s])=>[k,{min:s.min,max:s.max,ticks:s.ticks.map(t=>t.label)}]))}));}'''
 
 
-def _browser(tmp_path, width):
+def _browser(tmp_path, width, browser):
     from PIL import Image, ImageChops
-    from playwright.sync_api import sync_playwright
 
     current, baseline = tmp_path / 'current', tmp_path / 'baseline'
     _build(current)
     _build(baseline, baseline=True)
     evidence = Path(os.environ.get('TRELLUM_MONTHLY_EVIDENCE', str(tmp_path / 'evidence')))
     evidence.mkdir(parents=True, exist_ok=True)
-    with sync_playwright() as pw:
-        browser = pw.chromium.launch(headless=True)
-        page = browser.new_page(viewport={'width': width, 'height': 900}, device_scale_factor=1)
-        old = browser.new_page(viewport={'width': width, 'height': 900}, device_scale_factor=1)
+    context = browser.new_context(viewport={'width': width, 'height': 900}, device_scale_factor=1)
+    try:
+        page = context.new_page()
+        old = context.new_page()
         errors = []
         page.on('pageerror', lambda error: errors.append(str(error)))
         _open(page, current)
@@ -1008,13 +1014,14 @@ def _browser(tmp_path, width):
                 indent=2,
             )
         )
-        browser.close()
+    finally:
+        context.close()
 
 
-def test_monthly_averages_chromium_desktop(tmp_path):
-    _browser(tmp_path, 1365)
+def test_monthly_averages_chromium_desktop(tmp_path, _module_browser):
+    _browser(tmp_path, 1365, _module_browser)
 
 
 @pytest.mark.heavy
-def test_monthly_averages_chromium_phone(tmp_path):
-    _browser(tmp_path, 390)
+def test_monthly_averages_chromium_phone(tmp_path, _module_browser):
+    _browser(tmp_path, 390, _module_browser)

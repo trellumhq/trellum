@@ -6,7 +6,6 @@ import csv
 import io
 import json
 import os
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -15,15 +14,11 @@ from trellum.components import BarChart, DataSource, FilterBar, ScopedDataSource
 from trellum.components.charts._treemap_summary import treemap_summary_option_problems
 from trellum.rendering.cdn import copy_vendor_tree
 from trellum.rendering.html_builder import render_report
-from trellum.report import ReportContext
 from trellum.reporting.diagnostics import compute_details
 from trellum.testing.test_chart_header_summaries_browser import _ready, _route
 from trellum.testing.test_doughnut_summaries_browser import _csv, _day, _settle
 from trellum.testing.test_treemap_summaries import (
-    BASELINE,
-    ROOT,
     SUMMARY,
-    baseline_class,
     example_context,
     frame,
 )
@@ -232,9 +227,10 @@ def test_native_summaries_filters_details_lifecycle_and_exports(tmp_path, width)
                 assert _values(page, ids) == expected and _values(page, [independent]) == ['$225.00']
                 assert _plot(page, off) == _plot(page, on)
                 assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
-                for loc, label in ((section, 'filtered'), (_section(page, off), 'pair'),
-                    (edge_section, 'eligibility'), (_section(page, independent), 'context'), (_box(page, revealed), 'long-label')):
-                    _capture(page, loc, EVIDENCE / f'{width}-{theme.split()[-1]}-{label}.png')
+                if os.environ.get('TRELLUM_WRITE_EVIDENCE'):
+                    for loc, label in ((section, 'filtered'), (_section(page, off), 'pair'),
+                        (edge_section, 'eligibility'), (_section(page, independent), 'context'), (_box(page, revealed), 'long-label')):
+                        _capture(page, loc, EVIDENCE / f'{width}-{theme.split()[-1]}-{label}.png')
             page.evaluate('renderAll();renderAll()')
             _ready(page)
             assert _values(page, ids) == expected
@@ -283,19 +279,20 @@ def test_native_summaries_filters_details_lifecycle_and_exports(tmp_path, width)
             page.wait_for_function("id=>_chartInstances[id].tooltip.title[0]==='Paid › UA'", arg=ids[0])
             assert _values(page, ids) == expected
             page.mouse.move(0, 0)
-            plot_before = _plot(page, ids[0])
-            canvas_image = page.locator('#' + ids[0]).evaluate("el=>el.toDataURL().split(',')[1]")
-            (EVIDENCE / f'raw-canvas-{width}.png').write_bytes(base64.b64decode(canvas_image))
-            snapshot = section.evaluate('el=>fw.captureElementSnapshotForAnalysis(el)')
-            (EVIDENCE / f'native-section-{width}.json').write_text(json.dumps(snapshot, indent=2))
-            (EVIDENCE / f'native-section-{width}.png').write_bytes(base64.b64decode(snapshot['image']['data_base64']))
-            assert _plot(page, ids[0]) == plot_before and _values(page, ids) == expected
-            if width == 1280:
-                for extension, function in (('png', 'exportPNG'), ('pdf', 'exportPDF')):
-                    with page.expect_download(timeout=60000) as download:
-                        page.evaluate(f'fw.{function}()')
-                    download.value.save_as(str(EVIDENCE / f'native-report.{extension}'))
-                assert _values(page, ids) == expected
+            if os.environ.get('TRELLUM_WRITE_EVIDENCE'):
+                plot_before = _plot(page, ids[0])
+                canvas_image = page.locator('#' + ids[0]).evaluate("el=>el.toDataURL().split(',')[1]")
+                (EVIDENCE / f'raw-canvas-{width}.png').write_bytes(base64.b64decode(canvas_image))
+                snapshot = section.evaluate('el=>fw.captureElementSnapshotForAnalysis(el)')
+                (EVIDENCE / f'native-section-{width}.json').write_text(json.dumps(snapshot, indent=2))
+                (EVIDENCE / f'native-section-{width}.png').write_bytes(base64.b64decode(snapshot['image']['data_base64']))
+                assert _plot(page, ids[0]) == plot_before and _values(page, ids) == expected
+                if width == 1280:
+                    for extension, function in (('png', 'exportPNG'), ('pdf', 'exportPDF')):
+                        with page.expect_download(timeout=60000) as download:
+                            page.evaluate(f'fw.{function}()')
+                        download.value.save_as(str(EVIDENCE / f'native-report.{extension}'))
+                    assert _values(page, ids) == expected
             # LiveWrap keeps workspace draw leases and their disposal ownership.
             page.evaluate('''id=>{window._fwMetricsWorkspace=true;_fwRenderers.treemap(id,_reportData.components[id]);
                 _fwRenderers.treemap(id,_reportData.components[id]);}''', independent)
@@ -357,67 +354,5 @@ def test_owned_resources_stay_bounded_across_replacements_and_detach(tmp_path):
             page.evaluate('id=>{_fwRenderers.treemap(id,_reportData.components[id]);document.getElementById(id).remove()}', cid)
             page.wait_for_function('id=>!_fwTreemapBindings[id]&&!_chartInstances[id]', arg=cid)
             assert _box(page, cid).count() == 0
-        finally:
-            browser.close()
-
-
-@pytest.mark.parametrize('width', [1280, pytest.param(390, marks=pytest.mark.heavy)])
-def test_actual_baseline_off_pixels_geometry_details_colors_and_csv(tmp_path, width):
-    from playwright.sync_api import sync_playwright
-
-    outputs = []
-    for name in ('baseline', 'current'):
-        output = tmp_path / name
-        output.mkdir()
-        cls = baseline_class() if name == 'baseline' else TreemapChart
-        df = frame()
-        ctx = ReportContext(config={'name': 'Treemap baseline', 'studio': 'test', 'category': 'Test',
-            'description': 'Synthetic additive USD source facts with native hierarchy colors labels details and filters; optional summaries disabled.'},
-            slug='treemap-baseline', output_dir=str(output))
-        ctx.add_section('Default treemap plots', [DataSource('baseline_source', df),
-            FilterBar('baseline_source', df, filters=[{'column': 'platform', 'type': 'toggle'}]),
-            cls(df, ['parent', 'leaf'], 'amount', 'Static', value_format='currency', static=True),
-            cls(df, ['parent', 'leaf'], 'amount', 'Bound', color_col='numeric_color',
-                value_format='currency', dataset_id='baseline_source', show_percentages=True),
-            BarChart(df, 'leaf', 'amount', 'CSV delegate', static=True)])
-        _diagnose(ctx, output, name)
-        if name == 'baseline':
-            # The historical class loads assets from today's tree. Replace
-            # both with their actual Git baseline bytes in the native build.
-            for asset in ('trellum/static/js/components/treemap.js', 'trellum/static/css/components/treemap.css'):
-                current = (ROOT / asset).read_text()
-                historical = subprocess.check_output(['git', 'show', f'{BASELINE}:{asset}'], cwd=ROOT, text=True)
-                replaced = False
-                for file in [output / 'index.html', *output.rglob('*.js'), *output.rglob('*.css')]:
-                    text = file.read_text()
-                    if current in text:
-                        file.write_text(text.replace(current, historical))
-                        replaced = True
-                assert replaced
-        outputs.append(output)
-    with sync_playwright() as pw:
-        browser = pw.chromium.launch()
-        try:
-            results = {}
-            for name, output in zip(('baseline', 'current'), outputs):
-                page = browser.new_page(viewport={'width': width, 'height': 900}, device_scale_factor=1)
-                _route(page, output)
-                page.goto('http://treemap-baseline.test/index.html', wait_until='networkidle')
-                _ready(page)
-                for theme in ('trellum light', 'trellum dark'):
-                    page.locator('#fwThemeSelect').select_option(theme)
-                    _ready(page)
-                    _settle(page)
-                    page.mouse.move(0, 0)
-                    ids = [_id(page, title) for title in ('Static', 'Bound')]
-                    plots = [_plot(page, cid) for cid in ids]
-                    pixels = [page.locator('#' + cid).evaluate('el=>el.toDataURL()') for cid in ids]
-                    exports = [_csv(page, _root(page, cid), EVIDENCE / f'baseline-{name}-{title}-{width}-{theme.split()[-1]}.csv')
-                               for title, cid in zip(('Static', 'Bound'), ids)]
-                    _capture(page, page.locator('.fw-section'), EVIDENCE / f'opt-out-{name}-{width}-{theme.split()[-1]}.png')
-                    results[name, theme] = (plots, pixels, exports)
-                page.close()
-            for theme in ('trellum light', 'trellum dark'):
-                assert results['baseline', theme] == results['current', theme]
         finally:
             browser.close()

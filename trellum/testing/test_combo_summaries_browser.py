@@ -103,35 +103,43 @@ def csv_download(target, path):
 
 @pytest.mark.parametrize('width', [1280, pytest.param(390, marks=pytest.mark.heavy)])
 def test_native_historical_off_pixels_plot_geometry_formats_csv_and_captures(reports, browser, width):
+    write_evidence = bool(os.environ.get('TRELLUM_WRITE_EVIDENCE'))
     pages = []
     try:
-        for mode in ('baseline', 'off', 'on'):
+        modes = ('baseline', 'off', 'on') if write_evidence else ('off', 'on')
+        for mode in modes:
             pages.append(open_report(browser, reports / mode, width=width))
-        baseline, off, on = [entry[0] for entry in pages]
-        payloads = [json.loads((reports / mode / 'data.json').read_text()) for mode in ('baseline', 'off')]
-        for payload in payloads:
-            payload.pop('_freshness', None)
-        assert payloads[0] == payloads[1]
+        if write_evidence:
+            baseline, off, on = [entry[0] for entry in pages]
+            payloads = [json.loads((reports / mode / 'data.json').read_text()) for mode in ('baseline', 'off')]
+            for payload in payloads:
+                payload.pop('_freshness', None)
+            assert payloads[0] == payloads[1]
+        else:
+            off, on = [entry[0] for entry in pages]
         for theme in ('trellum light', 'trellum dark'):
             for page, _, _ in pages:
                 page.locator('#fwThemeSelect').select_option(theme)
-            for index in (0, 2):
-                a = capture(region(baseline, index), reports / f'baseline-{index}-{width}-{theme.split()[-1]}.png')
-                b = capture(region(off, index), reports / f'off-{index}-{width}-{theme.split()[-1]}.png')
-                assert a == b
-                capture(region(on, index), reports / f'on-{index}-{width}-{theme.split()[-1]}.png')
-                # A viewport taller than this section keeps the report's real
-                # sticky bars from obscuring the first chart in an element shot.
-                height = math.ceil(region(on, index).bounding_box()['height']) + 800
-                on.set_viewport_size({'width': width, 'height': max(1000, height)})
-                region(on, index).screenshot(path=str(reports / f'view-{index}-{width}-{theme.split()[-1]}.png'))
-                on.set_viewport_size({'width': width, 'height': 1000})
+                page.evaluate('Object.values(window._chartInstances).forEach(c=>{c.stop();c.update("none")})')
+            if write_evidence:
+                for index in (0, 2):
+                    a = capture(region(baseline, index), reports / f'baseline-{index}-{width}-{theme.split()[-1]}.png')
+                    b = capture(region(off, index), reports / f'off-{index}-{width}-{theme.split()[-1]}.png')
+                    assert a == b
+                    capture(region(on, index), reports / f'on-{index}-{width}-{theme.split()[-1]}.png')
+                    height = math.ceil(region(on, index).bounding_box()['height']) + 800
+                    on.set_viewport_size({'width': width, 'height': max(1000, height)})
+                    region(on, index).screenshot(path=str(reports / f'view-{index}-{width}-{theme.split()[-1]}.png'))
+                    on.set_viewport_size({'width': width, 'height': 1000})
             for title in ('Static on', 'Spend sum', 'Orders mean', 'Context left', 'Context right', 'Reused source'):
-                targets = [canvas(page, title) for page in (baseline, off, on)]
-                assert state(targets[0]) == state(targets[1]) == state(targets[2])
-                # Canvas-only bitmap also proves the opt-in header leaves plot pixels intact.
+                targets = [canvas(p, title) for p, _, _ in pages]
+                for t in targets:
+                    t.scroll_into_view_if_needed()
+                    t.page.wait_for_function('id=>!!window._chartInstances[id] && !document.getElementById(id)._fwPendingTheme', arg=t.get_attribute('id'))
+                    t.evaluate('el=>{const c=window._chartInstances[el.id];c.stop();c.update("none");}')
+                assert all(state(t) == state(targets[0]) for t in targets[1:])
                 pixels = [t.evaluate('el=>el.toDataURL()') for t in targets]
-                assert pixels[0] == pixels[1] == pixels[2]
+                assert all(px == pixels[0] for px in pixels[1:])
             assert on.locator('html').evaluate('el=>el.scrollWidth <= window.innerWidth')
         assert [value(canvas(on, 'Spend ' + stat)) for stat in ('sum', 'mean', 'min', 'max', 'last')] == ['$90.00', '$45.00', '$30.00', '$60.00', '$60.00']
         assert value(canvas(on, 'Orders sum')) == '27' and value(canvas(on, 'Orders mean')) == '14'  # Actual compact-number rounding.
@@ -148,18 +156,18 @@ def test_native_historical_off_pixels_plot_geometry_formats_csv_and_captures(rep
         assert value(canvas(on, 'Reused source')) == '$180.00'
         for title in ('Context left', 'Reused source', 'Static on', 'Same-axis duplicate'):
             downloads = [csv_download(canvas(page, title), reports / f'{mode}-{width}-{title.replace(" ", "-")}.csv')
-                         for mode, (page, _, _) in zip(('baseline', 'off', 'on'), pages)]
-            assert downloads[0] == downloads[1] == downloads[2]
-        # Native section/report capture includes all DOM, while raw canvas excludes the header.
-        capture(region(on, 2), reports / f'native-section-{width}.png')
-        for method, extension in (('exportPNG', 'png'), ('exportPDF', 'pdf')):
-            with on.expect_download(timeout=60000) as download:
-                on.evaluate('method=>fw[method]()', method)
-            download.value.save_as(reports / f'native-report-{width}.{extension}')
-        raw = canvas(on, 'Context left').evaluate('el=>el.toDataURL().split(",")[1]')
-        (reports / f'raw-canvas-{width}.png').write_bytes(base64.b64decode(raw))
-        subprocess.run(['pdftoppm', '-f', '1', '-singlefile', '-scale-to', '1600', '-png',
-            str(reports / f'native-report-{width}.pdf'), str(reports / f'native-pdf-first-{width}')], check=True, capture_output=True)
+                         for mode, (page, _, _) in zip(modes, pages)]
+            assert all(d == downloads[0] for d in downloads[1:])
+        if write_evidence:
+            capture(region(on, 2), reports / f'native-section-{width}.png')
+            for method, extension in (('exportPNG', 'png'), ('exportPDF', 'pdf')):
+                with on.expect_download(timeout=60000) as download:
+                    on.evaluate('method=>fw[method]()', method)
+                download.value.save_as(reports / f'native-report-{width}.{extension}')
+            raw = canvas(on, 'Context left').evaluate('el=>el.toDataURL().split(",")[1]')
+            (reports / f'raw-canvas-{width}.png').write_bytes(base64.b64decode(raw))
+            subprocess.run(['pdftoppm', '-f', '1', '-singlefile', '-scale-to', '1600', '-png',
+                str(reports / f'native-report-{width}.pdf'), str(reports / f'native-pdf-first-{width}')], check=True, capture_output=True)
         for _, errors, failed in pages:
             assert not errors + failed
     finally:

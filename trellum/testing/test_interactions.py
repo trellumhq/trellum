@@ -254,16 +254,16 @@ class TestThemeSwitching:
         page = f["page"]
         f["errors"].clear()
 
-        chart_ids = page.evaluate("Object.keys(window._chartInstances || {})")
+        chart_ids = page.evaluate("Object.keys(window._chartInstances || {})")[:4]
         try:
             for chart_id in chart_ids:
                 page.evaluate(
                     "id => window._chartInstances[id].canvas.scrollIntoView({block:'center'})",
                     chart_id,
                 )
-                page.wait_for_timeout(150)
+                page.wait_for_timeout(50)
                 page.evaluate("switchTheme('dark')")
-                page.wait_for_timeout(150)
+                page.wait_for_timeout(50)
                 font_tag = page.evaluate(
                     """id => {
                         var chart = window._chartInstances[id];

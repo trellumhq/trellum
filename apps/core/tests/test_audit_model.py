@@ -12,6 +12,7 @@ of quietly degrading to the prefix fallback in production.
 from __future__ import annotations
 
 import ast
+from functools import lru_cache
 from pathlib import Path
 
 import pytest
@@ -42,8 +43,9 @@ _ACTION_ARGUMENT_POSITIONS = {"audit": 1, "audit_system": 0}
 _DYNAMIC_CALL_SITE_ACTIONS = {"share_policy.enable", "share_policy.disable", "share_policy.update"}
 
 
-def _used_actions() -> set[str]:
-    root = Path(settings.BASE_DIR)
+@lru_cache(maxsize=4)
+def _used_actions_for_root(root_str: str) -> frozenset[str]:
+    root = Path(root_str)
     found: set[str] = set()
     for top in ("apps",):
         for path in (root / top).rglob("*.py"):
@@ -63,7 +65,11 @@ def _used_actions() -> set[str]:
                           next((kw.value for kw in node.keywords if kw.arg == "action"), None))
                 if isinstance(action, ast.Constant) and isinstance(action.value, str):
                     found.add(action.value)
-    return found | _DYNAMIC_CALL_SITE_ACTIONS
+    return frozenset(found | _DYNAMIC_CALL_SITE_ACTIONS)
+
+
+def _used_actions() -> set[str]:
+    return set(_used_actions_for_root(str(Path(settings.BASE_DIR).resolve())))
 
 
 class TestRegistryCompleteness:

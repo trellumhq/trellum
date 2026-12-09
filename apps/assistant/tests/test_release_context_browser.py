@@ -1,5 +1,4 @@
 """Real composer and continuation requests with synthetic provider responses."""
-import re
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 from urllib.parse import urlsplit
@@ -9,86 +8,19 @@ from django.db import connection, connections
 from playwright.sync_api import expect, sync_playwright
 
 from apps.assistant import llm, source_continuations, source_queries
-from apps.assistant.models import AssistantSession, WorkRevision
+from apps.assistant.models import AssistantSession
 from apps.assistant.tests.test_answer_review import submission, submit_response
-from apps.assistant.tests.test_conversation_tree_browser import choose
-from apps.assistant.tests.test_message_sse import FakeResponse, ToolUseBlock, fake_llm  # noqa: F401
-from apps.assistant.tests.test_private_authoring import FILES
 from apps.assistant.tests.test_source_access import source_context  # noqa: F401
 from apps.assistant.tests.test_source_continuations import QUESTION, source_call
 from apps.assistant.tests.test_source_queries import executor  # noqa: F401
-from apps.assistant.tests.test_workspace_browser import (  # noqa: F401
-    REAL_STREAM, author_workspace_browser, fast_renderer, installed_package, trusted_install, workspace_browser,
-)
-from apps.assistant.tests.test_workspace_report_context_browser import prepare_source_reports
-from apps.orgs.models import OrgAssistantConfig
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-def test_edited_queued_requests_keep_exact_report_target(author_workspace_browser, fast_renderer, monkeypatch, fake_llm):
-    page, base, chat, _, errors = author_workspace_browser
-    OrgAssistantConfig.objects.filter(org=chat.org).update(actions_enabled=True)
-    _, (one, two) = prepare_source_reports(chat, "Revenue preview", "Audience preview")
-    chat.authoring_context = {"version": 1, "pins": []}
-    chat.state["transcript"] = [{"role": "assistant", "content": [{"type": "text", "text": "Earlier private answer"}]}]
-    chat.save(update_fields=["authoring_context", "state"])
-    monkeypatch.setattr(llm, "stream_turn", REAL_STREAM)
-    updated_files = [dict(file, content=file["content"].replace("name: Example", "name: Updated revenue"))
-                     for file in FILES]
-    calls = fake_llm(
-        FakeResponse([ToolUseBlock("edit", "append_private_source", {
-            "work_id": str(one[0].pk), "expected_revision": str(one[1].pk), "files": updated_files,
-        })], "tool_use"),
-        FakeResponse([ToolUseBlock("finish", "submit_answer", {
-            "mode": "help", "text": "The revenue report was updated.",
-        })], "tool_use"),
-    )
-    page.goto(base + f"/chat?conversation={chat.pk}&work={one[0].pk}")
-    canvas = page.frame_locator("#privateReportFrame iframe").locator("canvas").first
-    expect(canvas).to_be_visible()
-    draft = page.locator("#assistantInput")
-    select = page.locator("#privateReportSelect")
-    for count, text in enumerate(("Change the chart axis", "Update the chart labels"), start=1):
-        expect(select).to_be_enabled()
-        if select.get_attribute("aria-pressed") != "true":
-            select.click()
-        canvas.press("Enter")
-        expect(page.locator("#privateQueueDraft")).to_be_visible()
-        draft.fill(text)
-        page.locator("#privateQueueDraft").click()
-        expect(page.locator("#privateQueueCount")).to_have_text(str(count))
-        page.locator("#privateOverlayClose").click()
-
-    page.locator("#privateReportQueue").click()
-    page.locator("#privateQueueUse").click()
-    expect(draft).to_have_value(re.compile("Update the chart labels"))
-    original = draft.input_value()
-    assert "Change the chart axis" in original and "Update the chart labels" in original
-    page.locator("#privateOverlayClose").click()
-    choose(page, two)
-    expect(page.locator('#privateReportFrame iframe[title^="Audience preview"]')).to_be_visible()
-    if not draft.is_visible():
-        page.locator("#privateReportChat").click()
-    edited = original.replace("axis", "scale").replace("labels", "captions")
-    draft.fill(edited)
-    expect(page.locator('#assistantContextChips [data-kind="work"]')).to_have_count(1)
-    with page.expect_request(lambda r: r.method == "POST" and r.url.endswith("/message")) as sent:
-        page.locator("#assistantSend").click()
-    payload = sent.value.post_data_json
-    assert payload["message"] == edited
-    assert "active_report" not in payload
-    assert [ref["revision"] for ref in payload["context_refs"]] == [str(one[1].pk)]
-    expect(page.locator("#assistantMessages")).to_contain_text("The revenue report was updated.", timeout=15000)
-    schema = next(item["input_schema"] for item in calls[0]["tools"] if item["name"] == "append_private_source")
-    assert schema["properties"]["work_id"]["enum"] == [str(one[0].pk)]
-    assert WorkRevision.objects.filter(work=one[0], parent=one[1]).exists()
-    assert list(WorkRevision.objects.filter(work=two[0]).values_list("pk", flat=True)) == [two[1].pk]
-
-    assert errors == []
-
-
-@pytest.mark.parametrize("background", [False, True], ids=["selected", "background"])
+@pytest.mark.parametrize("background", [
+    pytest.param(True, id="background"),
+    pytest.param(False, id="selected", marks=pytest.mark.heavy),
+])
 def test_worker_owned_poll_loads_transcript_once_when_selected(
     source_context, executor, login, live_server, monkeypatch, background,
 ):

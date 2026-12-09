@@ -52,7 +52,12 @@ def capture(page,tmp_path,name):
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize('mode', ['current', 'kept', 'exact', 'second_upgrade'])
+@pytest.mark.parametrize('mode', [
+    'current',
+    pytest.param('kept', marks=pytest.mark.heavy),
+    pytest.param('exact', marks=pytest.mark.heavy),
+    pytest.param('second_upgrade', marks=pytest.mark.heavy),
+])
 def test_renderer_upgrade_on_work_reopen(author_workspace_browser, fast_renderer, installed_package, mode):
     page, base, old, turns, errors = author_workspace_browser
     ctx = {'studio': old.studio, 'actor': old.user, 'session': old}

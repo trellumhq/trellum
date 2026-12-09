@@ -575,3 +575,28 @@ def test_frozen_http_fixture_runs_before_its_collection_time_deadline(monkeypatc
         previous_schema.pytest_collection_modifyitems(config, items)
         assert [item.nodeid for item in items] == [nodes[i] for i in order]
         assert not deselected
+
+
+def test_schema_lane_keeps_orm_and_api_tests_while_excluding_browser_and_host_suites(monkeypatch, tmp_path):
+    monkeypatch.setenv("TRELLUM_PREVIOUS_RELEASE", "v0.15.1")
+    schema_nodes = [
+        "apps/core/tests/test_schema.py::test_previous_model_writes",
+        "apps/reports/tests/test_audiences.py::test_legacy_insert",
+        "apps/assistant/tests/test_source_access.py::test_tenant_isolation",
+    ]
+    excluded_nodes = [
+        "apps/reports/tests/test_delivery_drawer_browser.py::test_close_reopen[webkit]",
+        "apps/reports/tests/test_portal_mobile_runtime.py::test_mobile_picker[chromium]",
+        "apps/core/tests/test_startup_imports.py::test_web_and_worker_startup_do_not_load_pandas",
+        "apps/assistant/tests/test_preview_process.py::test_real_fixed_entrypoint",
+        "apps/core/tests/test_deployment_helpers.py::test_real_postgres_restore_and_failed_swap",
+        "apps/core/tests/portal_e2e/test_login.py::test_login",
+    ]
+    config, items, deselected = _collection(schema_nodes + excluded_nodes, "schema")
+    config.rootpath = tmp_path
+    previous_schema.pytest_collection_modifyitems(config, items)
+    assert [item.nodeid for item in items] == schema_nodes
+    assert [item.nodeid for item in deselected] == excluded_nodes
+    assert previous_schema.pytest_ignore_collect(tmp_path / "apps/reports/tests/test_delivery_drawer_browser.py", config) is True
+    assert previous_schema.pytest_ignore_collect(tmp_path / "apps/core/tests/portal_e2e", config) is True
+    assert previous_schema.pytest_ignore_collect(tmp_path / "apps/reports/tests/test_audiences.py", config) is None

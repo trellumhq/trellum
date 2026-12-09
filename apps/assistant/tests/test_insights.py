@@ -244,18 +244,20 @@ class TestTurnRecording:
         self, login, workspace_user, org, studio_tree, prefix, assistant_config, settings, monkeypatch
     ):
         from threading import Event
-        from apps.assistant import tools, views
+        from apps.assistant import chat_turn, tools, views
 
-        settings.ASSISTANT_TURN_DEADLINE_S = 1
+        settings.ASSISTANT_TURN_DEADLINE_S = 0.05
         clock = [100.0]
-        monkeypatch.setattr(views, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+        fake_time = SimpleNamespace(monotonic=lambda: clock[0])
+        monkeypatch.setattr(views, "time", fake_time)
+        monkeypatch.setattr(chat_turn, "time", fake_time)
         entered, release, finished = Event(), Event(), Event()
 
         def slow_tool(self, name, args):
             clock[0] += 2
             entered.set()
             try:
-                release.wait(5)
+                release.wait(0.5)
                 return "done"
             finally:
                 connections.close_all()

@@ -276,7 +276,11 @@ def test_compact_publication_approval_access_and_lost_response(workspace_browser
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize('denied_at', ['disclosure', 'flow', 'publish'])
+@pytest.mark.parametrize('denied_at', [
+    'publish',
+    pytest.param('disclosure', marks=pytest.mark.heavy),
+    pytest.param('flow', marks=pytest.mark.heavy),
+])
 def test_publication_authorization_failure_erases_private_content(workspace_browser, fast_renderer, denied_at):
     page, base, chat, turns, errors = workspace_browser
     StudioMembership.objects.filter(user=chat.user, studio=chat.studio).update(role='developer')

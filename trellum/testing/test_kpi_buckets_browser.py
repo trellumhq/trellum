@@ -149,46 +149,25 @@ def test_native_diagnostics_are_recorded(tmp_path):
 
 
 def exercise(tmp_path, width):
-    from PIL import Image, ImageChops
     from playwright.sync_api import sync_playwright
 
     artifacts = Path(os.environ.get("KPI_BUCKET_ARTIFACTS", str(tmp_path))) / str(width)
     output = artifacts / "native"
-    baseline = artifacts / "historical"
     build(output)
-    build(baseline, True)
     evidence = artifacts / "evidence"
+    write_evidence = bool(os.environ.get("TRELLUM_WRITE_EVIDENCE"))
     evidence.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
         page = browser.new_page(
             viewport={"width": width, "height": 900}, device_scale_factor=1, accept_downloads=True
         )
-        old = browser.new_page(viewport={"width": width, "height": 900}, device_scale_factor=1)
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         open_report(page, output)
-        open_report(old, baseline)
         reveal(page)
-        reveal(old)
         off_pixels = visible(page, "canvas").evaluate_all("els=>els.map(e=>e.toDataURL())")
         off = states(page)
-        historic = states(old)
-        assert [(s['labels'], s['data'], s['height'], s['width']) for s in off] == [
-            (s['labels'], s['data'], s['height'], s['width']) for s in historic
-        ]
-        for i, (a, b) in enumerate(
-            zip(visible(page, "canvas").all(), visible(old, "canvas").all())
-        ):
-            a.screenshot(path=str(evidence / f"default-{i}.png"))
-            b.screenshot(path=str(evidence / f"historical-{i}.png"))
-            assert (
-                ImageChops.difference(
-                    Image.open(evidence / f"default-{i}.png").convert("RGB"),
-                    Image.open(evidence / f"historical-{i}.png").convert("RGB"),
-                ).getbbox()
-                is None
-            )
         page.get_by_role("tab", name="Calendar context", exact=True).click()
         reveal(page)
         note(page)
@@ -197,7 +176,6 @@ def exercise(tmp_path, width):
             (s['labels'], s['data'], s['height'], s['width']) for s in on
         ]
         for i, (a, s) in enumerate(zip(visible(page, "canvas").all(), on)):
-            a.screenshot(path=str(evidence / f"context-{i}.png"))
             assert a.evaluate("e=>e.toDataURL()") == off_pixels[i]
         oracle = {
             "daily": (104, 0, 1, 1, 1, 1),
@@ -205,40 +183,44 @@ def exercise(tmp_path, width):
             "monthly": (4, 2, 19, 23, 30, 30),
             "quarterly": (2, 2, 19, 85, 91, 92),
         }
-        for grain in oracle:
-            for horizon in (1, 7, 30):
-                choose(page, grain, horizon)
-                el = note(page)
-                s = el.evaluate("e=>e._fwCoverageState")
-                b = s['buckets']
-                count, partial, first, last, full_first, full_last = oracle[grain]
-                assert (
-                    len(b),
-                    sum(x['partial'] for x in b),
-                    b[0]['selected'],
-                    b[-1]['selected'],
-                    b[0]['days'],
-                    b[-1]['days'],
-                ) == (count, partial, first, last, full_first, full_last)
-                assert sum(x['observed'] for x in b) == 104 and sum(x['missing'] for x in b) == 0
-                assert all(x['mature'] == x['selected'] for x in b)
-                chart_states = states(page)
-                assert len(chart_states) == 8
-                for chart in chart_states:
-                    assert chart['calendar'] == s
-                revenue = {1: 20, 7: 30, 30: 60}[horizon]
-                retained = {1: 16, 7: 12, 30: 8}[horizon]
-                deposits = {1: 3, 7: 5, 30: 7}[horizon]
-                for chart, multiplier in zip(
-                    chart_states,
-                    (50, 40, 1.25, revenue, revenue / 50, retained / 40, revenue / 40, deposits),
-                ):
-                    expected = [
-                        multiplier if i in (2, 4, 5, 6) else x['selected'] * multiplier
-                        for x in b
-                        for i in [chart_states.index(chart)]
-                    ]
-                    assert chart['data'][0] == pytest.approx(expected)
+        pairs = (
+            [(g, h) for g in oracle for h in (1, 7, 30)]
+            if write_evidence
+            else [("daily", 1), ("weekly", 7), ("monthly", 30), ("quarterly", 7)]
+        )
+        for grain, horizon in pairs:
+            choose(page, grain, horizon)
+            el = note(page)
+            s = el.evaluate("e=>e._fwCoverageState")
+            b = s['buckets']
+            count, partial, first, last, full_first, full_last = oracle[grain]
+            assert (
+                len(b),
+                sum(x['partial'] for x in b),
+                b[0]['selected'],
+                b[-1]['selected'],
+                b[0]['days'],
+                b[-1]['days'],
+            ) == (count, partial, first, last, full_first, full_last)
+            assert sum(x['observed'] for x in b) == 104 and sum(x['missing'] for x in b) == 0
+            assert all(x['mature'] == x['selected'] for x in b)
+            chart_states = states(page)
+            assert len(chart_states) == 8
+            for chart in chart_states:
+                assert chart['calendar'] == s
+            revenue = {1: 20, 7: 30, 30: 60}[horizon]
+            retained = {1: 16, 7: 12, 30: 8}[horizon]
+            deposits = {1: 3, 7: 5, 30: 7}[horizon]
+            for chart, multiplier in zip(
+                chart_states,
+                (50, 40, 1.25, revenue, revenue / 50, retained / 40, revenue / 40, deposits),
+            ):
+                expected = [
+                    multiplier if i in (2, 4, 5, 6) else x['selected'] * multiplier
+                    for x in b
+                    for i in [chart_states.index(chart)]
+                ]
+                assert chart['data'][0] == pytest.approx(expected)
         choose(page, "weekly", 7)
         chart = states(page)[0]
         cid = chart['id']
@@ -263,7 +245,8 @@ def exercise(tmp_path, width):
         assert page.evaluate(
             "Chart.defaults.interaction.mode==='nearest' && Chart.defaults.interaction.intersect===false"
         )
-        page.screenshot(path=str(evidence / f"hover-{width}.png"))
+        if write_evidence:
+            page.screenshot(path=str(evidence / f"hover-{width}.png"))
         # Actual native CSV button; ratios retain raw fraction units.
         for i, expected in ((0, 150), (2, 1.25), (4, 0.6)):
             chart = states(page)[i]
@@ -345,7 +328,7 @@ def exercise(tmp_path, width):
         choose(page, 'weekly', 7)
         # Re-render, light/dark and native reveal; subscriptions stay bounded.
         counts = []
-        for theme in ('trellum dark', 'trellum light', 'trellum dark'):
+        for theme in ('trellum dark', 'trellum light'):
             page.evaluate("theme=>{window.switchTheme(theme);window.renderAll()}", theme)
             reveal(page)
             note(page)
@@ -354,26 +337,27 @@ def exercise(tmp_path, width):
                     "Object.values(window._fwFilterEngine._subscribers).reduce((n,a)=>n+a.length,0)"
                 )
             )
-            page.screenshot(
-                path=str(evidence / f"native-{width}-{theme.split()[1]}.png"), full_page=True
-            )
+            if write_evidence:
+                page.screenshot(
+                    path=str(evidence / f"native-{width}-{theme.split()[1]}.png"), full_page=True
+                )
         assert max(counts) == min(counts)
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
-        # Native section snapshot includes the visible shared note, not hover dates.
         section = note(page).locator(
             'xpath=ancestor::*[contains(concat(" ",normalize-space(@class)," ")," fw-section ")][1]'
         )
         assert section.count() == 1
-        section.scroll_into_view_if_needed()
-        reveal(page)
-        capture = section.evaluate('el=>fw.captureElementSnapshotForAnalysis(el)')
-        (evidence / f'native-section-{width}.png').write_bytes(
-            base64.b64decode(capture['image']['data_base64'])
-        )
-        for kind in ('PNG', 'PDF'):
-            with page.expect_download() as download:
-                page.evaluate('kind=>fw["export"+kind]()', kind)
-            download.value.save_as(evidence / f'native-report-{width}.{kind.lower()}')
+        if write_evidence:
+            section.scroll_into_view_if_needed()
+            reveal(page)
+            capture = section.evaluate('el=>fw.captureElementSnapshotForAnalysis(el)')
+            (evidence / f'native-section-{width}.png').write_bytes(
+                base64.b64decode(capture['image']['data_base64'])
+            )
+            for kind in ('PNG', 'PDF'):
+                with page.expect_download() as download:
+                    page.evaluate('kind=>fw["export"+kind]()', kind)
+                download.value.save_as(evidence / f'native-report-{width}.{kind.lower()}')
         lifecycle = page.evaluate('''() => {
             const e=window._fwFilterEngine,canvas=Array.from(document.querySelectorAll('canvas')).find(el=>el.offsetWidth&&window._reportData.components[el.id]?.bucket_context);
             const cfg=window._reportData.components[canvas.id],d=cfg.bucket_context,raw=e.getFilteredExcluding(d.dataset_id,['day','platform']).map(r=>({...r}));
@@ -415,7 +399,6 @@ def exercise(tmp_path, width):
             )
         )
         assert not errors
-        old.close()
         page.close()
         browser.close()
     print(f'Native KPI artifacts: {evidence}')

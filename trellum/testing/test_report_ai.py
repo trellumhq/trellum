@@ -1,6 +1,8 @@
 """The standalone broker client never needs a provider SDK or credentials."""
 import json
+import os
 import socket
+import tempfile
 import threading
 
 import pytest
@@ -37,39 +39,40 @@ def test_invalid_request(kwargs):
 
 
 @pytest.fixture
-def broker(tmp_path, monkeypatch):
-    path = str(tmp_path / "ai.sock")
-    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    listener.bind(path)
-    listener.listen(1)
-    monkeypatch.setenv("TRELLUM_AI_SOCKET", path)
-    monkeypatch.setenv("TRELLUM_AI_TOKEN", "private-capability")
-    threads = []
+def broker(monkeypatch):
+    with tempfile.TemporaryDirectory(prefix="tai-") as sock_dir:
+        path = os.path.join(sock_dir, "ai.sock")
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        listener.bind(path)
+        listener.listen(1)
+        monkeypatch.setenv("TRELLUM_AI_SOCKET", path)
+        monkeypatch.setenv("TRELLUM_AI_TOKEN", "private-capability")
+        threads = []
 
-    def serve(response):
-        captured = []
+        def serve(response):
+            captured = []
 
-        def run():
-            with listener.accept()[0] as connection:
-                data = bytearray()
-                while b"\n" not in data:
-                    data.extend(connection.recv(65536))
-                captured.append(json.loads(data))
-                try:
-                    connection.sendall(response)
-                except BrokenPipeError:
-                    pass
+            def run():
+                with listener.accept()[0] as connection:
+                    data = bytearray()
+                    while b"\n" not in data:
+                        data.extend(connection.recv(65536))
+                    captured.append(json.loads(data))
+                    try:
+                        connection.sendall(response)
+                    except BrokenPipeError:
+                        pass
 
-        thread = threading.Thread(target=run)
-        threads.append(thread)
-        thread.start()
-        return captured
+            thread = threading.Thread(target=run)
+            threads.append(thread)
+            thread.start()
+            return captured
 
-    yield serve
-    listener.close()
-    for thread in threads:
-        thread.join(timeout=2)
-        assert not thread.is_alive()
+        yield serve
+        listener.close()
+        for thread in threads:
+            thread.join(timeout=2)
+            assert not thread.is_alive()
 
 
 def test_completion_protocol_and_no_token_in_result(broker):

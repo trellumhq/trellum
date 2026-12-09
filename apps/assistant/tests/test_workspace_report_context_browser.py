@@ -115,6 +115,7 @@ def test_stale_developer_tab_loses_keep_and_publish_but_retains_preview_and_draf
     assert one[0].kept_revision_id is None and errors == []
 
 
+@pytest.mark.heavy
 def test_chart_queue_from_a_sent_while_b_is_open_uses_a_revision(
     author_workspace_browser, fast_renderer, monkeypatch, fake_llm,
 ):
@@ -298,7 +299,7 @@ def test_report_revoked_after_lookup_preserves_composer_draft(author_workspace_b
     assert turns == [] and errors == []
 
 
-@pytest.mark.parametrize('denied', [False, True])
+@pytest.mark.parametrize('denied', [False, pytest.param(True, marks=pytest.mark.heavy)])
 def test_clarification_answer_uses_visible_report_and_retains_rejected_draft(
     author_workspace_browser, fast_renderer, monkeypatch, fake_llm, denied,
 ):
