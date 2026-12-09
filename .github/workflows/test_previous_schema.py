@@ -258,6 +258,37 @@ def frozen_report(tmp_path):
     return report
 
 
+@pytest.mark.parametrize("classname, name, node", [
+    ("apps.runner.tests.test_executor", "test_completion",
+     "apps/runner/tests/test_executor.py::test_completion"),
+    ("apps.runner.tests.test_executor.TestCompletionAndTimeouts",
+     "test_broker_cleanup_exception_does_not_prevent_stop",
+     "apps/runner/tests/test_executor.py::TestCompletionAndTimeouts::"
+     "test_broker_cleanup_exception_does_not_prevent_stop"),
+    ("apps.runner.tests.test_executor.TestCompletionAndTimeouts.TestNested",
+     "test_completion[value.with.dots/path::part]",
+     "apps/runner/tests/test_executor.py::TestCompletionAndTimeouts::TestNested::"
+     "test_completion[value.with.dots/path::part]"),
+])
+def test_frozen_junit_preserves_class_and_parameter_selectors(tmp_path, classname, name, node):
+    import frozen_assertions as verifier
+
+    root = ET.Element("testsuite")
+    case = ET.SubElement(root, "testcase", classname=classname, name=name)
+    report = tmp_path / "upgraded.xml"
+    ET.SubElement(case, "failure", message="unexpected failure").text = "AssertionError"
+    ET.ElementTree(root).write(report)
+    assert list(verifier.failed_cases(report)) == [node]
+    # Correcting a selector must not make an unknown failure acceptable.
+    with pytest.raises(ValueError, match="Unknown frozen failure"):
+        verifier.confirmed("v0.14.0", report, report)
+    case.remove(case.find("failure"))
+    ET.ElementTree(root).write(report)
+    verifier.require_current([node], report)
+    with pytest.raises(ValueError, match="current-branch"):
+        verifier.require_current([node.replace("test_executor.py", "test_other.py")], report)
+
+
 @pytest.mark.parametrize("original_hit_race", [False, True])
 def test_frozen_renewal_requires_upgraded_retry_and_current_pass(frozen_report, original_hit_race):
     import frozen_assertions as verifier

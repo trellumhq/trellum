@@ -136,7 +136,11 @@ def retry_nodes(release, failures):
 def cases(report):
     result = {}
     for case in ET.parse(report).iter("testcase"):
-        node = case.get("classname", "").replace(".", "/") + ".py::" + case.get("name", "")
+        parts = case.get("classname", "").split(".")
+        # python_files=test_*.py; JUnit appends nested classes to that module.
+        module_end = max((i + 1 for i, part in enumerate(parts) if part.startswith("test_")), default=len(parts))
+        path = "/".join(parts[:module_end]) + ".py"
+        node = "::".join([path, *parts[module_end:], case.get("name", "")])
         if node in result or case.find("error") is not None:
             raise ValueError(f"Unexpected duplicate case or test error: {node}")
         result[node] = case
