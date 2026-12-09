@@ -69,15 +69,20 @@ def test_frozen_fake_groups_are_isolated_and_restored(monkeypatch):
     monkeypatch.setenv("TRELLUM_PREVIOUS_RELEASE", "v0.14.0")
     holder = {}
     requested = []
-
-    def getfixturevalue(name):
-        requested.append(name)
-        return holder
-
-    request = SimpleNamespace(fixturenames=["fake_popen"], getfixturevalue=getfixturevalue)
     with pytest.MonkeyPatch.context() as patch:
-        previous_schema.isolate_frozen_fake_process_groups.__wrapped__(request, patch)
-        assert requested == ["fake_popen"]
+        def getfixturevalue(name):
+            requested.append(name)
+            return patch
+
+        request = SimpleNamespace(getfixturevalue=getfixturevalue)
+        hook = previous_schema.pytest_fixture_setup(SimpleNamespace(argname="fake_popen"), request)
+        next(hook)
+        assert requested == []  # Real fixture setup has not completed.
+        assert previous_schema.os.killpg is original
+        with pytest.raises(StopIteration) as finished:
+            hook.send(holder)
+        assert finished.value.value is holder
+        assert requested == ["monkeypatch"]
         assert previous_schema.os.killpg(4242, 0) == "real group"
         holder["procs"] = [SimpleNamespace(pid=4242)]
         for sig in (0, 15, 9):
@@ -90,19 +95,24 @@ def test_frozen_fake_groups_are_isolated_and_restored(monkeypatch):
     assert previous_schema.os.killpg is original
 
 
-@pytest.mark.parametrize("release, fixtures", [
-    ("v0.13.0", ["fake_popen"]), ("v0.15.0", ["fake_popen"]),
-    ("", ["fake_popen"]), ("v0.14.0", []),
+@pytest.mark.parametrize("release, fixture", [
+    ("v0.13.0", "fake_popen"), ("v0.15.0", "fake_popen"),
+    ("", "fake_popen"), ("v0.14.0", "monkeypatch"), ("v0.14.0", "_django_db_helper"),
 ])
-def test_frozen_fake_group_isolation_only_changes_target_fixture(monkeypatch, release, fixtures):
+def test_frozen_fake_group_isolation_only_changes_target_fixture(monkeypatch, release, fixture):
     monkeypatch.setenv("TRELLUM_PREVIOUS_RELEASE", release)
     original = getattr(previous_schema.os, "killpg", None)
 
     def unexpected_fixture(name):
         pytest.fail(f"Unexpected fixture setup: {name}")
 
-    request = SimpleNamespace(fixturenames=fixtures, getfixturevalue=unexpected_fixture)
-    previous_schema.isolate_frozen_fake_process_groups.__wrapped__(request, monkeypatch)
+    request = SimpleNamespace(getfixturevalue=unexpected_fixture)
+    hook = previous_schema.pytest_fixture_setup(SimpleNamespace(argname=fixture), request)
+    next(hook)
+    holder = object()
+    with pytest.raises(StopIteration) as finished:
+        hook.send(holder)
+    assert finished.value.value is holder
     assert getattr(previous_schema.os, "killpg", None) is original
 
 

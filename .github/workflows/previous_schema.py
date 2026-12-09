@@ -88,12 +88,12 @@ def pytest_collection_modifyitems(config, items):
             reporter.write_line(f"deselected frozen-release flake {item.nodeid}: {flakes[item.nodeid]}")
 
 
-@pytest.fixture(autouse=True)
-def isolate_frozen_fake_process_groups(request, monkeypatch):
-    if (os.environ.get("TRELLUM_PREVIOUS_RELEASE") != "v0.14.0"
-            or "fake_popen" not in request.fixturenames or not hasattr(os, "killpg")):
-        return
-    holder = request.getfixturevalue("fake_popen")
+@pytest.hookimpl(wrapper=True)
+def pytest_fixture_setup(fixturedef, request):
+    holder = yield
+    if (fixturedef.argname != "fake_popen" or os.environ.get("TRELLUM_PREVIOUS_RELEASE") != "v0.14.0"
+            or not hasattr(os, "killpg")):
+        return holder
     killpg = os.killpg
 
     def fake_killpg(group, sig):
@@ -102,7 +102,10 @@ def isolate_frozen_fake_process_groups(request, monkeypatch):
             raise ProcessLookupError(group)
         return killpg(group, sig)
 
-    monkeypatch.setattr(os, "killpg", fake_killpg)
+    # fake_popen has already requested this dependency; preserve its teardown order.
+    patch = request.getfixturevalue("monkeypatch")
+    patch.setattr(os, "killpg", fake_killpg)
+    return holder
 
 
 @pytest.fixture(scope="session", autouse=True)
