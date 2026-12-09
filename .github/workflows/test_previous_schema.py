@@ -58,6 +58,54 @@ def test_cleanup_cascades_only_on_configured_database_and_restores(flush_connect
     assert connection.ops.sql_flush is original
 
 
+def test_frozen_fake_groups_are_isolated_and_restored(monkeypatch):
+    calls = []
+
+    def original(group, sig):
+        calls.append((group, sig))
+        return "real group"
+
+    monkeypatch.setattr(previous_schema.os, "killpg", original, raising=False)
+    monkeypatch.setenv("TRELLUM_PREVIOUS_RELEASE", "v0.14.0")
+    holder = {}
+    requested = []
+
+    def getfixturevalue(name):
+        requested.append(name)
+        return holder
+
+    request = SimpleNamespace(fixturenames=["fake_popen"], getfixturevalue=getfixturevalue)
+    with pytest.MonkeyPatch.context() as patch:
+        previous_schema.isolate_frozen_fake_process_groups.__wrapped__(request, patch)
+        assert requested == ["fake_popen"]
+        assert previous_schema.os.killpg(4242, 0) == "real group"
+        holder["procs"] = [SimpleNamespace(pid=4242)]
+        for sig in (0, 15, 9):
+            with pytest.raises(ProcessLookupError):
+                previous_schema.os.killpg(4242, sig)
+        assert previous_schema.os.killpg(4243, 0) == "real group"
+        assert calls == [(4242, 0), (4243, 0)]
+        patch.setattr(previous_schema.os, "killpg", original)
+        assert previous_schema.os.killpg(4242, 15) == "real group"
+    assert previous_schema.os.killpg is original
+
+
+@pytest.mark.parametrize("release, fixtures", [
+    ("v0.13.0", ["fake_popen"]), ("v0.15.0", ["fake_popen"]),
+    ("", ["fake_popen"]), ("v0.14.0", []),
+])
+def test_frozen_fake_group_isolation_only_changes_target_fixture(monkeypatch, release, fixtures):
+    monkeypatch.setenv("TRELLUM_PREVIOUS_RELEASE", release)
+    original = getattr(previous_schema.os, "killpg", None)
+
+    def unexpected_fixture(name):
+        pytest.fail(f"Unexpected fixture setup: {name}")
+
+    request = SimpleNamespace(fixturenames=fixtures, getfixturevalue=unexpected_fixture)
+    previous_schema.isolate_frozen_fake_process_groups.__wrapped__(request, monkeypatch)
+    assert getattr(previous_schema.os, "killpg", None) is original
+
+
 def _collection(nodeids, lane="all"):
     deselected = []
     config = SimpleNamespace(

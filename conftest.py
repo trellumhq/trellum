@@ -320,6 +320,15 @@ def fake_popen(monkeypatch):
         holder.setdefault("procs", []).append(proc)
         return proc
 
+    if hasattr(executor_mod.os, "killpg"):
+        killpg = executor_mod.os.killpg
+
+        def fake_killpg(group, sig):
+            if any(proc.pid == group for proc in holder.get("procs", [])):
+                raise ProcessLookupError(group)
+            return killpg(group, sig)
+
+        monkeypatch.setattr(executor_mod.os, "killpg", fake_killpg)
     monkeypatch.setattr(executor_mod.subprocess, "Popen", _popen)
     yield holder
     for broker in brokers:
