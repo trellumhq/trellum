@@ -595,7 +595,7 @@ def process_next(*, worker_id, pools=None):
                 raise PermissionDenied(DENIED)
             info = _sql_connection_info(grant.datasource, fields)
             max_rows = MAX_DESCRIBE_ROWS if job.kind == Job.DESCRIBE else MAX_QUERY_ROWS
-            kwargs = {"timeout_seconds": 10, "max_rows": max_rows, "max_bytes": MAX_RESULT_BYTES,
+            kwargs = {"timeout_seconds": 25, "max_rows": max_rows, "max_bytes": MAX_RESULT_BYTES,
                       "cancelled": cancelled, "on_started": on_started}
             attempted = True
             if job.kind == Job.DESCRIBE:

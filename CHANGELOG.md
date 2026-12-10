@@ -7,6 +7,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.15.4] — 2026-12-10
+
+### Fixed
+
+- Vertica AI chat `describe_source` now reads wildcard schema metadata in 1–2 batched catalog queries (`v_catalog.columns` and `v_catalog.view_columns`) instead of looping up to 100–200 sequential per-table queries, eliminating schema timeouts on large Vertica clusters.
+- Increased the SQL source-read execution timeout in `apps/assistant/source_queries.py` from 10 seconds to 25 seconds (within the 30-second worker lease) for analytical warehouse queries.
+
 ## [0.15.3] — 2026-12-10
 
 ### Fixed
