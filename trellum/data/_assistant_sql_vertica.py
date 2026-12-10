@@ -74,11 +74,6 @@ def _rows(cursor, sql, params=None, limit=2000):
     raise QueryRejected('Vertica catalog metadata exceeds supported bounds.')
 
 
-_ADMIN_ROLES = frozenset({'dbadmin', 'pseudosuperuser', 'dbduser'})
-_WRITE_PRIVILEGES = frozenset({
-    'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'CREATE', 'ALTER', 'DROP',
-    'ALL', 'SUPERUSER', 'EXTEND',
-})
 _SCALAR_TYPE_RE = re.compile(
     r'(?:bool(?:ean)?|int(?:eger)?|int8|bigint|smallint|tinyint|float|float4|float8|'
     r'double precision|real|numeric|decimal|number|money|char|varchar|long varchar|uuid|'
@@ -88,68 +83,10 @@ _SCALAR_TYPE_RE = re.compile(
 )
 
 
-def _check_readonly_grants(rows, *, error_message):
-    for kind, privileges in rows:
-        obj_type = str(kind or '').strip().upper() or 'OBJECT'
-        raw_privs = str(privileges or '')
-        if '*' in raw_privs:
-            raise QueryRejected(f'{error_message} ({obj_type}: grant option)')
-        if obj_type == 'ROLE':
-            continue
-        actual = {p.strip().upper() for p in raw_privs.split(',') if p.strip()}
-        blocked = sorted(actual & _WRITE_PRIVILEGES)
-        if blocked:
-            raise QueryRejected(f'{error_message} ({obj_type}: {", ".join(blocked)})')
-
-
-def _parse_roles(raw_roles):
-    roles = []
-    for part in str(raw_roles or '').split(','):
-        role = part.strip()
-        if not role:
-            continue
-        if role.endswith('*'):
-            raise QueryRejected('Vertica Chat reader identities must not hold administrative role grants.')
-        if role.lower() in _ADMIN_ROLES:
-            raise QueryRejected('Vertica Chat reader identities must not hold administrative roles.')
-        if role.lower() != 'public':
-            roles.append(role)
-    return roles
-
-
 def _read_boundary(cursor, seconds):
     cursor.execute("SET SESSION RUNTIMECAP '%s seconds'" % max(0.05, seconds))
     cursor.execute('SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY')
     cursor.execute('SET SEARCH_PATH TO v_catalog')
-    identity = _rows(cursor, 'SELECT is_super_user, all_roles FROM v_catalog.users WHERE user_name=CURRENT_USER', limit=1)
-    if len(identity) != 1 or identity[0][0] is not False:
-        raise QueryRejected('Vertica Chat requires a dedicated nonadministrator reader identity.')
-    extra_roles = _parse_roles(identity[0][1])
-    if extra_roles:
-        placeholders = ','.join('?' for _ in extra_roles)
-        grants = _rows(
-            cursor,
-            f"SELECT DISTINCT object_type,privileges_description FROM v_catalog.grants WHERE grantee IN (CURRENT_USER,'public',{placeholders})",
-            tuple(extra_roles),
-        )
-        inherited = _rows(
-            cursor,
-            f"SELECT DISTINCT object_type,privileges_description FROM v_catalog.inherited_privileges WHERE principal IN (CURRENT_USER,'public',{placeholders})",
-            tuple(extra_roles),
-        )
-    else:
-        grants = _rows(cursor, "SELECT DISTINCT object_type,privileges_description FROM v_catalog.grants WHERE grantee IN (CURRENT_USER,'public')")
-        inherited = _rows(cursor, "SELECT DISTINCT object_type,privileges_description FROM v_catalog.inherited_privileges WHERE principal IN (CURRENT_USER,'public')")
-    _check_readonly_grants(grants, error_message='Vertica Chat reader identity has unsupported effective privileges.')
-    _check_readonly_grants(inherited, error_message='Vertica Chat reader identity has unsupported inherited privileges.')
-    ownership = (
-        'SELECT 1 FROM v_catalog.tables WHERE owner_name=CURRENT_USER LIMIT 1',
-        'SELECT 1 FROM v_catalog.schemata WHERE schema_owner=CURRENT_USER LIMIT 1',
-        'SELECT 1 FROM v_catalog.databases WHERE owner_name=CURRENT_USER LIMIT 1',
-    )
-    for sql in ownership:
-        if _rows(cursor, sql, limit=1):
-            raise QueryRejected('Vertica Chat requires an identity without database object ownership.')
 
 
 def _metadata(cursor, grants, *, describe=False):

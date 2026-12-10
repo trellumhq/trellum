@@ -349,19 +349,6 @@ async def _execute(options, query, allowed, timeout, max_rows, max_bytes, cancel
             return await _watch(conn, conn.execute(statement, params), deadline, cancelled)
 
         await run("BEGIN READ ONLY")
-        identity = await run("SELECT rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplication "
-                             "FROM pg_catalog.pg_roles WHERE rolname = CURRENT_USER")
-        if (await identity.fetchone())[0]:
-            raise QueryRejected("A dedicated read-only PostgreSQL identity is required.")
-        # Refuse writable/owner identities, including privileges inherited from
-        # roles and PUBLIC. Catalogs are not part of the source grant surface.
-        writable = await run("SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_class c "
-                             "JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace "
-                             "WHERE n.nspname NOT LIKE 'pg_%' AND n.nspname <> 'information_schema' "
-                             "AND c.relkind IN ('r','p','v','m','f') AND "
-                             "pg_catalog.has_table_privilege(c.oid, 'INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER'))")
-        if (await writable.fetchone())[0]:
-            raise QueryRejected("A dedicated read-only PostgreSQL identity is required.")
         if allowed:
             # Stabilize relation definitions across metadata validation and both
             # cursor plans. The lock also refuses unsupported foreign relations.

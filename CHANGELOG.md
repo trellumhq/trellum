@@ -7,6 +7,14 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.15.5] — 2026-12-10
+
+### Changed
+
+- Streamlined AI chat SQL execution across all 9 remote SQL engines (Vertica, PostgreSQL, MySQL, ClickHouse, SQL Server, Redshift, Snowflake, Trino, Databricks):
+  - Replaced brittle per-engine user/role/grant/ownership catalog interrogation with server-side read-only sessions (`TRANSACTION READ ONLY` / `BEGIN READ ONLY` / `readonly=1` / `ApplicationIntent=ReadOnly`), `SELECT`-only SQL AST validation, bounded timeouts, and row/byte caps—so any admin-approved data source that works in reports works reliably in AI chat.
+  - Batched multi-table `describe_source` schema discovery into a single catalog query across all remote SQL engines, eliminating N+1 schema timeouts.
+
 ## [0.15.4] — 2026-12-10
 
 ### Fixed

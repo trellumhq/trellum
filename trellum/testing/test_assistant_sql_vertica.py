@@ -120,39 +120,17 @@ class FakeCancelled(FakeQueryError):
     pass
 
 
-@pytest.mark.parametrize('bad', [
-    dict(admin=True),
-    dict(role='dbadmin'),
-    dict(role='pseudosuperuser'),
-    dict(role='analytics_ro*'),
-    dict(grants=[('TABLE', 'SELECT,INSERT')]),
-    dict(grants=[('TABLE', 'SELECT*')]),
-    dict(inherited=[('TABLE', 'INSERT')]),
-    dict(owner=True),
-])
-def test_rejects_broad_reader_identity(bad):
-    cursor = Cursor(**bad)
-    with pytest.raises(QueryRejected):
-        adapter._read_boundary(cursor, 1)
-    assert not any('FROM "main"."sales"' in sql for sql in cursor.sql)
-
-
-def test_allows_readonly_custom_roles_and_inherited_select_and_views():
-    cursor = Cursor(
-        role='analytics_ro, public',
-        grants=[
-            ('ROLE', ''),
-            ('TABLE', 'SELECT, REFERENCES'),
-            ('SCHEMA', 'USAGE'),
-            ('SCALAR FUNCTION', 'EXECUTE'),
-            ('RESOURCE POOL', 'USAGE'),
-            ('MODEL', 'SELECT'),
-        ],
-        inherited=[('TABLE', 'SELECT'), ('VIEW', 'SELECT')],
-    )
-    adapter._read_boundary(cursor, 1)
+def test_read_boundary_sets_readonly_session_and_runtimecap():
+    cursor = Cursor()
+    adapter._read_boundary(cursor, 5)
+    assert any('SET SESSION RUNTIMECAP' in sql for sql in cursor.sql)
+    assert 'SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY' in cursor.sql
+    assert 'SET SEARCH_PATH TO v_catalog' in cursor.sql
+    assert not any('v_catalog.grants' in sql for sql in cursor.sql)
     assert not any('SET ROLE NONE' in sql for sql in cursor.sql)
 
+
+def test_allows_views_and_scalar_columns_in_metadata():
     view_cursor = Cursor(
         views=[('analytics', 'daily_revenue_v')],
         view_columns=[

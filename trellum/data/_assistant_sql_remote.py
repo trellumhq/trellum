@@ -37,11 +37,6 @@ timestamp_tz|timestamp with time zone|timestamp without time zone|interval|uuid|
 uniqueidentifier|bit|money|smallmoney|ipv4|ipv6|inet|cidr|macaddr|name|oid|json|jsonb|
 variant|smallserial|serial|bigserial'''.replace('\n', '').split('|'))
 _SQLSERVER_TYPES = frozenset('nvarchar nchar ntext datetime2 datetimeoffset smalldatetime'.split())
-_WRITE_SQL_PRIVS = frozenset({
-    'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'CREATE', 'ALTER', 'DROP', 'CONTROL',
-    'TAKE OWNERSHIP', 'IMPERSONATE', 'ADMINISTER', 'SHUTDOWN', 'BACKUP', 'RESTORE',
-    'OWNERSHIP', 'MANAGE', 'ALL', 'ALL PRIVILEGES', 'ALL_PRIVILEGES', 'MODIFY', 'WRITE',
-})
 
 
 def _ident(value):
@@ -82,130 +77,56 @@ def _one(cursor, sql):
     return rows[0]
 
 
-def _read_grants(rows):
-    # Reject role grants, grant options, PROXY, routines and all write/admin grants.
-    if not rows:
-        raise QueryRejected('A dedicated read-only source identity is required.')
-    for row in rows:
-        grant = row[0]
-        if type(grant) is not str or len(grant) > 65536:
-            raise QueryRejected('Source grants are unsupported.')
-        match = re.fullmatch(r'GRANT (SELECT|USAGE|SHOW VIEW|REFERENCES)(?:, (?:SELECT|USAGE|SHOW VIEW|REFERENCES))* ON .+ TO .+', grant)
-        if not match or 'WITH GRANT OPTION' in grant or ' ON FUNCTION ' in grant or ' ON PROCEDURE ' in grant:
-            raise QueryRejected('A dedicated read-only source identity is required.')
-
-
 def _boundary(engine, conn, cursor, info, timeout, allowed):
     if engine == 'mysql':
-        _read_grants(_rows(cursor, 'SHOW GRANTS', 100))
-        cursor.execute('SET ROLE NONE')
         cursor.execute(f'SET SESSION MAX_EXECUTION_TIME={timeout * 1000}')
         cursor.execute('START TRANSACTION READ ONLY')
-    elif engine == 'clickhouse':
-        _read_grants(_rows(cursor, 'SHOW GRANTS', 100))
     elif engine == 'redshift':
         cursor.execute('BEGIN READ ONLY')
         cursor.execute(f'SET statement_timeout TO {timeout * 1000}')
-        # Redshift's documented user and privilege views, not PG role semantics.
-        if any(_one(cursor, 'SELECT usesuper,usecreatedb,usecatupd FROM pg_user WHERE usename=current_user')):
-            raise QueryRejected('A dedicated read-only source identity is required.')
-        if _rows(cursor, "SELECT role_name FROM svv_user_grants WHERE user_name=current_user LIMIT 1", 1):
-            raise QueryRejected('Redshift role inheritance requires a dedicated direct-grant identity.')
-        if _rows(cursor, "SELECT privilege_type FROM svv_system_privileges WHERE identity_name=current_user LIMIT 1", 1):
-            raise QueryRejected('A dedicated read-only source identity is required.')
-        for parts in allowed:
-            name = '.'.join(_quote(engine, p) for p in parts)
-            if any(_one(cursor, 'SELECT ' + ','.join(
-                    "has_table_privilege(current_user," + "'" + name + "'" + ", '" + p + "')"
-                    for p in ('INSERT', 'UPDATE', 'DELETE', 'DROP', 'REFERENCES')))):
-                raise QueryRejected('A dedicated read-only source identity is required.')
     elif engine == 'sqlserver':
-        admin = _one(cursor, "SELECT IS_SRVROLEMEMBER('sysadmin'),IS_MEMBER('db_owner')")
-        if any(v is None or v != 0 for v in admin):
-            raise QueryRejected('A dedicated read-only source identity is required.')
-        for target, cls in [('NULL', 'SERVER'), ('NULL', 'DATABASE')] + [
-                ("'" + '.'.join(_quote(engine, p) for p in parts[-2:]) + "'", 'OBJECT') for parts in allowed]:
-            perms = _rows(cursor, f"SELECT permission_name FROM sys.fn_my_permissions({target},'{cls}')", 200)
-            if not perms or any(str(r[0] or '').upper() in _WRITE_SQL_PRIVS or str(r[0] or '').upper().startswith(('ALTER ', 'CREATE ', 'CONTROL ')) for r in perms):
-                raise QueryRejected('A dedicated read-only source identity is required.')
         cursor.execute(f'SET LOCK_TIMEOUT {timeout * 1000}')
         # This is an extra cost bound, NOT a runtime deadline. Native timeout
         # sends attention; without a terminal response cancellation is unknown.
         cursor.execute(f'SET QUERY_GOVERNOR_COST_LIMIT {timeout}')
-    elif engine == 'snowflake':
-        cursor.execute('USE SECONDARY ROLES NONE')
-        role = _one(cursor, 'SELECT CURRENT_ROLE()')[0]
-        _ident(role)
-        for principal in (role, 'PUBLIC'):
-            rows = _rows(cursor, 'SHOW GRANTS TO ROLE ' + _quote(engine, principal), 500)
-            for row in rows:
-                # SHOW GRANTS: created_on, privilege, granted_on, name,
-                # granted_to, grantee_name, grant_option, granted_by.
-                # SHOW GRANTS documents these irrevocable system grants to
-                # PUBLIC with an empty grantor; custom/inherited roles still fail.
-                system_role = (len(row) >= 8 and principal == 'PUBLIC'
-                    and row[1:3] == ('USAGE', 'DATABASE_ROLE')
-                    and isinstance(row[3], str)
-                    and row[3].removeprefix('SNOWFLAKE.') in {'ALERT_VIEWER', 'CLASSIFICATION_VIEWER', 'CORE_VIEWER',
-                        'DATA_PRIVACY_VIEWER', 'ML_USER', 'MONITORING_VIEWER',
-                        'NOTIFICATION_VIEWER', 'SNOWFLAKE_TEMPLATE_SNOWGIT_VIEWER',
-                        'SPCS_REGISTRY_VIEWER'}
-                    and row[4:6] == ('ROLE', 'PUBLIC') and row[7] == '')
-                if (len(row) < 7 or row[6] not in (False, 'false', 'FALSE')
-                        or (not system_role and (row[2] in {'ROLE', 'DATABASE_ROLE'}
-                                                 or str(row[1] or '').upper() in _WRITE_SQL_PRIVS))):
-                    raise QueryRejected('A dedicated read-only Snowflake role without inherited roles is required.')
     elif engine == 'trino':
         _trino_begin(cursor)
-        for parts in allowed:
-            for row in _rows(cursor, 'SHOW GRANTS ON TABLE ' + '.'.join(_quote(engine, p) for p in parts), 500):
-                if len(row) < 9 or str(row[7] or '').upper() in _WRITE_SQL_PRIVS or row[8] not in (False, 'NO'):
-                    raise QueryRejected('A dedicated read-only source identity is required.')
-    elif engine == 'databricks':
-        if _one(cursor, "SELECT is_member('admins')")[0] is not False:
-            raise QueryRejected('A non-administrator Databricks principal is required.')
-        if _one(cursor, 'SELECT metastore_owner=current_user() OR '
-                'is_account_group_member(metastore_owner) FROM system.information_schema.metastores LIMIT 2')[0] is not False:
-            raise QueryRejected('A non-owner Databricks metastore principal is required.')
-        user = _one(cursor, 'SELECT current_user()')[0]
-        # Catalog/schema privilege visibility is a security requirement; no
-        # fallback when the principal cannot inspect effective source grants.
-        for catalog, schema in {(p[-3] if len(p) == 3 else _text(info, 'catalog'), p[-2]) for p in allowed}:
-            base = _quote(engine, catalog) + '.information_schema.'
-            conditions = ('grantee=' + "'" + str(user).replace("'", "''") + "' OR is_account_group_member(grantee)")
-            for view in ('catalog_privileges', 'schema_privileges', 'table_privileges'):
-                sql = f'SELECT privilege_type FROM {base}{view} WHERE ({conditions})'
-                if view != 'catalog_privileges':
-                    sql += ' AND ' + ('schema_name' if view == 'schema_privileges' else 'table_schema') + '=' + _literal(schema)
-                sql += ' LIMIT 501'
-                rows = _rows(cursor, sql, 500)
-                if any(str(r[0] or '').upper() in _WRITE_SQL_PRIVS or str(r[0] or '').upper().startswith(('CREATE ', 'MODIFY', 'WRITE ')) for r in rows):
-                    raise QueryRejected('A dedicated read-only Databricks principal is required.')
-            for view, owner_col, schema_col in [('catalogs', 'catalog_owner', None), ('schemata', 'schema_owner', 'schema_name'),
-                                               ('tables', 'table_owner', 'table_schema')]:
-                sql = f'SELECT {owner_col} FROM {base}{view} WHERE ({owner_col}=current_user() OR is_account_group_member({owner_col}))'
-                if schema_col:
-                    sql += ' AND ' + schema_col + '=' + _literal(schema)
-                if _rows(cursor, sql + ' LIMIT 1', 1):
-                    raise QueryRejected('Source owners cannot be used for Databricks Chat.')
 
 
 def _metadata(engine, cursor, info, allowed, *, describing=False):
-    result = []
-    for parts in sorted({p[-2:] for p in allowed}):
-        schema, table = parts[-2:]
-        prefix = ''
-        if engine in {'trino', 'snowflake', 'databricks', 'sqlserver'}:
-            catalog = _text(info, 'catalog' if engine in {'trino', 'databricks'} else 'database')
-            configured = _text(info, 'catalog' if engine in {'trino', 'databricks'} else 'database')
-            if catalog != configured:
-                raise QueryRejected('Cross-catalog source relations are unsupported.')
-            prefix = _quote(engine, catalog) + '.'
-        if engine == 'mysql' and schema != info['database']:
+    pairs = sorted({p[-2:] for p in allowed})
+    prefix = ''
+    if engine in {'trino', 'snowflake', 'databricks', 'sqlserver'}:
+        catalog = _text(info, 'catalog' if engine in {'trino', 'databricks'} else 'database')
+        prefix = _quote(engine, catalog) + '.'
+    for schema, _ in pairs:
+        if engine in {'mysql', 'clickhouse'} and schema != info['database']:
             raise QueryRejected('Cross-database source relations are unsupported.')
+    # Batch multi-table describe into a single catalog query to avoid N+1 timeouts.
+    if describing and len(pairs) > 1:
         if engine == 'clickhouse':
-            if schema != info['database']:
-                raise QueryRejected('Cross-database source relations are unsupported.')
+            pred = ' OR '.join(f'(database={_literal(s)} AND table={_literal(t)})' for s, t in pairs)
+            sql = f'SELECT database,table,name,type,position FROM system.columns WHERE {pred} ORDER BY database,table,position LIMIT 2001'
+        else:
+            pred = ' OR '.join(f'(table_schema={_literal(s)} AND table_name={_literal(t)})' for s, t in pairs)
+            sql = f'SELECT table_schema,table_name,column_name,data_type,ordinal_position FROM {prefix}information_schema.columns WHERE {pred} ORDER BY table_schema,table_name,ordinal_position'
+            sql = sql.replace('SELECT ', 'SELECT TOP (2001) ', 1) if engine == 'sqlserver' else sql + ' LIMIT 2001'
+        raw_rows = _rows(cursor, sql, 2001)
+        result = []
+        for row in raw_rows:
+            kind = str(row[3]).lower()
+            if engine == 'clickhouse':
+                kind = re.sub(r'^(?:nullable|lowcardinality)\((.*)\)$', r'\1', kind)
+            base = re.sub(r'\(\d+(?:,\s*\d+)?\)(?= (?:with|without) time zone$)|\([^)]*\)$', '', kind).strip()
+            if base not in _SAFE_TYPES and not (engine == 'sqlserver' and base in _SQLSERVER_TYPES):
+                continue
+            result.append(list(row))
+            if len(result) > 2000:
+                return result
+        return result
+    result = []
+    for schema, table in pairs:
+        if engine == 'clickhouse':
             sql = ('SELECT database,table,name,type,position FROM system.columns WHERE database='
                    + _literal(schema) + ' AND table=' + _literal(table) + ' ORDER BY position LIMIT 2001')
         else:
@@ -230,7 +151,7 @@ def _metadata(engine, cursor, info, allowed, *, describing=False):
                 if describing:
                     return result
                 raise QueryRejected('Source metadata exceeds supported bounds.')
-        if not matched:
+        if not matched and not describing:
             raise QueryRejected('Source column type is unsupported.')
     return result
 
