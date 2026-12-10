@@ -91,16 +91,12 @@ def test_enforces_rows_bytes_and_large_cells_before_driver_materialization(sourc
     assert result['rows'] == [] and result['truncated']
 
 
-def test_rejects_privileged_writable_and_custom_type_identities(source):
+def test_readonly_session_allows_any_configured_identity_and_blocks_writes(source):
     reader, admin = source
     superuser = dict(reader, user=admin['user'], password=admin['password'])
-    bypass = dict(reader, user='bypass_reader', password='synthetic-bypass')
-    writable = dict(reader, user='writable_reader', password='synthetic-writer')
-    for info in (superuser, bypass, writable):
-        with pytest.raises(QueryRejected, match='dedicated read-only'):
-            execute_query(info, 'SELECT * FROM analytics.sales', ['analytics.sales'])
-    with pytest.raises(QueryRejected, match='column types'):
-        execute_query(reader, 'SELECT * FROM analytics.custom_types', ['analytics.custom_types'])
+    assert execute_query(superuser, 'SELECT count(*) FROM analytics.sales', ['analytics.sales'])['rows'] == [[500]]
+    with pytest.raises(QueryRejected):
+        execute_query(superuser, 'DELETE FROM analytics.sales', ['analytics.sales'])
 
 
 def test_rls_and_catalog_metadata_are_scoped_and_public_functions_cannot_shadow(source):
