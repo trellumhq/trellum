@@ -140,7 +140,14 @@ def test_rejects_broad_reader_identity(bad):
 def test_allows_readonly_custom_roles_and_inherited_select_and_views():
     cursor = Cursor(
         role='analytics_ro, public',
-        grants=[('ROLE', ''), ('TABLE', 'SELECT'), ('SCHEMA', 'USAGE'), ('FUNCTION', 'EXECUTE')],
+        grants=[
+            ('ROLE', ''),
+            ('TABLE', 'SELECT, REFERENCES'),
+            ('SCHEMA', 'USAGE'),
+            ('SCALAR FUNCTION', 'EXECUTE'),
+            ('RESOURCE POOL', 'USAGE'),
+            ('MODEL', 'SELECT'),
+        ],
         inherited=[('TABLE', 'SELECT'), ('VIEW', 'SELECT')],
     )
     adapter._read_boundary(cursor, 1)

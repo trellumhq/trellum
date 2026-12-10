@@ -7,6 +7,14 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.15.3] — 2026-12-10
+
+### Fixed
+
+- Relaxed overly rigid AI chat privilege and column-type checks across all SQL sources (Vertica, PostgreSQL, MySQL, ClickHouse, SQL Server, Redshift, Snowflake, Trino, Databricks):
+  - Vertica, SQL Server, Snowflake, Trino, and Databricks privilege validation now uses a write/DDL/admin denylist instead of brittle exact-string allowlists (preventing false rejections on harmless read-only/UDx/metadata grants while still blocking all write, DDL, admin, and grant-option privileges).
+  - Expanded recognized scalar column types and stopped aborting schema discovery or queries when an unqueried column on an accessed table has an exotic non-scalar type (returned values are still validated as bounded scalars).
+
 ## [0.15.2] — 2026-12-09
 
 ### Changed
