@@ -165,6 +165,17 @@ def test_allows_readonly_custom_roles_and_inherited_select_and_views():
     assert [row[2] for row in metadata] == ['event_id', 'span']
 
 
+def test_wildcard_describe_uses_batched_catalog_queries_not_n_plus_one():
+    cursor = Cursor()
+    metadata, more = adapter._metadata(cursor, None, describe=True)
+    assert metadata == [('main', 'sales', 'id', 'int', 1)]
+    assert more is False
+    # Wildcard describe should query v_catalog.columns (+ view_columns) in O(1),
+    # never looping per table.
+    assert len(cursor.sql) <= 2
+    assert not any('FROM v_catalog.tables' in sql for sql in cursor.sql)
+
+
 @pytest.mark.parametrize('cancel', [False, True])
 def test_ordered_guard_handshake_and_terminal_result(monkeypatch, cancel):
     cursor = Cursor(cancel=cancel)

@@ -153,6 +153,34 @@ def _read_boundary(cursor, seconds):
 
 
 def _metadata(cursor, grants, *, describe=False):
+    if grants is None and describe:
+        # Single-shot wildcard discovery: avoids 100+ sequential per-table
+        # catalog roundtrips that time out on large Vertica clusters.
+        raw_cols = _rows(
+            cursor,
+            'SELECT table_schema,table_name,column_name,data_type,ordinal_position '
+            'FROM v_catalog.columns WHERE NOT is_system_table '
+            'ORDER BY table_schema,table_name,ordinal_position LIMIT 2001',
+            limit=2001,
+        )
+        more = len(raw_cols) > 2000
+        rows = [row for row in raw_cols[:2000] if _SCALAR_TYPE_RE.fullmatch(str(row[3]).lower())]
+        if len(rows) < 2000 and not more:
+            remaining = 2001 - len(rows)
+            view_cols = _rows(
+                cursor,
+                'SELECT table_schema,table_name,column_name,data_type,ordinal_position '
+                f'FROM v_catalog.view_columns ORDER BY table_schema,table_name,ordinal_position LIMIT {remaining}',
+                limit=remaining,
+            )
+            if len(view_cols) >= remaining:
+                more = True
+                view_cols = view_cols[:remaining - 1]
+            rows.extend(row for row in view_cols if _SCALAR_TYPE_RE.fullmatch(str(row[3]).lower()))
+        if len(rows) > 2000:
+            rows = rows[:2000]
+            more = True
+        return rows, more
     tables = _rows(cursor, 'SELECT table_schema,table_name FROM v_catalog.tables WHERE NOT is_system_table AND NOT is_temp_table ORDER BY 1,2 LIMIT 101', limit=101)
     available = {tuple(row) for row in tables}
     if grants is None and len(available) <= 100:

@@ -70,7 +70,7 @@ def test_worker_success_and_fresh_delivery(source_context, executor):
     assert payload["state"] == Job.SUCCEEDED and payload["result"]["rows"] == [[42]]
     assert executor.validate_query.call_count == 2
     _, kwargs = executor.execute_query.call_args
-    assert kwargs["timeout_seconds"] == 10 and kwargs["max_rows"] == service.MAX_QUERY_ROWS and kwargs["max_bytes"] == service.MAX_RESULT_BYTES
+    assert kwargs["timeout_seconds"] == 25 and kwargs["max_rows"] == service.MAX_QUERY_ROWS and kwargs["max_bytes"] == service.MAX_RESULT_BYTES
     info = executor.execute_query.call_args.args[0]
     assert "connect_timeout" not in info
     assert not service.process_next(worker_id="other")
