@@ -16,6 +16,22 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - The homepage now includes chapter navigation for both tours and interactive
   examples of Python data sources, chart review and filterable reports.
 
+### Fixed
+
+- Redact nested audit credentials and common credential-bearing URLs in
+  application diagnostics. Container access logs now omit request URLs,
+  referrers and user agents while retaining request IDs.
+- Require an audit event for personal data, audit log and AI insights downloads
+  and for account erasure. Protect CSV text from formula interpretation.
+- Reduce data loaded for Chat history and audit exports. Resolve membership
+  summaries and sole-admin checks without per-organization queries, and scrub
+  matching audit addresses in one database update.
+- Report backup and restore errors reliably, reject incomplete database
+  restores and supply an optional Compose overlay for SSH backup copies.
+  Production readiness checks now match the exact localhost hostname.
+- Pin the licence notice generator so the portal and runner images build
+  with their third-party licence texts.
+
 ## [0.15.5] — 2026-12-10
 
 ### Changed

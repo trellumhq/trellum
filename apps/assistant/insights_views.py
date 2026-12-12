@@ -23,6 +23,7 @@ from apps.assistant.insights import (
 from apps.assistant.insights_models import AssistantTurnLog
 from apps.core import roles
 from apps.core.audit import audit
+from apps.core.exports import unaudited_export
 from apps.core.permissions import require_org_role
 
 
@@ -104,14 +105,16 @@ def ai_insights_export_csv(request, org_slug):  # noqa: ARG001
     filtered_qs, applied = apply_turn_filters(request, base_qs)
     pks = list(filtered_qs.order_by("-created_at", "-id").values_list("pk", flat=True)[:CSV_ROW_CAP])
 
-    audit(
+    if audit(
         request,
         "assistant.insights.export",
         org=org,
         days=days,
         filters={k: v for k, v in applied.items() if v},
         row_count=len(pks),
-    )
-    response = StreamingHttpResponse(csv_rows(pks), content_type="text/csv")
+    ) is None:
+        return unaudited_export()
+    response = StreamingHttpResponse(csv_rows(org, pks), content_type="text/csv")
+    response["Cache-Control"] = "private, no-store"
     response["Content-Disposition"] = 'attachment; filename="ai-insights.csv"'
     return response

@@ -40,7 +40,7 @@ RUN pip install --no-cache-dir --index-url "${PIP_INDEX_URL}" \
 # Third-party licence texts, generated from what is actually installed in THIS
 # layer, so the disclosure cannot drift from the image. pip-licenses is removed
 # again in the same layer: it is a build tool, not part of the product.
-RUN pip install --no-cache-dir --index-url "${PIP_INDEX_URL}" pip-licenses \
+RUN pip install --no-cache-dir --index-url "${PIP_INDEX_URL}" pip-licenses==5.5.5 \
     && pip-licenses --with-license-file --no-license-path --format=plain-vertical \
         --output-file THIRD-PARTY-LICENSES.txt \
         --ignore-packages pip-licenses prettytable wcwidth \
@@ -120,7 +120,7 @@ RUN pip install --no-cache-dir --index-url "${PIP_INDEX_URL}" \
 # Third-party licence texts, generated from what is actually installed in THIS
 # layer, so the disclosure cannot drift from the image. pip-licenses is removed
 # again in the same layer: it is a build tool, not part of the product.
-RUN pip install --no-cache-dir --index-url "${PIP_INDEX_URL}" pip-licenses \
+RUN pip install --no-cache-dir --index-url "${PIP_INDEX_URL}" pip-licenses==5.5.5 \
     && pip-licenses --with-license-file --no-license-path --format=plain-vertical \
         --output-file THIRD-PARTY-LICENSES.txt \
         --ignore-packages pip-licenses prettytable wcwidth \

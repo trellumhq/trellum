@@ -1,9 +1,10 @@
 """Batched request events retain ordinary audit attribution and policy."""
+import json
 from types import SimpleNamespace
 import pytest
 from django.db import connection, transaction
 from django.test.utils import CaptureQueriesContext
-from apps.core.audit import audit, audit_many
+from apps.core.audit import audit, audit_many, audit_system
 from apps.core.audit_actions import UnknownAuditAction
 from apps.core.models import AuditLog
 from apps.reports.models import Report
@@ -69,3 +70,50 @@ def test_unknown_category_still_raises_in_debug(rf, settings):
     settings.DEBUG = True
     with pytest.raises(UnknownAuditAction):
         audit_many(rf.post('/audit-proof'), 'not-a-registered-action', [Report(pk=1)])
+
+
+@pytest.mark.parametrize("operation", ["single", "batch", "system"])
+def test_redaction_inside_arrays_preserves_safe_metadata(operation, rf, member, org):
+    request = rf.post("/audit-proof")
+    request.user, request.org = member, org
+    items = [{"password": "hidden", "label": "kept"}, ("tag", {"access_token": "hidden"})]
+    if operation == "single":
+        row = audit(request, "group.report_grant", items=items)
+    elif operation == "batch":
+        row = audit_many(request, "group.report_grant", [Report(pk=42)], items=items)[0]
+    else:
+        row = audit_system("retention.purge", org=org, items=items)
+    row.refresh_from_db()
+    assert row.metadata["items"] == [
+        {"password": "[redacted]", "label": "kept"}, ["tag", {"access_token": "[redacted]"}],
+    ]
+    assert items[0]["password"] == "hidden"
+
+
+def test_api_key_attribution_fits_inside_metadata_budget(rf, member, org):
+    request = rf.post("/audit-proof")
+    request.user, request.org = member, org
+    request.api_key = SimpleNamespace(pk=123)
+    row = audit(request, "group.report_grant", blob="x" * 4072)
+    assert row.metadata["api_key"] == 123
+    assert len(json.dumps(row.metadata).encode()) <= 4096
+
+
+def test_audit_exceptions_only_allow_expected_values(rf):
+    row = audit(rf.post("/audit-proof"), "share_policy.update",
+                token_suffix="a-whole-token", require_password="hidden")
+    assert row.metadata == {"token_suffix": "[redacted]", "require_password": "[redacted]"}
+
+
+@pytest.mark.parametrize("system", [False, True])
+def test_single_insert_error_leaves_caller_transaction_usable(system, rf, org):
+    with transaction.atomic():
+        if system:
+            row = audit_system("retention.purge", org=org, outcome="invalid-long-outcome")
+        else:
+            row = audit(rf.post("/audit-proof"), "member.invite", org=org, outcome="invalid-long-outcome")
+        assert row is None
+        org.name = "Business operation remains usable"
+        org.save(update_fields=["name"])
+    org.refresh_from_db()
+    assert org.name == "Business operation remains usable"

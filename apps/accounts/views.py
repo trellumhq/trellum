@@ -831,11 +831,11 @@ def account_delete_view(request):
     # Sole admin anywhere: erasing them would leave that org adminless, the
     # same state member_erase's last-admin guard exists to prevent. Naming
     # the orgs is safe — they are the user's own.
-    sole_admin_of = [
-        m.org.name
-        for m in OrgMembership.objects.filter(user=user, role=roles.ORG_ADMIN).select_related("org")
-        if not OrgMembership.objects.filter(org=m.org, role=roles.ORG_ADMIN).exclude(pk=m.pk).exists()
-    ]
+    from django.db.models import Exists, OuterRef
+
+    admins = OrgMembership.objects.filter(role=roles.ORG_ADMIN)
+    others = admins.filter(org_id=OuterRef("org_id")).exclude(user=user)
+    sole_admin_of = list(admins.filter(~Exists(others), user=user).values_list("org__name", flat=True))
     if sole_admin_of:
         messages.error(
             request,
@@ -855,9 +855,13 @@ def account_delete_view(request):
     orgs = [
         m.org for m in OrgMembership.objects.filter(user=user).select_related("org")
     ] or [None]
-    with transaction.atomic():
-        for org in orgs:
-            personal_data.erase(request, user, org)
+    try:
+        with transaction.atomic():
+            for org in orgs:
+                personal_data.erase(request, user, org)
+    except personal_data.ErasureAuditError:
+        messages.error(request, "Account deletion was cancelled because the audit log is unavailable.")
+        return redirect("account")
 
     auth_logout(request)
     # Survives the logout: no MESSAGE_STORAGE override exists, so Django's
@@ -979,25 +983,15 @@ def me_api(request):
     """Session/identity endpoint used by portal.js."""
     if not request.user.is_authenticated:
         return JsonResponse({"authenticated": False}, status=401)
-    from apps.core.request_access import request_org_access
+    from apps.core.request_access import active_membership_summaries
 
-    orgs = []
-    for m in request.user.org_memberships.select_related("org").filter(org__is_active=True):
-        er = request_org_access(request, m.org)
-        orgs.append(
-            {
-                "slug": m.org.slug,
-                "name": m.org.name,
-                "org_admin": er.is_org_admin,
-            }
-        )
     return JsonResponse(
         {
             "authenticated": True,
             "email": request.user.email,
             "name": request.user.display_name,
             "is_superuser": request.user.is_superuser,
-            "orgs": orgs,
+            "orgs": active_membership_summaries(request),
         }
     )
 

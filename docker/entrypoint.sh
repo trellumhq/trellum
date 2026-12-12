@@ -27,11 +27,14 @@ case "$1" in
         wait_for_db
         # The timeout has to cover a large data-source upload streaming in on a
         # slow link, not just how long a view takes to think.
+        # Paths, query strings and referrers can carry sign-in or sharing credentials.
         exec gunicorn trellum_portal.wsgi:application \
             --bind 0.0.0.0:8050 \
             --workers "${GUNICORN_WORKERS:-2}" \
             --threads "${GUNICORN_THREADS:-8}" \
             --timeout "${GUNICORN_TIMEOUT:-300}" \
+            --no-control-socket \
+            --access-logformat '%(h)s %(t)s "%(m)s %(H)s" %(s)s %(b)s %(D)sus [%({x-request-id}o)s]' \
             --access-logfile - \
             --error-logfile -
         ;;

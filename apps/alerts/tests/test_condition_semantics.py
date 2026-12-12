@@ -336,7 +336,7 @@ def reconcile_url(rule):
 
 @pytest.mark.parametrize("resolution", ["notified", "not_accepted"])
 def test_manual_resolution_preserves_transport_evidence_and_audits(rule, login, resolution):
-    run, _ = unresolved_claim(rule)
+    run, state = unresolved_claim(rule)
     before = timezone.now()
     response = login(rule.created_by).post(reconcile_url(rule), {
         "resolution": resolution, "token": "token", "run_id": run.pk})
@@ -352,7 +352,7 @@ def test_manual_resolution_preserves_transport_evidence_and_audits(rule, login, 
     assert run.manual_resolution["actor_id"] == rule.created_by_id
     audit = AuditLog.objects.get(action="alert.delivery_reconciled")
     assert audit.actor_id == rule.created_by_id and audit.metadata["run_id"] == run.pk
-    assert audit.metadata["before"]["claim"]["token"] == "token"
+    assert audit.metadata["before"]["claim"] == {**state["claim"], "token": "[redacted]"}
     assert audit.metadata["after"]["claim"] is None and mail.outbox == []
 
 
