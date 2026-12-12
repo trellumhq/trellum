@@ -65,7 +65,7 @@ class Command(BaseCommand):
         client = Client()
         with override_settings(
             SITE_BASE_URL=base_url,
-            ANALYSIS_DEMO_AVAILABLE=(demo_artifact / "checkout-findings" / "index.html").is_file(),
+            GALLERY_SLUGS={path.parent.name for path in demo_artifact.glob("*/index.html")},
         ):
             for route, relative in routes:
                 if route == "/docs/":

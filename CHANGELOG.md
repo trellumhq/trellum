@@ -7,6 +7,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Changed
+
+- The homepage now includes chapter navigation for both tours and interactive
+  examples of Python data sources, chart review and filterable reports.
+
 ## [0.15.5] — 2026-12-10
 
 ### Changed
