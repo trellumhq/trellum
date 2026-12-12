@@ -17,6 +17,7 @@ from django.views.decorators.http import require_POST, require_http_methods
 from apps.accounts.models import Invitation
 from apps.core import roles
 from apps.core.audit import audit
+from apps.core.exports import unaudited_export
 from apps.core.form_responses import is_settings_request, settings_error, settings_success
 from apps.core.permissions import (
     require_org_role,
@@ -773,11 +774,13 @@ def member_export(request, org_slug, user_id):  # noqa: ARG001
 
     m = _target_membership(request, request.org, user_id)
     payload = personal_data.export(m.user, request.org, actor=request.user)
-    audit(request, "person.export", target=m.user)
+    if audit(request, "person.export", target=m.user) is None:
+        return unaudited_export()
     # Named by primary key, not by address: the file gets forwarded, and the
     # person it is about is stated inside it anyway.
     stamp = timezone.now().strftime("%Y%m%d")
     response = JsonResponse(payload, json_dumps_params={"indent": 2, "ensure_ascii": False})
+    response["Cache-Control"] = "private, no-store"
     response["Content-Disposition"] = (
         f'attachment; filename="personal-data-{request.org.slug}-{m.user.pk}-{stamp}.json"'
     )
@@ -816,7 +819,11 @@ def member_erase(request, org_slug, user_id):  # noqa: ARG001
         if request.POST.get("confirm_email") != m.user.email:
             messages.error(request, "Type the member’s email address to confirm.")
             return redirect(request.path)
-        result = personal_data.erase(request, m.user, request.org)
+        try:
+            result = personal_data.erase(request, m.user, request.org)
+        except personal_data.ErasureAuditError:
+            messages.error(request, "Erasure was cancelled because the audit log is unavailable.")
+            return redirect(request.path)
         if result["full"]:
             messages.success(
                 request,

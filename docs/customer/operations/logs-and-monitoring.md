@@ -49,9 +49,13 @@ For a suspected host OOM, inspect host/kernel and Docker state alongside the
 application timeline. A connection-close message alone does not establish
 which component caused the failure.
 
-Stored events and build-output responses redact common credential keys and
-patterns. Redaction cannot recognize every possible secret in arbitrary
-report output; report code should never print credentials.
+Trellum scrubs common credential patterns from stored events, application
+console messages and build-output responses. The bundled Gunicorn access log
+omits request URLs, referrers and user agents. It records method, protocol,
+status, size, duration, client address, time and the response request ID.
+Configure reverse proxies and external collectors separately. Never print
+credentials in report code. Arbitrary free text can still contain secrets,
+and previously collected logs are unchanged.
 
 ## Following one report build
 
@@ -114,18 +118,16 @@ see [Upgrades](/docs/latest/install/upgrades/).
 
 ## The audit log
 
-Every action worth a compliance answer is recorded per organization: sign-ins
-and sign-in failures, **SSO refusals** (wrong domain, no invitation, auto-signup
-off, the seat ceiling — the six ways an SSO attempt can be turned away, each
-with its own reason), role and group changes, data access (report views,
-export downloads, data-source downloads, live queries), and administration
-(studio/org changes, SSO configuration, impersonation). Written automatically,
-never editable, and not deletable — including by an instance operator through
-the admin.
+The portal records authentication, authorization, data access, administration
+and system events. Organization administrators and operators can review an
+organization’s events under **Organization settings → Audit log**. Sign-ins
+and failed attempts without a resolved organization stay instance-scoped
+and do not appear in an organization’s dashboard.
 
-Recording runs on every installation, so the full history is available for
-review. **Reading** the trail — the dashboard at **Organization settings →
-Audit log** — is restricted to operators and organization administrators.
+Audit rows cannot be edited or deleted through the admin. Monitor application
+logs for audit recording failures. Most operations continue if an event cannot
+be written. Personal data, audit log and AI insights exports require a recorded
+event before download. Erasure rolls back if its event cannot be written.
 
 When an operator acts as a user, every row from that session names **both** —
 the action carried the customer's permissions, and the operator who took it.
@@ -143,7 +145,8 @@ user agent, and the impersonator when there was one.
 **Export CSV** streams the currently filtered rows (capped at 100,000; a
 full-history handoff is what the archive below is for) and — because
 exporting the trail is itself worth knowing about — records its own
-`audit.export` row.
+`audit.export` row. In audit and AI insights CSV downloads, a leading
+apostrophe protects formula-like text. The stored values are unchanged.
 
 ### Retention
 
@@ -161,17 +164,17 @@ it to `false` for hard deletion without an archive.
 
 ### GDPR posture
 
-The trail stores IP, user agent, identity, and — for a few actions — an
-attempted or asserted email address; that data *is* the feature, kept under a
-lawful-interest / security-obligation basis. The controls: **bounded
-retention** (above), **purpose limitation** (an org admin sees only their own
-organization's rows), **no secrets** (`audit()` redacts any metadata key that
-looks like a password, token, secret, cookie, or credential before the row is
-ever written), and **erasure posture** — deleting a user account clears the
-actor reference on their rows (`SET_NULL`) while the row itself, and any email
-string already in its metadata, survives for its retention window. `auth.sso_denied`
-stores the email an identity provider asserted, for someone who may never have
-had an account at all — the shorter (access) window applies to it.
+The trail can contain IP addresses, user agents, identity references and
+attempted or asserted email addresses. Audit metadata redaction covers
+credential-like keys inside objects and arrays. Only a six-character token
+suffix and a Boolean password-policy flag are allowed through those key checks.
+Keep credentials out of free text.
+
+Full account erasure keeps a pseudonymous actor ID and replaces matching
+addresses in known email fields on the relevant audit events. Removing a
+person from one organization while they retain another membership preserves
+their account. Existing archives and backups have separate retention and
+access policies. See [Data retention](data-retention.md).
 
 ### Recording the right client address
 

@@ -196,3 +196,41 @@ class TestDeleteAccount:
             # not undo the erasure by recording the address.
             assert row.actor_id == user.pk
             assert "both@demo.example" not in str(row.metadata)
+
+
+@pytest.mark.heavy
+def test_self_erasure_admin_guard_does_not_query_per_organization(login, org_admin):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+    from apps.core import roles
+    from apps.orgs.models import Organization, OrgMembership
+
+    client = login(org_admin)
+    counts = []
+    for added in (0, 50):
+        for i in range(added):
+            org = Organization.objects.create(slug=f"sole-{i}", name=f"Sole {i}")
+            OrgMembership.objects.create(user=org_admin, org=org, role=roles.ORG_ADMIN)
+        with CaptureQueriesContext(connection) as queries:
+            response = client.post("/account/delete", {"confirm_email": org_admin.email})
+        assert response.url == "/account"
+        counts.append(len(queries))
+    assert counts[0] == counts[1]
+
+
+def test_missing_erasure_receipt_rolls_back_all_memberships(login, member, org, other_org, monkeypatch):
+    from apps.orgs import personal_data
+    from apps.orgs.models import OrgMembership
+
+    OrgMembership.objects.create(user=member, org=other_org)
+    attempts = []
+
+    def record(*args, **kwargs):
+        attempts.append(kwargs["org"].pk)
+        return object() if len(attempts) == 1 else None
+
+    monkeypatch.setattr(personal_data, "audit", record)
+    client = login(member)
+    response = client.post("/account/delete", {"confirm_email": member.email, "password": "pw-Str0ng-pw"})
+    assert response.url == "/account" and set(attempts) == {org.pk, other_org.pk}
+    assert len(client.get("/api/me").json()["orgs"]) == 2
