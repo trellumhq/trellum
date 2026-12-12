@@ -21,6 +21,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Adjusted mobile `#assistantClarify` max-height in AI Workspace Chat (`static/assistant-workspace.css`) so 44px touch-target choice cards and step navigation remain unclipped above the composer on phone viewports.
 - Workspace Chat opens the authorized SQL evidence after an interrupted model explanation when the completed query result is still available. Chat reports the interruption and preserves the original rows.
 
+### Added
+
+- The README now links to video chapters for the report and portal tours and
+  includes walkthroughs of local review, interactive reports, presentations
+  and source access settings.
+
 ## [0.16.1] — 2026-12-15
 
 ### Changed
