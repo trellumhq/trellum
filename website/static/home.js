@@ -90,7 +90,6 @@
     $('#zoom').setAttribute('aria-pressed', String(on));
     big.style.width =
       on && !$('#flip').hidden ? Math.min(2880, Math.max(1200, crop.clientWidth * 4.25)) + 'px' : '';
-    big.style.maxHeight = on ? 'none' : crop.style.maxHeight;
     if (!on) return;
     const src = big.src;
     big
@@ -110,9 +109,6 @@
     $('#flip').hidden = !review;
     video.pause();
     big.hidden = false;
-    dialog.style.maxHeight = Math.min(880, window.innerHeight - 24) + 'px';
-    crop.style.maxHeight =
-      Math.max(130, Math.min(880, window.innerHeight - 24) - (review ? 135 : 68)) + 'px';
     if (!dialog.open) dialog.showModal();
     sizeImage(false);
   }

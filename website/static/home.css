@@ -342,15 +342,19 @@ dialog {
   padding: 0;
   width: min(1120px,95vw);
   max-width: 96vw;
-  max-height: 820px;
+  --viewer-height: min(880px, 100vh - 24px);
+  max-height: var(--viewer-height);
   box-shadow: 0 35px 120px #0009;
   overflow: auto;
 }
+@supports (height: 100dvh) { dialog { --viewer-height: min(880px, 100dvh - 24px); } }
+dialog[open] { display: flex; flex-direction: column; }
+dialog .topline, #flip { flex-shrink: 0; }
 dialog::backdrop { background: #02060ad9; backdrop-filter: blur(8px); }
 dialog .topline { padding: 9px 15px; }
 dialog .topline b { font-size: 14px; font-weight: 600; }
 video { width: 100%; height: auto; background: black; display: block; max-height: 675px; aspect-ratio: 1.6; }
-#big { display: block; margin: auto; max-width: 100%; max-height: 700px; object-fit: contain; }
+#big { display: block; margin: auto; max-width: 100%; object-fit: contain; }
 #toast {
   position: fixed;
   left: 50%;
@@ -1256,8 +1260,9 @@ html[data-theme="light"] .stream path { stroke: #568e92; }
 @media (max-width:370px) {
   .outputs .art .mini strong { font-size: 19px; }
 }
-#zoomBox { max-width: 100%; overflow: auto; overscroll-behavior: contain; scrollbar-color: #586676 #10161b; }
-#zoomBox #big { cursor: zoom-in; }
+#zoomBox { max-height: calc(var(--viewer-height) - 44px); max-width: 100%; overflow: auto; overscroll-behavior: contain; scrollbar-color: #586676 #10161b; }
+#viewer:has(#flip:not([hidden])) #zoomBox { max-height: calc(var(--viewer-height) - 111px); }
+#zoomBox #big { max-height: inherit; cursor: zoom-in; }
 #zoomBox.enlarged #big { max-width: none; max-height: none; cursor: zoom-out; object-fit: initial; }
 #zoom { color: var(--tone); font-size: 13px; font-weight: 550; white-space: nowrap; min-width: 48px; min-height: 32px; }
 #viewer .topline { border-bottom: 1px solid var(--edge); }
