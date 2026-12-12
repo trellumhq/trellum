@@ -129,9 +129,9 @@
   $('.shot').onclick = () => {
     const el = $('#featureImg');
     focusPoint = selectedPreview.point;
-    big.src = el.src;
+    big.src = el.currentSrc;
     big.alt = el.alt;
-    modal(selectedPreview.label || $('.features [aria-pressed=true]').textContent, el.src);
+    modal(selectedPreview.label || $('.features [aria-pressed=true]').textContent, el.currentSrc);
   };
   $('#dismiss').onclick = () => dialog.close();
   dialog.onclose = () => video.pause();
@@ -626,26 +626,23 @@
     {
       glyph: 'terminal',
       label: 'Live queries',
-      headline: 'How many errors occurred on December 12?',
+      headline: 'Did the customer’s upgrade go through?',
       guide: 'portal/live-queries/',
       tour: 1,
       start: 124,
       views: [
         {
-          label: 'Generated snapshot',
-          slug: 'ops-snapshot',
-          facts: ['Saved events', 'Latest 300', 'Errors in that sample', '8'],
-          alt: 'Live Ops Monitor at build time with 8 errors among the latest 300 events.',
-          caption: 'The generated report saved the latest 300 events. Eight were errors. That sample stays the same offline. Select Live query to see the full day’s errors.',
-          point: [0.78, 0.41],
+          label: 'Live query',
+          panel: 'supportDemo',
+          facts: ['Sample dashboard', 'Customer support', 'Account activity', 'Queried at 09:15'],
+          caption: 'Try a sample ID. In the portal, each lookup asks your data source for that customer’s latest activity. This demo uses fictional accounts.',
         },
         {
-          label: 'Live query',
-          slug: 'ops-error',
-          facts: ['Filter', 'Errors · Dec 12', 'Errors that day', '20'],
-          alt: 'Filtered Live Ops Monitor result showing 11 Android, 2 Web and 7 iOS errors.',
-          caption: 'In the portal, selecting Errors for December 12 queried the source again. The chart shows all 20 matches, including 12 outside the saved sample.',
-          point: [0.43, 0.55],
+          label: 'Generated report',
+          panel: 'supportDemo',
+          snapshot: true,
+          facts: ['Sample dashboard', 'Customer support', 'Account activity', 'Saved at 09:00'],
+          caption: 'At 09:00, Maya’s upgrade was still pending. This report saved her activity at build time, so it works offline. Switch to Live query and try 1042 to see what happened next.',
         },
       ],
     },
@@ -665,15 +662,33 @@
     {
       glyph: 'shield',
       label: 'Share links',
-      slug: 'shared',
       guide: 'portal/share-links/',
-      headline: 'Give a partner one report to explore',
-      facts: ['Visible to the recipient', 'Cart Funnel', 'Portal account', 'Not required'],
-      alt: 'The shared Cart Funnel report with device and channel filters and no studio navigation.',
-      caption: 'When your organization enables sharing, a partner can filter this report without entering your studio. Protect the link with a password, set an expiry or revoke it.',
-      point: [0.39, 0.4],
+      headline: 'Send a client one report without a portal login',
       tour: 1,
       start: 102,
+      views: [
+        {
+          label: 'Your message',
+          panel: 'shareMessage',
+          facts: ['What you share', 'Cart Funnel only', 'Who can open it', 'Anyone with the link'],
+          caption: 'Once an admin enables sharing, choose Options → Share on a report. Set an expiry, add a password if needed and paste the link into a message. Open the sample link to see Alex’s view.',
+        },
+        {
+          label: 'Client view',
+          slug: 'shared',
+          mobile: media + 'home/shared-mobile.jpg',
+          facts: ['What Alex can explore', 'Cart Funnel only', 'Portal account', 'Not required'],
+          alt: 'Cart Funnel with device and channel filters, shown without the studio navigation.',
+          caption: 'Alex can filter the latest report by device or channel. Other reports, studio settings and live queries stay private. Anyone with this link can open it until Friday at 5 PM.',
+          point: [0.39, 0.4],
+        },
+        {
+          label: 'After expiry',
+          panel: 'shareExpired',
+          facts: ['Friday at 5 PM', 'Link expired', 'What Alex sees', 'Access ended'],
+          caption: 'The same URL now shows a notice instead of the report. You can also revoke a link early. To share the report again, send a new link.',
+        },
+      ],
     },
     {
       glyph: 'report',
@@ -743,18 +758,91 @@
     },
   ];
 
+  // The static site illustrates the same lookup before and after the report was built.
+  const savedUser = {
+    name: 'Maya Chen', plan: 'Basic', state: 'Pending',
+    events: [['08:59', 'Payment processing'], ['08:58', 'Requested Pro upgrade'], ['08:55', 'Signed in']],
+  };
+  const customers = new Map([
+    ['1042', {
+      name: 'Maya Chen', plan: 'Pro', state: 'Complete',
+      events: [['09:04', 'Pro plan activated'], ['09:03', 'Payment received'], ['08:58', 'Requested Pro upgrade']],
+    }],
+    ['2086', {
+      name: 'Leo Park', plan: 'Basic', state: 'Failed',
+      events: [['09:11', 'Payment declined'], ['09:10', 'Requested Pro upgrade'], ['09:08', 'Signed in']],
+    }],
+    ['3190', {
+      name: 'Sam Rivera', plan: 'Pro', state: 'Pending',
+      events: [['09:14', 'Waiting for approval'], ['09:12', 'Requested Team upgrade'], ['09:10', 'Signed in']],
+    }],
+  ]);
+  const userId = $('#supportId');
+  let liveId = userId.value;
+  function showCustomer() {
+    const id = userId.value.trim();
+    const customer = userId.disabled ? savedUser : customers.get(id);
+    all('[data-user]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.user === id)));
+    $('#userDetails').hidden = !customer;
+    $('#noUser').hidden = !!customer;
+    if (!customer) {
+      $('#noUser').textContent = id ? 'No matching user. Try a sample ID above.' : 'Enter a sample user ID.';
+      return;
+    }
+    $('#customerName').textContent = customer.name;
+    $('#customerPlan').textContent = customer.plan;
+    $('#upgradeState').textContent = customer.state;
+    $('#upgradeState').dataset.state = customer.state;
+    $('#userEvents').replaceChildren(...customer.events.map(([time, event]) => {
+      const row = document.createElement('li');
+      const stamp = document.createElement('time');
+      stamp.textContent = time;
+      row.append(stamp, event);
+      return row;
+    }));
+  }
+  userId.oninput = () => {
+    liveId = userId.value;
+    showCustomer();
+  };
+  all('[data-user]').forEach((button) => {
+    button.onclick = () => {
+      userId.value = liveId = button.dataset.user;
+      showCustomer();
+    };
+  });
+
   const variants = $('#featureVariants');
   const screenshot = $('#featureImg');
   let selectedPreview;
   function showPreview(view) {
     selectedPreview = view;
-    screenshot.src = view.image || media + 'home/' + view.slug + '.jpg';
-    screenshot.alt = view.alt;
-    $('.shot').dataset.view = view.slug;
-    $('.shot').setAttribute('aria-label', 'Expand ' + view.alt);
+    all('.feature-demo').forEach((panel) => (panel.hidden = panel.id !== view.panel));
+    $('.shot').hidden = !!view.panel;
+    if (view.panel === 'supportDemo') {
+      userId.disabled = !!view.snapshot;
+      userId.value = view.snapshot ? '1042' : liveId;
+      $('.sample-users').hidden = userId.disabled;
+      $('#savedUser').hidden = !userId.disabled;
+      showCustomer();
+    } else if (!view.panel) {
+      const mobile = $('.shot source');
+      if (view.mobile) mobile.srcset = view.mobile;
+      else mobile.removeAttribute('srcset');
+      screenshot.src = view.image || media + 'home/' + view.slug + '.jpg';
+      screenshot.alt = view.alt;
+      $('.shot').dataset.view = view.slug;
+      $('.shot').setAttribute('aria-label', 'Expand ' + view.alt);
+    }
     all('#lens small, #lens b').forEach((el, i) => (el.textContent = view.facts[i]));
     $('#featureCaption').textContent = view.caption;
   }
+
+  $('#openShare').onclick = () => {
+    const clientView = variants.querySelector('[data-view="shared"]');
+    clientView.click();
+    clientView.focus({ preventScroll: true });
+  };
 
   examples.forEach((feature, i) => {
     const { glyph, label, headline, guide, views, tour, start } = feature;
@@ -772,6 +860,7 @@
       views?.forEach((view, index) => {
         const option = document.createElement('button');
         option.textContent = view.label;
+        if (view.slug) option.dataset.view = view.slug;
         option.setAttribute('aria-pressed', String(index === 0));
         option.onclick = () => {
           press('#featureVariants button', option);
@@ -781,7 +870,7 @@
       });
       showPreview(views ? views[0] : feature);
       const timestamp = Math.floor(start / 60) + ':' + String(start % 60).padStart(2, '0');
-      $('#featureClip span').textContent = (views ? 'Watch setup at ' : 'Watch tour at ') + timestamp;
+      $('#featureClip span').textContent = 'Watch tour at ' + timestamp;
       $('#featureClip').onclick = () => {
         chooseTour(tour);
         playAt(start);

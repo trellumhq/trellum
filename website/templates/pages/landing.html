@@ -685,8 +685,59 @@ Setup guide: {{ github_href }}</pre></div>
         <div><small></small><b></b></div>
         <div><small></small><b></b></div>
       </div>
+      <div id="supportDemo" class="feature-demo" hidden>
+        <div class="lookup-controls">
+          <label for="supportId">User ID</label>
+          <input id="supportId" value="1042" inputmode="numeric" maxlength="12" autocomplete="off" />
+          <div class="sample-users" role="group" aria-label="Sample user IDs">
+            <span>Try</span>
+            <button data-user="1042">1042</button>
+            <button data-user="2086">2086</button>
+            <button data-user="3190">3190</button>
+          </div>
+          <span id="savedUser" hidden>Only this user was saved</span>
+        </div>
+        <div id="supportResult" role="status" aria-atomic="true">
+          <p id="noUser" hidden></p>
+          <div id="userDetails">
+            <div class="user-summary">
+              <div><small>Customer</small><b id="customerName"></b></div>
+              <div><small>Current plan</small><b id="customerPlan"></b></div>
+              <div><small>Upgrade</small><b id="upgradeState"></b></div>
+            </div>
+            <b>Recent activity</b>
+            <ol id="userEvents"></ol>
+          </div>
+        </div>
+      </div>
+      <div id="shareMessage" class="feature-demo share-stage" hidden>
+        <div class="client-note">
+          <div class="note-sender">
+            <svg class="icon" aria-hidden="true"><use href="#mail"/></svg>
+            <div><b>Weekly checkout review</b><small>To Alex at Bramble Goods</small></div>
+          </div>
+          <p>Hi Alex,</p>
+          <p>Here’s this week’s Cart Funnel. Try switching between mobile and desktop to see where shoppers drop off.</p>
+          <button id="openShare">
+            <svg class="icon" aria-hidden="true"><use href="#report"/></svg>
+            <span><b>Open Cart Funnel</b><small>reports.example.com/share/…</small></span>
+            <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg>
+          </button>
+          <small>This link expires on Friday at 5 PM.</small>
+        </div>
+      </div>
+      <div id="shareExpired" class="feature-demo share-stage" hidden>
+        <div class="client-note">
+          <svg class="icon" aria-hidden="true"><use href="#time"/></svg>
+          <b>This link is no longer active</b>
+          <p>It may have been revoked or reached its expiry date. If you still need access to this report, ask whoever shared it with you for a new link.</p>
+        </div>
+      </div>
       <button class="shot" aria-label="Expand portal screenshot">
-        <img id="featureImg" loading="lazy" alt="" />
+        <picture>
+          <source media="(max-width: 500px)" />
+          <img id="featureImg" loading="lazy" alt="" />
+        </picture>
         <span>
           <svg class="icon expand" aria-hidden="true"><use href="#expand"/></svg>
         </span>
