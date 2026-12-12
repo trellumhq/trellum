@@ -68,10 +68,15 @@ def test_studio_switcher_lists_every_studio_and_goes_there_directly(login, org_a
         menu.get_by_role('searchbox').fill('no such studio')
         expect(menu.locator('a:visible')).to_have_count(0)
         expect(menu.locator('.tl-console-scope-empty')).to_be_visible()
-        if width > 700:  # on a phone, Escape closes the navigation drawer first
+        page.keyboard.press('Escape')
+        expect(switcher).not_to_have_attribute('open', '')
+        expect(switcher.locator('summary')).to_be_focused()
+        if width < 700:
+            expect(page.locator('[data-console-toggle]')).to_have_attribute('aria-expanded', 'true')
             page.keyboard.press('Escape')
-            expect(switcher).not_to_have_attribute('open', '')
-            switcher.locator('summary').click()
+            expect(page.locator('[data-console-toggle]')).to_be_focused()
+            _open_sidebar(page, width)
+        switcher.locator('summary').click()
         menu.get_by_role('searchbox').fill('Enhanced 029')
         expect(menu.locator('a:visible')).to_have_count(1)
         menu.locator('a:visible').click()
@@ -91,6 +96,14 @@ def test_assistant_picker_lists_studios_as_links(login, org_admin, org, studio):
         link = page.locator(f'.tl-console-assistant-popover a[href="/s/{org.slug}/{studio.slug}/?assistant=open"]')
         expect(link).to_contain_text('Open or resume chat')
         assert page.locator('.tl-console-assistant-popover form, .tl-console-assistant-popover button').count() == 0
+        link.focus()
+        page.keyboard.press('Escape')
+        expect(page.locator('.tl-console-assistant-picker summary')).to_be_focused()
+        account = page.locator('.tl-console-account')
+        account.locator('summary').click()
+        account.locator('a').first.focus()
+        page.keyboard.press('Escape')
+        expect(account.locator('summary')).to_be_focused()
         context.close()
         browser.close()
 
@@ -165,5 +178,33 @@ def test_huge_list_retries_quietly_and_ignores_obsolete_answers(login, org_admin
         expect(menu).not_to_contain_text('Slow result')
         expect(menu.locator('a[data-scope-result]')).to_have_text('Fresh result')
         assert page.get_by_role('button', name='Retry').count() == 0
+        context.close()
+        browser.close()
+
+
+@pytest.mark.heavy
+def test_phone_layout_keeps_full_headings_and_stat_captions(login, org_admin, org, studio):
+    client = login(org_admin)
+    client.get(f'/s/{org.slug}/{studio.slug}/')
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        context = serve_browser(browser, client, width=390)
+        page = context.new_page()
+        page.goto(f'http://shell.test/orgs/{org.slug}/settings/deliveries')
+        title = page.locator('[data-console-page-title]')
+        expect(title).to_have_text('Delivery settings')
+        # Constrain the header as it is when additional utility icons are present.
+        title.evaluate("el => el.style.maxWidth = '86px'")
+        assert title.evaluate('el => el.scrollHeight <= el.clientHeight + 1')
+        title.evaluate("el => el.style.maxWidth = '48px'")
+        expect(page.locator('main h1')).to_be_visible()
+        title.evaluate("el => el.style.maxWidth = ''")
+        expect(page.locator('main h1')).to_be_hidden()
+
+        page.goto(f'http://shell.test/orgs/{org.slug}/settings/audit')
+        captions = page.locator('.ui-stat .sub')
+        expect(captions.first).to_be_visible()
+        assert captions.evaluate_all('els => els.every(el => el.scrollHeight <= el.clientHeight + 1)')
+        assert page.locator('.ui-pill').first.bounding_box()['height'] >= 44
         context.close()
         browser.close()

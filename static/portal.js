@@ -400,7 +400,7 @@ function renderSummary() {
     // used to sit here is a tab in the studio tab bar now
     // (templates/_studio_nav.html), gated server-side on the same
     // developer/admin role this file used to check.
-    var rightHtml = '';
+    var rightHtml = '<span class="summary-sort">';
     if (viewMode === 'cards') {
         rightHtml += '<label class="card-sort-label" for="cardSortSelect"><span>Sort</span>'
             + '<select class="card-sort-select" id="cardSortSelect">'
@@ -422,10 +422,11 @@ function renderSummary() {
             + '<button class="list-sort-direction" id="listSortDirection" aria-label="Reverse sort order" title="Reverse sort order">'
             + (sortAsc ? '↑' : '↓') + '</button>';
     }
+    rightHtml += '</span>';
     if (IS_ANALYSES_PAGE && P && P.user && (P.user.role === 'developer' || P.user.role === 'admin')) {
         rightHtml += '<a class="ui-btn primary" id="createAnalysisBtn" href="' + escAttr(P.prefix + '/chat?intent=analysis') + '" data-console-nav>Create analysis</a>';
     }
-    rightHtml += '<button class="shell-icon-btn" id="errorLogBtn" data-error-log-toggle'
+    rightHtml += '<button class="shell-icon-btn" id="errorLogBtn" data-error-log-toggle aria-controls="errorLogDrawer"'
         + ' title="Error log" aria-label="Error log">'
         + '<svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clip-rule="evenodd"/></svg>'
         + '<span class="error-log-badge" id="errorLogBadge" style="display:none">0</span>'
@@ -869,8 +870,11 @@ function renderTabs(preservePickerState) {
     /* Carried across re-renders: render() runs on every search keystroke. */
     const prev = tabsEl.querySelector('.folder-more');
     const wasOpen = prev ? prev.open : false;
-    const filterText = prev && prev.querySelector('.folder-more-filter')
-        ? prev.querySelector('.folder-more-filter').value : '';
+    const prevFilter = prev && prev.querySelector('.folder-more-filter');
+    const filterText = prevFilter ? prevFilter.value : '';
+    const activeElement = document.activeElement;
+    const hadMenuFocus = prev && prev.contains(activeElement);
+    const focusedFolder = hadMenuFocus ? activeElement.dataset.folder : null;
 
     /* Pinned tabs never move into the menu — they are the high-traffic ones. */
     let pinned = '<button class="folder-tab' + (activeFolder === 'all' ? ' active' : '') + '" data-folder="all">'
@@ -900,15 +904,16 @@ function renderTabs(preservePickerState) {
     let html = pinned;
     split.visible.forEach(function(i) { html += catTabHtml(cats[i][0], cats[i][1]); });
     if (split.overflow.length) {
-        html += '<details class="folder-more"' + (wasOpen ? ' open' : '') + '>'
-            + '<summary class="folder-tab folder-more-summary" aria-label="More categories">'
+        html += '<details class="folder-more catalog-popover"' + (wasOpen ? ' open' : '') + '>'
+            + '<summary class="folder-tab folder-more-summary" data-catalog-popover-trigger id="folderMoreTrigger"'
+            + ' aria-label="More categories" aria-controls="folderMoreMenu" aria-expanded="' + wasOpen + '">'
             + 'More <span class="count">' + split.overflow.length + '</span></summary>'
-            + '<div class="folder-more-menu" role="menu">'
+            + '<div class="folder-more-menu" id="folderMoreMenu" role="group" aria-labelledby="folderMoreTrigger">'
             + '<input type="text" class="folder-more-filter" placeholder="Search categories…"'
             + ' aria-label="Search categories" value="' + escAttr(filterText) + '">'
             + '<div class="folder-more-list">'
             + split.overflow.map(function(i) {
-                return '<button class="folder-menu-item" role="menuitem" data-folder="' + escAttr(cats[i][0]) + '">'
+                return '<button type="button" class="folder-menu-item" data-folder="' + escAttr(cats[i][0]) + '">'
                     + '<span class="folder-menu-label">' + esc(cats[i][0]) + '</span>'
                     + '<span class="count">' + cats[i][1] + '</span></button>';
             }).join('')
@@ -917,6 +922,13 @@ function renderTabs(preservePickerState) {
     }
     tabsEl.innerHTML = html;
     if (filterText) filterMoreMenu(tabsEl, filterText);
+    if (hadMenuFocus) {
+        const preferred = focusedFolder
+            ? tabsEl.querySelector('[data-folder="' + CSS.escape(focusedFolder) + '"]:not([hidden])')
+            : tabsEl.querySelector(activeElement === prevFilter ? '.folder-more-filter' : '.folder-more-summary');
+        const target = preferred || tabsEl.querySelector('.folder-more-summary, .folder-tab.active');
+        if (target) target.focus({ preventScroll: true });
+    }
 }
 
 /* Which category tabs fit on one row, given the pinned tabs and (when it is
@@ -1180,9 +1192,13 @@ document.getElementById('folderTabs').addEventListener('click', function(e) {
     localStorage.setItem('trellum_portal_tab', activeFolder);
     /* Picking from the menu closes it; renderTabs then promotes the chosen
        category into the visible row. */
-    const menu = this.querySelector('.folder-more');
-    if (menu) menu.open = false;
+    const menu = tab.closest('.folder-more');
+    if (menu) setCatalogPopoverOpen(menu, false);
     render();
+    if (menu) {
+        const activeTab = this.querySelector('.folder-tab.active');
+        if (activeTab) activeTab.focus({ preventScroll: true });
+    }
 });
 
 document.getElementById('folderTabs').addEventListener('change', function(e) {
@@ -1199,15 +1215,6 @@ document.getElementById('folderTabs').addEventListener('input', function(e) {
     filterMoreMenu(this, e.target.value);
 });
 
-/* Focus the filter as soon as the menu opens: with many categories, typing is
-   the fast path. 'toggle' does not bubble, so listen in the capture phase. */
-document.getElementById('folderTabs').addEventListener('toggle', function(e) {
-    if (e.target.classList.contains('folder-more') && e.target.open) {
-        const input = e.target.querySelector('.folder-more-filter');
-        if (input) input.focus();
-    }
-}, true);
-
 document.addEventListener('click', function(e) {
     if (e.target.closest && e.target.closest('[data-favorites-retry]')) {
         _favoritesFailed = false;
@@ -1216,8 +1223,6 @@ document.addEventListener('click', function(e) {
         loadFavorites().then(function() { if (activeFolder === '_favorites') render(); });
         return;
     }
-    const menu = document.querySelector('.folder-more[open]');
-    if (menu && !menu.contains(e.target)) menu.open = false;
 });
 
 /* The row is measured, so a resize can change what fits. */
@@ -1485,24 +1490,28 @@ function drawerFocusables(drawer) {
 function setDrawerOpen(drawerId, overlayId, open, trigger) {
     var drawer = document.getElementById(drawerId);
     var overlay = document.getElementById(overlayId);
-    if (!drawer || !overlay) return;
+    if (!drawer || !overlay || drawer.classList.contains('open') === open) return;
     if (open) {
         _drawerReturnFocus[drawerId] = trigger || document.activeElement;
         drawer.removeAttribute('inert');
         drawer.setAttribute('aria-hidden', 'false');
         drawer.classList.add('open');
         overlay.classList.add('open');
+        /* Commit the first slide frame before focusing a drawer control. */
         requestAnimationFrame(function() {
-            var first = drawerFocusables(drawer)[0];
-            if (first) first.focus();
+            requestAnimationFrame(function() {
+                if (!drawer.classList.contains('open')) return;
+                var first = drawerFocusables(drawer)[0];
+                if (first) first.focus({ preventScroll: true });
+            });
         });
     } else {
+        var returnFocus = _drawerReturnFocus[drawerId];
+        if (returnFocus && returnFocus.isConnected) returnFocus.focus({ preventScroll: true });
         drawer.classList.remove('open');
         overlay.classList.remove('open');
         drawer.setAttribute('inert', '');
         drawer.setAttribute('aria-hidden', 'true');
-        var returnFocus = _drawerReturnFocus[drawerId];
-        if (returnFocus && returnFocus.isConnected) returnFocus.focus();
         delete _drawerReturnFocus[drawerId];
     }
 }
@@ -1554,21 +1563,19 @@ function clearErrorLog() {
 }
 
 /* ── Validation drawer ── */
-function toggleValidation() {
-    var drawer = document.getElementById('validationDrawer');
-    var isOpen = drawer.classList.contains('open');
-    setDrawerOpen('validationDrawer', 'validationOverlay', !isOpen);
+function closeValidation() {
+    setDrawerOpen('validationDrawer', 'validationOverlay', false);
 }
 
 /* Operations lists reports with their validation summary only; the checks and
    details of one report are read when its drawer opens, and fill in at once. */
 var _validationSlug = null;
-function showValidation(slug) {
+function showValidation(slug, trigger) {
     var r = reports.find(function(rep) { return rep.slug === slug; });
     if (!r) return;
     _validationSlug = slug;
     _renderValidationBody(r);
-    toggleValidation();
+    setDrawerOpen('validationDrawer', 'validationOverlay', true, trigger);
     if (IS_OPS_PAGE && !r._validationRead) {
         r._validationRead = true;
         studioFetch('/api/reports/' + encodeURIComponent(slug) + '/validation')
@@ -1838,8 +1845,40 @@ document.addEventListener('click', function(e) {
     render();
 });
 
+/* Catalog disclosures share a single open panel and the same focus behavior. */
+function getOpenCatalogPopover() {
+    return document.querySelector('.catalog-popover[open], .catalog-popover.open');
+}
+function setCatalogPopoverOpen(popover, open, restoreFocus) {
+    var trigger = popover.firstElementChild;
+    if (popover.tagName === 'DETAILS') popover.open = open;
+    else popover.classList.toggle('open', open);
+    trigger.setAttribute('aria-expanded', String(open));
+    var target = open ? trigger.nextElementSibling.querySelector('input, button, a[href]')
+        : restoreFocus ? trigger : null;
+    if (target) target.focus({ preventScroll: true });
+}
+document.addEventListener('click', function(e) {
+    var target = e.target;
+    if (!target.closest) return;
+    var trigger = target.closest('[data-catalog-popover-trigger]');
+    var openPopover = getOpenCatalogPopover();
+    if (trigger) {
+        e.preventDefault();
+        var popover = trigger.parentElement;
+        if (openPopover && openPopover !== popover) setCatalogPopoverOpen(openPopover, false);
+        setCatalogPopoverOpen(popover, openPopover !== popover, true);
+    } else if (openPopover && !openPopover.contains(target)) {
+        var active = document.activeElement;
+        setCatalogPopoverOpen(openPopover, false, active === document.body || openPopover.contains(active));
+    } else if (openPopover && openPopover.closest('.ops-actions, .ops-row-actions') && target.closest('a, button')) {
+        setCatalogPopoverOpen(openPopover, false, true);
+    }
+}, true);
+
 /* ── Keyboard shortcuts ── */
 document.addEventListener('keydown', function(e) {
+    if (e.defaultPrevented) return;
     var activeDrawer = document.querySelector('.error-log-drawer.open, .validation-drawer.open, .server-log-drawer.open');
     if (activeDrawer && e.key === 'Tab') {
         var items = drawerFocusables(activeDrawer);
@@ -1863,7 +1902,7 @@ document.addEventListener('keydown', function(e) {
         var vDrawer = document.getElementById('validationDrawer');
         if (vDrawer && vDrawer.classList.contains('open')) {
             e.preventDefault();
-            toggleValidation();
+            closeValidation();
             return;
         }
         var drawer = document.getElementById('errorLogDrawer');
@@ -1872,29 +1911,10 @@ document.addEventListener('keydown', function(e) {
             toggleErrorLog();
             return;
         }
-        var runMenu = document.querySelector('.ops-run-menu.open');
-        if (runMenu) {
+        var popover = getOpenCatalogPopover();
+        if (popover) {
             e.preventDefault();
-            var drop = runMenu.closest('.ops-run-dropdown');
-            var trigger = drop && drop.querySelector('.ops-row-btn, .ops-action-btn');
-            document.querySelectorAll('.ops-run-menu.open').forEach(function(m) { m.classList.remove('open'); });
-            if (trigger && trigger.isConnected) trigger.focus({ preventScroll: true });
-            return;
-        }
-        var secMenu = document.querySelector('.ops-secondary[open]');
-        if (secMenu) {
-            e.preventDefault();
-            secMenu.open = false;
-            var secSummary = secMenu.querySelector('summary');
-            if (secSummary && secSummary.isConnected) secSummary.focus({ preventScroll: true });
-            return;
-        }
-        var moreMenu = document.querySelector('.folder-more[open]');
-        if (moreMenu) {
-            e.preventDefault();
-            moreMenu.open = false;
-            var moreSummary = moreMenu.querySelector('summary');
-            if (moreSummary && moreSummary.isConnected) moreSummary.focus({ preventScroll: true });
+            setCatalogPopoverOpen(popover, false, true);
         }
     }
 });
@@ -1915,7 +1935,7 @@ document.addEventListener('click', function(e) {
     if (drawerClose) {
         var kind = drawerClose.dataset.drawerClose;
         if (kind === 'errorLog') toggleErrorLog();
-        else if (kind === 'validation') toggleValidation();
+        else if (kind === 'validation') closeValidation();
         else if (kind === 'serverLog') closeServerLog();
         return;
     }
@@ -1930,15 +1950,16 @@ document.addEventListener('click', function(e) {
         return;
     }
     var showVal = t.closest('[data-show-validation]');
-    if (showVal) { e.stopPropagation(); showValidation(showVal.dataset.showValidation); return; }
-    var sysMenuBtn = t.closest('[data-ops-sys-menu-toggle]');
-    if (sysMenuBtn) { e.stopPropagation(); opsToggleSysRunMenu(); return; }
+    if (showVal) {
+        e.stopPropagation();
+        var disclosure = showVal.closest('.catalog-popover');
+        showValidation(showVal.dataset.showValidation, disclosure ? disclosure.firstElementChild : showVal);
+        return;
+    }
     var sysAct = t.closest('[data-ops-sys-action]');
-    if (sysAct) { e.stopPropagation(); opsCloseSysRunMenu(); _opsDoAction(sysAct.dataset.opsSysAction); return; }
+    if (sysAct) { e.stopPropagation(); _opsDoAction(sysAct.dataset.opsSysAction); return; }
     var stopBtn = t.closest('[data-ops-stop]');
     if (stopBtn) { e.stopPropagation(); opsStop(stopBtn.dataset.opsStop); return; }
-    var runMenuBtn = t.closest('[data-ops-run-menu]');
-    if (runMenuBtn) { e.stopPropagation(); opsToggleRunMenu(runMenuBtn.dataset.opsRunMenu); return; }
     var runItem = t.closest('[data-ops-run-slug]');
     if (runItem) { e.stopPropagation(); opsRun(runItem.dataset.opsRunSlug, runItem.dataset.opsRunMode); return; }
     var resumeBtn = t.closest('[data-ops-resume]');
@@ -2056,12 +2077,6 @@ var _opsPageActive = true;
 var _opsLiveRequests = {};
 var _opsHistoryRequests = {};
 var _opsHistoryInFlight = {};
-window.matchMedia('(min-width: 768px)').addEventListener('change', function() {
-    document.querySelectorAll('.ops-secondary').forEach(function(menu) {
-        menu.open = false;
-    });
-});
-
 /* The user's effective role in THIS studio comes from the server-rendered
    context (P.user.role: viewer|developer|admin); higher roles imply lower. */
 function _studioRoleSet() {
@@ -2259,9 +2274,10 @@ function _buildOpsHTML(status, reportList) {
     if (opsHasRole('developer', 'admin')) {
         html += '<div class="ops-actions"><span class="ops-actions-label">System</span>';
         if (opsHasRole('admin')) {
-            html += '<div class="ops-run-dropdown">'
-                + '<button type="button" class="ops-action-btn" data-ops-sys-menu-toggle>&#9654; Run All Reports &#9662;</button>'
-                + '<div class="ops-run-menu" id="opsSysRunMenu" style="left:0;right:auto;bottom:auto;top:100%;margin-top:4px">'
+            html += '<div class="ops-run-dropdown catalog-popover">'
+                + '<button type="button" class="ops-action-btn" id="opsSysRunTrigger" data-catalog-popover-trigger data-ops-sys-menu-toggle'
+                + ' aria-controls="opsSysRunMenu" aria-expanded="false">&#9654; Run All Reports &#9662;</button>'
+                + '<div class="ops-run-menu" id="opsSysRunMenu" role="group" aria-labelledby="opsSysRunTrigger">'
                 + '<button type="button" class="ops-run-menu-item" data-ops-sys-action="run-all">&#9654; Run All<span class="ops-run-menu-hint">default cache</span></button>'
                 + '<button type="button" class="ops-run-menu-item" data-ops-sys-action="run-all-fresh">&#8635; Run All Fresh<span class="ops-run-menu-hint">no cache</span></button>'
                 + (IS_LOCAL ? '<button type="button" class="ops-run-menu-item" data-ops-sys-action="run-all-cached">&#9889; Run All Cached<span class="ops-run-menu-hint">fast</span></button>' : '')
@@ -2274,7 +2290,7 @@ function _buildOpsHTML(status, reportList) {
             html += _opsActionBtn('git-sync', '&#8635; ' + (gs.publish_mode === 'manual' ? 'Check for changes' : 'Sync now'));
         }
         html += _opsActionBtn('refresh', _opsRefreshLabel());
-        html += '<button class="ops-action-btn" data-ops-action="server-log">&#128196; Build activity</button>';
+        html += _opsActionBtn('server-log', '&#128196; Build activity');
         html += '</div>';
         if (window._gitSyncConfigured) html += _opsRepoCard(gs);
     }
@@ -2358,7 +2374,8 @@ function _opsStat(v, label, cls) {
     return '<div class="ops-stat ' + cls + '"><div class="ops-stat-value">' + v + '</div><div class="ops-stat-label">' + label + '</div></div>';
 }
 function _opsActionBtn(id, label, cls) {
-    return '<button class="ops-action-btn ' + (cls||'') + (_opsSystemActions[id]?' running':'') + '" data-ops-action="' + id + '">' + label + '</button>';
+    return '<button type="button" class="ops-action-btn ' + (cls||'') + (_opsSystemActions[id]?' running':'') + '" data-ops-action="' + id + '"'
+        + (id === 'server-log' ? ' aria-controls="serverLogDrawer"' : '') + '>' + label + '</button>';
 }
 function _opsDataCell(r) {
     if (r.live) {
@@ -2454,11 +2471,12 @@ function _opsMemoryCell(slug) {
 function _opsDetailsCell(r) {
     if (!r.validation || !r.validation.summary) return '<span style="color:var(--text3);font-size:11px">\u2014</span>';
     var v = r.validation.summary;
-    var html = '<div class="ops-details" data-show-validation="' + escAttr(r.slug) + '" style="cursor:pointer" title="View report details">';
+    var html = '<button type="button" class="ops-details" data-show-validation="' + escAttr(r.slug) + '"'
+        + ' aria-controls="validationDrawer" aria-label="View report details" title="View report details">';
     if (v.pass) html += '<span class="ops-details-badge pass">\u2713 ' + v.pass + '</span>';
     if (v.warn) html += '<span class="ops-details-badge warn">\u26A0 ' + v.warn + '</span>';
     if (v.fail) html += '<span class="ops-details-badge fail">\u2717 ' + v.fail + '</span>';
-    html += '</div>';
+    html += '</button>';
     /* Show top 2 issues inline */
     // Suppressed checks are excluded from the ops-view chip list —
     // they're deliberately accepted, visible in the validation drawer only.
@@ -2480,14 +2498,16 @@ function _opsActionsCell(r, isRunning, isQueued) {
     if (r.native) return '<span class="muted">Frozen version · rebuild and delivery unavailable</span>';
     if (!opsHasRole('developer', 'admin')) return '';
     var h = '<div class="ops-row-actions">';
+    var slug = escAttr(r.slug);
     if ((window._opsRunPending || {})[r.slug]) {
         h += '<button class="ops-row-btn" disabled>Starting...</button>';
     } else if (isRunning || isQueued) {
         h += '<button type="button" class="ops-row-btn stop" data-ops-stop="' + escAttr(r.slug) + '">Stop</button>';
     } else {
-        h += '<div class="ops-run-dropdown">'
-            + '<button type="button" class="ops-row-btn" data-ops-run-menu="' + escAttr(r.slug) + '">&#9654; Run</button>'
-            + '<div class="ops-run-menu" id="opsRunMenu_' + escAttr(r.slug) + '">'
+        h += '<div class="ops-run-dropdown catalog-popover">'
+            + '<button type="button" class="ops-row-btn" id="opsRunTrigger_' + slug + '" data-catalog-popover-trigger'
+            + ' data-ops-run-menu="' + slug + '" aria-controls="opsRunMenu_' + slug + '" aria-expanded="false">&#9654; Run</button>'
+            + '<div class="ops-run-menu" id="opsRunMenu_' + slug + '" role="group" aria-labelledby="opsRunTrigger_' + slug + '">'
             + '<button type="button" class="ops-run-menu-item" data-ops-run-slug="' + escAttr(r.slug) + '" data-ops-run-mode="normal">&#9654; Generate<span class="ops-run-menu-hint">default</span></button>'
             + '<button type="button" class="ops-run-menu-item" data-ops-run-slug="' + escAttr(r.slug) + '" data-ops-run-mode="fresh">&#8635; Fresh data<span class="ops-run-menu-hint">no cache</span></button>'
             + (IS_LOCAL ? '<button type="button" class="ops-run-menu-item" data-ops-run-slug="' + escAttr(r.slug) + '" data-ops-run-mode="force">&#9889; Cached only<span class="ops-run-menu-hint">fast</span></button>' : '')
@@ -2499,8 +2519,10 @@ function _opsActionsCell(r, isRunning, isQueued) {
         h += '<button type="button" class="ops-row-btn" data-ops-resume="' + escAttr(r.slug) + '"'
             + ' title="Rebuild now and restart the refresh schedule">Resume</button>';
     }
-    h += '<details class="ops-secondary">'
-        + '<summary class="ops-row-btn">More</summary><div class="ops-secondary-menu">';
+    h += '<details class="ops-secondary catalog-popover">'
+        + '<summary class="ops-row-btn" id="opsMoreTrigger_' + slug + '" data-catalog-popover-trigger'
+        + ' aria-controls="opsMoreMenu_' + slug + '" aria-expanded="false">More</summary>'
+        + '<div class="ops-secondary-menu" id="opsMoreMenu_' + slug + '" role="group" aria-labelledby="opsMoreTrigger_' + slug + '">';
     if (canOpen(r)) {
         var entry = r.html_entry || 'index.html';
         var href = consoleReportUrl(apiUrl('/r/' + r.slug + '/' + (r.native ? '' : entry)));
@@ -2515,7 +2537,8 @@ function _opsActionsCell(r, isRunning, isQueued) {
         if (vs.fail > 0) hStyle = ' style="color:var(--red);border-color:var(--red)"';
         else if (vs.warn > 0) hStyle = ' style="color:var(--warn);border-color:var(--warn)"';
         else hStyle = ' style="color:var(--green);border-color:var(--green)"';
-        h += '<button type="button" class="ops-row-btn"' + hStyle + ' data-show-validation="' + escAttr(r.slug) + '" title="Report details">Details</button>';
+        h += '<button type="button" class="ops-row-btn"' + hStyle + ' data-show-validation="' + slug
+            + '" aria-controls="validationDrawer" title="Report details">Details</button>';
     }
     return h + '</div></details></div>';
 }
@@ -2909,6 +2932,7 @@ function _opsApplyFilterToRows(status, focusedSlug) {
     var running = (status && status.running) || {};
     window._opsLatestStatus = status || window._opsLatestStatus || {};
     var queueSlugs = ((status && status.queue) || []).map(function(q) { return q.slug || q; });
+    var openPopover = getOpenCatalogPopover();
     var counts = {running:0, queued:0, waiting:0, error:0, oom:0, timeout:0, stopped:0, ok:0, not_run:0};
     document.querySelectorAll('[data-ops-row]').forEach(function(row) {
         var r = reports.find(function(item) { return item.slug === row.dataset.opsRow; });
@@ -2923,6 +2947,7 @@ function _opsApplyFilterToRows(status, focusedSlug) {
             var activePill = document.querySelector('[data-ops-filter="' + _opsFilter + '"]');
             if (activePill) activePill.focus({preventScroll:true});
         }
+        if (!visible && openPopover && row.contains(openPopover)) setCatalogPopoverOpen(openPopover, false);
         row.hidden = !visible;
         if (details) details.hidden = !visible;
     });
@@ -2943,7 +2968,7 @@ function _opsBindEvents(status, reportList) {
         b.addEventListener('click', function() { _opsFilter = this.dataset.opsFilter; _opsApplyFilterToRows(window._opsLatestStatus || status); });
     });
     document.querySelectorAll('[data-ops-action]').forEach(function(b) {
-        b.addEventListener('click', function() { _opsDoAction(this.dataset.opsAction); });
+        b.addEventListener('click', function() { _opsDoAction(this.dataset.opsAction, this); });
     });
     document.querySelectorAll('[data-ops-row]').forEach(function(tr) {
         tr.addEventListener('click', function(e) {
@@ -3382,26 +3407,6 @@ function _opsStatusLabel(s) {
     if (!s) return '?';
     return s.charAt(0).toUpperCase() + s.slice(1);
 }
-/* Close run menus on outside click — registered once, not per render */
-document.addEventListener('click', function(e) {
-    if (!e.target.closest('.ops-run-dropdown') && !e.target.closest('.ops-action-btn')) {
-        document.querySelectorAll('.ops-run-menu.open').forEach(function(m) { m.classList.remove('open'); });
-    }
-});
-function opsToggleSysRunMenu() {
-    document.querySelectorAll('.ops-run-menu.open').forEach(function(m) { m.classList.remove('open'); });
-    var menu = document.getElementById('opsSysRunMenu');
-    if (menu) menu.classList.toggle('open');
-}
-function opsCloseSysRunMenu() {
-    var menu = document.getElementById('opsSysRunMenu');
-    if (menu) menu.classList.remove('open');
-}
-function opsToggleRunMenu(slug) {
-    document.querySelectorAll('.ops-run-menu.open').forEach(function(m) { m.classList.remove('open'); });
-    var menu = document.getElementById('opsRunMenu_' + slug);
-    if (menu) menu.classList.toggle('open');
-}
 /* Immediately update a row's status + actions after an action */
 function _opsRefreshAfterAction(slug, needsExpand) {
     _opsStatusRevision++;
@@ -3418,7 +3423,6 @@ function _opsRefreshAfterAction(slug, needsExpand) {
 function opsRun(slug, mode) {
     if ((window._opsRunPending || {})[slug]) return;
     var focusedSlug = _opsFocusedRowSlug();
-    document.querySelectorAll('.ops-run-menu.open').forEach(function(m) { m.classList.remove('open'); });
     _opsStatusRevision++;
     _opsLiveRequests[slug] = (_opsLiveRequests[slug] || 0) + 1;
     delete _opsSelectedRunIds[slug];
@@ -3515,7 +3519,6 @@ function opsStop(slug) {
     });
 }
 function opsToggleExpand(slug) {
-    document.querySelectorAll('.ops-secondary[open]').forEach(function(menu) { menu.open = false; });
     _opsLiveRequests[slug] = (_opsLiveRequests[slug] || 0) + 1;
     _opsAbortHistory(slug);
     if (_opsExpandedSlugs[slug]) {
@@ -3524,14 +3527,14 @@ function opsToggleExpand(slug) {
         _opsExpandInPlace(slug);
     }
 }
-function _opsDoAction(action) {
+function _opsDoAction(action, trigger) {
     /* Server log toggle — no API call, no re-render */
     if (action === 'server-log') {
         var drawer = document.getElementById('serverLogDrawer');
         if (drawer.classList.contains('open')) {
             closeServerLog();
         } else {
-            setDrawerOpen('serverLogDrawer', 'serverLogOverlay', true);
+            setDrawerOpen('serverLogDrawer', 'serverLogOverlay', true, trigger);
             opsRefreshServerLog();
         }
         return;
@@ -3834,9 +3837,6 @@ function closeServerLog() {
 document.addEventListener('click', function(e) {
     if (e.target.closest('#opsServerLogRefresh')) opsRefreshServerLog();
     if (e.target.closest('#opsServerLogCopy')) opsCopyServerLog();
-    if (e.target.closest('#serverLogClose') || e.target.id === 'serverLogOverlay') {
-        closeServerLog();
-    }
 });
 function opsRefreshServerLog() {
     studioFetch('/api/system/log?lines=500').then(function(r) { return r.json(); }).then(function(data) {

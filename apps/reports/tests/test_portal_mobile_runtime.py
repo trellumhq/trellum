@@ -765,7 +765,7 @@ def test_catalog_defaults_to_grouped_list(mobile_browser, width):
     context.close()
 
 
-@pytest.mark.parametrize("width", (390, 430))
+@pytest.mark.parametrize("width", (360, 390, 430))
 def test_mobile_catalog_drawers_and_report_taps(mobile_browser, width):
     context = mobile_browser.new_context(
         viewport={"width": width, "height": 740}, has_touch=True, is_mobile=True
@@ -829,6 +829,8 @@ def test_mobile_catalog_drawers_and_report_taps(mobile_browser, width):
         page.locator("#cardSortSelect").evaluate("el => getComputedStyle(el).fontSize")
         == "16px"
     )
+    for selector in (".page-head", ".folder-bar", ".portal-body"):
+        assert page.locator(selector).evaluate("el => getComputedStyle(el).paddingLeft") == "16px"
     sidebar = page.locator("#consoleSidebar")
     assert sidebar.get_attribute("aria-hidden") == "true"
     assert sidebar.get_attribute("inert") == ""
@@ -838,7 +840,6 @@ def test_mobile_catalog_drawers_and_report_taps(mobile_browser, width):
         drawer = page.locator(f"#{drawer_id}")
         assert drawer.get_attribute("aria-hidden") == "true"
         assert drawer.get_attribute("inert") == ""
-        assert drawer.evaluate("el => getComputedStyle(el).display") == "none"
         assert drawer.evaluate("el => getComputedStyle(el).visibility") == "hidden"
         assert drawer.evaluate("el => getComputedStyle(el).pointerEvents") == "none"
 
@@ -860,7 +861,9 @@ def test_mobile_catalog_drawers_and_report_taps(mobile_browser, width):
     drawer = page.locator("#errorLogDrawer")
     assert drawer.get_attribute("aria-hidden") == "false"
     assert drawer.get_attribute("inert") is None
-    page.wait_for_timeout(300)
+    page.wait_for_function(
+        "getComputedStyle(document.getElementById('errorLogDrawer')).transform === 'matrix(1, 0, 0, 1, 0, 0)'"
+    )
     box = drawer.bounding_box()
     assert box["x"] >= 0 and box["x"] + box["width"] <= width
     assert drawer.evaluate("el => el.contains(document.activeElement)")
@@ -870,9 +873,25 @@ def test_mobile_catalog_drawers_and_report_taps(mobile_browser, width):
         )
         == "auto"
     )
-    page.keyboard.press("Escape")
+    motion = page.evaluate("""() => {
+        const drawer = document.getElementById('errorLogDrawer');
+        const overlay = document.getElementById('errorLogOverlay');
+        drawer.querySelector('button[data-drawer-close]').click();
+        return {
+            drawer: drawer.getAnimations().map(animation => [animation.transitionProperty, animation.effect.getTiming().duration]),
+            backdrop: overlay.getAnimations().map(animation => [animation.transitionProperty, animation.effect.getTiming().duration])
+        };
+    }""")
+    assert ["transform", 200] in motion["drawer"]
+    assert ["opacity", 200] in motion["backdrop"]
     assert drawer.get_attribute("aria-hidden") == "true"
     assert error_button.evaluate("el => el === document.activeElement")
+    page.emulate_media(reduced_motion="reduce")
+    error_button.tap()
+    assert drawer.evaluate("el => el.getAnimations().length") == 0
+    assert all(button.bounding_box()["height"] >= 44 for button in drawer.locator(".error-log-header button").all())
+    page.keyboard.press("Escape")
+    assert drawer.evaluate("el => getComputedStyle(el).visibility") == "hidden"
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
 
     with page.expect_navigation(wait_until="load"):
@@ -1054,7 +1073,7 @@ def test_mobile_category_and_saved_list_mode_are_reachable(mobile_browser, width
     context.close()
 
 
-@pytest.mark.parametrize("width", (390, 768, 1024, 1641))
+@pytest.mark.parametrize("width", (360, 390, 768, 1024, 1641))
 def test_operations_records_and_actions_are_reachable(mobile_browser, width):
     context = mobile_browser.new_context(
         viewport={"width": width, "height": 740},
@@ -1084,12 +1103,6 @@ def test_operations_records_and_actions_are_reachable(mobile_browser, width):
     for label in ("Report", "Schedule", "Status"):
         assert row.locator(f'td[data-label="{label}"]').is_visible()
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
-    # The integration JS renders these closed at every width. Normalize the
-    # older fixture copy so this CSS-focused test exercises that final state.
-    page.locator(".ops-secondary").evaluate_all(
-        "elements => elements.forEach(element => { element.open = false; })"
-    )
-
     run_button = row.locator(".ops-run-dropdown > .ops-row-btn")
     more_button = row.locator(".ops-secondary > summary")
     assert run_button.is_visible()
@@ -1102,18 +1115,36 @@ def test_operations_records_and_actions_are_reachable(mobile_browser, width):
     ) >= 7
     if width < 768:
         assert run_box["height"] >= 44 and more_box["height"] >= 44
+        assert page.locator("[data-ds-toggle]").bounding_box()["height"] >= 44
 
-    run_button.click()
-    assert row.locator(".ops-run-menu").is_visible()
-    page.evaluate("document.body.click()")
-    assert not row.locator(".ops-run-menu").is_visible()
+    for trigger in (run_button, page.locator("[data-ops-sys-menu-toggle]")):
+        panel = page.locator("#" + trigger.get_attribute("aria-controls"))
+        trigger.click()
+        assert trigger.get_attribute("aria-expanded") == "true"
+        assert panel.is_visible()
+        assert panel.evaluate("el => el.contains(document.activeElement)")
+        if width < 768:
+            assert all(item.bounding_box()["height"] >= 44 for item in panel.locator("button").all())
+        trigger.click()
+        assert trigger.get_attribute("aria-expanded") == "false"
+        assert not panel.is_visible()
+        trigger.click()
+        page.keyboard.press("Escape")
+        assert trigger.evaluate("el => el === document.activeElement")
+        assert not panel.is_visible()
+        trigger.click()
+        page.evaluate("document.body.click()")
+        assert not panel.is_visible()
 
     secondary = row.locator(".ops-secondary")
     assert secondary.get_attribute("open") is None
     if width == 390:
         _capture(page, mobile_browser, "operations-collapsed-390.png")
+    run_button.click()
     more_button.click()
+    assert run_button.get_attribute("aria-expanded") == "false"
     assert secondary.get_attribute("open") == ""
+    assert more_button.get_attribute("aria-expanded") == "true"
     menu = row.locator(".ops-secondary-menu")
     assert menu.is_visible()
     menu_box = menu.bounding_box()
@@ -1134,6 +1165,7 @@ def test_operations_records_and_actions_are_reachable(mobile_browser, width):
     )
     if width < 768:
         assert all(box["height"] >= 44 for box in action_boxes)
+        assert all(pill.bounding_box()["height"] >= 44 for pill in page.locator(".ops-filter-pill").all())
 
     log_button = row.locator('.ops-secondary-menu button[title="Toggle log"]')
     assert log_button.is_visible()
@@ -1144,6 +1176,20 @@ def test_operations_records_and_actions_are_reachable(mobile_browser, width):
     assert page.locator(".ops-terminal-body").evaluate(
         "el => ['auto','scroll'].includes(getComputedStyle(el).overflowY)"
     )
+    if width == 360:
+        page.emulate_media(reduced_motion="reduce")
+        for trigger, dialog in (
+            (row.locator(".ops-details"), page.locator("#validationDrawer")),
+            (page.locator("[data-ops-action='server-log']"), page.locator("#serverLogDrawer")),
+        ):
+            trigger.tap()
+            dialog.wait_for()
+            for button in dialog.locator("div:first-child button").all():
+                box = button.bounding_box()
+                assert box["height"] >= 44
+                assert box["x"] >= 0 and box["x"] + box["width"] <= width
+            dialog.locator("[data-drawer-close]").tap()
+            assert trigger.evaluate("el => el === document.activeElement")
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     context.close()
 

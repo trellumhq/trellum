@@ -200,9 +200,13 @@ body.tl-console-drawer-open { overflow: hidden; }
 @media (max-width: 767px) {
     .tl-console-header { gap: 8px; padding: 6px 12px; }
     .tl-console-header:has(.tl-console-health-alert:not([hidden])) { gap: 2px; padding-right: 8px; padding-left: 8px; }
-    .tl-console-header:has(.tl-console-health-alert:not([hidden])) .tl-console-assistant-picker > summary { padding-right: 2px; padding-left: 2px; font-size: 11px; }
+    .tl-console-header:has(.tl-console-health-alert:not([hidden])) .tl-console-page-title { margin-left: 6px; }
+    .tl-console-header:has(.tl-console-health-alert:not([hidden])) .tl-console-assistant-picker > summary { padding-inline: 2px; }
     .tl-console-drawer-button, .tl-console-account > summary { width: 44px; height: 44px; min-height: 44px; padding: 0; }
-    .tl-console-title-known .tl-console-page-title { display: block; }
+    .tl-console-title-known .tl-console-page-title {
+        display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+        white-space: normal; line-height: 1.25; text-wrap: balance; overflow-wrap: anywhere;
+    }
     .tl-console-breadcrumbs, .tl-console-account-name, .tl-console-jump > summary kbd, .tl-console-report-actions { display: none; }
     .tl-console-docs-link, .tl-console-jump > summary { width: 44px; height: 44px; justify-content: center; padding: 0; border: 1px solid var(--tl-console-border); }
     .tl-console-jump-popover { position: fixed; top: 64px; right: 12px; left: 12px; width: auto; max-width: none; }
@@ -218,12 +222,21 @@ body.tl-console-drawer-open { overflow: hidden; }
     .tl-console-health-text { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
     .tl-console-account-menu { top: 63px; right: 12px; }
     .tl-console-account-menu a, .tl-console-account-menu form button, .tl-console-theme button { min-height: 44px; }
-    .tl-console-nav-link, .tl-console-switcher summary, .tl-console-context-link { min-height: 44px; }
-    body.tl-console-title-known main > h1:first-child,
-    body.tl-console-title-known main > .page-head:first-child > h1,
-    body.tl-console-title-known main > .page-head-row:first-child h1,
-    body.tl-console-title-known main .settings-content > .page-head:first-of-type > h1,
-    body.tl-console-title-known main .settings-content > .page-head-row:first-of-type h1 { display: none; }
+    .tl-console-nav-link, .tl-console-switcher summary, .tl-console-context-link,
+    .tl-console-popover a, .tl-console-assistant-popover a { min-height: 44px; }
+    .tl-console-shell .tl-console-scope-filter { min-height: 44px; font-size: 16px; }
+    body.tl-console-title-known:not(.tl-console-title-clipped) main .settings-content > h1:first-of-type,
+    body.tl-console-title-known:not(.tl-console-title-clipped) main > h1:first-child,
+    body.tl-console-title-known:not(.tl-console-title-clipped) main > .page-head:first-child > h1,
+    body.tl-console-title-known:not(.tl-console-title-clipped) main > .page-head-row:first-child h1,
+    body.tl-console-title-known:not(.tl-console-title-clipped) main .settings-content > .page-head:first-of-type > h1,
+    body.tl-console-title-known:not(.tl-console-title-clipped) main .settings-content > .page-head-row:first-of-type h1 { display: none; }
+}
+
+/* Leave two readable lines for the page name when every utility is present. */
+@media (max-width: 389px) {
+    .tl-console-header:has(.tl-console-assistant-picker):has(.tl-console-health-alert:not([hidden])) .tl-console-docs-link { display: none; }
+    .tl-console-header:has(.tl-console-assistant-picker):has(.tl-console-health-alert:not([hidden])) .tl-console-account-docs { display: block; }
 }
 
 @media (max-width: 359px) {
@@ -234,11 +247,21 @@ body.tl-console-drawer-open { overflow: hidden; }
     .tl-console-account-menu .tl-console-account-docs { display: block; }
 }
 
+@keyframes tl-console-menu-in {
+    from { opacity: 0; transform: translateY(-4px); }
+}
+@media (prefers-reduced-motion: no-preference) {
+    .tl-console-shell details[open] > :is(.tl-console-popover, .tl-console-account-menu, .tl-console-assistant-popover),
+    body.tl-console-page .shell-dd[open] > .shell-menu {
+        animation: tl-console-menu-in 120ms ease-out;
+    }
+}
+
 @media (prefers-reduced-motion: reduce) {
     .tl-console-shell[data-console-ready="true"] .tl-console-sidebar,
     .tl-console-shell[data-console-ready="true"] .tl-console-header,
     .tl-console-shell[data-console-ready="true"] .tl-console-backdrop,
-    html[data-console-ready="true"] body.tl-console-page { transition-duration: .01ms; }
+    html[data-console-ready="true"] body.tl-console-page { transition: none; }
 }
 
 .tl-console-native-status:empty { display:none; }

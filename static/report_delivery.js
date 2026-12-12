@@ -23,14 +23,17 @@
     if (window.ReportDelivery) return;
 
     var CSS = ''
-        + '#rdwOverlay{position:fixed;inset:0;background:rgba(0,0,0,.3);z-index:9200;opacity:0;visibility:hidden}'
-        + '#rdwOverlay.open{opacity:1;visibility:visible}'
-        + '#rdwDrawer{position:fixed;inset:0 0 0 auto;width:560px;max-width:100vw;z-index:9201;'
+        + '#rdwDrawer{position:fixed;inset:0 0 0 auto;box-sizing:border-box;margin:0;padding:0;border:0;height:100%;max-height:none;'
+        + 'width:560px;max-width:100vw;display:none;pointer-events:none;'
         + 'background:var(--bg-card,var(--bg-main,#fff));color:var(--text,var(--text-main,#172126));'
         + 'border-left:1px solid var(--border,var(--border-color,#e2e6ea));box-shadow:-4px 0 24px rgba(0,0,0,.16);'
-        + 'visibility:hidden;transform:translateX(100%);transition:transform .18s ease-out,visibility .18s;'
-        + 'display:flex;flex-direction:column;font:14px/1.4 var(--font,Inter,sans-serif)}'
-        + '#rdwDrawer.open{visibility:visible;transform:translateX(0)}'
+        + 'transform:translateX(100%);transition:transform .2s ease-out,display .2s allow-discrete,overlay .2s allow-discrete;'
+        + 'flex-direction:column;font:14px/1.4 var(--font,Inter,sans-serif)}'
+        + '#rdwDrawer[open]{display:flex;transform:translateX(0);pointer-events:auto}'
+        + '#rdwDrawer::backdrop{background:transparent;pointer-events:none;'
+        + 'transition:background .2s ease-out,display .2s allow-discrete,overlay .2s allow-discrete}'
+        + '#rdwDrawer[open]::backdrop{background:rgba(0,0,0,.3);pointer-events:auto}'
+        + '@starting-style{#rdwDrawer[open]{transform:translateX(100%)}#rdwDrawer[open]::backdrop{background:transparent}}'
         + '#rdwDrawer *,.rdw-form *{box-sizing:border-box}'
         + '.rdw-header{display:flex;align-items:start;justify-content:space-between;gap:16px;padding:24px;border-bottom:1px solid var(--border,var(--border-color,#e2e6ea))}'
         + '#rdwDrawer .rdw-title{font-size:24px;font-weight:600;margin:0}.rdw-subtitle{font-size:12px;color:var(--text2,var(--text-secondary,#475569));margin-top:4px;overflow-wrap:anywhere}'
@@ -67,8 +70,8 @@
         + '#rdwDrawer :focus-visible,.rdw-form :focus-visible{outline:2px solid var(--focus,var(--accent,#0f766e));outline-offset:2px}'
         + '@media(max-width:767px){.rdw-header,.rdw-body{padding:16px}.rdw-row2{grid-template-columns:minmax(0,1fr)}'
         + 'body.mgmt main .ui-table.delivery-list tbody tr.delivery-row-detail[data-rdw-editor-open]:has([data-form-slot]:not(:empty)){display:block}'
-        + '.rdw-form .rdw-input,.rdw-form .rdw-select{font-size:16px;min-height:44px}.rdw-btn,.rdw-close,.rdw-flash-close,.rdw-form .rdw-check-row{min-height:44px}}'
-        + '@media(prefers-reduced-motion:reduce){#rdwDrawer{transition:none}}';
+        + '.rdw-form .rdw-input,.rdw-form .rdw-select{font-size:16px;min-height:44px}.rdw-btn,.rdw-close,.rdw-flash-close,.rdw-form .rdw-check-row{min-height:44px}.rdw-close{min-width:44px}}'
+        + '@media(prefers-reduced-motion:reduce){#rdwDrawer,#rdwDrawer::backdrop{transition:none}}';
 
     // The header button (Email delivery/Share/Activity/Export, all in one
     // "Options" dropdown) lives in static/report_menu.js now -- this file
@@ -512,7 +515,7 @@
     // ── DOM scaffold (built once, lazily) ───────────────────────────────────
     // Called by both the drawer (open) and the delivery center (mountCenter)
     // -- either entry point needs the injected <style>, only the drawer
-    // needs the overlay/panel elements it also creates here.
+    // needs the dialog it also creates here.
     function ensureDom() {
         if (built) return;
         built = true;
@@ -521,65 +524,48 @@
         themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'class', 'style'] });
         themeObserver.observe(document.body, { attributes: true, attributeFilter: ['data-theme', 'class', 'style'] });
 
-        var overlay = document.createElement('div');
-        overlay.id = 'rdwOverlay';
-        overlay.addEventListener('click', close);
-        document.body.appendChild(overlay);
-
-        var drawer = document.createElement('div');
+        var drawer = document.createElement('dialog');
         drawer.id = 'rdwDrawer';
-        drawer.setAttribute('role', 'dialog');
-        drawer.setAttribute('aria-modal', 'true');
         drawer.setAttribute('aria-labelledby', 'rdwTitle');
         drawer.innerHTML =
             '<div class="rdw-header">'
             + '<div><h2 class="rdw-title" id="rdwTitle">Deliveries</h2><div class="rdw-subtitle" id="rdwSubtitle"></div></div>'
-            + '<button type="button" class="rdw-close" id="rdwClose" title="Close" aria-label="Close">&times;</button>'
+            + '<button type="button" class="rdw-close" id="rdwClose" autofocus title="Close" aria-label="Close">&times;</button>'
             + '</div>'
             + '<div class="rdw-body" id="rdwBody"></div>';
         document.body.appendChild(drawer);
 
         document.getElementById('rdwClose').addEventListener('click', close);
-        document.addEventListener('keydown', function (e) {
-            if (e.key !== 'Escape') return;
-            if (!drawer.classList.contains('open')) return;
-            e.stopPropagation();
+        var pressedBackdrop;
+        function onBackdrop(event) {
+            return event.target === drawer && event.clientX < drawer.getBoundingClientRect().left;
+        }
+        drawer.addEventListener('pointerdown', function (event) { pressedBackdrop = onBackdrop(event); });
+        drawer.addEventListener('click', function (event) {
+            if (pressedBackdrop && onBackdrop(event)) close();
+            pressedBackdrop = false;
+        });
+        drawer.addEventListener('cancel', function (event) {
+            event.preventDefault();
             close();
         });
-        drawer.addEventListener('keydown', trapTab);
+        drawer.addEventListener('keydown', function (event) {
+            if (event.key === 'Escape') event.stopPropagation();
+            if (event.key === 'Tab' && !event.defaultPrevented) trapTab(event);
+        });
     }
 
     function trapTab(e) {
-        if (e.key !== 'Tab') return;
-        var drawer = document.getElementById('rdwDrawer');
+        var drawer = e.currentTarget;
         var nodes = drawer.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])');
-        var list = Array.prototype.filter.call(nodes, function (el) { return !el.matches(':disabled') && el.tabIndex !== -1 && el.getClientRects().length && !el.closest('[hidden]'); });
+        var list = Array.prototype.filter.call(nodes, function (el) {
+            return el.tabIndex >= 0 && !el.matches(':disabled') && el.getClientRects().length
+                && getComputedStyle(el).visibility === 'visible';
+        });
         if (!list.length) return;
         var first = list[0], last = list[list.length - 1];
         if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
         else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
-    }
-
-    // ── open / close ─────────────────────────────────────────────────────
-    // Force a reflow so the browser has actually painted the CLOSED state
-    // at least once, then defer adding .open by two animation frames.
-    // Skipping this is exactly the "first open doesn't animate" bug:
-    // without it, an element's closed style and its open style can land in
-    // the same paint, leaving nothing for the transition to interpolate
-    // between -- reflow alone is usually enough, the double rAF is extra
-    // insurance across browsers that don't commit a reflow's result before
-    // the next same-frame class change.
-    function playOpen(overlay, drawer) {
-        var session = state;
-        if (!overlay || !drawer) return;
-        void drawer.offsetHeight;
-        requestAnimationFrame(function () {
-            requestAnimationFrame(function () {
-                if (!currentSession(session)) return;
-                overlay.classList.add('open');
-                drawer.classList.add('open');
-            });
-        });
     }
 
     function open(prefix, slug, name, triggerEl) {
@@ -592,14 +578,14 @@
         editingId = null;
         document.getElementById('rdwSubtitle').textContent = name || slug;
         document.getElementById('rdwBody').innerHTML = '<div class="rdw-empty">Loading…</div>';
-        playOpen(document.getElementById('rdwOverlay'), document.getElementById('rdwDrawer'));
-        var closeBtn = document.getElementById('rdwClose');
-        if (closeBtn) closeBtn.focus();
+        var drawer = document.getElementById('rdwDrawer');
+        drawer.classList.add('open');
+        if (!drawer.open) drawer.showModal();
+        document.getElementById('rdwClose').focus({preventScroll: true});
         loadAndRender();
     }
 
     function close(skipConfirmation) {
-        var overlay = document.getElementById('rdwOverlay');
         var drawer = document.getElementById('rdwDrawer');
         if (!drawer || !state || !state.active) return;
         var wrap = document.getElementById('rdwFormWrap');
@@ -609,11 +595,11 @@
             var picker = node._trellumRecipients || node._trellumChoice;
             if (picker) picker.close(false);
         });
-        overlay.classList.remove('open');
         drawer.classList.remove('open');
-        if (state && state.triggerEl && typeof state.triggerEl.focus === 'function') {
-            state.triggerEl.focus({ preventScroll: true });
-        }
+        drawer.close();
+        var trigger = state.triggerEl;
+        if (trigger && trigger.isConnected && trigger.getClientRects().length) trigger.focus({preventScroll: true});
+        else if (window.__reportMenu && window.__reportMenu.getTrigger()) window.__reportMenu.getTrigger().focus({preventScroll: true});
     }
 
     // ── data loading ─────────────────────────────────────────────────────

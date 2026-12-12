@@ -86,8 +86,25 @@ function setMgmtTheme(pref) {
     var d = ev.target;
     if (!d.matches || !d.matches('details.shell-dd')) return;
     if (!d.closest('.ui-table-scroll')) return;
-    if (d.open) { open = d; place(d); } else { reset(d); if (open === d) open = null; }
+    if (d.open) {
+      if (open && open !== d) open.open = false;
+      open = d;
+      place(d);
+    } else {
+      reset(d);
+      if (open === d) open = null;
+    }
   }, true);
+
+  document.addEventListener('click', function (ev) {
+    if (open && !ev.composedPath().includes(open)) open.open = false;
+  });
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key !== 'Escape' || ev.defaultPrevented || !open || !open.open) return;
+    ev.preventDefault();
+    open.open = false;
+    open.querySelector('summary').focus({ preventScroll: true });
+  });
 
   /* A fixed menu does not travel with its row, so close rather than detach. */
   window.addEventListener('scroll', function (ev) {

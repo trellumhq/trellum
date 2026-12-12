@@ -62,6 +62,9 @@ def test_invitation_resend_keeps_neighboring_draft(width, mode, login, org_admin
         page.add_init_script(f"localStorage.setItem('mgmt-theme', '{mode}')")
         page.route("http://invitations.test/**", serve)
         page.goto(f"http://invitations.test{path}", wait_until="domcontentloaded")
+        role = page.locator('.invitation-form select[name="org_role"]').bounding_box()
+        groups = page.locator('.invitation-form legend').bounding_box()
+        assert groups["y"] - (role["y"] + role["height"]) >= 15
         choice = page.get_by_role("checkbox", name="Send invitation by email")
         expect(choice).to_be_checked()
         choice.focus()

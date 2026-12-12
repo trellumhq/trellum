@@ -26,29 +26,7 @@
     'use strict';
 
     var CSS = ''
-        // Drawer animation: slide in from the right + a slight fade,
-        // ~180ms ease-out; reverse on close -- see playOpen() below for the
-        // force-reflow-before-first-open half of this (the reported bug).
-        + '#rvwOverlay{position:fixed;inset:0;background:rgba(0,0,0,0.3);z-index:9200;opacity:0;visibility:hidden;transition:opacity .18s ease-out,visibility .18s}'
-        + '#rvwOverlay.open{opacity:1;visibility:visible}'
-        + '#rvwDrawer{position:fixed;top:0;right:0;bottom:0;width:480px;max-width:92vw;'
-        + 'background:var(--bg-card,var(--bg-main,#fff));border-left:1px solid var(--border,var(--border-color,#ddd));'
-        + 'box-shadow:-4px 0 24px rgba(0,0,0,0.16);z-index:9201;opacity:0;visibility:hidden;transform:translateX(100%);'
-        + 'transition:transform .18s ease-out,opacity .18s ease-out,visibility .18s;display:flex;flex-direction:column;font-size:13px;'
-        + 'color:var(--text,var(--text-main,#1a1a2e));font-family:inherit}'
-        + '#rvwDrawer.open{opacity:1;visibility:visible;transform:translateX(0)}'
-        + '#rvwDrawer *{box-sizing:border-box}'
-        + '@media(prefers-reduced-motion:reduce){#rvwOverlay,#rvwDrawer{transition:none}}'
-        + '.rvw-header{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;'
-        + 'padding:16px 20px;border-bottom:1px solid var(--border,var(--border-color,#ddd));flex-shrink:0}'
-        + '.rvw-title{font-size:15px;font-weight:600;margin:0}'
-        + '.rvw-subtitle{font-size:12px;color:var(--text2,var(--text-secondary,#777));margin-top:2px;'
-        + 'max-width:380px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
-        + '.rvw-close{background:none;border:none;font-size:20px;line-height:1;cursor:pointer;'
-        + 'color:var(--text3,var(--text-secondary,#999));padding:0 2px}'
-        + '.rvw-close:hover{color:var(--text,var(--text-main,#1a1a2e))}'
-        + '.rvw-body{flex:1;overflow-y:auto;padding:16px 20px 28px}'
-        + '.rvw-section{margin-bottom:22px}'
+        + '.rvw-section{margin-bottom:24px}'
         + '.rvw-section-title{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;'
         + 'color:var(--text2,var(--text-secondary,#777));margin:0 0 10px}'
         + '.rvw-summary{display:flex;gap:20px;margin-bottom:4px}'
@@ -119,8 +97,8 @@
     }
 
     // ── state ────────────────────────────────────────────────────────────
-    var state = null;   // { prefix, slug, name, triggerEl }
-    var built = false;
+    var state = null;   // { prefix, slug, name }
+    var drawer;
 
     function apiBase() { return state.prefix + '/api/reports/' + encodeURIComponent(state.slug) + '/views'; }
 
@@ -143,46 +121,13 @@
 
     // ── DOM scaffold ─────────────────────────────────────────────────────
     function ensureDom() {
-        if (built) return;
-        built = true;
+        if (drawer) return;
         injectStyle();
-
-        var overlay = document.createElement('div');
-        overlay.id = 'rvwOverlay';
-        overlay.addEventListener('click', close);
-        document.body.appendChild(overlay);
-
-        var drawer = document.createElement('div');
-        drawer.id = 'rvwDrawer';
-        drawer.setAttribute('role', 'dialog');
-        drawer.setAttribute('aria-modal', 'true');
-        drawer.setAttribute('aria-labelledby', 'rvwTitle');
-        drawer.innerHTML =
-            '<div class="rvw-header">'
-            + '<div><h2 class="rvw-title" id="rvwTitle">Activity</h2><div class="rvw-subtitle" id="rvwSubtitle"></div></div>'
-            + '<button type="button" class="rvw-close" id="rvwClose" title="Close" aria-label="Close">&times;</button>'
-            + '</div>'
-            + '<div class="rvw-body" id="rvwBody"></div>';
-        document.body.appendChild(drawer);
-
-        document.getElementById('rvwClose').addEventListener('click', close);
-        document.addEventListener('keydown', function (e) {
-            if (e.key !== 'Escape') return;
-            if (!drawer.classList.contains('open')) return;
-            e.stopPropagation();
-            close();
-        });
+        drawer = window.__reportMenu.mountDrawer('rvw', 'Activity');
     }
 
     function close() {
-        var overlay = document.getElementById('rvwOverlay');
-        var drawer = document.getElementById('rvwDrawer');
-        if (!drawer || !drawer.classList.contains('open')) return;
-        overlay.classList.remove('open');
-        drawer.classList.remove('open');
-        if (state && state.triggerEl && typeof state.triggerEl.focus === 'function') {
-            state.triggerEl.focus();
-        }
+        if (drawer) drawer.close();
     }
 
     function rowHtml(row) {
@@ -217,29 +162,17 @@
     }
 
     function loadAndRender() {
+        var session = state;
         apiFetch(apiBase()).then(function (r) {
             if (!r.ok) throw new Error('failed to load');
             return r.json();
         }).then(function (d) {
+            if (state !== session) return;
             render(d);
         }).catch(function () {
+            if (state !== session) return;
             document.getElementById('rvwBody').innerHTML =
                 '<div class="rvw-flash error">Could not load view activity.</div>';
-        });
-    }
-
-    // Force a reflow so the browser has actually painted the CLOSED state
-    // at least once, then defer adding .open by two animation frames --
-    // see static/report_delivery.js's identical helper for why (the "first
-    // open doesn't animate" bug).
-    function playOpen(overlay, drawer) {
-        if (!overlay || !drawer) return;
-        void drawer.offsetHeight;
-        requestAnimationFrame(function () {
-            requestAnimationFrame(function () {
-                overlay.classList.add('open');
-                drawer.classList.add('open');
-            });
         });
     }
 
@@ -250,12 +183,10 @@
     // stale across a long-lived tab.
     function open(prefix, slug, name, triggerEl, seed) {
         ensureDom();
-        state = { prefix: prefix, slug: slug, name: name, triggerEl: triggerEl || document.activeElement };
+        state = { prefix: prefix, slug: slug, name: name };
         document.getElementById('rvwSubtitle').textContent = name || slug;
         document.getElementById('rvwBody').innerHTML = '<div class="rvw-empty">Loading…</div>';
-        playOpen(document.getElementById('rvwOverlay'), document.getElementById('rvwDrawer'));
-        var closeBtn = document.getElementById('rvwClose');
-        if (closeBtn) closeBtn.focus();
+        drawer.open(triggerEl);
         if (seed) { render(seed); } else { loadAndRender(); }
     }
 

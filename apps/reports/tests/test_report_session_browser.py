@@ -181,6 +181,119 @@ def open_page(report_browser):
         context.close()
 
 
+def test_report_options_keyboard_and_early_dismissal(open_page):
+    from playwright.sync_api import expect
+
+    page, _site, errors = open_page(REPORT_URL, developer=True)
+    page.goto(REPORT_URL)
+    trigger = page.get_by_role("button", name="Options", exact=True).first
+    dropdown = page.locator("#fwOptionsDropdown")
+    share = dropdown.get_by_role("menuitem", name="Share", exact=True)
+    expect(trigger).to_be_visible()
+    page.evaluate("""() => {
+        __reportMenu.register({id: 'first', order: 1, label: 'First action'});
+        __reportMenu.register({id: 'last', order: 100, label: 'Last action'});
+    }""")
+
+    for action in ("escape", "outside"):
+        page.evaluate("""async action => {
+            document.getElementById('fwOptionsBtn').click();
+            if (action === 'escape') {
+                document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
+            } else {
+                document.getElementById('reportBody').click();
+            }
+            // Let any queued opening frame run before inspecting the final state.
+            for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
+        }""", action)
+        expect(trigger).to_have_attribute("aria-expanded", "false")
+        expect(dropdown).not_to_have_class(re.compile(r"\bopen\b"))
+        expect(trigger).to_be_focused()
+
+    trigger.press("ArrowUp")
+    expect(dropdown.get_by_role("menuitem", name="Last action")).to_be_focused()
+    page.keyboard.press("ArrowDown")
+    expect(dropdown.get_by_role("menuitem", name="First action")).to_be_focused()
+    page.keyboard.press("ArrowDown")
+    expect(share).to_be_focused()
+    page.keyboard.press("End")
+    expect(dropdown.get_by_role("menuitem", name="Last action")).to_be_focused()
+    page.keyboard.press("Tab")
+    expect(page.locator("#reportOption")).to_be_focused()
+    expect(trigger).to_have_attribute("aria-expanded", "false")
+    assert errors == []
+
+
+@pytest.mark.parametrize("motion", ["no-preference", "reduce"])
+def test_report_drawers_enter_and_wrap_focus_then_return_it(open_page, motion):
+    from playwright.sync_api import expect
+
+    page, _site, errors = open_page(REPORT_URL, developer=True)
+    page.emulate_media(reduced_motion=motion)
+    payloads = {
+        "schedules": {"schedules": [], "can_manage": True},
+        "views": {},
+        "metrics": {"metrics": [{"label": "Revenue", "current": True}], "studio_metrics_url": "/metrics/"},
+    }
+    page.route(
+        re.compile(r"/api/reports/player-overview/(schedules|views|metrics)$"),
+        lambda route: route.fulfill(json=payloads[urlsplit(route.request.url).path.rsplit("/", 1)[1]]),
+    )
+    page.goto(REPORT_URL)
+    for widget in ("delivery", "views", "metrics"):
+        page.add_script_tag(path=str(STATIC / f"report_{widget}.js"))
+    # Drawer Escape must not reach the console shell's document-level shortcuts.
+    page.evaluate("""() => {
+        window.escapedToDocument = false;
+        document.addEventListener('keydown', event => {
+            if (event.key === 'Escape') window.escapedToDocument = true;
+        });
+    }""")
+
+    trigger = page.locator("#fwOptionsBtn")
+    for label, drawer_id in (("Share", "rswDrawer"), ("Deliveries", "rdwDrawer"),
+                             ("Activity", "rvwDrawer"), ("Metrics · 1", "mtpDrawer")):
+        trigger.press("Enter")
+        action = page.get_by_role("menuitem", name=label, exact=True)
+        expect(action).to_be_visible()
+        action.press("Enter")
+        drawer = page.locator(f"#{drawer_id}[open]")
+        close = drawer.get_by_role("button", name="Close", exact=True)
+        expect(close).to_be_focused()
+        assert drawer.evaluate("(node) => node.matches(':modal')")
+        assert drawer.evaluate("(node) => node.getBoundingClientRect().height === innerHeight")
+        assert drawer.evaluate("(node) => getComputedStyle(node).transitionDuration.split(', ')[0]") == (
+            "0s" if motion == "reduce" else "0.2s"
+        )
+        page.keyboard.press("Shift+Tab")
+        assert drawer.evaluate("(node) => node.contains(document.activeElement)")
+        page.keyboard.press("Tab")
+        expect(close).to_be_focused()
+        page.keyboard.press("Escape")
+        expect(trigger).to_be_focused()
+        expect(drawer).to_have_count(0)
+
+    trigger.press("Enter")
+    page.get_by_role("menuitem", name="Share", exact=True).press("Enter")
+    page.mouse.click(10, 300)
+    expect(page.locator("#rswDrawer[open]")).to_have_count(0)
+    expect(trigger).to_be_focused()
+
+    page.set_viewport_size({"width": 390, "height": 700})
+    mobile = page.get_by_role("combobox", name="Report options")
+    mobile.select_option("share")
+    close = page.locator("#rswDrawer").get_by_role("button", name="Close", exact=True)
+    expect(close).to_be_focused()
+    assert close.evaluate("(node) => node.offsetWidth >= 44 && node.offsetHeight >= 44")
+    page.locator("#rswSubtitle").evaluate("el => el.textContent = 'LongReportName'.repeat(6)")
+    assert page.locator("#rswDrawer").evaluate("el => el.scrollWidth <= el.clientWidth")
+    page.keyboard.press("Escape")
+    expect(mobile).to_be_focused()
+
+    assert not page.evaluate("window.escapedToDocument")
+    assert errors == []
+
+
 # ── expired session ───────────────────────────────────────────────────────
 
 def test_expired_refresh_sends_the_window_to_login_with_the_report_as_return_page(open_page):

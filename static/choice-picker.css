@@ -52,3 +52,9 @@
   .ui-picker .ui-picker-done, .ui-picker .ui-picker-filter, .ui-picker .recipient-picker-chip button { min-height:44px; }
   .ui-picker .ui-picker-search, .ui-picker .ui-picker-trigger { font-size:16px; }
 }
+@keyframes tl-picker-in {
+  from { opacity: 0; transform: translateY(-4px); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ui-picker .ui-picker-popup:not([hidden]) { animation: tl-picker-in 120ms ease-out; }
+}

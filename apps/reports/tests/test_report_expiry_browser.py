@@ -245,6 +245,12 @@ def test_discovery_keeps_controls_in_place_with_category_overflow(
                 more = page.locator('.folder-more-summary')
                 expect(more).to_be_visible()
                 more.click()
+                expect(more).to_have_attribute('aria-expanded', 'true')
+                expect(page.locator('.folder-more-filter')).to_be_focused()
+                page.keyboard.press('Escape')
+                expect(more).to_have_attribute('aria-expanded', 'false')
+                expect(more).to_be_focused()
+                more.click()
                 items = page.locator('.folder-menu-item')
                 assert items.count() > 0
                 assert page.locator('.folder-tab[data-cat]').count() + items.count() == 24
@@ -260,6 +266,12 @@ def test_discovery_keeps_controls_in_place_with_category_overflow(
                 page.locator('[data-folder="all"]').click()
             else:
                 expect(page.get_by_role('button', name='Report category')).to_be_visible()
+                display = page.locator('.view-toggle').bounding_box()
+                discovery = page.locator('.discovery-switch').bounding_box()
+                sort = page.locator('#listSortSelect').bounding_box()
+                direction = page.locator('#listSortDirection').bounding_box()
+                assert discovery['y'] < display['y'] + display['height'] and display['y'] < discovery['y'] + discovery['height']
+                assert sort['y'] == direction['y']
             page.screenshot(path=str(ARTIFACTS / f'geometry-{width}-{theme}-on.png'))
             if width >= 1024:
                 for action, token in [('Collapse sidebar', '--tl-console-collapsed-width'),

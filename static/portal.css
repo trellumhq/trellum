@@ -419,24 +419,30 @@ body.mgmt .folder-rail input.catalog-search-input:focus { border-color: var(--ac
 .toast.error { cursor: pointer; }
 .toast-details { color: var(--accent-ink); font-weight: 500; margin-left: 6px; text-decoration: underline; white-space: nowrap; }
 
-/* ── Error log drawer ── */
-.error-log-overlay {
-    position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+/* ── Catalog drawers ── */
+:is(.error-log-overlay, .validation-overlay, .server-log-overlay) {
+    position: fixed; inset: 0;
     background: rgba(0,0,0,0.3); z-index: 200;
-    opacity: 0; visibility: hidden; pointer-events: none; transition: all 0.2s;
+    opacity: 0; visibility: hidden; pointer-events: none;
+    transition: opacity 200ms ease, visibility 0s linear 200ms;
 }
-.error-log-overlay.open { opacity: 1; visibility: visible; pointer-events: auto; }
+:is(.error-log-overlay, .validation-overlay, .server-log-overlay).open { opacity: 1; }
+:is(.error-log-drawer, .validation-drawer, .server-log-drawer) {
+    position: fixed; inset: 0 0 0 auto; z-index: 201;
+    display: flex; flex-direction: column;
+    transform: translateX(100%); visibility: hidden; pointer-events: none;
+    transition: transform 200ms ease, visibility 0s linear 200ms;
+}
+:is(.error-log-drawer, .validation-drawer, .server-log-drawer).open { transform: translateX(0); }
+:is(.error-log-overlay, .validation-overlay, .server-log-overlay,
+    .error-log-drawer, .validation-drawer, .server-log-drawer).open {
+    visibility: visible; pointer-events: auto; transition-delay: 0s;
+}
 .error-log-drawer {
-    position: fixed; top: 0; right: 0; bottom: 0;
     width: 480px; max-width: 90vw;
     background: var(--bg-card); border-left: 1px solid var(--border);
     box-shadow: -4px 0 24px rgba(0,0,0,0.12);
-    z-index: 201; transform: translateX(100%);
-    visibility: hidden; pointer-events: none;
-    transition: transform 0.25s ease-out;
-    display: none; flex-direction: column;
 }
-.error-log-drawer.open { display: flex; transform: translateX(0); visibility: visible; pointer-events: auto; }
 .error-log-header {
     display: flex; align-items: center; justify-content: space-between;
     padding: 16px 20px; border-bottom: 1px solid var(--border); flex-shrink: 0;
@@ -480,24 +486,11 @@ body.mgmt .folder-rail input.catalog-search-input:focus { border-color: var(--ac
 }
 .error-log-entry-dismiss:hover { color: var(--red); }
 
-/* ── Validation drawer ── */
-.validation-overlay {
-    position: fixed; top: 0; left: 0; right: 0; bottom: 0;
-    background: rgba(0,0,0,0.3); z-index: 200;
-    opacity: 0; visibility: hidden; pointer-events: none; transition: all 0.2s;
-}
-.validation-overlay.open { opacity: 1; visibility: visible; pointer-events: auto; }
 .validation-drawer {
-    position: fixed; top: 0; right: 0; bottom: 0;
     width: 960px; max-width: 96vw;
     background: var(--bg-card); border-left: 1px solid var(--border);
     box-shadow: -4px 0 24px rgba(0,0,0,0.12);
-    z-index: 201; transform: translateX(100%);
-    visibility: hidden; pointer-events: none;
-    transition: transform 0.25s ease-out;
-    display: none; flex-direction: column;
 }
-.validation-drawer.open { display: flex; transform: translateX(0); visibility: visible; pointer-events: auto; }
 .validation-header {
     display: flex; align-items: center; justify-content: space-between;
     padding: 16px 20px; border-bottom: 1px solid var(--border); flex-shrink: 0;
@@ -700,6 +693,7 @@ body.mgmt .folder-rail input.catalog-search-input:focus { border-color: var(--ac
 .catalog-toolbar .summary-bar { padding: 0; margin: 0; border: 0; flex-wrap: nowrap; }
 .catalog-toolbar .summary-right { margin-left: 0; }
 .summary-right { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.summary-sort { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .summary-search { display: flex; align-items: center; gap: 6px; }
 .summary-search-row {
     min-width: 0; padding: 0 0 8px; margin-bottom: 8px;
@@ -1256,7 +1250,7 @@ dialog.ops-diag-dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 .ops-info-check-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--text2); }
 .ops-info-check-list li { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
 
-.ops-details { display: flex; gap: 4px; }
+.ops-details { display: flex; gap: 4px; background: none; border: 0; cursor: pointer; font-family: inherit; }
 .ops-details-badge {
     font-size: 12px; padding: 2px 6px; border-radius: 4px;
     font-weight: 600; font-variant-numeric: tabular-nums;
@@ -1300,11 +1294,12 @@ dialog.ops-diag-dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
     background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px;
     box-shadow: 0 8px 24px rgba(0,0,0,0.12); z-index: 30; min-width: 160px; overflow: visible;
 }
+#opsSysRunMenu { left: 0; right: auto; bottom: auto; top: 100%; margin-top: 4px; }
 /* If row is near top of table, flip dropdown down */
 .ops-table tbody tr:nth-child(-n+3) .ops-run-menu {
     bottom: auto; top: 100%; margin-bottom: 0; margin-top: 4px;
 }
-.ops-run-menu.open { display: block; }
+.ops-run-dropdown.open .ops-run-menu { display: block; }
 .ops-run-menu-item {
     display: flex; align-items: center; gap: 8px; padding: 8px 12px;
     border: none; background: transparent; color: var(--text); font-size: 12px;
@@ -1312,6 +1307,19 @@ dialog.ops-diag-dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 }
 .ops-run-menu-item:hover { background: var(--bg-hover); }
 .ops-run-menu-hint { font-size: 12px; color: var(--text3); margin-left: auto; }
+
+@keyframes catalog-menu-enter {
+    from { opacity: 0; transform: translateY(-4px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+.folder-more[open] .folder-more-menu, .ops-secondary[open] .ops-secondary-menu,
+.ops-run-dropdown.open .ops-run-menu { animation: catalog-menu-enter 120ms ease-out; }
+@media (prefers-reduced-motion: reduce) {
+    .folder-more[open] .folder-more-menu, .ops-secondary[open] .ops-secondary-menu,
+    .ops-run-dropdown.open .ops-run-menu { animation: none; }
+    :is(.error-log-overlay, .validation-overlay, .server-log-overlay,
+        .error-log-drawer, .validation-drawer, .server-log-drawer) { transition: none; }
+}
 
 /* ── Terminal ── */
 /* Deliberately theme-independent: terminals are dark. */
@@ -1441,10 +1449,10 @@ dialog.ops-diag-dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 .ds-upload-input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 
 @media (max-width: 767px) {
-    .console-dashboard [data-console-inert] > .page-head { padding: 10px 12px 8px; }
-    .portal-body { padding: 12px; }
+    .console-dashboard [data-console-inert] > .page-head { padding: 10px var(--page-gutter) 8px; }
+    .portal-body { padding: 12px var(--page-gutter); }
     .card-grid { grid-template-columns: 1fr; }
-    .folder-bar { padding: 8px 12px; position: relative; top: auto; }
+    .folder-bar { padding: 8px var(--page-gutter); position: relative; top: auto; }
     .folder-rail { display: grid; gap: 8px; }
     .folder-rail .catalog-search { order: -1; width: 100%; }
     body.mgmt .folder-rail input.catalog-search-input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]) {
@@ -1463,7 +1471,7 @@ dialog.ops-diag-dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
         border: 1px solid var(--border); border-radius: 8px;
         background: var(--bg-card); color: var(--text); font: 16px/1.4 var(--font);
     }
-    .studio-bar { padding: 4px 12px; top: auto; position: relative; }
+    .studio-bar { padding: 4px var(--page-gutter); top: auto; position: relative; }
     .summary-bar { gap: 8px; }
     .summary-right { width: 100%; margin-left: 0; flex-wrap: wrap; }
     .summary-right .view-toggle { margin-left: auto; height: auto; }
@@ -1493,6 +1501,9 @@ dialog.ops-diag-dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
         font-size: 16px;
     }
     body.mgmt select.card-sort-select { min-height: 44px; }
+    .summary-sort label { min-width: 0; }
+    .summary-sort select { min-width: 0; }
+    .summary-sort button { flex-shrink: 0; }
 
     /* The saved List preference stays intact; its existing rows become
        compact records while the viewport is narrow. */
@@ -1632,7 +1643,9 @@ dialog.ops-diag-dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
     .ops-row-actions > .ops-run-dropdown, .ops-row-actions > .ops-row-btn { width: 100%; }
     .ops-row-actions > .ops-run-dropdown > .ops-row-btn { width: 100%; }
     .ops-secondary[open] .ops-secondary-menu { width: min(240px, calc(100vw - 48px)); }
-    .ops-secondary-menu .ops-row-btn { min-height: 44px; }
+    .ops-secondary-menu .ops-row-btn, .ops-run-menu-item, .ops-filter-pill {
+        min-height: 44px; min-width: 44px;
+    }
     .ops-stat { padding: 10px 12px; min-width: 95px; }
     .ops-stat-value { font-size: 1.4rem; }
     .ops-action-btn { min-height: 44px; padding: 7px 10px; }
@@ -1647,25 +1660,12 @@ dialog.ops-diag-dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
     .ds-action-btn { min-height: 44px; }
 }
 
-/* ── Server Log Drawer ── */
 /* Deliberately theme-independent: terminals are dark. */
-.server-log-overlay {
-    position: fixed; top: 0; left: 0; right: 0; bottom: 0;
-    background: rgba(0,0,0,0.3); z-index: 200;
-    opacity: 0; visibility: hidden; pointer-events: none; transition: all 0.2s;
-}
-.server-log-overlay.open { opacity: 1; visibility: visible; pointer-events: auto; }
 .server-log-drawer {
-    position: fixed; top: 0; right: 0; bottom: 0;
     width: 700px; max-width: 90vw;
     background: #0d1117; border-left: 1px solid rgba(255,255,255,0.1);
     box-shadow: -4px 0 24px rgba(0,0,0,0.3);
-    z-index: 201; transform: translateX(100%);
-    visibility: hidden; pointer-events: none;
-    transition: transform 0.25s ease-out;
-    display: none; flex-direction: column;
 }
-.server-log-drawer.open { display: flex; transform: translateX(0); visibility: visible; pointer-events: auto; }
 .server-log-header {
     display: flex; align-items: center; justify-content: space-between;
     padding: 14px 20px; border-bottom: 1px solid rgba(255,255,255,0.08);
@@ -1748,8 +1748,24 @@ body.mgmt .catalog-discovery .discovery-switch input { position: absolute; width
 .discovery-notice { display: flex; align-items: center; justify-content: flex-end; gap: 7px; min-width: 0; padding: 4px 2px 7px; color: var(--text2); font-size: 12px; }
 .discovery-notice[hidden] { display: none; }
 @media (max-width: 767px) {
-    .catalog-admin-discovery .folder-rail { grid-template-columns: minmax(0, 1fr); gap: 8px; padding-bottom: 0; }
-    .catalog-admin-discovery .folder-inner { grid-column: auto; }
-    .catalog-discovery { justify-self: end; }
+    :is(.error-log-header, .validation-header, .server-log-header) {
+        padding: 8px 12px; gap: 8px; flex-wrap: wrap;
+    }
+    .error-log-actions { margin-inline-start: auto; }
+    .error-log-btn, .error-log-close, .validation-close, .ds-header { min-height: 44px; }
+    .error-log-close, .validation-close { min-width: 44px; }
+    .catalog-admin-discovery .folder-rail {
+        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-areas: "search search" "category category" "discovery view" "sort errors";
+        gap: 8px; padding-bottom: 0;
+    }
+    .catalog-admin-discovery .folder-inner { grid-area: category; }
+    .catalog-admin-discovery .catalog-search { grid-area: search; }
+    .catalog-admin-discovery .catalog-discovery { grid-area: discovery; }
+    .catalog-admin-discovery .discovery-switch { min-height: 44px; }
+    .catalog-admin-discovery :is(.catalog-toolbar, .summary-bar, .summary-right) { display: contents; }
+    .catalog-admin-discovery .summary-sort { grid-area: sort; }
+    .catalog-admin-discovery .shell-icon-btn { grid-area: errors; justify-self: end; }
+    .catalog-admin-discovery .view-toggle { grid-area: view; justify-self: end; }
     .discovery-notice { justify-content: flex-end; padding-bottom: 2px; }
 }

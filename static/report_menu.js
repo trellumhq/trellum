@@ -39,7 +39,7 @@
     var CSS = ''
         + '.rmw-header-btn{position:relative;display:inline-flex;align-items:center;gap:4px;color:rgba(255,255,255,0.7);'
         + 'font-size:13px;font-weight:500;padding:5px 12px;border-radius:6px;background:rgba(0,0,0,0.2);'
-        + 'border:1px solid rgba(255,255,255,0.15);cursor:pointer;transition:all .2s;white-space:nowrap}'
+        + 'border:1px solid rgba(255,255,255,0.15);cursor:pointer;transition:background .12s,color .12s;white-space:nowrap}'
         + '.rmw-header-btn:hover{background:rgba(0,0,0,0.35);color:#fff}'
         + '.rmw-header-btn[aria-expanded="true"]{background:rgba(255,255,255,0.28);color:#fff}'
         + '.rmw-header-icon{display:inline-flex}'
@@ -59,14 +59,9 @@
         + '.rmw-dropdown{position:absolute;top:calc(100% + 6px);right:0;min-width:200px;'
         + 'background:var(--bg-card,var(--bg-main,#fff));border:1px solid var(--border,var(--border-color,#ddd));'
         + 'border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.16);z-index:9150;padding:6px;'
-        // Closed state: invisible AND out of the a11y/interaction tree
-        // (visibility:hidden), not display:none -- so the opacity/transform
-        // transition below has something to animate FROM/TO. See
-        // openMenu()'s force-reflow + double-rAF for why this alone isn't
-        // enough on the very first open.
         + 'opacity:0;visibility:hidden;transform:translateY(-6px);'
-        + 'transition:opacity .12s ease-out,transform .12s ease-out,visibility .12s}'
-        + '.rmw-dropdown.open{opacity:1;visibility:visible;transform:translateY(0)}'
+        + 'transition:opacity .12s ease-out,transform .12s ease-out,visibility 0s .12s}'
+        + '.rmw-dropdown.open{opacity:1;visibility:visible;transform:translateY(0);transition-delay:0s}'
         + '.rmw-item{display:flex;align-items:center;gap:9px;width:100%;text-align:left;padding:8px 10px;'
         + 'border-radius:6px;border:none;background:none;cursor:pointer;font-size:13px;font-family:inherit;'
         + 'color:var(--text,var(--text-main,#1a1a2e));white-space:nowrap}'
@@ -77,7 +72,29 @@
         + '.rmw-item:focus-visible{outline:2px solid var(--focus,var(--accent,#4e79a7));outline-offset:-2px}'
         // prefers-reduced-motion: the state still changes (open/closed),
         // just instantly -- only the transition itself is removed.
-        + '@media(prefers-reduced-motion:reduce){.rmw-dropdown{transition:none}}'
+        + '@media(prefers-reduced-motion:reduce){.rmw-header-btn,.rmw-dropdown,.rmw-dropdown.open{transition:none}}'
+        + '.rmw-drawer{position:fixed;inset:0 0 0 auto;box-sizing:border-box;margin:0;padding:0;border:0;height:100%;max-height:none;display:none;'
+        + 'width:480px;max-width:92vw;background:var(--bg-card,var(--bg-main,#fff));'
+        + 'border-left:1px solid var(--border,var(--border-color,#ddd));box-shadow:-4px 0 24px rgba(0,0,0,.16);'
+        + 'color:var(--text,var(--text-main,#1a1a2e));font:inherit;font-size:13px;flex-direction:column;'
+        + 'opacity:0;transform:translateX(100%);pointer-events:none;'
+        + 'transition:transform .2s ease-out,opacity .2s ease-out,display .2s allow-discrete,overlay .2s allow-discrete}'
+        + '.rmw-drawer[open]{display:flex;opacity:1;transform:translateX(0);pointer-events:auto}'
+        + '.rmw-drawer *{box-sizing:border-box}'
+        + '.rmw-drawer::backdrop{background:transparent;pointer-events:none;'
+        + 'transition:background .2s ease-out,display .2s allow-discrete,overlay .2s allow-discrete}'
+        + '.rmw-drawer[open]::backdrop{background:rgba(0,0,0,.3);pointer-events:auto}'
+        + '@starting-style{.rmw-drawer[open]{opacity:0;transform:translateX(100%)}.rmw-drawer[open]::backdrop{background:transparent}}'
+        + '@media(prefers-reduced-motion:reduce){.rmw-drawer,.rmw-drawer::backdrop{transition:none}}'
+        + '.rmw-drawer{--rmw-padding:24px}'
+        + '.rmw-drawer-header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-shrink:0;'
+        + 'padding:var(--rmw-padding);border-bottom:1px solid var(--border,var(--border-color,#ddd))}'
+        + '.rmw-drawer-header h2{font-size:24px;font-weight:600;line-height:1.4;margin:0}'
+        + '.rmw-drawer-subtitle{font-size:12px;line-height:1.4;color:var(--text2,var(--text-secondary,#777));margin-top:4px;overflow-wrap:anywhere}'
+        + '.rmw-drawer-close{background:none;border:none;font-size:24px;min-width:36px;min-height:36px;cursor:pointer;color:inherit}'
+        + '.rmw-drawer-body{flex:1;min-height:0;overflow:auto;padding:var(--rmw-padding)}'
+        + '@media(max-width:767px){.rmw-drawer{--rmw-padding:16px}.rmw-drawer button{min-height:44px}.rmw-drawer-close{min-width:44px}'
+        + '.rmw-drawer :is(input:not([type=checkbox],[type=radio]),select,textarea){font-size:16px;min-height:44px}}'
         + '.rmw-cap-dialog{width:min(480px,calc(100vw - 32px));margin:auto;padding:0;border:1px solid var(--border,var(--border-color,#30363d));border-radius:12px;background:var(--bg-card,#181b1f);color:var(--text,var(--text-main,#f0f2f5));font:400 13.5px/1.45 "DM Sans","Inter",-apple-system,"Segoe UI",sans-serif;box-shadow:0 18px 48px rgba(0,0,0,0.36);overflow:hidden}'
         + '.rmw-cap-dialog::backdrop{background:rgba(0,0,0,0.52)}'
         + '.rmw-cap-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 16px;border-bottom:1px solid var(--border,var(--border-color,#30363d))}'
@@ -133,7 +150,7 @@
     var HEADER_BTN_INLINE_STYLE = 'position:relative;display:inline-flex;align-items:center;gap:4px;'
         + 'color:rgba(255,255,255,0.7);font-size:13px;font-weight:500;padding:5px 12px;'
         + 'border-radius:6px;background:rgba(0,0,0,0.2);border:1px solid rgba(255,255,255,0.15);'
-        + 'cursor:pointer;transition:all .2s;white-space:nowrap;box-sizing:border-box';
+        + 'cursor:pointer;white-space:nowrap;box-sizing:border-box';
 
     function esc(s) {
         return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
@@ -181,7 +198,7 @@
 
     // ── mount (lazy: only once something is actually registered) ───────────
     var mounted = false;
-    var menuOpenState = false;
+    var mobileOptions = window.matchMedia('(max-width: 767px)');
     var cancelActivePick = null;
 
     function ensureButton() {
@@ -206,20 +223,21 @@
         btn.className = 'rmw-header-btn';
         btn.style.cssText = HEADER_BTN_INLINE_STYLE;  // never paint as a bare native button -- see the constant's own comment
         btn.title = 'Report options';
-        btn.setAttribute('aria-haspopup', 'true');
+        btn.setAttribute('aria-haspopup', 'menu');
         btn.setAttribute('aria-expanded', 'false');
+        btn.setAttribute('aria-controls', 'fwOptionsDropdown');
         btn.innerHTML = '<span class="rmw-header-icon">' + OPTIONS_SVG + '</span><span>Options</span>';
-        btn.addEventListener('click', function (e) {
-            e.stopPropagation();
-            toggleMenu();
+        btn.addEventListener('click', function () {
+            if (dropdown.classList.contains('open')) closeMenu(true);
+            else openMenu(false);
         });
 
         var dropdown = document.createElement('div');
         dropdown.id = 'fwOptionsDropdown';
         dropdown.className = 'rmw-dropdown';
+        dropdown.inert = true;
         dropdown.setAttribute('role', 'menu');
         dropdown.setAttribute('aria-label', 'Report options');
-        dropdown.addEventListener('click', function (e) { e.stopPropagation(); });
 
         wrap.appendChild(btn);
         wrap.appendChild(dropdown);
@@ -242,9 +260,38 @@
         wrap.appendChild(mobile);
         right.insertBefore(wrap, right.firstChild);
 
-        document.addEventListener('click', function () { closeMenu(); });
-        document.addEventListener('keydown', function (e) {
-            if (e.key === 'Escape') closeMenu();
+        document.addEventListener('click', function (event) {
+            if (wrap.contains(event.target)) return;
+            closeMenu(document.activeElement === document.body || wrap.contains(document.activeElement));
+        }, true);
+        document.addEventListener('focusin', function (event) {
+            if (!wrap.contains(event.target)) closeMenu(false);
+        });
+        wrap.addEventListener('keydown', function (event) {
+            var open = dropdown.classList.contains('open');
+            if (open && (event.key === 'Escape' || event.key === 'Tab')) {
+                if (event.key === 'Escape') {
+                    event.preventDefault();
+                    event.stopPropagation();
+                }
+                closeMenu(true);
+                return;
+            }
+            if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp'
+                    && (!open || (event.key !== 'Home' && event.key !== 'End'))) return;
+            if (event.target === mobile || event.defaultPrevented) return;
+            event.preventDefault();
+            if (!open) { openMenu(event.key === 'ArrowUp'); return; }
+            var buttons = Array.from(dropdown.querySelectorAll('.rmw-item'));
+            if (!buttons.length) return;
+            var index = buttons.indexOf(document.activeElement);
+            if (event.key === 'Home') index = 0;
+            else if (event.key === 'End' || (index < 0 && event.key === 'ArrowUp')) index = buttons.length - 1;
+            else index = (index + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
+            buttons[index].focus({preventScroll: true});
+        });
+        mobileOptions.addEventListener('change', function () {
+            closeMenu(wrap.contains(document.activeElement));
         });
 
         renderItems();
@@ -253,11 +300,13 @@
     function renderItems() {
         var dropdown = document.getElementById('fwOptionsDropdown');
         if (!dropdown) return;
+        var focusedItem = dropdown.contains(document.activeElement)
+            ? document.activeElement.getAttribute('data-item-id') : null;
         var html = '';
         for (var i = 0; i < ITEMS.length; i++) {
             // ITEMS[i].icon is trusted SVG supplied by our own widget code
             // (never user input), so it is inlined, not escaped.
-            html += '<button type="button" class="rmw-item" role="menuitem" data-item-id="'
+            html += '<button type="button" class="rmw-item" role="menuitem" tabindex="-1" data-item-id="'
                 + esc(ITEMS[i].id) + '">'
                 + '<span class="rmw-item-icon">' + (ITEMS[i].icon || '') + '</span>'
                 + '<span class="rmw-item-label">' + esc(ITEMS[i].label) + '</span></button>';
@@ -291,55 +340,108 @@
             buttons[j].addEventListener('click', function (e) {
                 var id = e.currentTarget.getAttribute('data-item-id');
                 var idx = findIndex(id);
-                closeMenu();
+                closeMenu(true);
                 if (id !== 'capture-analysis' && typeof cancelActivePick === 'function') cancelActivePick();
                 if (idx >= 0 && typeof ITEMS[idx].onSelect === 'function') ITEMS[idx].onSelect();
             });
         }
-    }
-
-    // ── open / close (animated -- ~120ms fade + translateY) ────────────────
-    function openMenu() {
-        if (menuOpenState) return;
-        menuOpenState = true;
-        var dropdown = document.getElementById('fwOptionsDropdown');
-        var btn = document.getElementById('fwOptionsBtn');
-        if (!dropdown) return;
-        // Force a reflow so the browser has actually painted the CLOSED
-        // state at least once, then defer adding .open by two animation
-        // frames. Skipping this is exactly the "first open doesn't
-        // animate" bug: without it, the element's closed style and its
-        // open style can land in the same paint, leaving nothing for the
-        // transition to interpolate between.
-        void dropdown.offsetHeight;
-        requestAnimationFrame(function () {
-            requestAnimationFrame(function () {
-                dropdown.classList.add('open');
-            });
-        });
-        if (btn) btn.setAttribute('aria-expanded', 'true');
-    }
-
-    function closeMenu() {
-        if (!menuOpenState) return;
-        menuOpenState = false;
-        var dropdown = document.getElementById('fwOptionsDropdown');
-        if (dropdown) dropdown.classList.remove('open');
-        var btn = document.getElementById('fwOptionsBtn');
-        if (btn) {
-            btn.setAttribute('aria-expanded', 'false');
-            try { btn.focus({preventScroll: true}); } catch (e) { btn.focus(); }
+        if (focusedItem) {
+            var replacement = Array.from(buttons).find(function (button) { return button.dataset.itemId === focusedItem; });
+            (replacement || buttons[0]).focus({preventScroll: true});
         }
     }
 
-    function toggleMenu() {
-        if (menuOpenState) closeMenu(); else openMenu();
+    // ── open / close (animated -- ~120ms fade + translateY) ────────────────
+    function openMenu(fromEnd) {
+        var dropdown = document.getElementById('fwOptionsDropdown');
+        var btn = document.getElementById('fwOptionsBtn');
+        // Establish the closed style before changing it, including on first use.
+        void dropdown.offsetHeight;
+        dropdown.classList.add('open');
+        dropdown.inert = false;
+        btn.setAttribute('aria-expanded', 'true');
+        var item = fromEnd ? dropdown.lastElementChild : dropdown.firstElementChild;
+        if (item) item.focus({preventScroll: true});
+    }
+
+    function closeMenu(restoreFocus) {
+        var dropdown = document.getElementById('fwOptionsDropdown');
+        if (!dropdown.classList.contains('open')) return;
+        dropdown.classList.remove('open');
+        dropdown.inert = true;
+        document.getElementById('fwOptionsBtn').setAttribute('aria-expanded', 'false');
+        if (restoreFocus) {
+            window.__reportMenu.getTrigger().focus({preventScroll: true});
+        }
+    }
+
+    function mountDrawer(id, title, footer) {
+        var dialog = document.createElement('dialog');
+        dialog.id = id + 'Drawer';
+        dialog.className = 'rmw-drawer';
+        dialog.setAttribute('aria-labelledby', id + 'Title');
+        dialog.innerHTML =
+            '<div class="rmw-drawer-header">'
+            + '<div><h2 id="' + id + 'Title"></h2><div class="rmw-drawer-subtitle" id="' + id + 'Subtitle"></div></div>'
+            + '<button type="button" class="rmw-drawer-close" id="' + id + 'Close" autofocus title="Close" aria-label="Close">&times;</button>'
+            + '</div><div class="rmw-drawer-body" id="' + id + 'Body"></div>' + (footer || '');
+        dialog.querySelector('h2').textContent = title;
+        var closeButton = dialog.querySelector('button[autofocus]');
+        var opener;
+        var pressedBackdrop;
+
+        function onBackdrop(event) {
+            return event.target === dialog && event.clientX < dialog.getBoundingClientRect().left;
+        }
+
+        function close() {
+            if (!dialog.open) return;
+            dialog.close();
+            var target = opener && opener.isConnected && opener.getClientRects().length
+                ? opener : window.__reportMenu.getTrigger();
+            if (target) target.focus({preventScroll: true});
+        }
+
+        closeButton.addEventListener('click', close);
+        dialog.addEventListener('pointerdown', function (event) { pressedBackdrop = onBackdrop(event); });
+        dialog.addEventListener('click', function (event) {
+            if (pressedBackdrop && onBackdrop(event)) close();
+            pressedBackdrop = false;
+        });
+        dialog.addEventListener('cancel', function (event) {
+            event.preventDefault();
+            close();
+        });
+        dialog.addEventListener('keydown', function (event) {
+            if (event.key === 'Escape') event.stopPropagation();
+            if (event.key !== 'Tab' || event.defaultPrevented) return;
+            var controls = Array.from(dialog.querySelectorAll('button,a[href],input,select,textarea,iframe,[tabindex]')).filter(function (control) {
+                return control.tabIndex >= 0 && !control.matches(':disabled') && control.getClientRects().length
+                    && getComputedStyle(control).visibility === 'visible';
+            });
+            var first = controls[0], last = controls[controls.length - 1];
+            if (event.shiftKey ? document.activeElement === first : document.activeElement === last) {
+                event.preventDefault();
+                (event.shiftKey ? last : first).focus({preventScroll: true});
+            }
+        });
+        document.body.appendChild(dialog);
+
+        return {
+            open: function (trigger) {
+                opener = trigger || document.activeElement;
+                if (!dialog.open) dialog.showModal();
+                closeButton.focus({preventScroll: true});
+            },
+            close: close
+        };
     }
 
     window.__reportMenu = {
+        mountDrawer: mountDrawer,
         getTrigger: function () {
             var mobile = document.querySelector('#fwOptionsWrap .rmw-mobile-options');
-            return mobile && window.matchMedia('(max-width: 767px)').matches
+            return mobile && mobileOptions.matches
                 ? mobile : document.getElementById('fwOptionsBtn');
         },
         register: function (item) {
@@ -1192,8 +1294,8 @@
         + '@media(min-width:1024px){body.tl-report-console-pending,body.tl-report-console-mounted{padding-left:var(--tl-console-width,280px)}'
         + 'body.tl-report-console-pending.tl-console-collapsed,'
         + 'body.tl-report-console-mounted.tl-console-collapsed{padding-left:64px}}'
-        + '@media(max-width:767px){body.tl-report-console-mounted.tl-console-title-known .fw-header-left{display:none}'
-        + 'body.tl-report-console-hosted .fw-header-left{display:none}'
+        + '@media(max-width:767px){body.tl-report-console-mounted.tl-console-title-known:not(.tl-console-title-clipped) .fw-header-left{display:none}'
+        + 'body.tl-report-console-hosted:not(.tl-console-title-clipped) .fw-header-left{display:none}'
         + 'body.tl-report-console .fw-header,body.tl-report-focus .fw-header{min-height:44px;padding:6px 12px;flex-wrap:wrap;gap:6px}'
         + 'body.tl-report-console .fw-header-left,body.tl-report-focus .fw-header-left{flex-basis:100%}'
         + 'body.tl-report-console .fw-header-right,body.tl-report-focus .fw-header-right{display:flex;align-items:center;flex:1 1 100%;min-width:0;width:100%;gap:6px;flex-wrap:nowrap}'
@@ -1207,6 +1309,10 @@
         + 'body.tl-report-console .fw-report-chrome>.fw-report-metadata,body.tl-report-focus .fw-report-chrome>.fw-report-metadata{grid-area:1/1}'
         + 'body.tl-report-console .fw-report-chrome .fw-header-right,body.tl-report-focus .fw-report-chrome .fw-header-right{grid-area:1/2;flex:none;width:auto;min-width:0;margin-left:0}'
         + '#fwOptionsWrap{flex:0 0 auto}.fw-header-right .rmw-mobile-options{width:auto;min-width:96px;max-width:120px}'
+        // Restore only the report name when two lines in the shell are insufficient.
+        + 'body.tl-console-title-clipped .fw-report-chrome .fw-header-left{grid-area:2/1/3/-1;padding:4px 0}'
+        + 'body.tl-console-title-clipped .fw-header-left>:not(.fw-titleblock),body.tl-console-title-clipped .fw-titleblock .fw-meta{display:none}'
+        + 'body.tl-console-title-clipped .fw-header h1{white-space:normal;overflow-wrap:anywhere;font-size:16px}'
         // Annotation chips stay on one row and scroll sideways instead of wrapping.
         + 'body.tl-report-console .fw-anno-bar,body.tl-report-focus .fw-anno-bar{flex-wrap:nowrap;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none}'
         + 'body.tl-report-console .fw-anno-bar>*,body.tl-report-focus .fw-anno-bar>*{flex:none;white-space:nowrap}}'

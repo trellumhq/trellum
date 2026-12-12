@@ -24,29 +24,7 @@
     'use strict';
 
     var CSS = ''
-        // Drawer animation: slide in from the right + a slight fade,
-        // ~180ms ease-out; reverse on close -- see playOpen() below for the
-        // force-reflow-before-first-open half of this (the reported bug).
-        + '#rswOverlay{position:fixed;inset:0;background:rgba(0,0,0,0.3);z-index:9200;opacity:0;visibility:hidden;transition:opacity .18s ease-out,visibility .18s}'
-        + '#rswOverlay.open{opacity:1;visibility:visible}'
-        + '#rswDrawer{position:fixed;top:0;right:0;bottom:0;width:480px;max-width:92vw;'
-        + 'background:var(--bg-card,var(--bg-main,#fff));border-left:1px solid var(--border,var(--border-color,#ddd));'
-        + 'box-shadow:-4px 0 24px rgba(0,0,0,0.16);z-index:9201;opacity:0;visibility:hidden;transform:translateX(100%);'
-        + 'transition:transform .18s ease-out,opacity .18s ease-out,visibility .18s;display:flex;flex-direction:column;font-size:13px;'
-        + 'color:var(--text,var(--text-main,#1a1a2e));font-family:inherit}'
-        + '#rswDrawer.open{opacity:1;visibility:visible;transform:translateX(0)}'
-        + '#rswDrawer *{box-sizing:border-box}'
-        + '@media(prefers-reduced-motion:reduce){#rswOverlay,#rswDrawer{transition:none}}'
-        + '.rsw-header{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;'
-        + 'padding:16px 20px;border-bottom:1px solid var(--border,var(--border-color,#ddd));flex-shrink:0}'
-        + '.rsw-title{font-size:15px;font-weight:600;margin:0}'
-        + '.rsw-subtitle{font-size:12px;color:var(--text2,var(--text-secondary,#777));margin-top:2px;'
-        + 'max-width:380px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
-        + '.rsw-close{background:none;border:none;font-size:20px;line-height:1;cursor:pointer;'
-        + 'color:var(--text3,var(--text-secondary,#999));padding:0 2px}'
-        + '.rsw-close:hover{color:var(--text,var(--text-main,#1a1a2e))}'
-        + '.rsw-body{flex:1;overflow-y:auto;padding:16px 20px 28px}'
-        + '.rsw-section{margin-bottom:22px}'
+        + '.rsw-section{margin-bottom:24px}'
         + '.rsw-section-title{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;'
         + 'color:var(--text2,var(--text-secondary,#777));margin:0 0 10px}'
         + '.rsw-note{color:var(--text2,var(--text-secondary,#777));font-size:12px;margin:0;line-height:1.5}'
@@ -69,7 +47,7 @@
         + '.rsw-input{width:100%;padding:6px 8px;border-radius:6px;font-size:13px;'
         + 'border:1px solid var(--border,var(--border-color,#ddd));background:var(--bg,var(--bg-main,#fff));'
         + 'color:var(--text,var(--text-main,#1a1a2e))}'
-        + '.rsw-input:focus,.rsw-btn:focus-visible,.rsw-close:focus-visible{'
+        + '.rsw-input:focus,.rsw-btn:focus-visible,.rmw-drawer-close:focus-visible{'
         + 'outline:2px solid var(--focus,var(--accent,#4e79a7));outline-offset:1px}'
         + '.rsw-check-row{display:flex!important;align-items:flex-start;gap:8px;padding:6px 0;cursor:pointer}'
         + '.rsw-check-row input{margin-top:2px;flex-shrink:0}'
@@ -198,9 +176,9 @@
     }
 
     // ── state ────────────────────────────────────────────────────────────
-    var state = null;   // { prefix, slug, orgSlug, name, triggerEl }
+    var state = null;   // { prefix, slug, orgSlug, name }
     var data = null;    // last GET /share_links payload
-    var built = false;
+    var drawer;
 
     function apiBase() { return state.prefix + '/api/reports/' + encodeURIComponent(state.slug) + '/share_links'; }
 
@@ -228,50 +206,9 @@
 
     // ── DOM scaffold ─────────────────────────────────────────────────────
     function ensureDom() {
-        if (built) return;
-        built = true;
+        if (drawer) return;
         injectStyle();
-
-        var overlay = document.createElement('div');
-        overlay.id = 'rswOverlay';
-        overlay.addEventListener('click', close);
-        document.body.appendChild(overlay);
-
-        var drawer = document.createElement('div');
-        drawer.id = 'rswDrawer';
-        drawer.setAttribute('role', 'dialog');
-        drawer.setAttribute('aria-modal', 'true');
-        drawer.setAttribute('aria-labelledby', 'rswTitle');
-        drawer.innerHTML =
-            '<div class="rsw-header">'
-            + '<div><h2 class="rsw-title" id="rswTitle">Share</h2><div class="rsw-subtitle" id="rswSubtitle"></div></div>'
-            + '<button type="button" class="rsw-close" id="rswClose" title="Close" aria-label="Close">&times;</button>'
-            + '</div>'
-            + '<div class="rsw-body" id="rswBody"></div>';
-        document.body.appendChild(drawer);
-
-        document.getElementById('rswClose').addEventListener('click', close);
-        document.addEventListener('keydown', function (e) {
-            if (e.key !== 'Escape') return;
-            if (!drawer.classList.contains('open')) return;
-            e.stopPropagation();
-            close();
-        });
-    }
-
-    // Force a reflow so the browser has actually painted the CLOSED state
-    // at least once, then defer adding .open by two animation frames --
-    // see static/report_delivery.js's identical helper for why (the "first
-    // open doesn't animate" bug).
-    function playOpen(overlay, drawer) {
-        if (!overlay || !drawer) return;
-        void drawer.offsetHeight;
-        requestAnimationFrame(function () {
-            requestAnimationFrame(function () {
-                overlay.classList.add('open');
-                drawer.classList.add('open');
-            });
-        });
+        drawer = window.__reportMenu.mountDrawer('rsw', 'Share');
     }
 
     // `seed`, when given, is a share_links payload already fetched (the
@@ -283,35 +220,29 @@
         ensureDom();
         state = {
             prefix: prefix, slug: slug, orgSlug: orgSlugFromPrefix(prefix),
-            name: name, triggerEl: triggerEl || document.activeElement
+            name: name
         };
         document.getElementById('rswSubtitle').textContent = name || slug;
         document.getElementById('rswBody').innerHTML = '<div class="rsw-empty">Loading…</div>';
-        playOpen(document.getElementById('rswOverlay'), document.getElementById('rswDrawer'));
-        var closeBtn = document.getElementById('rswClose');
-        if (closeBtn) closeBtn.focus();
+        drawer.open(triggerEl);
         if (seed) { data = seed; render(); } else { loadAndRender(); }
     }
 
     function close() {
-        var overlay = document.getElementById('rswOverlay');
-        var drawer = document.getElementById('rswDrawer');
-        if (!drawer || !drawer.classList.contains('open')) return;
-        overlay.classList.remove('open');
-        drawer.classList.remove('open');
-        if (state && state.triggerEl && typeof state.triggerEl.focus === 'function') {
-            state.triggerEl.focus();
-        }
+        if (drawer) drawer.close();
     }
 
     function loadAndRender() {
+        var session = state;
         apiFetch(apiBase()).then(function (r) {
             if (!r.ok) throw new Error('failed to load');
             return r.json();
         }).then(function (d) {
+            if (state !== session) return;
             data = d;
             render();
         }).catch(function () {
+            if (state !== session) return;
             document.getElementById('rswBody').innerHTML =
                 '<div class="rsw-flash error">Could not load share links.</div>';
         });

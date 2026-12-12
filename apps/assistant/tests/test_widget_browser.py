@@ -177,6 +177,10 @@ def test_history_preserves_kept_conversation_on_delete_refusal(browser, viewport
     artifact = Path('/tmp/trellum-chat301-review')
     artifact.mkdir(exist_ok=True)
     page.screenshot(path=str(artifact / f'delete-guard-{viewport["width"]}.png'), full_page=True)
+    page.keyboard.press('Escape')
+    expect(page.locator('#assistantHistory')).to_be_focused()
+    expect(page.locator('#assistantHistoryPop')).to_be_hidden()
+    expect(page.locator('#assistantPanel')).to_be_visible()
     context.close()
 
 

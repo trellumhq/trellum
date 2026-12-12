@@ -299,3 +299,24 @@ def test_a_viewer_cannot_see_unauthorized_reports_in_the_jump_list(
         assert not errors
     finally:
         close()
+
+
+@pytest.mark.heavy
+def test_phone_drawers_cover_the_assistant_launcher(live_server, login, org_admin, studio, reports):
+    page, errors, close = _browse(live_server, login(org_admin), width=390, height=844)
+    try:
+        _open_catalog(page, live_server, _studio_base(studio))
+        pill = page.locator("#assistantPill")
+        expect(pill).to_be_visible()
+        for selector in ("[data-console-toggle]", "[data-error-log-toggle]"):
+            opener = page.locator(selector)
+            opener.click()
+            expect(pill).to_be_hidden()
+            page.keyboard.press("Control+/")
+            expect(page.locator("#assistantPanel")).to_be_hidden()
+            page.keyboard.press("Escape")
+            expect(opener).to_be_focused()
+            expect(pill).to_be_visible()
+        assert not errors
+    finally:
+        close()

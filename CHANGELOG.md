@@ -7,6 +7,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed
+
+- Portal menus now close consistently on Escape and a second click. Report drawers keep keyboard focus inside, return it to the opener and stay clear of the floating assistant.
+- Aligned menu and drawer animations, including reduced-motion behavior. Fixed report options reopening after a quick dismissal.
+- Improved spacing in the mobile Reports toolbar, invitation form and AI settings. Stat captions wrap, long page titles remain readable and mobile filters have larger tap targets.
+
 ## [0.15.5] — 2026-12-10
 
 ### Changed

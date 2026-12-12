@@ -178,7 +178,7 @@
         '  <div class="assistant-sub">Ask about reports, charts &amp; data</div></div>' +
         '  <span style="flex:1"></span>' +
         '  <button id="assistantTall" class="assistant-sheet-only" title="Expand" aria-label="Expand" aria-pressed="false">⤢</button>' +
-        '  <button id="assistantHistory" title="Conversation history" aria-label="Conversation history" aria-haspopup="true" aria-expanded="false">History</button>' +
+        '  <button id="assistantHistory" aria-controls="assistantHistoryPop" title="Conversation history" aria-label="Conversation history" aria-haspopup="true" aria-expanded="false">History</button>' +
         '  <button id="assistantNew" title="Start a new conversation" aria-label="Start a new conversation">+</button>' +
         '  <button id="assistantClose" title="Close" aria-label="Close the assistant">✕</button>' +
         '</div>' +
@@ -523,6 +523,7 @@
     function closePanel(fromPop) {
         if (workspace) return;
         if (!isOpen()) return;
+        toggleHistory(false);
         invalidateContext();
         pauseSource();
         if (_resultAbort) _resultAbort.abort();
@@ -806,7 +807,7 @@
         });
         byId('assistantNew').addEventListener('click', function () { toggleHistory(false); newSession(); });
         byId('assistantHistory').addEventListener('click', function () { toggleHistory(); });
-        panel.addEventListener('click', function (ev) {
+        document.addEventListener('click', function (ev) {
             if (!historyPop().hidden && !historyPop().contains(ev.target) && !byId('assistantHistory').contains(ev.target)) toggleHistory(false);
         });
         byId('assistantSend').addEventListener('click', send);
@@ -823,14 +824,21 @@
         input().addEventListener('input', function () { autosize(); captureClarificationDraft(); });
 
         document.addEventListener('keydown', function (ev) {
-            if (ev.key === '/' && (ev.ctrlKey || ev.metaKey) && !ev.altKey) {
+            var shortcut = ev.key === '/' && (ev.ctrlKey || ev.metaKey) && !ev.altKey;
+            if (ev.defaultPrevented || (!shortcut && ev.key !== 'Escape')) return;
+            if (document.body.matches('.tl-console-drawer-open, .tl-console-report-modal')
+                    || document.querySelector('body > [aria-modal="true"].open, dialog[open]')) return;
+            if (shortcut) {
                 ev.preventDefault();
                 togglePanel(ask);
             } else if (ev.key === 'Escape' && isOpen()) {
                 ev.preventDefault();
                 var picker = byId('assistantContextPicker');
                 if (picker && !picker.hidden) { closeContextPicker(); }
-                else if (!historyPop().hidden) toggleHistory(false);
+                else if (!historyPop().hidden) {
+                    toggleHistory(false);
+                    byId('assistantHistory').focus({ preventScroll: true });
+                }
                 else closePanel();
             }
         });

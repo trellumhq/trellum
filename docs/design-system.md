@@ -19,14 +19,17 @@ At widths below 1024px the sidebar is a closed drawer. The shared
 focus return, `aria-expanded`, and `inert` content. Shell controls must retain
 a visible `:focus-visible` outline. Theme and collapsed-sidebar preferences
 are applied before styles load, and initialization does not animate from a
-default state. Drawer motion takes 200ms; reduced-motion users get an
-effectively immediate transition.
+default state. Use a 120ms entrance for menus and a 200ms slide for drawers
+with a matching backdrop fade. Skip these effects with reduced motion.
+Escape dismisses the innermost open menu first and restores focus to its
+trigger. Keep the floating assistant clear of navigation and modal drawers.
 
 At 767px and below, the header is one 56px bar: menu, known page title, the
 jump button when a studio is in view, and the account button at the right edge.
 The jump list opens as a pane under the bar on demand. The server supplies the shared
 title through `console_page_title`; routes without known metadata keep their
-existing in-page heading.
+existing in-page heading. Allow two lines for a known title. If the title
+still clips, retain the full heading in the page.
 
 The shared shell assets have a strict boundary: selectors and color variables
 are scoped to `.tl-console-*`. They may be loaded into a report document
@@ -144,8 +147,11 @@ Use the shared `.ui-*` components from `static/ui.css`. Primary actions use
 use `.ui-btn.danger`. Filter pills use `.ui-pill` and status uses `.ui-badge`.
 Bare buttons are neutral. A form has at most one primary action.
 
-Use the shared 4/8/12/16/24/32px spacing scale. Thin neutral borders organize
-ordinary forms, cards and tables; routine cards do not float or lift on hover.
+Use the shared 4/8/12/16/24/32px spacing scale. Leave 4px from a label to
+its control, 8px between actions even when they wrap, 16px between groups of
+fields or stat cards, and 24px between sections. Let stat captions wrap and
+size each row to its tallest card. Thin neutral borders organize ordinary
+forms, cards and tables. Routine cards do not float or lift on hover.
 Reserve `--shadow-overlay` for menus, pickers, dialogs and conversation overlays.
 Selection, focus, disabled, loading, error and unconfirmed states retain their
 existing text and behavior. Named report themes remain scoped to their content.
