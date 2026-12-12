@@ -36,9 +36,13 @@ CONTEXT_KEYS = {
     "memory_budget_mb", "sandbox_mode", "role", "active_run_ids",
     "memory_headroom",
 }
-_SECRET_KEY = re.compile(r"password|passwd|token|secret|api[_-]?key|authorization|cookie", re.I)
+SECRET_KEY_PATTERN = re.compile(r"password|passwd|token|secret|api[_-]?key|authorization|cookie|credential", re.I)
+_TOKEN_PATH = re.compile(
+    r"""(/(?:share|invite|notify/unsubscribe|password-reset/[^/\s?#]+)/)[^/\s?#"'<>]+""", re.I
+)
+_QUERY_SECRET = re.compile(r"([?&](?:code|state|signature|x-amz-signature)=)[^&\s#]+", re.I)
 _CREDENTIAL = re.compile(
-    r'''(?i)(["']?\b(?:password|passwd|token|access_token|refresh_token|secret|api[_-]?key|authorization)["']?\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;&}]+)'''
+    r'''(?i)(["']?\b(?:password|passwd|token|(?:access|refresh|id)[_-]token|(?:client[_-])?secret|api[_-]?key|authorization)["']?\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;&}]+)'''
 )
 _BEARER = re.compile(r"(?i)\bBearer\s+[a-z0-9._~+/=-]+")
 _URL_AUTH = re.compile(r"\b([a-z][a-z0-9+.-]*://)[^/\s@]+@", re.I)
@@ -51,6 +55,8 @@ def redact_text(text: str) -> str:
     text = _COOKIE_HEADER.sub(r"\1[redacted]", text)
     text = _BEARER.sub("Bearer [redacted]", str(text))
     text = _URL_AUTH.sub(r"\1[redacted]@", text)
+    text = _TOKEN_PATH.sub(r"\1[redacted]", text)
+    text = _QUERY_SECRET.sub(r"\1[redacted]", text)
     return _CREDENTIAL.sub(r"\1[redacted]", text)
 
 
@@ -62,17 +68,17 @@ def bounded_text(value, limit: int) -> str:
     return text if not truncated and len(text) <= limit else text[:limit - len(marker)] + marker
 
 
-def _safe_value(value, depth=0):
+def safe_value(value, depth=0):
     if depth > 3:
         return "[truncated]"
     if isinstance(value, dict):
         return {
-            bounded_text(k, 80): _safe_value(v, depth + 1)
+            bounded_text(k, 80): safe_value(v, depth + 1)
             for k, v in islice(value.items(), 16)
-            if isinstance(k, str) and not _SECRET_KEY.search(k)
+            if isinstance(k, str) and not SECRET_KEY_PATTERN.search(k)
         }
     if isinstance(value, (list, tuple)):
-        return [_safe_value(v, depth + 1) for v in value[:16]]
+        return [safe_value(v, depth + 1) for v in value[:16]]
     if value is None or isinstance(value, (bool, int)):
         return value if not isinstance(value, int) or abs(value) < 10**30 else str(value)[:30]
     if isinstance(value, float):
@@ -85,7 +91,7 @@ def _safe_value(value, depth=0):
 def safe_context(context: dict) -> dict:
     result = {}
     for key in sorted(CONTEXT_KEYS.intersection(context)):
-        value = _safe_value(context[key])
+        value = safe_value(context[key])
         if len(json.dumps({**result, key: value})) > 8192:
             result["truncated"] = True
             break
