@@ -9,6 +9,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Changed
 
+- The homepage shows a sample email and PDF, compares saved and live query
+  results, lists deployment and access options, and keeps authoring examples
+  at a consistent height when switching tabs.
+
 - The homepage now includes chapter navigation for both tours and interactive
   examples of Python data sources, chart review and filterable reports.
 

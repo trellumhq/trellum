@@ -128,10 +128,10 @@
   all('#flip button').forEach((b, i) => (b.onclick = () => reportView(!!i, true)));
   $('.shot').onclick = () => {
     const el = $('#featureImg');
-    focusPoint = examples[Number($('.shot').dataset.pick)].point;
+    focusPoint = selectedPreview.point;
     big.src = el.src;
     big.alt = el.alt;
-    modal($('.features [aria-pressed=true]').textContent, el.dataset.url);
+    modal(selectedPreview.label || $('.features [aria-pressed=true]').textContent, el.src);
   };
   $('#dismiss').onclick = () => dialog.close();
   dialog.onclose = () => video.pause();
@@ -375,42 +375,52 @@
   const docs = '/docs/latest/';
   const paths = [
     [
-      'Your coding agent',
+      $('#pathTitle').textContent,
       $('#recipe').textContent,
       $('#pathNote').textContent,
-      'Set up your agent',
+      $('#pathLink span').textContent,
       'workflow/working-with-ai-agents/',
     ],
     [
-      'CI · project checkout',
+      'CI pipeline',
       '# Build portable assets\npython -m trellum.run reports/store-health --no-serve --portable\n\n# Check the output\npython -m trellum validate output/store-health',
       'Run in a prepared checkout with Trellum installed and the report sources available. Review the diff before publishing.',
       'Validate in CI',
       'workflow/validate-in-ci/',
     ],
     [
-      'Chat · example question',
+      'Portal Chat',
       'Which region had the most late deliveries in September? Show the counts by channel and include the query so I can check the calculation.',
       'Try this with an authorized fulfilment source. With authoring access you can turn eligible results into a private draft.',
       'Configure Chat',
       'portal/ai-assistant/',
     ],
     [
-      'generator.py · example',
+      'generator.py',
       'from trellum.components import DataSource, FilterBar, LineChart\n\nctx.add_section("Delivery trends", [\n    DataSource("daily", daily),\n    FilterBar("daily", daily, filters=[\n        {"column": "region", "label": "Region"}\n    ]),\n    LineChart(daily, x="day", y="late",\n              title="Late orders", dataset_id="daily"),\n])',
       'Inside your generator, use a daily DataFrame with day, region and late columns. The filter and chart share the daily dataset.',
       'Explore components',
       'framework/capabilities/',
     ],
   ];
+  // Stack each field in a single grid cell. The tallest option sets its height
+  // at the current width, even when the visible recipe is shorter.
+  const pathFields = [$('#pathTitle'), $('#recipe'), $('#pathNote')];
+  paths.slice(1).forEach((path) => {
+    pathFields.forEach((field, index) => {
+      const item = field.firstElementChild.cloneNode(false);
+      item.textContent = path[index];
+      field.append(item);
+    });
+  });
   function recipe(el) {
-    const [title, body, note, cta, url] = paths[Number(el.dataset.path)];
+    const index = Number(el.dataset.path);
     press('[data-path]', el);
-    $('#pathTitle').textContent = title;
-    $('#recipe').textContent = body;
-    $('#pathNote').textContent = note;
-    $('#pathLink span').textContent = cta;
-    $('#pathLink').href = docs + url;
+    for (const field of pathFields) {
+      [...field.children].forEach((item, i) => (item.inert = i !== index));
+    }
+    $('#pathLink span').textContent = paths[index][3];
+    $('#pathLink').href = docs + paths[index][4];
   }
   all('[data-path]').forEach((b) => (b.onclick = () => recipe(b)));
   recipe($('[data-path]'));
@@ -441,7 +451,7 @@
     timer = setTimeout(() => ($('#toast').textContent = ''), 1900);
   }
   $('.install').onclick = () => copyText($('.install').dataset.copy);
-  $('#copyRecipe').onclick = () => copyText($('#recipe').textContent);
+  $('#copyRecipe').onclick = () => copyText($('#recipe pre:not([inert])').textContent);
   const readers = [
     [
       'Built-in connection',
@@ -588,14 +598,105 @@
 
   const examples = [
     {
+      glyph: 'mail',
+      label: 'Email & PDF delivery',
+      headline: 'Monday’s report, straight to your inbox',
+      guide: 'portal/email-delivery/',
+      tour: 0,
+      start: 75,
+      views: [
+        {
+          label: 'Email',
+          slug: 'delivery',
+          facts: ['Cart abandonment', '71.6%', 'Purchases', '4.7k'],
+          alt: 'Scheduled Cart Funnel email with a snapshot of sales and abandoned carts.',
+          caption: 'Read the latest successful build right in the email. Here, 71.6% of carts were abandoned. Open the report to see where shoppers dropped out.',
+          point: [0.32, 0.84],
+        },
+        {
+          label: 'PDF attachment',
+          slug: 'delivery-pdf',
+          facts: ['Checkout starts', '8.0k', 'Purchases', '4.7k'],
+          alt: 'Page two of the Cart Funnel PDF with a purchase funnel, channel trends and a device breakdown.',
+          caption: 'Add a PDF to the schedule for readers who want a copy offline. Page two shows how many shoppers reached each step, from the first visit to purchase.',
+          point: [0.44, 0.19],
+        },
+      ],
+    },
+    {
+      glyph: 'terminal',
+      label: 'Live queries',
+      headline: 'How many errors occurred on December 12?',
+      guide: 'portal/live-queries/',
+      tour: 1,
+      start: 124,
+      views: [
+        {
+          label: 'Generated snapshot',
+          slug: 'ops-snapshot',
+          facts: ['Saved events', 'Latest 300', 'Errors in that sample', '8'],
+          alt: 'Live Ops Monitor at build time with 8 errors among the latest 300 events.',
+          caption: 'The generated report saved the latest 300 events. Eight were errors. That sample stays the same offline. Select Live query to see the full day’s errors.',
+          point: [0.78, 0.41],
+        },
+        {
+          label: 'Live query',
+          slug: 'ops-error',
+          facts: ['Filter', 'Errors · Dec 12', 'Errors that day', '20'],
+          alt: 'Filtered Live Ops Monitor result showing 11 Android, 2 Web and 7 iOS errors.',
+          caption: 'In the portal, selecting Errors for December 12 queried the source again. The chart shows all 20 matches, including 12 outside the saved sample.',
+          point: [0.43, 0.55],
+        },
+      ],
+    },
+    {
+      glyph: 'bell',
+      label: 'AI alerts',
+      slug: 'alerts',
+      guide: 'portal/alerts/',
+      headline: 'Know when a region crosses the limit',
+      facts: ['Alert threshold', '10%', 'North', '13.7%'],
+      alt: 'Example alert email with the North’s late delivery rate, supporting figures and a suggested follow-up.',
+      caption: 'When a build crosses your threshold, an AI alert can email the figures and suggest what to check next. Here, the team can compare Partner and Direct orders.',
+      point: [0.46, 0.49],
+      tour: 0,
+      start: 100,
+    },
+    {
+      glyph: 'shield',
+      label: 'Share links',
+      slug: 'shared',
+      guide: 'portal/share-links/',
+      headline: 'Give a partner one report to explore',
+      facts: ['Visible to the recipient', 'Cart Funnel', 'Portal account', 'Not required'],
+      alt: 'The shared Cart Funnel report with device and channel filters and no studio navigation.',
+      caption: 'When your organization enables sharing, a partner can filter this report without entering your studio. Protect the link with a password, set an expiry or revoke it.',
+      point: [0.39, 0.4],
+      tour: 1,
+      start: 102,
+    },
+    {
+      glyph: 'report',
+      label: 'Report analytics',
+      slug: 'analytics',
+      guide: 'portal/report-analytics/',
+      headline: 'See which reports people use',
+      facts: ['Cart Funnel views', '184', 'Via share links', '26'],
+      alt: 'Sample readership table led by Cart Funnel with 184 views. Holiday orders is marked unseen.',
+      caption: 'Cart Funnel had 184 views in 30 days, including 26 through share links. Holiday orders had none. Check whether the right team knows it’s available.',
+      point: [0.44, 0.48],
+      tour: 1,
+      start: 114,
+    },
+    {
       glyph: 'metric',
       label: 'Metrics',
       slug: 'metrics',
-      caption:
-        'The late delivery rate averaged 8.1% for the period. Compare the September spike with the events marked on the chart.',
       guide: 'portal/metrics/',
-      headline: 'See when the delivery rate spiked',
+      headline: 'See when late deliveries spiked',
       facts: ['Late delivery rate', '8.1%', 'Metric used in', '2 reports'],
+      alt: 'Late delivery rate over time with September events marked on the trend.',
+      caption: 'Two reports use the same definition of late delivery. Compare September’s spike with the events marked on the trend line.',
       point: [0.64, 0.73],
       tour: 0,
       start: 57,
@@ -604,10 +705,12 @@
       glyph: 'flask',
       label: 'Experiments',
       slug: 'experiments',
-      caption: 'Compare active tests, overlapping dates and report-backed results.',
+      image: portalFrame('experiments'),
       guide: 'portal/experiments/',
       headline: 'Spot overlapping experiments',
       facts: ['Running', '3 tests', 'Concluded', '1 test'],
+      alt: 'Experiment dates and status for four Nova Play tests.',
+      caption: 'Check which tests were running at the same time before attributing a change to one experiment. Open its report to inspect the results.',
       point: [0.55, 0.46],
       tour: 1,
       start: 78,
@@ -616,117 +719,69 @@
       glyph: 'time',
       label: 'Builds & schedules',
       slug: 'operations',
-      caption: 'Inspect the last build, its validation results and the next scheduled run.',
       guide: 'operations/logs-and-monitoring/',
       headline: 'Find the run that timed out',
       facts: ['Weekly Carrier SLA', 'Failed', 'Success rate', '75%'],
+      alt: 'Build history showing a failed Weekly Carrier SLA run and upcoming schedules.',
+      caption: 'The weekly carrier report missed its update. Open the failed run to check the logs and see when the next build is due.',
       point: [0.24, 0.47],
       tour: 0,
       start: 86,
     },
     {
-      glyph: 'mail',
-      label: 'Email & PDF delivery',
-      slug: 'delivery',
-      caption: 'Choose a timezone and recipients for a recurring summary with an optional PDF.',
-      guide: 'portal/email-delivery/',
-      headline: 'Schedule a PDF for Monday at 08:00',
-      facts: ['Send weekly', 'Mon · 08:00', 'Attach PDF', 'Enabled'],
-      point: [0.58, 0.29],
-      tour: 0,
-      start: 75,
-    },
-    {
-      glyph: 'bell',
-      label: 'AI alerts',
-      slug: 'alerts',
-      caption: 'Describe what should trigger an alert and test it against a built report.',
-      guide: 'portal/alerts/',
-      headline: 'Test the 10% late delivery threshold',
-      facts: ['Alert above', '10%', 'North', '13.7%'],
-      point: [0.29, 0.34],
-      tour: 0,
-      start: 100,
-    },
-    {
-      glyph: 'report',
-      label: 'Report analytics',
-      slug: 'analytics',
-      caption:
-        'Compare views and unique readers by report. This new demo studio has no recorded visits yet.',
-      guide: 'portal/report-analytics/',
-      headline: 'Check who reads each report',
-      facts: ['Last 30 days', '0 reports read', 'Share views', '0'],
-      point: [0.51, 0.44],
-      tour: 1,
-      start: 114,
-    },
-    {
-      glyph: 'terminal',
-      label: 'Live queries',
-      slug: 'live-queries',
-      caption: 'Set limits for reports that request fresh data when a reader opens them.',
-      guide: 'portal/live-queries/',
-      headline: 'Limit requests per user',
-      facts: ['Default limit', '30 / min', 'Scope', 'Per user'],
-      point: [0.36, 0.51],
-      tour: 1,
-      start: 124,
-    },
-    {
-      glyph: 'shield',
-      label: 'Share links',
-      slug: 'sharing',
-      caption:
-        'An administrator can enable external links and require passwords or expiry dates. This demo keeps sharing disabled.',
-      guide: 'portal/share-links/',
-      headline: 'Control who can create public links',
-      facts: ['Public links', 'Disabled', 'Applies to', 'All studios'],
-      point: [0.37, 0.48],
-      tour: 1,
-      start: 102,
-    },
-    {
       glyph: 'stack',
       label: 'Annotations',
       slug: 'annotations',
-      caption: 'Define events in Git and display them in the calendar and on report charts.',
       guide: 'portal/annotations-calendar/',
-      headline: 'Trace a launch on the calendar',
+      headline: 'Put a spike in context',
       facts: ['Campaigns', '2', 'Releases', '4'],
+      alt: 'Bramble Goods calendar with campaigns and releases.',
+      caption: 'Mark a release once in Git. Readers can see it on the calendar and on report charts when they investigate a change in the numbers.',
       point: [0.59, 0.48],
       tour: 0,
       start: 68,
     },
   ];
 
-  examples.forEach(({ glyph, label, slug, caption, guide, headline, facts, tour, start }, i) => {
+  const variants = $('#featureVariants');
+  const screenshot = $('#featureImg');
+  let selectedPreview;
+  function showPreview(view) {
+    selectedPreview = view;
+    screenshot.src = view.image || media + 'home/' + view.slug + '.jpg';
+    screenshot.alt = view.alt;
+    $('.shot').dataset.view = view.slug;
+    $('.shot').setAttribute('aria-label', 'Expand ' + view.alt);
+    all('#lens small, #lens b').forEach((el, i) => (el.textContent = view.facts[i]));
+    $('#featureCaption').textContent = view.caption;
+  }
+
+  examples.forEach((feature, i) => {
+    const { glyph, label, headline, guide, views, tour, start } = feature;
     const b = document.createElement('button');
     b.innerHTML = icon(glyph) + label + icon('arrow');
     b.onclick = () => {
+      if (b.getAttribute('aria-pressed') === 'true') return;
       press('.features button', b);
-      const el = $('#featureImg');
-      el.src = tour ? portalFrame(slug) : media + 'home/' + slug + '.jpg';
-      el.alt = headline + ' in the ' + (tour ? 'Nova Play' : 'Bramble Goods') + ' demo';
       $('#featureFocus b').textContent = headline;
       $('#featureFocus .mono').textContent =
         String(i + 1).padStart(2, '0') + ' / ' + String(examples.length).padStart(2, '0');
-      $('.shot').dataset.pick = i;
-      const [a, x, c, y] = facts;
-      $('#lens').innerHTML =
-        '<div><small>' +
-        a +
-        '</small><b>' +
-        x +
-        '</b></div><div><small>' +
-        c +
-        '</small><b>' +
-        y +
-        '</b></div>';
-      $('#featureCaption').textContent = caption;
-      el.dataset.url = el.src;
-      $('#featureClip span').textContent =
-        'Watch at ' + Math.floor(start / 60) + ':' + String(start % 60).padStart(2, '0');
+      $('.feature-tools').hidden = !views;
+      $('#samplePdf').hidden = views?.[0].slug !== 'delivery';
+      variants.replaceChildren();
+      views?.forEach((view, index) => {
+        const option = document.createElement('button');
+        option.textContent = view.label;
+        option.setAttribute('aria-pressed', String(index === 0));
+        option.onclick = () => {
+          press('#featureVariants button', option);
+          showPreview(view);
+        };
+        variants.append(option);
+      });
+      showPreview(views ? views[0] : feature);
+      const timestamp = Math.floor(start / 60) + ':' + String(start % 60).padStart(2, '0');
+      $('#featureClip span').textContent = (views ? 'Watch setup at ' : 'Watch tour at ') + timestamp;
       $('#featureClip').onclick = () => {
         chooseTour(tour);
         playAt(start);

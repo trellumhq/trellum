@@ -444,17 +444,17 @@ deliveries["late"] = (
         <div class="row topline">
           <span>
             <svg class="icon terminal" aria-hidden="true"><use href="#terminal"/></svg>
-            <b id="pathTitle">Your coding agent</b>
+            <b id="pathTitle" class="path-stack"><span>Your coding agent</span></b>
           </span>
           <button class="copy-action" id="copyRecipe">
             <svg class="icon copy" aria-hidden="true"><use href="#copy"/></svg>
             Copy
           </button>
         </div>
-        <pre id="recipe">Set up Trellum in this project. Build my first interactive report with the included sample data, run the relevant checks, and open a live browser review. Keep listening for my feedback so we can refine it together.
+        <div id="recipe" class="path-stack"><pre>Set up Trellum in this project. Build my first interactive report with the included sample data, run the relevant checks, and open a live browser review. Keep listening for my feedback so we can refine it together.
 
-Setup guide: {{ github_href }}</pre>
-        <p class="note" id="pathNote">Run <code>trellum setup project</code> to install project guidance, analyst and design skills.</p>
+Setup guide: {{ github_href }}</pre></div>
+        <p class="note path-stack" id="pathNote"><span>Run <code>trellum setup project</code> to install project guidance, analyst and design skills.</span></p>
       </div>
     </div>
     <div class="routes">
@@ -655,12 +655,13 @@ Setup guide: {{ github_href }}</pre>
     <div>
       <div class="tag">
         <svg class="icon stack" aria-hidden="true"><use href="#stack"/></svg>
-        Optional portal
+        Self-hosted portal
       </div>
-      <h2>Give your team a home for reports.</h2>
+      <h2>Deliver reports. Explore live data.</h2>
       <p class="lead">
-        Run Trellum locally or in CI. When your team needs scheduled builds, access controls or
-        deliveries, connect the same Git repository to the optional self-hosted portal.
+        Filter the data saved in a generated report, even offline. In the optional portal,
+        add a live query to the same report so authorized readers can look up fresh details
+        without waiting for the next build.
       </p>
       <div class="features" role="group" aria-label="Portal examples"></div>
       <a href="/tour/" class="section-link">
@@ -673,9 +674,19 @@ Setup guide: {{ github_href }}</pre>
         <b></b>
         <span class="mono"></span>
       </div>
-      <div id="lens"></div>
+      <div class="feature-tools" hidden>
+        <div id="featureVariants" class="switch" role="group" aria-label="Compare examples"></div>
+        <a id="samplePdf" href="{% static 'media/home/cart-funnel.pdf' %}" target="_blank" rel="noopener" hidden>
+          Open sample PDF
+          <svg class="icon external" aria-hidden="true"><use href="#external"/></svg>
+        </a>
+      </div>
+      <div id="lens">
+        <div><small></small><b></b></div>
+        <div><small></small><b></b></div>
+      </div>
       <button class="shot" aria-label="Expand portal screenshot">
-        <img id="featureImg" loading="lazy" alt="Metric catalog in the portal" />
+        <img id="featureImg" loading="lazy" alt="" />
         <span>
           <svg class="icon expand" aria-hidden="true"><use href="#expand"/></svg>
         </span>
@@ -699,54 +710,52 @@ Setup guide: {{ github_href }}</pre>
 
 <section class="block" id="governance">
   <div class="wrap trust">
-    <div>
-      <div class="tag">
-        <svg class="icon shield" aria-hidden="true"><use href="#shield"/></svg>
-        Access &amp; security
-      </div>
-      <h2>Your infrastructure. Your access rules.</h2>
-      <p class="lead">
-        Run Trellum on your servers. Decide who can open reports, who can query sources and what your
-        configured AI provider can receive.
-      </p>
-      <a class="section-link" href="/docs/latest/portal/access-control/">
-        Explore access controls
-        <svg class="icon arrow" aria-hidden="true"><use href="#arrow"/></svg>
-      </a>
+    <div class="tag">
+      <svg class="icon shield" aria-hidden="true"><use href="#shield"/></svg>
+      Access &amp; security
     </div>
-    <div>
-      <details open>
-        <summary>AI and source permissions</summary>
-        <p>
-          AI is disabled until an administrator enables it. A shared connection needs organization
-          approval and a studio grant. Allowing a person to find a source lets them request access.
-          <a href="/docs/latest/portal/ai-assistant/">See how Chat uses data ↗</a>
-        </p>
-      </details>
-      <details>
-        <summary>Roles and publishing</summary>
-        <p>
-          Viewers explore permitted reports and ask questions. Developers and administrators can build or
-          publish when they have the required access.
-          <a href="/docs/latest/portal/publishing-from-git/">Publish from Git ↗</a>
-        </p>
-      </details>
-      <details>
-        <summary>Single sign-on and MFA</summary>
-        <p>
-          Connect an OpenID Connect provider or LDAP / Active Directory. Require a second factor for
-          password sign-ins.
-          <a href="/docs/latest/portal/single-sign-on/">Sign-in options ↗</a>
-        </p>
-      </details>
-      <details>
-        <summary>Credentials and audit history</summary>
-        <p>
-          Store connection credentials encrypted on your server. Review recorded actions in the
-          append-only audit log.
-          <a href="/docs/latest/operations/key-rotation/">Key rotation ↗</a>
-        </p>
-      </details>
+    <h2>Your infrastructure. <span class="gradient">Your access rules.</span></h2>
+    <p class="lead">Host Trellum on your servers. Choose who can read a report, publish a change or query a source.</p>
+    <div class="capabilities">
+      <div>
+        <h3>Infrastructure</h3>
+        <ul>
+          <li>Self-hosting with Docker Compose</li>
+          <li>Local or S3-compatible report storage</li>
+          <li><a href="/docs/latest/operations/key-rotation/">Encrypted connection credentials</a></li>
+          <li>Append-only audit log</li>
+        </ul>
+        <a class="section-link" href="/docs/latest/install/docker-compose/">
+          Deployment guide
+          <svg class="icon arrow" aria-hidden="true"><use href="#arrow"/></svg>
+        </a>
+      </div>
+      <div>
+        <h3>Identity &amp; access</h3>
+        <ul>
+          <li>OpenID Connect single sign-on</li>
+          <li>LDAP and Active Directory</li>
+          <li>MFA for password sign-ins</li>
+          <li>Studio roles and permission groups</li>
+        </ul>
+        <a class="section-link" href="/docs/latest/portal/single-sign-on/">
+          Sign-in options
+          <svg class="icon arrow" aria-hidden="true"><use href="#arrow"/></svg>
+        </a>
+      </div>
+      <div>
+        <h3>Reports &amp; data</h3>
+        <ul>
+          <li>Access to individual reports</li>
+          <li><a href="/docs/latest/portal/publishing-from-git/">Role-based publishing from Git</a></li>
+          <li><a href="/docs/latest/portal/ai-assistant/">Optional AI with per-source permissions</a></li>
+          <li>Revocable links with passwords and expiry</li>
+        </ul>
+        <a class="section-link" href="/docs/latest/portal/access-control/">
+          Explore access controls
+          <svg class="icon arrow" aria-hidden="true"><use href="#arrow"/></svg>
+        </a>
+      </div>
     </div>
   </div>
 </section>
