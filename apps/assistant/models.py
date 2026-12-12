@@ -186,6 +186,13 @@ class AssistantSession(models.Model):
 
     # ── API shapes (legacy handler contract — assistant.js depends on these) ──
     def to_summary(self) -> dict:
+        if hasattr(self, "summary_message_count"):
+            message_count, cost = self.summary_message_count, self.summary_cost
+        else:
+            message_count = sum(
+                1 for m in self.visible_transcript if m.get("role") in ("user", "assistant")
+            )
+            cost = self.usage.get("cost_usd", 0.0)
         return {
             "id": self.pk,
             "title": self.title,
@@ -194,13 +201,8 @@ class AssistantSession(models.Model):
             "report": self.report.slug if self.report_id and self.report else None,
             "created_at": self.created_at.timestamp() if self.created_at else None,
             "updated_at": self.updated_at.timestamp() if self.updated_at else None,
-            "message_count": sum(
-                1 for m in self.visible_transcript if m.get("role") in ("user", "assistant")
-            ),
-            "cost_usd": (
-                round(float(self.usage.get("cost_usd", 0.0)), 4)
-                if self.usage.get("cost_usd", 0.0) is not None else None
-            ),
+            "message_count": message_count,
+            "cost_usd": round(float(cost), 4) if cost is not None else None,
             # The panel pins "About alert: <title>" above a seeded conversation.
             "alert_title": (
                 (self.alert_run.title or self.alert_run.rule.name) if self.alert_run_id else None
