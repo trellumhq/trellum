@@ -25,6 +25,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Report backup and restore errors reliably, reject incomplete database
   restores and supply an optional Compose overlay for SSH backup copies.
   Production readiness checks now match the exact localhost hostname.
+- Pin the licence notice generator so the portal and runner images build
+  with their third-party licence texts.
 
 ## [0.15.5] — 2026-12-10
 
