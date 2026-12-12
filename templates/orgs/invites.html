@@ -18,10 +18,9 @@
 
 <section class="ui-form-rail">
 <h2>Invite someone</h2>
-<p class="muted">A plain <em>member</em> sees <strong>no studios</strong> until something grants
-them a role — pick studio access below, attach permission groups, or do it later from
-<a data-console-nav href="/orgs/{{ org.slug }}/settings/members">Members</a>. Org <em>admins</em> automatically
-have admin access to every studio.</p>
+<p class="muted">Members need a studio role or permission group to access a studio.
+You can also grant access later from <a data-console-nav href="/orgs/{{ org.slug }}/settings/members">Members</a>.
+Organization admins have admin access to all studios.</p>
 <div class="ui-form-section">
   <form class="invitation-form" method="post">
     {% csrf_token %}
@@ -30,22 +29,22 @@ have admin access to every studio.</p>
       <div class="ui-field"><label for="{{ form.org_role.id_for_label }}">Org role</label>{{ form.org_role }}{{ form.org_role.errors }}</div>
     </div>
     <fieldset data-recipient-picker data-picker-label="Permission groups" data-picker-search-placeholder="Search permission groups…" data-picker-empty-state="No permission groups are available."><legend class="ui-label">Permission groups</legend>{{ form.groups }}{{ form.groups.errors }}</fieldset>
-    <div class="ui-field">
-      <label>Studio access</label>
-      <table class="ui-table dense">
-        <tbody>
+    <fieldset class="invitation-studios">
+      <legend class="ui-label">Studio access</legend>
+      {% if form.studios %}
+      <p class="muted">Choose a role for each studio. These roles take effect when the invitation is accepted.</p>
+      <div class="ui-form-row">
         {% for studio, field in form.studio_role_fields %}
-        <tr>
-          <td data-label="Studio">{{ studio.name }} <span class="muted">({{ studio.slug }})</span></td>
-          <td class="ui-row-actions" data-label="Role">{{ field }}</td>
-        </tr>
-        {% empty %}
-        <tr><td class="muted">No studios yet.</td></tr>
+        <div class="ui-field">
+          <label for="{{ field.id_for_label }}">Role in <strong>{{ studio.name }}</strong>{% if studio.name|lower != studio.slug %} <span class="muted">({{ studio.slug }})</span>{% endif %}</label>
+          {{ field }}{{ field.errors }}
+        </div>
         {% endfor %}
-        </tbody>
-      </table>
-      <span class="helptext">Applied as direct studio roles the moment the invitation is accepted.</span>
-    </div>
+      </div>
+      {% else %}
+      <span class="muted">No studios yet.</span>
+      {% endif %}
+    </fieldset>
     <div class="ui-field">
       <label for="{{ form.send_email.id_for_label }}" class="ui-check-row">{{ form.send_email }} Send invitation by email</label>
       {{ form.send_email.errors }}

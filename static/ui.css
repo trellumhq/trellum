@@ -1469,6 +1469,17 @@ code.copy {
 .invitation-form { display: grid; gap: var(--sp-4); }
 .invitation-form > fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .invitation-form legend { padding: 0; margin-bottom: var(--sp-1); }
+/* The permission picker replaces its checkboxes after the scripts load.
+   Keep the studio fields in place on the first paint. */
+.invitation-form [data-recipient-picker]:not(:has(> .recipient-picker)) > div {
+    height: 38px; overflow: hidden; visibility: hidden;
+}
+@media (max-width: 767px) {
+    .invitation-form [data-recipient-picker]:not(:has(> .recipient-picker)) > div { height: 44px; }
+}
+.invitation-studios p { margin: 0 0 var(--sp-3); }
+.invitation-studios label { overflow-wrap: anywhere; }
+.invitation-studios strong { color: var(--text); }
 .ui-form-section .invitation-form > .ui-field { margin: 0; }
 body.mgmt .invitation-form > .ui-field > label { margin-top: 0; }
 .invitation-form .ui-check-row { min-height: 44px; }

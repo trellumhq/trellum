@@ -208,3 +208,40 @@ def test_phone_layout_keeps_full_headings_and_stat_captions(login, org_admin, or
         assert page.locator('.ui-pill').first.bounding_box()['height'] >= 44
         context.close()
         browser.close()
+
+
+def test_sidebar_stays_in_place_before_destination_scripts_load(login, org_admin, org, studio):
+    client = login(org_admin)
+    client.get(f'/s/{org.slug}/{studio.slug}/')
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        context = serve_browser(browser, client)
+        page = context.new_page()
+        page.set_viewport_size({'width': 1440, 'height': 640})
+        page.goto(f'http://shell.test/orgs/{org.slug}/settings/members')
+        link = page.locator('.tl-console-nav-link[href$="/settings/invites"]')
+        link.evaluate("node => node.scrollIntoView({block: 'center'})")
+        nav = page.locator('.tl-console-nav')
+        saved = nav.evaluate('node => node.scrollTop')
+        assert saved > 0
+        # The destination can paint while the script at the end of the document
+        # is still in flight. Inspect that state independently of shell init.
+        held = []
+        page.route('**/static/console-shell.js', lambda route: held.append(route))
+        active = link.evaluate("""node => {
+            node.click();
+            return document.querySelector('.tl-console-areas .active')?.textContent.trim();
+        }""")
+        assert active == 'Portal'
+        page.wait_for_url('**/settings/invites', wait_until='commit')
+        page.locator('.invitation-studios').wait_for()
+        page.evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))')
+        assert held and nav.evaluate('node => node.scrollTop') == saved
+        assert page.locator('[data-console-shell]').get_attribute('data-console-ready') == 'false'
+        before = page.locator('.invitation-studios').bounding_box()['y']
+        held.pop().fallback()
+        page.locator('.recipient-picker .ui-picker-trigger').wait_for()
+        assert nav.evaluate('node => node.scrollTop') == saved
+        assert abs(page.locator('.invitation-studios').bounding_box()['y'] - before) <= 1
+        context.close()
+        browser.close()

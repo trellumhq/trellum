@@ -27,7 +27,7 @@ def _inline_assets(html):
 # The resend script does not depend on theme or width independently: one
 # desktop/light run and one phone/dark run cover both.
 @pytest.mark.parametrize("width,mode", [(1440, "light"), (390, "dark")])
-def test_invitation_resend_keeps_neighboring_draft(width, mode, login, org_admin, org, monkeypatch):
+def test_invitation_resend_keeps_neighboring_draft(width, mode, login, org_admin, org, studio, studio2, monkeypatch):
     from apps.accounts.models import Invitation
 
     monkeypatch.setattr("apps.core.instance.mail_is_configured", lambda: True)
@@ -63,8 +63,19 @@ def test_invitation_resend_keeps_neighboring_draft(width, mode, login, org_admin
         page.route("http://invitations.test/**", serve)
         page.goto(f"http://invitations.test{path}", wait_until="domcontentloaded")
         role = page.locator('.invitation-form select[name="org_role"]').bounding_box()
-        groups = page.locator('.invitation-form legend').bounding_box()
+        groups = page.locator('.invitation-form [data-recipient-picker] legend').bounding_box()
         assert groups["y"] - (role["y"] + role["height"]) >= 15
+        for target in (studio, studio2):
+            select = page.get_by_role("combobox", name=f"Role in {target.name}")
+            expect(select).to_have_value("")
+            expect(select).to_have_attribute("name", f"studio_role_{target.pk}")
+            label = page.locator(f'label[for="id_studio_role_{target.pk}"]').bounding_box()
+            box = select.bounding_box()
+            assert abs(label["x"] - box["x"]) <= 1
+            assert 3 <= box["y"] - (label["y"] + label["height"]) <= 5
+        direct_role = page.get_by_role("combobox", name=f"Role in {studio.name}")
+        direct_role.select_option("developer")
+        expect(page.get_by_role("combobox", name=f"Role in {studio2.name}")).to_have_value("")
         choice = page.get_by_role("checkbox", name="Send invitation by email")
         expect(choice).to_be_checked()
         choice.focus()
@@ -82,6 +93,7 @@ def test_invitation_resend_keeps_neighboring_draft(width, mode, login, org_admin
         assert page.url.endswith(path)
         assert abs(page.evaluate("window.scrollY") - before) < 2
         expect(button).to_be_focused()
+        expect(direct_role).to_have_value("developer")
         button.click()
         expect(page.get_by_text(re.compile("Invitation email could not be confirmed by the email provider"))).to_be_visible()
         expect(page.get_by_label("Email", exact=True)).to_have_value("neighbor-draft@example.test")

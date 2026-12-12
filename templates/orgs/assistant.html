@@ -99,37 +99,39 @@
     <div class="ui-field"><label for="{{ form.provider.id_for_label }}">Provider</label>{{ form.provider }}{{ form.provider.errors }}</div>
     <div class="ui-field"><label for="{{ form.auth_mode.id_for_label }}">Authentication</label>{{ form.auth_mode }}{{ form.auth_mode.errors }}<span class="ui-help">Workload identity requires authorization from your instance operator.</span></div>
     </div>
-    <div data-auth-fields="api_key" class="ui-field">
+    {% with provider=form.provider.value auth=form.auth_mode.value %}
+    <div data-auth-fields="api_key" class="ui-field"{% if auth != 'api_key' %} hidden{% endif %}>
     <label for="{{ form.api_key.id_for_label }}">API key
       <span class="muted" data-settings-text="assistant-key-stored">{% if has_key %}(a key is stored — blank keeps it){% else %}(none stored yet){% endif %}</span>
     </label>{{ form.api_key }}{{ form.api_key.errors }}
     <span class="helptext">{{ form.api_key.help_text }}</span>
     </div>
-    <div data-provider-fields="bedrock" class="ui-field">
+    <div data-provider-fields="bedrock" class="ui-field"{% if provider != 'bedrock' %} hidden{% endif %}>
       <label for="{{ form.region.id_for_label }}">AWS region</label>{{ form.region }}{{ form.region.errors }}
     </div>
-    <div data-provider-fields="azure" data-auth-fields="client_secret"><div class="ui-form-row">
+    <div data-provider-fields="azure" data-auth-fields="client_secret"{% if provider != 'azure' or auth != 'client_secret' %} hidden{% endif %}><div class="ui-form-row">
       <div class="ui-field"><label for="{{ form.tenant_id.id_for_label }}">Entra tenant ID</label>{{ form.tenant_id }}{{ form.tenant_id.errors }}</div>
       <div class="ui-field"><label for="{{ form.client_id.id_for_label }}">Entra client ID</label>{{ form.client_id }}{{ form.client_id.errors }}</div>
       <div class="ui-field"><label for="{{ form.client_secret.id_for_label }}">Entra client secret</label>{{ form.client_secret }}{{ form.client_secret.errors }}</div>
     </div></div>
-    <div data-provider-fields="bedrock" data-auth-fields="access_key"><div class="ui-form-row">
+    <div data-provider-fields="bedrock" data-auth-fields="access_key"{% if provider != 'bedrock' or auth != 'access_key' %} hidden{% endif %}><div class="ui-form-row">
       <div class="ui-field"><label for="{{ form.access_key_id.id_for_label }}">AWS access key ID</label>{{ form.access_key_id }}{{ form.access_key_id.errors }}</div>
       <div class="ui-field"><label for="{{ form.secret_access_key.id_for_label }}">AWS secret access key</label>{{ form.secret_access_key }}{{ form.secret_access_key.errors }}</div>
       <div class="ui-field"><label for="{{ form.session_token.id_for_label }}">AWS session token (optional)</label>{{ form.session_token }}{{ form.session_token.errors }}</div>
     </div></div>
-    <div data-provider-fields="vertex"><div class="ui-form-row">
+    <div data-provider-fields="vertex"{% if provider != 'vertex' %} hidden{% endif %}><div class="ui-form-row">
       <div class="ui-field"><label for="{{ form.project.id_for_label }}">Google Cloud project</label>{{ form.project }}{{ form.project.errors }}</div>
       <div class="ui-field"><label for="{{ form.location.id_for_label }}">Google Cloud location</label>{{ form.location }}{{ form.location.errors }}</div>
     </div></div>
-    <div data-provider-fields="vertex" data-auth-fields="service_account" class="ui-field ui-field-wide">
+    <div data-provider-fields="vertex" data-auth-fields="service_account" class="ui-field ui-field-wide"{% if provider != 'vertex' or auth != 'service_account' %} hidden{% endif %}>
       <label for="{{ form.service_account.id_for_label }}">Google service account JSON</label>{{ form.service_account }}{{ form.service_account.errors }}
     </div>
     <span class="helptext ui-field-wide" id="assistant-cloud-stored">{% if has_cloud_credentials %}Cloud credentials are stored; blank fields keep them only for the same connection identity.{% endif %}</span>
-    <div class="ui-field" data-provider-fields="openai">
+    <div class="ui-field" data-provider-fields="openai"{% if provider != 'openai' %} hidden{% endif %}>
       <label for="{{ form.openai_api.id_for_label }}">OpenAI API</label>{{ form.openai_api }}{{ form.openai_api.errors }}
       <span class="helptext">Chat Completions preserves existing integrations. Select Responses explicitly for direct OpenAI. After changing API, start a new conversation. There is no automatic fallback.</span>
     </div>
+    {% endwith %}
     </section>
     <section class="ui-form-section" aria-labelledby="assistant-model-title">
     <h2 id="assistant-model-title">Model</h2>
@@ -163,7 +165,7 @@
     <section class="ui-form-section" aria-labelledby="assistant-advanced-title">
     <details{% if advanced_open %} open{% endif %}>
       <summary id="assistant-advanced-title" class="ui-label" style="cursor:pointer">Advanced: custom endpoint and pricing</summary>
-      <div data-endpoint-fields>
+      <div data-endpoint-fields{% if form.provider.value == 'bedrock' or form.provider.value == 'vertex' %} hidden{% endif %}>
       <div class="ui-field"><label for="{{ form.base_url.id_for_label }}">Custom endpoint URL</label>{{ form.base_url }}{{ form.base_url.errors }}</div>
       <span class="helptext">{{ form.base_url.help_text }}</span>
       {# Which dialect the endpoint must speak follows the provider select. #}

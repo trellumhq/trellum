@@ -758,6 +758,8 @@
         if (drawerClose && drawerClose.closest('[data-console-shell]').classList.contains('is-open')) drawerClose.click();
         window.TrellumConsoleShell.setPageTitle(label);
         if (link && link.matches('.tl-console-nav-link')) document.querySelectorAll('.tl-console-nav-link').forEach(function (node) {
+            // The application area remains selected while switching pages within it.
+            if (node.closest('.tl-console-areas') && !link.closest('.tl-console-areas')) return;
             var active = node === link; node.classList.toggle('active', active);
             if (active) node.setAttribute('aria-current', 'page'); else node.removeAttribute('aria-current');
         });
