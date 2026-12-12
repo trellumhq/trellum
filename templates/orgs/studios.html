@@ -67,14 +67,13 @@ concurrency limit is reached. Contact your provider to change these.</p>
     <td class="ui-row-actions" data-label="Actions">
       <details class="shell-dd">
         <summary aria-label="Manage {{ s.slug }}">Manage</summary>
-        <div class="shell-menu shell-menu-right" style="min-width:280px">
+        <div class="shell-menu shell-menu-right">
           <a data-console-nav href="/s/{{ org.slug }}/{{ s.slug }}/settings/repo">Studio settings</a>
           <a data-console-nav href="/s/{{ org.slug }}/{{ s.slug }}/">Open dashboard</a>
           <span class="shell-menu-note">Danger</span>
           <span class="shell-menu-note">Type the slug <code>{{ s.slug }}</code> to confirm.
           Reports and runs are removed from the portal; files on disk are retained.</span>
-          <form method="post" action="/orgs/{{ org.slug }}/studios/{{ s.slug }}/delete"
-                style="display:flex;gap:6px;padding:6px 10px">
+          <form class="studio-delete" method="post" action="/orgs/{{ org.slug }}/studios/{{ s.slug }}/delete">
             {% csrf_token %}
             <input name="confirm_slug" aria-label="Confirm studio slug" placeholder="{{ s.slug }}">
             <button class="ui-btn danger" type="submit">Delete</button>

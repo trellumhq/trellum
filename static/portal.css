@@ -1268,9 +1268,12 @@ dialog.ops-diag-dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 .ops-secondary { display: block; position: relative; flex: 0 0 auto; }
 .ops-secondary > summary { display: inline-flex; min-width: 76px; list-style: none; }
 .ops-secondary > summary::-webkit-details-marker { display: none; }
-.ops-secondary-menu { display: none; }
+.ops-secondary-menu, .ops-run-menu {
+    display: none; position: fixed; top: 0; left: 0; z-index: var(--z-menu);
+    overflow-y: auto; overscroll-behavior: contain;
+}
 .ops-secondary[open] .ops-secondary-menu {
-    display: grid; position: absolute; z-index: 35; right: 0; top: calc(100% + 4px);
+    display: grid;
     width: min(200px, calc(100vw - 48px)); padding: 6px; gap: 4px;
     background: var(--bg-card); border: 1px solid var(--border);
     border-radius: 8px; box-shadow: var(--shadow-hover);
@@ -1290,14 +1293,9 @@ dialog.ops-diag-dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 
 .ops-run-dropdown { position: relative; display: inline-flex; }
 .ops-run-menu {
-    display: none; position: absolute; bottom: 100%; right: 0; margin-bottom: 4px;
+    width: max-content; min-width: 160px; max-width: calc(100vw - 24px);
     background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px;
-    box-shadow: 0 8px 24px rgba(0,0,0,0.12); z-index: 30; min-width: 160px; overflow: visible;
-}
-#opsSysRunMenu { left: 0; right: auto; bottom: auto; top: 100%; margin-top: 4px; }
-/* If row is near top of table, flip dropdown down */
-.ops-table tbody tr:nth-child(-n+3) .ops-run-menu {
-    bottom: auto; top: 100%; margin-bottom: 0; margin-top: 4px;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.12);
 }
 .ops-run-dropdown.open .ops-run-menu { display: block; }
 .ops-run-menu-item {
@@ -1312,11 +1310,9 @@ dialog.ops-diag-dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
     from { opacity: 0; transform: translateY(-4px); }
     to { opacity: 1; transform: translateY(0); }
 }
-.folder-more[open] .folder-more-menu, .ops-secondary[open] .ops-secondary-menu,
-.ops-run-dropdown.open .ops-run-menu { animation: catalog-menu-enter 120ms ease-out; }
+.folder-more[open] .folder-more-menu { animation: catalog-menu-enter 120ms ease-out; }
 @media (prefers-reduced-motion: reduce) {
-    .folder-more[open] .folder-more-menu, .ops-secondary[open] .ops-secondary-menu,
-    .ops-run-dropdown.open .ops-run-menu { animation: none; }
+    .folder-more[open] .folder-more-menu { animation: none; }
     :is(.error-log-overlay, .validation-overlay, .server-log-overlay,
         .error-log-drawer, .validation-drawer, .server-log-drawer) { transition: none; }
 }

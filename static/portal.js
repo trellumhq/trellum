@@ -1854,6 +1854,16 @@ function setCatalogPopoverOpen(popover, open, restoreFocus) {
     if (popover.tagName === 'DETAILS') popover.open = open;
     else popover.classList.toggle('open', open);
     trigger.setAttribute('aria-expanded', String(open));
+    if (popover.matches('.ops-run-dropdown, .ops-secondary')) {
+        var menu = trigger.nextElementSibling;
+        if (open) {
+            window.TrellumConsoleShell.placeActionMenu(trigger, menu, function () {
+                setCatalogPopoverOpen(popover, false, menu.contains(document.activeElement));
+            }, trigger.hasAttribute('data-ops-sys-menu-toggle'));
+        } else {
+            window.TrellumConsoleShell.releaseActionMenu(menu);
+        }
+    }
     var target = open ? trigger.nextElementSibling.querySelector('input, button, a[href]')
         : restoreFocus ? trigger : null;
     if (target) target.focus({ preventScroll: true });

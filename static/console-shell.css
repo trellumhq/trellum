@@ -250,10 +250,16 @@ body.tl-console-drawer-open { overflow: hidden; }
 @keyframes tl-console-menu-in {
     from { opacity: 0; transform: translateY(-4px); }
 }
+@keyframes tl-action-menu-in {
+    from { opacity: 0; }
+}
 @media (prefers-reduced-motion: no-preference) {
-    .tl-console-shell details[open] > :is(.tl-console-popover, .tl-console-account-menu, .tl-console-assistant-popover),
-    body.tl-console-page .shell-dd[open] > .shell-menu {
+    .tl-console-shell details[open] > :is(.tl-console-popover, .tl-console-account-menu, .tl-console-assistant-popover) {
         animation: tl-console-menu-in 120ms ease-out;
+    }
+    /* Row menus can open in either direction. Fade at the final position. */
+    body.tl-console-page :is(.shell-menu, .ops-run-menu, .ops-secondary-menu)[data-positioned] {
+        animation: tl-action-menu-in 120ms ease-out;
     }
 }
 

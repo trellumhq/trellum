@@ -9,6 +9,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed
 
+- Manage, Run and More menus open within the viewport without resizing the table or shifting the page.
 - Paired portal settings with their labels and kept actions spaced when they wrap. Operator and retention tables now stack on phones, and single sign-on opens with only the selected provider's fields visible.
 - Studio role dropdowns on invitations now sit directly below the studio name. Portal navigation preserves the sidebar position and application highlight while switching pages.
 - Portal menus now close consistently on Escape and a second click. Report drawers keep keyboard focus inside, return it to the opener and stay clear of the floating assistant.

@@ -283,3 +283,52 @@ def test_sidebar_stays_in_place_before_destination_scripts_load(login, org_admin
         assert abs(page.locator('.invitation-studios').bounding_box()['y'] - before) <= 1
         context.close()
         browser.close()
+
+
+@pytest.mark.parametrize('width', [1280, pytest.param(390, marks=pytest.mark.heavy)])
+def test_manage_menu_never_resizes_the_table(login, org_admin, org, studio, width):
+    client = login(org_admin)
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        context = serve_browser(browser, client, width=width)
+        page = context.new_page()
+        for section in ('members', 'studios'):
+            page.goto(f'http://shell.test/orgs/{org.slug}/settings/{section}')
+            trigger = page.locator('.shell-dd > summary').last
+            trigger.scroll_into_view_if_needed()
+            # Native details opens before the queued toggle event. Measuring only
+            # after that event misses a single frame of overflow and scrollbars.
+            before, opening = trigger.evaluate("""button => {
+                const scroller = button.closest('.ui-table-scroll');
+                const measure = () => [scroller.scrollWidth, scroller.scrollHeight,
+                    scroller.clientWidth, button.getBoundingClientRect().right,
+                    document.documentElement.scrollHeight, window.scrollY];
+                const before = measure();
+                button.click();
+                return [before, measure()];
+            }""")
+            assert opening == before
+            menu = page.locator('.shell-dd[open] > .shell-menu')
+            expect(menu).to_be_visible()
+            # A queued scroll from bringing the button onscreen is harmless.
+            page.evaluate("document.dispatchEvent(new Event('scroll'))")
+            expect(menu).to_be_visible()
+            assert menu.evaluate("""menu => {
+                const box = menu.getBoundingClientRect();
+                const anchor = menu.previousElementSibling.getBoundingClientRect();
+                return box.left >= 0 && box.right <= innerWidth &&
+                    box.top >= 0 && box.bottom <= innerHeight &&
+                    (box.top >= anchor.bottom - 1 || box.bottom <= anchor.top + 1);
+            }""")
+            if section == 'studios':
+                delete = menu.get_by_role('button', name='Delete')
+                assert delete.evaluate("""button => {
+                    const text = document.createRange();
+                    text.selectNodeContents(button);
+                    return text.getClientRects().length === 1;
+                }""")
+            page.keyboard.press('Escape')
+            expect(trigger).to_be_focused()
+            expect(menu).to_have_count(0)
+        context.close()
+        browser.close()

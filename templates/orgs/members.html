@@ -62,7 +62,7 @@ Each chip names where its role comes from.</p>
     <td class="ui-row-actions" data-label="Actions">
       <details class="shell-dd">
         <summary aria-label="Manage {{ row.m.user.email }}">Manage</summary>
-        <div class="shell-menu shell-menu-right" style="min-width:280px">
+        <div class="shell-menu shell-menu-right">
           <span class="shell-menu-note">Studio roles</span>
           {% for e in row.studio_editor %}
           <form id="studio-role-{{ row.m.user_id }}-{{ e.studio.pk }}" class="member-studio-role" method="post" data-settings-form data-settings-save

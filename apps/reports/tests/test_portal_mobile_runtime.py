@@ -1136,6 +1136,18 @@ def test_operations_records_and_actions_are_reachable(mobile_browser, width):
         page.evaluate("document.body.click()")
         assert not panel.is_visible()
 
+    # An action on the last row must fit above the trigger without extending
+    # the document, even when the row is at the bottom of the viewport.
+    last_more = page.locator("[data-ops-row] .ops-secondary > summary").last
+    last_more.evaluate("button => button.scrollIntoView({block: 'end'})")
+    height = page.evaluate("document.documentElement.scrollHeight")
+    last_more.click()
+    last_menu = page.locator(".ops-secondary[open] .ops-secondary-menu")
+    assert last_menu.evaluate("el => el.getBoundingClientRect().bottom <= innerHeight")
+    assert page.evaluate("document.documentElement.scrollHeight") == height
+    page.keyboard.press("Escape")
+    assert last_more.evaluate("el => el === document.activeElement")
+
     secondary = row.locator(".ops-secondary")
     assert secondary.get_attribute("open") is None
     if width == 390:

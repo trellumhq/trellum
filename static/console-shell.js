@@ -667,9 +667,52 @@
         }
     });
 
+    var activeActionMenu;
+    function releaseActionMenu(menu) {
+        menu.removeAttribute('data-positioned');
+        if (activeActionMenu && activeActionMenu.menu === menu) {
+            activeActionMenu.controller.abort();
+            activeActionMenu = null;
+        }
+    }
+
+    // Table actions float outside the scrolling content from the first frame.
+    // Measure against the viewport, including the space occupied by the fixed header.
+    function placeActionMenu(trigger, menu, dismiss, alignStart) {
+        if (activeActionMenu) releaseActionMenu(activeActionMenu.menu);
+        var gutter = 12, gap = 4;
+        var viewport = document.documentElement;
+        var header = document.querySelector('.tl-console-header');
+        var ceiling = header ? Math.max(0, header.getBoundingClientRect().bottom) : 0;
+        var anchor = trigger.getBoundingClientRect();
+        menu.style.maxHeight = '';
+        var box = menu.getBoundingClientRect();
+        var left = alignStart ? anchor.left : anchor.right - box.width;
+        var below = viewport.clientHeight - anchor.bottom - gutter - gap;
+        var above = anchor.top - ceiling - gutter - gap;
+        var opensAbove = box.height > below && above > below;
+        menu.style.maxHeight = Math.max(0, opensAbove ? above : below) + 'px';
+        menu.style.left = Math.max(gutter, Math.min(left, viewport.clientWidth - box.width - gutter)) + 'px';
+        menu.style.top = opensAbove ? 'auto' : (anchor.bottom + gap) + 'px';
+        menu.style.bottom = opensAbove ? (viewport.clientHeight - anchor.top + gap) + 'px' : 'auto';
+        menu.setAttribute('data-positioned', '');
+
+        var controller = new AbortController();
+        activeActionMenu = { menu: menu, controller: controller };
+        // A scroll that brought the trigger into view may still be queued
+        // when it is clicked. Only dismiss if the anchor actually moved.
+        window.addEventListener('scroll', function (event) {
+            if (!menu.isConnected) { releaseActionMenu(menu); return; }
+            if (event.composedPath().includes(menu)) return;
+            var current = trigger.getBoundingClientRect();
+            if (current.top !== anchor.top || current.left !== anchor.left) dismiss();
+        }, { capture: true, signal: controller.signal });
+        window.addEventListener('resize', dismiss, { signal: controller.signal });
+    }
+
     window.TrellumConsoleShell = {
         init: init, prepare: prepare, setPageTitle: setPageTitle, setTheme: setTheme,
-        refreshHealth: pollHealth
+        refreshHealth: pollHealth, placeActionMenu: placeActionMenu, releaseActionMenu: releaseActionMenu
     };
     document.querySelectorAll('[data-console-shell]').forEach(init);
 }());

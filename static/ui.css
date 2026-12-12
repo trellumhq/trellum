@@ -238,6 +238,12 @@ a.crumb-link:hover { border-color: var(--scope-org); text-decoration: none; }
     display: flex; flex-direction: column;
 }
 .shell-menu-right { left: auto; right: 0; }
+/* Native details can paint before toggle. Never let a menu extend a table's scroll area. */
+.ui-table-scroll .shell-dd > .shell-menu {
+    position: fixed; inset: 0 auto auto 0; width: min(320px, 100% - 24px);
+    overflow-y: auto; overscroll-behavior: contain;
+}
+.ui-table-scroll .shell-dd > .shell-menu:not([data-positioned]) { visibility: hidden; }
 .shell-menu a:not(.ui-btn), .shell-menu button:not(.ui-btn) {
     text-align: left; padding: 6px 10px; border-radius: var(--r-sm);
     color: var(--text); text-decoration: none; font-size: var(--fs-base);
@@ -247,8 +253,10 @@ a.crumb-link:hover { border-color: var(--scope-org); text-decoration: none; }
 .shell-menu a:not(.ui-btn):hover, .shell-menu button:not(.ui-btn):hover { background: var(--bg-hover); text-decoration: none; }
 .shell-menu a.active { color: var(--accent-ink); font-weight: 600; }
 .shell-menu-note { padding: 6px 10px; color: var(--text3); font-size: var(--fs-sm); }
-.shell-menu form.inline > span:not([data-settings-dirty-status]) { min-width: 100%; }
-body.mgmt main .shell-menu form.inline > select { flex: 1 1 0; }
+.shell-menu .studio-delete {
+    display: grid; grid-template-columns: minmax(0, 1fr) max-content;
+    gap: var(--sp-2); padding: 6px 10px;
+}
 
 /* ── Studio tab bar (_studio_nav.html) ───────────────────────────────────────
    One navigation for every studio-scoped page, sticky directly under the
@@ -827,7 +835,6 @@ body.mgmt main .ui-table.delivery-list tbody tr.delivery-row-detail:has([data-fl
     body.mgmt .settings-content form.inline,
     body.mgmt .settings-content form.inline input,
     body.mgmt .settings-content form.inline select { max-width: 100%; }
-    body.mgmt .settings-content .shell-menu { min-width: min(280px, calc(100vw - 40px)) !important; }
     body.mgmt .analytics-search { width: 100%; max-width: 100%; }
     body.mgmt input:not([type="checkbox"]):not([type="radio"]),
     body.mgmt select, body.mgmt textarea { font-size: 16px; }

@@ -33,65 +33,24 @@ function setMgmtTheme(pref) {
       : (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
   document.documentElement.setAttribute('data-theme', t);
 }
-/* A row-action menu inside .ui-table-scroll gets clipped: `overflow-x: auto`
-   forces the computed `overflow-y` to `auto` as well (CSS will not pair it
-   with `visible`), so the wrapper scrolls in both directions and cuts the
-   menu off — and grows a scrollbar the moment one opens. Lift the open menu
-   out of the scroller with position:fixed. */
+/* The native details element opens before its toggle event. Keep the menu
+   hidden until its fixed coordinates are ready, including on subsequent opens. */
 (function () {
   var open = null;
-
-  function place(details) {
-    var menu = details.querySelector('.shell-menu');
-    var summary = details.querySelector('summary');
-    if (!menu || !summary) return;
-    var gutter = 12;
-    var r = summary.getBoundingClientRect();
-    menu.style.position = 'fixed';
-    menu.style.left = '0';
-    menu.style.right = 'auto';
-    menu.style.maxHeight = '';
-    menu.style.overflowY = '';
-
-    var box = menu.getBoundingClientRect();
-    var left = Math.min(
-      Math.max(gutter, r.right - box.width),
-      window.innerWidth - box.width - gutter
-    );
-    menu.style.left = Math.max(gutter, left) + 'px';
-
-    var below = window.innerHeight - r.bottom - gutter - 4;
-    var above = r.top - gutter - 4;
-    var opensAbove = box.height > below && above > below;
-    var available = Math.max(0, opensAbove ? above : below);
-    menu.style.maxHeight = available + 'px';
-    if (box.height > available) menu.style.overflowY = 'auto';
-    menu.style.top = opensAbove
-      ? Math.max(gutter, r.top - Math.min(box.height, available) - 4) + 'px'
-      : (r.bottom + 4) + 'px';
-  }
-
-  function reset(details) {
-    var menu = details.querySelector('.shell-menu');
-    if (!menu) return;
-    menu.style.position = '';
-    menu.style.top = '';
-    menu.style.left = '';
-    menu.style.right = '';
-    menu.style.maxHeight = '';
-    menu.style.overflowY = '';
-  }
 
   document.addEventListener('toggle', function (ev) {
     var d = ev.target;
     if (!d.matches || !d.matches('details.shell-dd')) return;
-    if (!d.closest('.ui-table-scroll')) return;
+    var menu = d.querySelector('.shell-menu');
+    if (!menu || !d.closest('.ui-table-scroll')) return;
     if (d.open) {
       if (open && open !== d) open.open = false;
       open = d;
-      place(d);
+      window.TrellumConsoleShell.placeActionMenu(d.querySelector('summary'), menu, function () {
+        d.open = false;
+      });
     } else {
-      reset(d);
+      window.TrellumConsoleShell.releaseActionMenu(menu);
       if (open === d) open = null;
     }
   }, true);
@@ -104,14 +63,6 @@ function setMgmtTheme(pref) {
     ev.preventDefault();
     open.open = false;
     open.querySelector('summary').focus({ preventScroll: true });
-  });
-
-  /* A fixed menu does not travel with its row, so close rather than detach. */
-  window.addEventListener('scroll', function (ev) {
-    if (open && !open.contains(ev.target)) { open.open = false; }
-  }, true);
-  window.addEventListener('resize', function () {
-    if (open) { open.open = false; }
   });
 })();
 
