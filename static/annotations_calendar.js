@@ -329,7 +329,11 @@
   var popoverReturnFocus = null;
 
   function closePopover(restoreFocus) {
-    if (openPopover) { openPopover.remove(); openPopover = null; }
+    if (openPopover) {
+      window.TrellumConsoleShell.releaseActionMenu(openPopover);
+      openPopover.remove();
+      openPopover = null;
+    }
     var target = popoverReturnFocus;
     popoverReturnFocus = null;
     if (restoreFocus !== false && target && target.isConnected) {
@@ -388,19 +392,8 @@
     pop.appendChild(dl);
 
     document.body.appendChild(pop);
-    var rect = anchorEl.getBoundingClientRect();
-    var top = rect.bottom + 6;
-    var left = rect.left;
-    var popRect = pop.getBoundingClientRect();
-    if (left + popRect.width > window.innerWidth - 8) left = window.innerWidth - popRect.width - 8;
-    if (left < 8) left = 8;
-    if (top + popRect.height > window.innerHeight - 8) top = rect.top - popRect.height - 6;
-    if (top < 8) top = 8;
-    pop.style.position = 'fixed';
-    pop.style.zIndex = 'var(--z-overlay, 200)';
-    pop.style.top = top + 'px';
-    pop.style.left = left + 'px';
     openPopover = pop;
+    window.TrellumConsoleShell.placeActionMenu(anchorEl, pop, function () { closePopover(false); }, true);
     closeBtn.focus({ preventScroll: true });
   }
 

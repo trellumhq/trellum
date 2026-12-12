@@ -124,6 +124,24 @@
 }
 #assistantPill .assistant-spark { color: var(--assistant-accent); }
 
+/* The launcher and the floating conversation must yield to the active drawer.
+   Keep the conversation mounted so closing navigation preserves its draft. */
+body.tl-console-drawer-open > :is(#assistantPill, #assistantPanel),
+body.tl-console-report-modal > :is(#assistantPill, #assistantPanel:not(.assistant-dock)),
+body.console-dashboard:has(> [aria-modal="true"].open) > :is(#assistantPill, #assistantPanel) {
+    visibility: hidden;
+    pointer-events: none;
+}
+
+@keyframes assistantMenuIn {
+    from { opacity: 0; }
+}
+@media (prefers-reduced-motion: no-preference) {
+    .assistant-history:not([hidden]),
+    .assistant-context-picker:not([hidden]),
+    .assistant-work-actions[open] > .assistant-work-menu { animation: assistantMenuIn 120ms ease-out; }
+}
+
 /* ── Panel ───────────────────────────────────────────────────────────── */
 
 #assistantPanel {
@@ -212,7 +230,7 @@
 /* History popover, anchored under the header. */
 .assistant-history {
     position: absolute; top: 54px; right: 10px; left: 10px; z-index: 3;
-    max-height: 50%; overflow-y: auto; padding: 6px;
+    max-height: 50%; overflow-y: auto; overscroll-behavior: contain; padding: 6px;
     background: var(--assistant-card); border: 1px solid var(--assistant-border);
     border-radius: 10px; box-shadow: var(--assistant-shadow-hover);
 }
@@ -913,6 +931,9 @@ body:not(.tl-report-console):not(.tl-report-focus) .fw-container > .fw-filter-ba
     /* The pill is the launcher here; the header button steps aside. */
     #assistantAsk { display: none !important; }
     #assistantPill { display: flex; }
+    body.tl-console-page:has(> #assistantPill) {
+        padding-bottom: calc(68px + env(safe-area-inset-bottom, 0px));
+    }
     /* Keep Cancel loading reachable above the fixed 44px launcher. */
     body:has(#assistantPill) .tl-console-loading-feedback { bottom: calc(68px + env(safe-area-inset-bottom, 0px)); }
     body.assistant-sheet-open { overflow: hidden; }
@@ -940,7 +961,6 @@ body:not(.tl-report-console):not(.tl-report-focus) .fw-container > .fw-filter-ba
     #assistantPanel .assistant-header button { min-height: 44px; min-width: 44px; }
     .assistant-input-row button { min-height: 44px; }
     #assistantPanel .assistant-actions button { width: 44px; height: 44px; min-width: 44px; min-height: 44px; }
-    #assistantPanel .assistant-context-picker { max-height: min(220px, 30dvh); bottom: calc(100% + 4px); }
     .assistant-history { top: 66px; }
     .assistant-input-row {
         padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
@@ -1092,7 +1112,7 @@ body:not(.tl-report-console):not(.tl-report-focus) .fw-container > .fw-filter-ba
 #assistantPanel .assistant-input-row .assistant-context-chip:focus-visible .assistant-context-chip-x { background: var(--assistant-hover); color: var(--assistant-text); }
 
 /* Add-context picker: compact command-palette popover. */
-.assistant-context-picker { position: absolute; z-index: 12; bottom: calc(100% + 8px); left: 0; display: flex; flex-direction: column; gap: 8px; width: min(400px, 100%); max-height: min(330px, 50dvh); padding: 8px; border: 1px solid var(--assistant-border); border-radius: var(--r-overlay, 16px); background: var(--assistant-card); color: var(--assistant-text); box-shadow: var(--shadow-overlay, 0 8px 24px rgba(0,0,0,.18)); animation: assistantRiseIn 0.16s ease-out both; }
+.assistant-context-picker { position: absolute; z-index: 12; bottom: calc(100% + 8px); left: 0; display: flex; flex-direction: column; gap: 8px; width: min(400px, 100%); height: min(330px, 50dvh); overflow-y: auto; overscroll-behavior: contain; padding: 8px; border: 1px solid var(--assistant-border); border-radius: var(--r-overlay, 16px); background: var(--assistant-card); color: var(--assistant-text); box-shadow: var(--shadow-overlay, 0 8px 24px rgba(0,0,0,.18)); }
 .assistant-context-picker[hidden] { display: none; }
 .assistant-context-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 2px 0 6px; }
 .assistant-context-title { display: flex; align-items: baseline; gap: 6px; min-width: 0; font-size: 13px; font-weight: 600; }
@@ -1113,7 +1133,7 @@ body:not(.tl-report-console):not(.tl-report-focus) .fw-container > .fw-filter-ba
 #assistantPanel #assistantContextSearch:focus { outline: none; border-color: var(--assistant-focus); box-shadow: 0 0 0 3px color-mix(in srgb, var(--assistant-focus) 18%, transparent); }
 .assistant-context-status { margin: 0; padding: 4px 6px; font-size: 12px; color: var(--assistant-text-muted); }
 .assistant-context-status:empty { display: none; }
-.assistant-context-choices { display: flex; flex-direction: column; gap: 1px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin: 0 -2px; padding: 0 2px; }
+.assistant-context-choices { display: flex; flex-direction: column; gap: 1px; min-height: 44px; overflow-y: auto; overscroll-behavior: contain; margin: 0 -2px; padding: 0 2px; }
 .assistant-context-choices:empty { display: none; }
 #assistantPanel .assistant-context-choice { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 6px 8px; border: 0; border-radius: 8px; background: transparent; color: var(--assistant-text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; transition: background var(--assistant-speed); }
 #assistantPanel .assistant-context-choice:hover,

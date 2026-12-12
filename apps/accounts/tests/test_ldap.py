@@ -398,7 +398,9 @@ class TestSettings:
 
     def test_page_renders_both_sources(self, login, org_admin, org, ldap_cfg):
         html = login(org_admin).get(f"/orgs/{org.slug}/settings/sso").content.decode()
-        assert 'data-reveal="oidc"' in html and 'data-reveal="ldap"' in html
+        # Before the shell script loads, only the saved directory should be visible.
+        assert 'data-reveal="oidc" hidden' in html
+        assert 'data-reveal="ldap"' in html and 'data-reveal="ldap" hidden' not in html
         assert "Test directory connection" in html
 
     def test_connection_test_action(self, login, org_admin, org, ldap_cfg, monkeypatch):

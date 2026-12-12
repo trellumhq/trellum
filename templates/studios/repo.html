@@ -14,7 +14,7 @@
 <h2 id="default-audiences">Default audiences</h2>
   <p>Choose signed-in access for newly discovered reports and analyses. Existing items keep their audience when these defaults change or they are rebuilt. A repository manifest can set an initial audience for a new item.</p>
   <p class="muted">Studio audience includes Viewers with access to the whole studio. Private includes organization admins, studio Admins and Developers, plus explicitly assigned Viewer groups. Internet sharing uses separate public links.</p>
-  {% if audience_block_reason %}<p class="muted" role="note">Private defaults cannot be enabled: {{ audience_block_reason }}.</p>{% endif %}
+  {% if audience_block_reason %}<p class="muted repo-audience-note" role="note">Private defaults cannot be enabled: {{ audience_block_reason }}.</p>{% endif %}
   <form method="post" id="defaultAudienceForm" data-settings-form data-settings-save>
     {% csrf_token %}<input type="hidden" name="set_default_audiences" value="1">
     {{ audience_form.non_field_errors }}
@@ -78,13 +78,15 @@
 
   <form method="post" id="modeForm" class="repo-mode" data-settings-form data-settings-save>
     {% csrf_token %}<input type="hidden" name="set_mode" value="1">
-    <span class="ui-label">Publishing</span>
-    <div class="ui-seg" role="radiogroup" aria-label="Publishing">
-      <label class="ui-btn ghost"><input type="radio" name="publish_mode" value="auto"{% if repo.publish_mode == "auto" %} checked{% endif %}>Automatically</label>
-      <label class="ui-btn ghost"><input type="radio" name="publish_mode" value="manual"{% if repo.publish_mode == "manual" %} checked{% endif %}>Manually</label>
+    <span class="ui-label" id="repo-publish-mode-label">Publishing</span>
+    <div class="ui-form-actions">
+      <div class="ui-seg" role="radiogroup" aria-labelledby="repo-publish-mode-label">
+        <label class="ui-btn ghost"><input type="radio" name="publish_mode" value="auto"{% if repo.publish_mode == "auto" %} checked{% endif %}>Automatically</label>
+        <label class="ui-btn ghost"><input type="radio" name="publish_mode" value="manual"{% if repo.publish_mode == "manual" %} checked{% endif %}>Manually</label>
+      </div>
+      <button class="ui-btn ghost" type="submit">Save changes</button>
     </div>
-    <button class="ui-btn ghost" type="submit">Save changes</button>
-    <span class="helptext">{% if repo.publish_mode == "auto" %}Every push to <code>{{ repo.branch }}</code> goes live as soon as the runner sees it.{% else %}The portal fetches and shows what changed; nothing goes live until you press Publish.{% endif %}</span>
+    <span class="ui-help">{% if repo.publish_mode == "auto" %}Every push to <code>{{ repo.branch }}</code> goes live as soon as the runner sees it.{% else %}The portal fetches and shows what changed; nothing goes live until you press Publish.{% endif %}</span>
   </form>
 
   <div class="ui-form-actions repo-actions">
@@ -223,8 +225,6 @@
       <div class="ui-field ui-field-wide"><label for="{{ form.repo_url.id_for_label }}">Repository URL (https)</label>{{ form.repo_url }}{{ form.repo_url.errors }}</div>
       <div class="ui-field"><label for="{{ form.branch.id_for_label }}">Branch</label>{{ form.branch }}{{ form.branch.errors }}</div>
       <div class="ui-field"><label for="{{ form.path.id_for_label }}">Reports directory in the repo</label>{{ form.path }}{{ form.path.errors }}</div>
-    </div>
-    <div class="ui-form-row">
       <div class="ui-field"><label for="{{ form.auth_method.id_for_label }}">Authentication</label>{{ form.auth_method }}{{ form.auth_method.errors }}</div>
       <div class="ui-field"><label for="{{ form.token.id_for_label }}">Access token</label>{{ form.token }}<span class="helptext">{{ form.token.help_text }}</span></div>
     </div>

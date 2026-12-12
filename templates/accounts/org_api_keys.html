@@ -12,14 +12,17 @@
   <form id="orgApiKeyPolicyForm" method="post" data-settings-form data-settings-save>
     {% csrf_token %}
     <input type="hidden" name="action" value="toggle">
-    <label class="ui-check">
-      <input type="checkbox" name="api_keys_enabled" value="1" {% if org.api_keys_enabled %}checked{% endif %}>
-      Allow API keys in this organization
-    </label>
-    <span class="helptext">Off stops every key below on its next request without deleting it; on brings
-      the ones that were not revoked back.</span>
-    <p></p>
-    <button class="ui-btn primary" type="submit">Save changes</button>
+    <div class="ui-field">
+      <label class="ui-check-row">
+        <input type="checkbox" name="api_keys_enabled" value="1" {% if org.api_keys_enabled %}checked{% endif %}>
+        Allow API keys in this organization
+      </label>
+      <span class="helptext">Off stops every key below on its next request without deleting it; on brings
+        the ones that were not revoked back.</span>
+    </div>
+    <div class="ui-form-actions">
+      <button class="ui-btn primary" type="submit">Save changes</button>
+    </div>
   </form>
 </div>
 

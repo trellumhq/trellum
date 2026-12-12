@@ -148,10 +148,12 @@ def test_jump_list_keeps_the_arrow_key_choice(live_server, login, org_admin, stu
     client.get(base + "/")
     page, errors, close = _browse(live_server, client)
     try:
+        page.set_viewport_size({"width": 790, "height": 320})
         _open_catalog(page, live_server, base)
         page.locator(JUMP + " > summary").click()
         links = page.locator(MENU + " a:visible")
         expect(links).to_have_count(5)
+        assert page.locator(MENU).evaluate('el => el.getBoundingClientRect().bottom <= innerHeight')
         highlighted = re.compile(r"\bis-highlighted\b")
         # Typing and pressing ArrowDown in the same task, before the pending
         # re-highlight of the first match has run, must keep the arrow's choice.
@@ -296,6 +298,27 @@ def test_a_viewer_cannot_see_unauthorized_reports_in_the_jump_list(
             "fetch(%r + '/api/jump?q=secret', {credentials: 'same-origin'}).then(r => r.json())" % base
         )
         assert answer["results"] == []
+        assert not errors
+    finally:
+        close()
+
+
+@pytest.mark.heavy
+def test_phone_drawers_cover_the_assistant_launcher(live_server, login, org_admin, studio, reports):
+    page, errors, close = _browse(live_server, login(org_admin), width=390, height=844)
+    try:
+        _open_catalog(page, live_server, _studio_base(studio))
+        pill = page.locator("#assistantPill")
+        expect(pill).to_be_visible()
+        for selector in ("[data-console-toggle]", "[data-error-log-toggle]"):
+            opener = page.locator(selector)
+            opener.click()
+            expect(pill).to_be_hidden()
+            page.keyboard.press("Control+/")
+            expect(page.locator("#assistantPanel")).to_be_hidden()
+            page.keyboard.press("Escape")
+            expect(opener).to_be_focused()
+            expect(pill).to_be_visible()
         assert not errors
     finally:
         close()

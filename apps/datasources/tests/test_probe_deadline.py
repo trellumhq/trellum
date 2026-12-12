@@ -37,6 +37,19 @@ def _pids(path) -> list[int]:
     return [int(p) for line in path.read_text().splitlines() for p in line.split()]
 
 
+def _assert_probe_stopped(pids: list[int], deadline: float) -> None:
+    child, helper = pids
+    assert not _alive(child), "probe survived its timeout"
+    # The portal reaps its child directly. Linux can still show the orphaned
+    # helper as running briefly after SIGKILL closes its pipe. Only use the
+    # time left in this probe's original cleanup budget to observe its exit.
+    while _alive(helper):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            pytest.fail(f"probe helper {helper} survived the cleanup deadline")
+        time.sleep(min(0.01, remaining))
+
+
 @pytest.fixture
 def script(tmp_path, monkeypatch):
     def _install(body: str):
@@ -73,9 +86,7 @@ def test_no_probe_survives_past_the_deadline(script, pidfile):
     # Deadline plus the reviewed kill/reap grace, and the cleanup is reported.
     assert time.monotonic() - started < 1.0 + probe_mod.KILL_GRACE_SECONDS + 1.0
     assert result.cleanup_seconds <= probe_mod.KILL_GRACE_SECONDS + 0.5
-    pids = _pids(pidfile)
-    assert len(pids) == 2
-    assert not any(_alive(pid) for pid in pids), "probe or its descendant survived the deadline"
+    _assert_probe_stopped(_pids(pidfile), started + 1.0 + probe_mod.KILL_GRACE_SECONDS)
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads /proc")
@@ -84,12 +95,11 @@ def test_repeated_timeouts_do_not_pile_up(script, pidfile, monkeypatch):
     monkeypatch.setattr(testing, "TIMEOUT_SECONDS", 1)
     ds = DataSource(name="wh", type="postgres", config={"host": "h"}, credentials={"user": "u", "password": "s3cret"})
     threads_before = threading.active_count()
-    for _ in range(3):
+    for i in range(3):
+        deadline = time.monotonic() + testing.TIMEOUT_SECONDS + probe_mod.KILL_GRACE_SECONDS
         ok, detail = testing.test_datasource(ds)
         assert not ok and "Timed out after 1s" in detail
-    pids = _pids(pidfile)
-    assert len(pids) == 6
-    assert not any(_alive(pid) for pid in pids)
+        _assert_probe_stopped(_pids(pidfile)[2 * i:], deadline)
     assert threading.active_count() <= threads_before
     assert not probe_mod._active_binding and not probe_mod._active_scope
 

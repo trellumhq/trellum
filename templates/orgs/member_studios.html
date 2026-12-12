@@ -25,11 +25,16 @@
 <tr><td data-label="Studio"><strong>{{ row.studio.name }}</strong><br><span class="muted">{{ row.studio.slug }}</span></td>
 <td data-label="Effective access" data-settings-refresh="member-studio-effective-{{ row.studio.pk }}">
 {% if row.role %}<span class="ui-badge">{{ row.role }} · via {{ row.source }}</span>{% else %}<span class="ui-badge warn">no access</span>{% endif %}
-</td><td data-label="Direct role">
-<form id="studio-role-{{ member.user_id }}-{{ row.studio.pk }}" class="inline" method="post" data-settings-form data-settings-save action="/orgs/{{ org.slug }}/settings/members/{{ member.user_id }}/studio-role">
+</td><td>
+<form id="studio-role-{{ member.user_id }}-{{ row.studio.pk }}" class="ui-inline-fields" method="post" data-settings-form data-settings-save action="/orgs/{{ org.slug }}/settings/members/{{ member.user_id }}/studio-role">
 {% csrf_token %}<input type="hidden" name="return_to" value="studios"><input type="hidden" name="q" value="{{ q }}"><input type="hidden" name="page" value="{{ page.number }}"><input type="hidden" name="studio_id" value="{{ row.studio.pk }}">
-<select name="role" aria-label="Direct role in {{ row.studio.name }}"><option value="" {% if not row.direct_role %}selected{% endif %}>none</option>
-{% for value,label in studio_role_choices %}<option value="{{ value }}" {% if row.direct_role == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+<div class="ui-field">
+  <label for="direct-role-{{ row.studio.pk }}">Direct role in <strong>{{ row.studio.name }}</strong></label>
+  <select id="direct-role-{{ row.studio.pk }}" name="role">
+    <option value="" {% if not row.direct_role %}selected{% endif %}>none</option>
+    {% for value,label in studio_role_choices %}<option value="{{ value }}" {% if row.direct_role == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+  </select>
+</div>
 <button class="ui-btn ghost" type="submit">Save changes</button></form></td></tr>
 {% empty %}<tr><td colspan="3"><div class="ui-empty">{% if q %}No studios match “{{ q }}”.{% else %}No studios yet.{% endif %}</div></td></tr>{% endfor %}
 </tbody></table></div></div>

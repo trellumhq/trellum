@@ -6,7 +6,11 @@
 <div class="ui-panel"><strong>Signed-in audience</strong>
 <p class="muted" data-settings-refresh="report-audience-description">{% if report.audience == "private" %}{% if selected_block_reason %}Private content is unavailable until report-scoped access is configured. When configured, {% else %}Private: {% endif %}organization admins, studio Admins and Developers, and explicitly assigned Viewer groups can open this {{ report.get_kind_display|lower }}. Ordinary studio Viewers need an explicit group assignment.{% else %}Studio audience: Viewers with access to the whole studio can open this {{ report.get_kind_display|lower }}, alongside organization admins, studio Admins and Developers. Groups limited to selected items need an assignment below.{% endif %}</p>
 <form id="reportAudienceForm" method="post" data-settings-form data-settings-save data-saved-audience="{{ report.audience }}" data-private-unavailable="{{ selected_block_reason|yesno:'true,false' }}" onsubmit="return this.dataset.savedAudience !== 'private' || this.elements.audience.value !== 'studio' || confirm('Switch to Studio audience? Viewers with access to the whole studio will be able to open this {{ report.get_kind_display|lower|escapejs }}.')">
-{% csrf_token %}<input type="hidden" name="action" value="set_audience"><label for="itemAudience">{{ report.get_kind_display }} audience</label><select id="itemAudience" name="audience">{% for value,label in audience_choices %}<option value="{{ value }}"{% if report.audience == value %} selected{% endif %}{% if selected_block_reason and value == "private" and report.audience != "private" %} disabled{% endif %}>{{ label }}</option>{% endfor %}</select>
+{% csrf_token %}<input type="hidden" name="action" value="set_audience">
+<div class="ui-field">
+  <label for="itemAudience">{{ report.get_kind_display }} audience</label>
+  <select id="itemAudience" name="audience">{% for value,label in audience_choices %}<option value="{{ value }}"{% if report.audience == value %} selected{% endif %}{% if selected_block_reason and value == "private" and report.audience != "private" %} disabled{% endif %}>{{ label }}</option>{% endfor %}</select>
+</div>
 <div class="ui-form-actions"><button class="ui-btn primary" type="submit">Save audience</button></div>
 </form>
 <p class="muted">This setting applies to this {{ report.get_kind_display|lower }} through rebuilds. Set <a data-console-nav href="/s/{{ org.slug }}/{{ studio.slug }}/settings/repo#default-audiences">default audiences for new reports and analyses</a> in studio settings.</p></div>

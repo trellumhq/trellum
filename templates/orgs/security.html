@@ -1,25 +1,33 @@
 {% extends "settings_base.html" %}
 {% block title %}Security — {{ org.name }}{% endblock %}
 {% block settings %}
-<h1>Security</h1>
-<p class="muted">Multi-factor authentication is free for everyone and can be turned
+<header class="page-head">
+  <div class="ui-label page-kicker scope-org">Organization · {{ org.name }}</div>
+  <h1>Security</h1>
+  <p class="muted page-sub">Multi-factor authentication is free for everyone and can be turned
 on right now from <a data-console-nav href="/account/security/mfa/setup">Account settings</a> —
 this page is only for making it <strong>mandatory</strong> across the organization.</p>
+</header>
 <div class="panel formrow">
   <form id="orgSecurityForm" method="post" data-settings-form data-settings-save><fieldset style="border:0;padding:0;margin:0;min-width:0">
     {% csrf_token %}
     {{ form.non_field_errors }}
-    <label class="ui-check-row">{{ form.require_mfa }} {{ form.require_mfa.label }}</label>
-    <span class="helptext">Applies to members who sign in with a password. Anyone
-    who signs in through this organization's identity provider is exempt — the
-    IdP owns MFA for them.</span>
+    <div class="ui-field">
+      <label class="ui-check-row">{{ form.require_mfa }} {{ form.require_mfa.label }}</label>
+      <span class="helptext">Applies to members who sign in with a password. Anyone
+      who signs in through this organization's identity provider is exempt — the
+      IdP owns MFA for them.</span>
+    </div>
 
-    <label style="margin-top:14px">{{ form.mfa_grace_days.label }}</label>
-    {{ form.mfa_grace_days }}{{ form.mfa_grace_days.errors }}
-    <span class="helptext">{{ form.mfa_grace_days.help_text }}</span>
+    <div class="ui-field">
+      <label for="{{ form.mfa_grace_days.id_for_label }}">{{ form.mfa_grace_days.label }}</label>
+      {{ form.mfa_grace_days }}{{ form.mfa_grace_days.errors }}
+      <span class="helptext">{{ form.mfa_grace_days.help_text }}</span>
+    </div>
 
-    <p></p>
-    <button class="ui-btn primary" type="submit">Save changes</button>
+    <div class="ui-form-actions">
+      <button class="ui-btn primary" type="submit">Save changes</button>
+    </div>
   </fieldset></form>
 </div>
 

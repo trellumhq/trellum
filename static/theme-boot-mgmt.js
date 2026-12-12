@@ -29,4 +29,16 @@
         'data-console-collapsed', desktop && collapsed ? 'true' : 'false'
     );
     document.documentElement.setAttribute('data-console-ready', 'false');
+
+    // A long sidebar can paint before the scripts at the end of the page run.
+    // Restore the saved position on the first frame that has the navigation.
+    var context = document.currentScript.dataset.consoleContext;
+    if (!desktop || !context) return;
+    var top;
+    try { top = Number(sessionStorage.getItem('tl-console-sidebar:' + context + ':' + location.pathname)); } catch (e) {}
+    if (top > 0) requestAnimationFrame(function restoreSidebar() {
+        var nav = document.querySelector('.tl-console-nav');
+        if (nav) nav.scrollTop = top;
+        else if (document.readyState === 'loading') requestAnimationFrame(restoreSidebar);
+    });
 })();

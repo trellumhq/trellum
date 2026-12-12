@@ -93,11 +93,23 @@
         return mode === 'light' || mode === 'dark' ? mode : (dark.matches ? 'dark' : 'light');
     }
 
+    // If even two lines cannot hold the name, retain the full heading in the page.
+    function checkTitleFit(node) {
+        if (!node.isConnected) return;
+        var clipped = node.scrollHeight > node.clientHeight + 1 || node.scrollWidth > node.clientWidth + 1;
+        if (document.body.classList.contains('tl-console-title-clipped') === clipped) return;
+        document.body.classList.toggle('tl-console-title-clipped', clipped);
+        window.dispatchEvent(new Event('tl-console-title-fit'));
+    }
+
     function setPageTitle(title, root) {
         root = root || document.querySelector('[data-console-shell]');
         var node = root && root.querySelector('[data-console-page-title]');
         title = title == null ? '' : String(title).trim();
-        if (node) node.textContent = title;
+        if (node && node.textContent !== title) {
+            node.textContent = title;
+            requestAnimationFrame(function () { checkTitleFit(node); });
+        }
         document.body.classList.toggle('tl-console-title-known', !!title);
     }
 
@@ -343,6 +355,7 @@
 
         function closeDrawer(restore) {
             var wasOpen = root.classList.contains('is-open');
+            if (wasOpen) closeMenus();
             root.classList.remove('is-open');
             body.classList.remove('tl-console-drawer-open');
             if (toggle) toggle.setAttribute('aria-expanded', 'false');
@@ -357,7 +370,7 @@
         function openDrawer() {
             if (desktop.matches) return;
             closeMenus();
-            returnFocus = document.activeElement;
+            returnFocus = toggle || document.activeElement;
             root.classList.add('is-open');
             body.classList.add('tl-console-drawer-open');
             if (toggle) toggle.setAttribute('aria-expanded', 'true');
@@ -556,6 +569,7 @@
         syncSidebarState();
         var title = root.querySelector('[data-console-page-title]');
         setPageTitle(title ? title.textContent : '', root);
+        if (title) new ResizeObserver(function () { checkTitleFit(title); }).observe(title);
 
         if (toggle) toggle.addEventListener('click', function () {
             if (root.classList.contains('is-open')) closeDrawer(); else openDrawer();
@@ -577,7 +591,13 @@
             if (input) filterScopeMenu(input.parentElement, input);
         });
         root.addEventListener('toggle', function (event) {
-            if (event.target.open && !event.target.hasAttribute('data-console-tree')) closeMenus(event.target);
+            var details = event.target;
+            if (!details.open || details.hasAttribute('data-console-tree')) return;
+            closeMenus(details);
+            if (details.matches('.tl-console-context .tl-console-switcher')) {
+                var bottom = details.querySelector('summary').getBoundingClientRect().bottom;
+                details.style.setProperty('--switcher-bottom', bottom + 'px');
+            }
         }, true);
         document.addEventListener('click', function (event) {
             /* Choice pickers re-render (and detach) the clicked option before
@@ -591,9 +611,17 @@
             if (!details || !root.contains(details)) closeMenus();
         });
         document.addEventListener('keydown', function (event) {
+            if (event.defaultPrevented) return;
             if (event.key === 'Escape') {
-                if (root.classList.contains('is-open')) { event.preventDefault(); closeDrawer(); return; }
-                if (root.querySelector('details[open]:not([data-console-tree])')) { event.preventDefault(); closeMenus(); }
+                var menu = root.querySelector('details[open]:not([data-console-tree])');
+                if (menu) {
+                    event.preventDefault();
+                    menu.open = false;
+                    menu.querySelector('summary').focus({ preventScroll: true });
+                } else if (root.classList.contains('is-open')) {
+                    event.preventDefault();
+                    closeDrawer();
+                }
             }
             if (!root.classList.contains('is-open') || event.key !== 'Tab') return;
             var items = focusable(sidebar);
@@ -645,17 +673,59 @@
         }
     });
 
+    var activeActionMenu;
+    function releaseActionMenu(menu) {
+        menu.removeAttribute('data-positioned');
+        if (activeActionMenu && activeActionMenu.menu === menu) {
+            activeActionMenu.controller.abort();
+            activeActionMenu = null;
+        }
+    }
+
+    // Table actions float outside the scrolling content from the first frame.
+    // Measure against the viewport, including the space occupied by the fixed header.
+    function placeActionMenu(trigger, menu, dismiss, alignStart) {
+        if (activeActionMenu) releaseActionMenu(activeActionMenu.menu);
+        var gutter = 12, gap = 4;
+        var viewport = document.documentElement;
+        var header = document.querySelector('.tl-console-header');
+        var ceiling = header ? Math.max(0, header.getBoundingClientRect().bottom) : 0;
+        var anchor = trigger.getBoundingClientRect();
+        menu.style.maxHeight = '';
+        var box = menu.getBoundingClientRect();
+        var left = alignStart ? anchor.left : anchor.right - box.width;
+        var below = viewport.clientHeight - anchor.bottom - gutter - gap;
+        var above = anchor.top - ceiling - gutter - gap;
+        var opensAbove = box.height > below && above > below;
+        menu.style.maxHeight = Math.max(0, opensAbove ? above : below) + 'px';
+        menu.style.left = Math.max(gutter, Math.min(left, viewport.clientWidth - box.width - gutter)) + 'px';
+        menu.style.top = opensAbove ? 'auto' : (anchor.bottom + gap) + 'px';
+        menu.style.bottom = opensAbove ? (viewport.clientHeight - anchor.top + gap) + 'px' : 'auto';
+        menu.setAttribute('data-positioned', '');
+
+        var controller = new AbortController();
+        activeActionMenu = { menu: menu, controller: controller };
+        // A scroll that brought the trigger into view may still be queued
+        // when it is clicked. Only dismiss if the anchor actually moved.
+        window.addEventListener('scroll', function (event) {
+            if (!menu.isConnected) { releaseActionMenu(menu); return; }
+            if (event.composedPath().includes(menu)) return;
+            var current = trigger.getBoundingClientRect();
+            if (current.top !== anchor.top || current.left !== anchor.left) dismiss();
+        }, { capture: true, signal: controller.signal });
+        window.addEventListener('resize', dismiss, { signal: controller.signal });
+    }
+
     window.TrellumConsoleShell = {
         init: init, prepare: prepare, setPageTitle: setPageTitle, setTheme: setTheme,
-        refreshHealth: pollHealth
+        refreshHealth: pollHealth, placeActionMenu: placeActionMenu, releaseActionMenu: releaseActionMenu
     };
     document.querySelectorAll('[data-console-shell]').forEach(init);
 }());
 
 /* A select that reveals one of several sections (the SSO page's identity
-   source): sections carry data-reveal="<option value>". Without scripting
-   every section renders, so the form still works. Lives here rather than
-   inline because the management CSP is script-src 'self'. */
+   source). Keep the server-rendered visibility in sync with changes and
+   any choice restored by the browser. */
 (function () {
     var sel = document.querySelector('select[data-reveals]');
     if (!sel) return;
@@ -736,6 +806,8 @@
         if (drawerClose && drawerClose.closest('[data-console-shell]').classList.contains('is-open')) drawerClose.click();
         window.TrellumConsoleShell.setPageTitle(label);
         if (link && link.matches('.tl-console-nav-link')) document.querySelectorAll('.tl-console-nav-link').forEach(function (node) {
+            // The application area remains selected while switching pages within it.
+            if (node.closest('.tl-console-areas') && !link.closest('.tl-console-areas')) return;
             var active = node === link; node.classList.toggle('active', active);
             if (active) node.setAttribute('aria-current', 'page'); else node.removeAttribute('aria-current');
         });
