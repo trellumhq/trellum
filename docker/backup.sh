@@ -29,20 +29,22 @@ KEEP_DAYS="${BACKUP_KEEP_DAYS:-14}"
 DEST="${BACKUP_DIR:-/backups}"
 REMOTE="${BACKUP_REMOTE_TARGET:-}"
 mkdir -p "$DEST"
+export PGCONNECT_TIMEOUT="${PGCONNECT_TIMEOUT:-10}"
 
 # Written after every attempt, success or failure, so "the backup container
 # died three weeks ago" is visible rather than inferred from an absence.
 write_status() {
-    cat > "$DEST/status.json" <<EOF
+    cat > "$DEST/.status.tmp" <<EOF
 {
   "last_attempt_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
   "last_success_at": ${1:-null},
   "ok": ${2:-false},
   "detail": "${3:-}",
   "keep_days": ${KEEP_DAYS},
-  "off_host_copy": $([ -n "$REMOTE" ] && echo true || echo false)
+  "off_host_copy": ${4:-false}
 }
 EOF
+    mv "$DEST/.status.tmp" "$DEST/status.json"
 }
 
 LAST_SUCCESS=null
@@ -57,50 +59,79 @@ if [ -z "$REMOTE" ]; then
     echo "[backup]          rsync/ssh target you control."
 fi
 
+archive_uploads() {
+    area="$1"
+    shift
+    if [ -d "/data/$area" ]; then
+        source=/data
+    else
+        # A fresh install can lack either directory. Still produce a
+        # restorable archive without writing to the read-only data volume.
+        source="$STAGE/empty"
+        mkdir -p "$source/$area" || return 1
+    fi
+    tar -czf "$STAGE/$area-$STAMP.tar.gz" "$@" -C "$source" "$area"
+}
+
+valid_ssh_target() {
+    # Never point a deleting mirror at a local path, a home directory or /.
+    case "${REMOTE%/}/" in
+        */../*|*/./*|*//*|*[[:cntrl:]]*) return 1 ;;
+    esac
+    printf '%s\n' "$REMOTE" | grep -Eq '^([[:alnum:]_][[:alnum:]_.-]*@)?([[:alnum:]_][[:alnum:]_.-]*|\[[[:xdigit:]:]+\]):/[^/]'
+}
+
 while true; do
     STAMP="$(date +%Y%m%d-%H%M)"
     echo "[backup] $STAMP starting"
-    DUMP="$DEST/db-$STAMP.dump"
-
-    if ! pg_dump "$DATABASE_URL" --format=custom --file="$DUMP"; then
-        echo "[backup] $STAMP FAILED: pg_dump errored"
-        write_status "$LAST_SUCCESS" false "pg_dump failed"
+    STAGE="$(mktemp -d "$DEST/.pending.XXXXXX")"
+    DUMP="db-$STAMP.dump"
+    failure=""
+    if ! pg_dump "$DATABASE_URL" --format=custom --file="$STAGE/$DUMP"; then
+        failure="pg_dump failed"
+    elif ! pg_restore --list "$STAGE/$DUMP" > /dev/null 2>&1; then
+        failure="dump failed verification"
+    elif ! archive_uploads studios --exclude='*/output/.query_cache' --exclude='*/repo'; then
+        failure="studio archive failed"
+    elif ! archive_uploads orgs; then
+        failure="organization archive failed"
+    elif ! mv "$STAGE"/*.tar.gz "$DEST/" || ! mv "$STAGE/$DUMP" "$DEST/"; then
+        failure="could not publish backup files"
+    fi
+    rm -rf "$STAGE"
+    if [ -n "$failure" ]; then
+        echo "[backup] $STAMP FAILED: $failure"
+        write_status "$LAST_SUCCESS" false "$failure"
         sleep "$INTERVAL"
         continue
     fi
 
-    # The step that turns a file into a backup.
-    if ! pg_restore --list "$DUMP" > /dev/null 2>&1; then
-        echo "[backup] $STAMP FAILED: the dump is not readable; deleting it so it"
-        echo "[backup]         cannot displace a good one during retention."
-        rm -f "$DUMP"
-        write_status "$LAST_SUCCESS" false "dump failed verification"
-        sleep "$INTERVAL"
-        continue
-    fi
-
-    tar -czf "$DEST/studios-$STAMP.tar.gz" \
-        --exclude='*/output/.query_cache' \
-        --exclude='*/repo' \
-        -C /data studios 2>/dev/null || [ ! -d /data/studios ]
-
-    # Org-level uploads are not rebuildable from git either — a report that
-    # reads a shared 200 MB extract has no other copy of it.
-    tar -czf "$DEST/orgs-$STAMP.tar.gz" \
-        -C /data orgs 2>/dev/null || [ ! -d /data/orgs ]
-
+    copied=false
     if [ -n "$REMOTE" ]; then
-        # Best effort: a failed copy must not lose the local backup we just
-        # verified, but it does mean this run is not disaster recovery.
-        if rsync -a --delete "$DEST/" "$REMOTE/" 2>&1; then
-            echo "[backup] $STAMP copied to $REMOTE"
-        else
-            echo "[backup] $STAMP WARNING: copy to $REMOTE failed; the local"
-            echo "[backup]         backup is good but there is no off-host copy."
-            write_status "$LAST_SUCCESS" false "off-host copy to $REMOTE failed"
+        if ! valid_ssh_target; then
+            echo "[backup] Set BACKUP_REMOTE_TARGET to host:/dedicated-directory."
+            write_status "$LAST_SUCCESS" false "invalid SSH backup destination"
             sleep "$INTERVAL"
             continue
         fi
+        if ! command -v rsync >/dev/null || ! command -v ssh >/dev/null; then
+            echo "[backup] Enable docker-compose.backup-remote.yml for SSH copies."
+            write_status "$LAST_SUCCESS" false "off-host copy requires rsync and ssh"
+            sleep "$INTERVAL"
+            continue
+        fi
+        # Excluded files are also protected from deletion on the receiver.
+        digits='[0-9][0-9][0-9][0-9]'
+        stamp_pattern="$digits$digits-$digits"
+        if ! rsync -a --timeout=300 --delete --exclude='*/' \
+            --include="/db-$stamp_pattern.dump" --include="/studios-$stamp_pattern.tar.gz" \
+            --include="/orgs-$stamp_pattern.tar.gz" --exclude='*' -- "$DEST/" "$REMOTE/"; then
+            echo "[backup] $STAMP WARNING: off-host copy failed; keeping the local backup."
+            write_status "$LAST_SUCCESS" false "off-host copy failed"
+            sleep "$INTERVAL"
+            continue
+        fi
+        copied=true
     fi
 
     # Retention runs only after a verified success, so a run of failures can
@@ -109,7 +140,7 @@ while true; do
     find "$DEST" -name '*.tar.gz' -mtime +"$KEEP_DAYS" -delete
 
     LAST_SUCCESS="\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\""
-    write_status "$LAST_SUCCESS" true "verified"
-    echo "[backup] $STAMP done, verified ($(du -h "$DUMP" | cut -f1))"
+    write_status "$LAST_SUCCESS" true "verified" "$copied"
+    echo "[backup] $STAMP done, verified ($(du -h "$DEST/$DUMP" | cut -f1))"
     sleep "$INTERVAL"
 done

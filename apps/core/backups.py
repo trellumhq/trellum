@@ -1,8 +1,7 @@
 """Reading the state of the backup system.
 
 The backup loop (``docker/backup.sh``) writes ``status.json`` after every run.
-This module is the only reader, shared by the ``backups`` health check and
-``manage.py restore_drill``.
+This module reads backup and restore evidence for the ``backups`` health check.
 
 Why the portal cares at all: the bundled database is the supported default
 topology, and it has no replication and no point-in-time recovery. The nightly
@@ -76,9 +75,12 @@ def last_drill() -> tuple[datetime | None, bool]:
         return None, False
     try:
         raw = json.loads(drill_file.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None, False
-    return _parse_stamp(raw.get("last_drill_at")), bool(raw.get("ok"))
+    except (OSError, ValueError) as exc:
+        raise RuntimeError("Cannot read the last restore drill result.") from exc
+    stamp = _parse_stamp(raw.get("last_drill_at")) if isinstance(raw, dict) else None
+    if stamp is None or stamp > datetime.now(timezone.utc):
+        raise RuntimeError("Invalid restore drill timestamp.")
+    return stamp, raw.get("ok") is True
 
 
 def state() -> BackupState:
@@ -102,11 +104,16 @@ def state() -> BackupState:
     except (OSError, ValueError) as exc:
         return BackupState(True, None, False, f"status.json unreadable: {exc}", False, None)
 
+    if not isinstance(raw, dict):
+        return BackupState(True, None, False, "invalid status.json", False, None)
+    success = _parse_stamp(raw.get("last_success_at"))
+    if success and success > datetime.now(timezone.utc):
+        return BackupState(True, None, False, "invalid backup timestamp", False, None)
     return BackupState(
         configured=True,
-        last_success_at=_parse_stamp(raw.get("last_success_at")),
-        ok=bool(raw.get("ok")),
+        last_success_at=success,
+        ok=raw.get("ok") is True,
         detail=str(raw.get("detail") or ""),
-        off_host_copy=bool(raw.get("off_host_copy")),
+        off_host_copy=raw.get("off_host_copy") is True,
         newest_dump=newest_dump(),
     )

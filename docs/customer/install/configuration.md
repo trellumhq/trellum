@@ -340,7 +340,8 @@ See [Backups & restore](/docs/latest/operations/backups-and-restore/).
 
 | Setting | Default | Effect |
 |---|---|---|
-| `BACKUP_REMOTE_TARGET` | — | rsync/ssh target for off-host copies. Without it, backups die with the machine they protect |
+| `BACKUP_REMOTE_TARGET` | — | Dedicated `host:/directory` for the SSH backup overlay. The mirror deletes timestamped Trellum backup files absent at the source. |
+| `BACKUP_SSH_DIR` | — | Read-only SSH identity and verified host keys for `docker-compose.backup-remote.yml` |
 | `BACKUP_KEEP_DAYS` | `14` | How long nightly backups are retained |
 | `BACKUP_MAX_AGE_HOURS` | `36` | How stale the newest verified backup may get before `doctor` goes red |
 

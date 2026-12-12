@@ -1,0 +1,17 @@
+# Optional SSH backup transport. Supply a dedicated key and verified known_hosts.
+services:
+  backup:
+    image: trellum-backup-remote:local
+    build:
+      context: ./docker
+      dockerfile: backup-remote.Dockerfile
+    environment:
+      BACKUP_REMOTE_TARGET: ${BACKUP_REMOTE_TARGET:?set a dedicated rsync destination}
+      RSYNC_RSH: ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10
+    volumes:
+      - type: bind
+        source: ${BACKUP_SSH_DIR:?set the directory with the backup identity and known_hosts}
+        target: /root/.ssh
+        read_only: true
+        bind:
+          create_host_path: false

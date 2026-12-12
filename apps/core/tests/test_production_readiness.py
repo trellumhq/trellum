@@ -117,3 +117,13 @@ class TestProductionReadiness:
         row = _row()
         assert row["ok"] is False
         assert "ALLOWED_HOSTS" in row["detail"]
+
+
+@pytest.mark.parametrize("base", [
+    "http://localhost.example.com", "http://bi.example.com/localhost", "http://localhost@bi.example.com",
+])
+def test_localhost_exception_uses_the_actual_host(production, settings, base):
+    settings.PORTAL_BASE_URL = base
+    row = _row()
+    assert not row["ok"] and "plain HTTP" in row["detail"]
+    assert base not in row["detail"]

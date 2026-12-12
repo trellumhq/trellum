@@ -174,3 +174,11 @@ class TestProductionReadinessUsesBackups:
         row = _row("production readiness")
         assert row["ok"] is True
         assert "supported" in row["detail"]
+
+
+@pytest.mark.parametrize("filename", ["status.json", "drill.json"])
+@pytest.mark.parametrize("invalid", ["[]", "{", '{"ok":"false","last_success_at":"2026-01-01","last_drill_at":"2026-01-01"}', '{"ok":true,"last_success_at":"2999-01-01","last_drill_at":"2999-01-01"}'])
+def test_invalid_backup_evidence_cannot_report_success(backup_dir, filename, invalid):
+    _write_status(backup_dir)
+    (backup_dir / filename).write_text(invalid, encoding="utf-8")
+    assert _row()["ok"] is False
