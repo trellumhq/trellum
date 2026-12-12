@@ -7,6 +7,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- The README now links to video chapters for the report and portal tours and
+  includes walkthroughs of local review, interactive reports, presentations
+  and source access settings.
+
 ## [0.15.5] — 2026-12-10
 
 ### Changed

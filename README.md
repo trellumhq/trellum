@@ -5,8 +5,8 @@
 <h1 align="center">Trellum</h1>
 
 <p align="center">
-  Build interactive reports, explain findings, and present decisions.<br>
-  Build with your coding agent or the self-hosted AI workspace, refine in the browser, review every definition in Git, and share with your team.
+  Build interactive reports your team can verify.<br>
+  Keep calculations in Git, refine charts in the browser, and share findings as articles or slides.
 </p>
 
 <p align="center">
@@ -24,29 +24,94 @@
   <img src="https://img.shields.io/badge/license-AGPL--3.0--only-0F766E" alt="AGPL-3.0-only">
 </p>
 
-Trellum turns data from spreadsheets, files, HTTP APIs, and databases into
-reports, written analyses, and slide presentations that people can explore in a
-browser. SQL is optional. Report authors and coding agents use Python to load
-data and compose reports, with definitions kept in ordinary project files.
-Trellum supplies interactive filters, charts, KPI cards, tables, themes,
-exports, validation, and portable HTML output. The source stays readable to
-people, coding agents, and code review tools.
+Trellum is an open-source Python framework for data analysis and reporting.
+Build portable HTML reports from files, spreadsheets, APIs or databases.
+Work directly in Python or bring a coding agent. The optional self-hosted
+portal adds Chat, access controls, scheduled builds, deliveries and alerts.
 
-## Walkthrough: build and refine a report
+[Quick start](#quick-start) · [Try a report](https://trellum.dev/demo/store-health/) · [Self-host the portal](#optional-self-hosted-collaboration)
 
-<!-- Paste uploaded GitHub user-attachment MP4 URL for trellum-desktop-walkthrough-story.mp4 to enable inline video playback in the GitHub README. -->
-<p align="center">
-  <img src="docs/assets/walkthrough-report.png" alt="Trellum AI workspace showing an interactive Q3 Revenue and Fulfilment report draft built from conversation, with filters, KPIs, combo trends, stacked channel breakdowns, and click-to-refine controls">
-  <br>
-  <sub>Interactive report built in a single session and refined visually in the browser (<a href="docs/customer/workflow/working-with-ai-agents.md">coding-agent workflow</a> · <a href="docs/customer/workflow/refine-reports.md">browser refinement guide</a>).</sub>
-</p>
+## Watch Trellum in action
 
-Choose where to build and review your report:
+**Why did late deliveries spike in September?** Follow the investigation
+from a question in Chat to a report, a decision brief and an alert.
 
-1. **In your own coding harness with passive skills (your existing subscription):**
-   Run `trellum setup project` once in an existing repository (or `python -m trellum.init` for a new project). Trellum installs bundled passive skills ([`trellum-analyst`](trellum/skills/trellum-analyst/SKILL.md) and [`trellum-design`](trellum/skills/trellum-design/SKILL.md) into `.agents/skills/` and `.claude/skills/`), project instructions (`AGENTS.md` / `CLAUDE.md`), and hooks. Ask your coding agent (Claude Code, Codex, Cursor, Gemini CLI) for a report: it runs on your existing subscription with no extra API key, executes the build and validation CLI script, and launches an interactive browser review (`python -m trellum review start reports/<slug>`) where you click any chart or section to refine it live while Git records the diff.
-2. **In the self-hosted Portal AI Workspace:**
-   Open Chat to ask about connected sources you have permission to query, or name a published report to ask about its figures. In the Chat pilot, an author can turn a checked PostgreSQL or report-query table into a private draft, open its preview, and edit it. A private snapshot stays in the workspace. [Chat setup, editing and publication](docs/customer/portal/ai-assistant.md)
+[![Play the report walkthrough showing a Q3 fulfilment draft and its regional breakdown](docs/assets/walkthrough-report.png)](https://trellum.dev/static/media/report-walkthrough.mp4)
+
+[▶ Watch the full walkthrough · 2:01](https://trellum.dev/static/media/report-walkthrough.mp4) ·
+[Choose a chapter on the website](https://trellum.dev/#walkthrough)
+
+| Jump to the video | What to look for |
+| --- | --- |
+| [0:00 · Ask in Chat](https://trellum.dev/static/media/report-walkthrough.mp4#t=0) | Compare regions and turn the result into a private draft. |
+| [0:18 · Refine a chart](https://trellum.dev/static/media/report-walkthrough.mp4#t=18) | Select the North bar and ask for a breakdown by channel. |
+| [0:30 · Publish](https://trellum.dev/static/media/report-walkthrough.mp4#t=30) | Review the audience and source before sharing an eligible report. |
+| [0:44 · Present the evidence](https://trellum.dev/static/media/report-walkthrough.mp4#t=44) | Follow the late-delivery finding into a slide deck. |
+| [0:57 · Shared metrics](https://trellum.dev/static/media/report-walkthrough.mp4#t=57) | Inspect definitions and see which reports use each metric. |
+| [1:08 · Annotations](https://trellum.dev/static/media/report-walkthrough.mp4#t=68) | Compare the spike with the carrier change on the calendar. |
+| [1:15 · Email and PDF delivery](https://trellum.dev/static/media/report-walkthrough.mp4#t=75) | Set a schedule and choose recipients. |
+| [1:26 · Operations](https://trellum.dev/static/media/report-walkthrough.mp4#t=86) | Inspect a failed build and its log. |
+| [1:40 · AI alerts](https://trellum.dev/static/media/report-walkthrough.mp4#t=100) | Write a rule in plain language and check the test result. |
+
+### Try three workflows
+
+Expand a walkthrough to watch it here, or download the captioned MP4 for
+playback controls. The examples use synthetic data.
+
+<details>
+<summary><strong>Build locally with a coding agent and review a change</strong> · 0:49</summary>
+
+![CLI setup installs analyst and design skills. Select Revenue in the browser, request Gross revenue, inspect the Python diff, and verify the same value after rebuilding.](docs/assets/videos/local-review.gif)
+
+[Download MP4](docs/assets/videos/local-review.mp4?raw=true) · [Agent setup](docs/customer/workflow/working-with-ai-agents.md) · [Browser review](docs/customer/workflow/refine-reports.md)
+
+The terminal shows excerpts from the demo project. The review sends a
+request about one card. The source change, validation and updated report
+show how to check the result.
+
+</details>
+
+<details>
+<summary><strong>Filter a report, inspect evidence and present a decision</strong> · 0:50</summary>
+
+![Compare device trends in Store Health, change the theme, inspect export options, then follow frozen Northwind funnel evidence from an article into a four-slide presentation.](docs/assets/videos/explore.gif)
+
+[Download MP4](docs/assets/videos/explore.mp4?raw=true) · [Open Store Health](https://trellum.dev/demo/store-health/) · [Read the analysis](https://trellum.dev/demo/checkout-findings/) · [Present the slides](https://trellum.dev/demo/checkout-presentation/)
+
+Store Health’s daily trend follows the device filter. The 28-day comparison
+stays fixed. The Northwind article and slides use a separate September snapshot.
+
+</details>
+
+<details>
+<summary><strong>Control source access and review organization settings</strong> · 0:50</summary>
+
+![Review studio roles, choose eligible users for shared and studio sources, inspect Chat discovery, and find MFA, single sign-on, API key policy and audit history.](docs/assets/videos/access.gif)
+
+[Download MP4](docs/assets/videos/access.mp4?raw=true) · [Roles and groups](docs/customer/portal/access-control.md) · [AI permissions](docs/customer/portal/ai-assistant.md) · [Data sources](docs/customer/portal/connecting-your-data-sources.md)
+
+A shared connection needs both organization approval and a studio grant.
+Making a source discoverable lets people request access. The demo leaves
+the permission changes unsaved.
+
+</details>
+
+### Tour the self-hosted portal
+
+[▶ Watch the portal tour · 3:00](https://trellum.dev/static/media/portal-tour.mp4) ·
+[Browse the screens at your own pace](https://trellum.dev/tour/)
+
+This earlier tour uses the Nova Play demo. Some labels have changed since
+v0.10.1. The setup screens illustrate the controls with external sharing
+and the assistant disabled.
+
+| Area | Video chapters |
+| --- | --- |
+| Reports and sources | [0:00 Library](https://trellum.dev/static/media/portal-tour.mp4#t=0) · [0:10 SQLite and CSV](https://trellum.dev/static/media/portal-tour.mp4#t=10) · [0:24 Player overview](https://trellum.dev/static/media/portal-tour.mp4#t=24) |
+| Project files | [0:40 Metric versions](https://trellum.dev/static/media/portal-tour.mp4#t=40) · [0:52 Git repository](https://trellum.dev/static/media/portal-tour.mp4#t=52) · [1:06 Events](https://trellum.dev/static/media/portal-tour.mp4#t=66) |
+| Team workflows | [1:18 Experiments](https://trellum.dev/static/media/portal-tour.mp4#t=78) · [1:30 Schedules and builds](https://trellum.dev/static/media/portal-tour.mp4#t=90) · [1:42 Share links](https://trellum.dev/static/media/portal-tour.mp4#t=102) |
+| Usage and queries | [1:54 Report analytics](https://trellum.dev/static/media/portal-tour.mp4#t=114) · [2:04 Live queries](https://trellum.dev/static/media/portal-tour.mp4#t=124) |
+| Monitoring and reading | [2:14 Alert rules](https://trellum.dev/static/media/portal-tour.mp4#t=134) · [2:28 Assistant setup](https://trellum.dev/static/media/portal-tour.mp4#t=148) · [2:42 Store Health](https://trellum.dev/static/media/portal-tour.mp4#t=162) |
 
 ## Explore reports on desktop and mobile
 
@@ -66,9 +131,8 @@ tables in the [report demos](https://trellum.dev/demo/).
 
 ## Explain findings and present decisions with an analysis
 
-<!-- Paste uploaded GitHub user-attachment MP4 URLs for trellum-portal-analysis-capture-and-build.mp4 and trellum-portal-analysis-all-entry-flows.mp4 here for inline video playback. -->
 <p align="center">
-  <img src="docs/assets/walkthrough-analysis.png" alt="Trellum presentation draft generated from captured report evidence, showing frozen source provenance, navigation slides, and Present mode controls">
+  <a href="https://trellum.dev/static/media/report-walkthrough.mp4#t=44"><img src="docs/assets/walkthrough-analysis.png" alt="Trellum presentation draft generated from captured report evidence, showing frozen source provenance, navigation slides, and Present mode controls"></a>
   <br>
   <sub>Multi-slide decision presentation authored from frozen report captures with full source provenance (<a href="docs/customer/workflow/published-analyses.md">published analyses guide</a> · <a href="docs/customer/workflow/local-analysis.md">local analysis workspace</a>).</sub>
 </p>
@@ -94,25 +158,6 @@ and choose **Present** to try the synthetic four-slide walkthrough. See its
 [Markdown source](trellum/demo/reports/checkout-findings/),
 [slide YAML](trellum/demo/reports/checkout-presentation/slides.yaml), and
 [the analysis and presentation guide](docs/customer/workflow/published-analyses.md).
-
-## Walkthroughs across the rest of the platform
-
-| Workflow | Coverage | Status &amp; Guide |
-|---|---|---|
-| Build &amp; refine reports (AI Workspace + visual Select) | Query governed data, inspect a private draft, and review edits before sharing eligible work | Recorded (`walkthrough-report.png`) · [Browser refinement](docs/customer/workflow/refine-reports.md) |
-| Analyses &amp; presentations (capture, entry flows &amp; Publish) | **Capture for analysis** → **Send to AI workspace** with context / **Create analysis** / **Attach evidence** → slides &amp; **Present** | Recorded (`walkthrough-analysis.png`) · [Publish an analysis](docs/customer/workflow/published-analyses.md) |
-| Coding harness + passive skills + browser launch | `trellum setup project` passive skills (`trellum-analyst`, `trellum-design`), CLI build script, local browser launch on your own subscription | Guide ready (video queued) · [Working with AI agents](docs/customer/workflow/working-with-ai-agents.md) |
-| Plain-language AI alerts | Natural-language anomaly rules on built reports, scheduled/post-build evaluation, and **Test now** diagnostics | Guide ready (video queued) · [Alerts](docs/customer/portal/alerts.md) |
-| Scheduled email deliveries | Per-report inline summary emails and themed PDF snapshots delivered on cron schedules | Guide ready (video queued) · [Email delivery](docs/customer/portal/email-delivery.md) |
-| Scheduled builds &amp; Operations | Cron schedules, isolated worker runs, validator checks, logs, and build inspection | Guide ready (video queued) · [Operations &amp; monitoring](docs/customer/operations/logs-and-monitoring.md) |
-| Source-level AI data governance | Organization vs. studio sources, user/group visibility, org-admin ceilings, and one-click in-chat access requests | Guide ready (video queued) · [AI assistant](docs/customer/portal/ai-assistant.md) · [Data sources](docs/customer/portal/connecting-your-data-sources.md) |
-| Metrics, Experiments, Annotations &amp; Share links | Shared `metrics.yaml`, CUPED experiment overview, timeline markers, scoped/passworded external links | Interactive tour · [Portal product tour](https://trellum.dev/tour/) |
-
-<p align="center">
-  <a href="https://trellum.dev/tour/"><img src="docs/assets/portal-reports.png" alt="Nova Play report library in the Trellum portal, with successful builds and AI access"></a>
-  <br>
-  <sub>Nova Play's synthetic report library. <a href="https://trellum.dev/tour/">Explore the interactive portal tour</a> or <a href="https://trellum.dev/docs/latest/install/try-it/">try Trellum locally</a>.</sub>
-</p>
 
 ## What Trellum gives you
 
@@ -291,19 +336,21 @@ their normal CI and deployment process to publish them.
 The framework is host-independent and does not import the platform. When a team
 needs more than portable files, the included Docker platform adds:
 
-- **AI Workspace &amp; report/analysis authoring:** Governed natural-language
-  queries across SQL databases, HTTP APIs, and tabular files/sheets, verified
-  inline Trellum charts, private report drafts with visual click-to-refine
-  editing, and Git-reviewed publishing of reports, analyses, and presentations;
+- **[Chat and report authoring](docs/customer/portal/ai-assistant.md).**
+  Viewers can ask about permitted data and published reports. In the Chat
+  pilot, authors can turn eligible PostgreSQL or report-query results into
+  private drafts. Creating and publishing reports requires developer access
+  or higher and the appropriate source permissions.
 - **Source-level AI governance:** Users and permission groups scoped cleanly per
   data source, organization-admin principal ceilings on org sources, one-click
   in-chat access requests, and strict read-only SQL/SSRF/file guards;
 - **Organizations, studios &amp; security:** Roles, MFA, SSO, personal API keys,
   encrypted data-source credentials, and append-only audit logs;
 - **Scheduling, Operations &amp; proactive monitoring:** Git repository
-  publishing, cron builds on isolated workers, build inspection, scheduled email
-  and PDF deliveries, plain-language AI alerts, shared annotations, and scoped
-  external share links.
+  publishing, cron builds on isolated workers, [build inspection](docs/customer/operations/logs-and-monitoring.md),
+  [email and PDF deliveries](docs/customer/portal/email-delivery.md),
+  [AI alerts](docs/customer/portal/alerts.md), shared annotations and
+  [external share links](docs/customer/portal/share-links.md).
 
 The portal, coordinator, and runners can run as separate services. Across
 servers, they use the same PostgreSQL database, and web, coordinator, and runner services
