@@ -22,7 +22,11 @@ def _row(label="backups"):
 
 def _write_status(directory, *, ok=True, age_hours=1.0, off_host=False, detail="verified"):
     when = datetime.now(timezone.utc) - timedelta(hours=age_hours)
+    stamp = when.strftime("%Y%m%d-%H%M")
+    for name in (f"db-{stamp}.dump", f"studios-{stamp}.tar.gz", f"orgs-{stamp}.tar.gz"):
+        (directory / name).write_bytes(b"fixture")
     (directory / "status.json").write_text(json.dumps({
+        "backup_stamp": stamp,
         "last_attempt_at": when.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "last_success_at": when.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "ok": ok,
@@ -46,6 +50,30 @@ class TestBackupsCheck:
         row = _row()
         assert row["ok"] is True
         assert "verified 2h ago" in row["detail"]
+
+    @pytest.mark.parametrize("pattern", ["db-*.dump", "studios-*.tar.gz", "orgs-*.tar.gz"])
+    @pytest.mark.parametrize("damage", ["missing", "empty", "symlink"])
+    def test_exact_backup_set_must_be_present(self, backup_dir, pattern, damage):
+        _write_status(backup_dir)
+        path, = backup_dir.glob(pattern)
+        other = backup_dir / "db-20000101-0000.dump"
+        other.write_bytes(b"older")
+        path.unlink()
+        if damage == "empty":
+            path.touch()
+        elif damage == "symlink":
+            path.symlink_to(other)
+        row = _row()
+        assert row["ok"] is False
+        assert "incomplete" in row["detail"]
+
+    @pytest.mark.heavy
+    def test_named_set_does_not_scan_history(self, backup_dir, monkeypatch):
+        _write_status(backup_dir)
+        for i in range(500):
+            (backup_dir / f"db-20000101-{i:04d}.dump").touch()
+        monkeypatch.setattr("apps.core.backups.newest_dump", lambda: pytest.fail("scanned history"))
+        assert _row()["ok"] is True
 
     def test_missing_directory_fails(self, tmp_path, settings):
         settings.BACKUP_DIR = tmp_path / "nope"
@@ -174,6 +202,11 @@ class TestProductionReadinessUsesBackups:
         row = _row("production readiness")
         assert row["ok"] is True
         assert "supported" in row["detail"]
+
+    def test_bundled_db_lost_its_dump(self, backup_dir):
+        _write_status(backup_dir)
+        next(backup_dir.glob("db-*.dump")).unlink()
+        assert _row("production readiness")["ok"] is False
 
 
 @pytest.mark.parametrize("filename", ["status.json", "drill.json"])

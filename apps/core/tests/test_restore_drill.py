@@ -85,6 +85,10 @@ for arg in "$@"; do case "$arg" in --file=*) echo new > "${arg#--file=}";; esac;
     assert result.returncode == 42, result.stderr
     status = json.loads((dest / "status.json").read_text())
     assert status["ok"] == status["off_host_copy"] == (not failure)
+    if failure:
+        assert status["backup_stamp"] is None
+    else:
+        assert (dest / f"db-{status['backup_stamp']}.dump").read_text().strip() == "new"
     assert previous.read_bytes() == b"previous"
     assert (dest / "called").exists() == (failure in ("", "mirror"))
     assert len(list(dest.glob("db-*.dump"))) == (2 if failure in ("", "mirror", "invalid") else 1)

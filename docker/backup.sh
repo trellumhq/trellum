@@ -34,10 +34,13 @@ export PGCONNECT_TIMEOUT="${PGCONNECT_TIMEOUT:-10}"
 # Written after every attempt, success or failure, so "the backup container
 # died three weeks ago" is visible rather than inferred from an absence.
 write_status() {
+    backup_stamp=null
+    if [ "${2:-false}" = true ]; then backup_stamp="\"$STAMP\""; fi
     cat > "$DEST/.status.tmp" <<EOF
 {
   "last_attempt_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
   "last_success_at": ${1:-null},
+  "backup_stamp": $backup_stamp,
   "ok": ${2:-false},
   "detail": "${3:-}",
   "keep_days": ${KEEP_DAYS},

@@ -88,6 +88,11 @@ The `backups` check fails when the newest verified backup is older than
 `BACKUP_MAX_AGE_HOURS` (default 36). That is the alert that catches a backup
 service which died six weeks ago — otherwise discovered by needing it.
 
+The check also verifies that the dump and both upload archives named by
+the successful run exist as nonempty regular files. For older status files
+without a backup stamp, it checks the set matching the newest dump. A
+presence check cannot establish that the contents will restore correctly.
+
 It also fails if the bundled database is in use and **no** verified backup
 exists at all. The bundled database is a supported way to run; running it with
 nothing to restore from is not.
