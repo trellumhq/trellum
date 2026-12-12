@@ -1,0 +1,741 @@
+(() => {
+  'use strict';
+  const $ = (s) => document.querySelector(s),
+    all = (s) => [...document.querySelectorAll(s)];
+  const icon = (id) => '<svg class="icon" aria-hidden="true"><use href="#' + id + '"/></svg>';
+  function fabric(node, n) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const add = (parent, tag, attrs) => {
+      const a = document.createElementNS(ns, tag);
+      for (const k in attrs) a.setAttribute(k, attrs[k]);
+      parent.append(a);
+      return a;
+    };
+    const svg = add(node, 'svg', { viewBox: '0 0 1600 720', preserveAspectRatio: 'none' }),
+      defs = add(svg, 'defs', {});
+    for (let side = 0; side < 2; side++) {
+      const color = side ? '#a493ff' : '#37ddc2',
+        id = 'edge' + n + side;
+      const g = add(defs, 'linearGradient', { id, x1: 0, x2: 1 });
+      for (const [offset, strength] of [
+        [0, 0.95],
+        [0.34, 0.73],
+        [0.7, 0.25],
+        [1, 0],
+      ])
+        add(g, 'stop', { offset, 'stop-color': color, 'stop-opacity': strength });
+      const group = add(svg, 'g', { transform: side ? 'translate(1600 0) scale(-1 1)' : '' });
+      for (let i = 0; i < 38; i++) {
+        const k = i / 37,
+          a = side ? 0 : 1;
+        let d =
+          'M-10 ' +
+          (138 + 250 * k + a * 90) +
+          ' C 115 ' +
+          (350 - 135 * k + a * 22) +
+          ' 198 ' +
+          (178 + 162 * k + a * 21) +
+          ' 350 ' +
+          (327 + 42 * k) +
+          ' S 586 ' +
+          (372 + k * 105) +
+          ' 717 382';
+        const path = add(group, 'path', {
+          d,
+          fill: 'none',
+          stroke: 'url(#' + id + ')',
+          'stroke-width': i % 9 === 1 ? 1.15 : 0.72,
+          'stroke-opacity': 0.26 + 0.26 * Math.cos(i * 0.17),
+          'vector-effect': 'non-scaling-stroke',
+        });
+        for (let j = 0; j < 3; j++) {
+          const p = path.getPointAtLength(8 + ((71 * i + 97 * j) % 304));
+          if ((i + j) % 3 === 1)
+            add(group, 'circle', {
+              cx: p.x,
+              cy: p.y,
+              r: i % 6 === 1 ? 2.45 : 1.55,
+              fill: color,
+              opacity: 0.8 - p.x / 460,
+            });
+        }
+      }
+    }
+  }
+  all('.fabric').forEach(fabric);
+  const toggle = $('#nav-toggle');
+  function closeNav() {
+    $('#site-nav').classList.remove('open');
+    toggle.setAttribute('aria-expanded', 'false');
+  }
+  all('nav a').forEach((a) => a.addEventListener('click', closeNav));
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && toggle.getAttribute('aria-expanded') === 'true') {
+      closeNav();
+      toggle.focus();
+    }
+  });
+
+  function press(selector, button) {
+    all(selector).forEach((b) => b.setAttribute('aria-pressed', String(b === button)));
+  }
+  const dialog = $('#viewer'),
+    video = $('#walkthrough-video'),
+    big = $('#big');
+  const crop = $('#zoomBox');
+  let focusPoint = [0.5, 0.5];
+  function sizeImage(on) {
+    crop.classList.toggle('enlarged', on);
+    $('#zoom').textContent = on ? 'Fit' : 'Zoom';
+    $('#zoom').setAttribute('aria-pressed', String(on));
+    big.style.width =
+      on && !$('#flip').hidden ? Math.min(2880, Math.max(1200, crop.clientWidth * 4.25)) + 'px' : '';
+    if (!on) return;
+    const src = big.src;
+    big
+      .decode()
+      .then(() => {
+        if (!crop.classList.contains('enlarged') || src !== big.src) return;
+        crop.scrollLeft = big.offsetWidth * focusPoint[0] - crop.clientWidth / 2;
+        crop.scrollTop = big.offsetHeight * focusPoint[1] - crop.clientHeight / 2;
+      })
+      .catch(() => {});
+  }
+  $('#zoom').onclick = big.onclick = () => sizeImage(!crop.classList.contains('enlarged'));
+  function modal(title, url, review = false) {
+    $('#modalHeading').textContent = title;
+    $('#separate').href = url;
+
+    $('#flip').hidden = !review;
+    video.pause();
+    big.hidden = false;
+    if (!dialog.open) dialog.showModal();
+    sizeImage(false);
+  }
+  function reportView(next, maintain) {
+    const keep = maintain && crop.classList.contains('enlarged');
+
+    focusPoint = next ? [0.86, 0.34] : [0.681, 0.51];
+    const url = media + 'report-review-' + (next ? 'after' : 'before') + '.png';
+    big.src = url;
+    big.alt = next
+      ? 'The rebuilt chart with Partner and Direct orders.'
+      : 'The request attached to the North bar.';
+    modal(next ? 'Revised report' : 'Review request', url, true);
+    press('#flip button', all('#flip button')[Number(next)]);
+    if (keep) sizeImage(true);
+  }
+  all('#flip button').forEach((b, i) => (b.onclick = () => reportView(!!i, true)));
+  $('.shot').onclick = () => {
+    const el = $('#featureImg');
+    focusPoint = examples[Number($('.shot').dataset.pick)].point;
+    big.src = el.src;
+    big.alt = el.alt;
+    modal($('.features [aria-pressed=true]').textContent, el.dataset.url);
+  };
+  $('#dismiss').onclick = () => dialog.close();
+  dialog.onclose = () => video.pause();
+  dialog.onclick = (e) => {
+    if (e.target === dialog && e.clientX !== 0) {
+      const box = dialog.getBoundingClientRect();
+      if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom)
+        dialog.close();
+    }
+  };
+  const media = '/static/media/';
+  const movie = media + 'report-walkthrough';
+  const player = $('#cinema'),
+    scenes = $('#scenes'),
+    cover = $('#cover');
+  const dashboard = video.poster;
+  const frames = [
+    'chat',
+    'review',
+    'publish',
+    'analyses',
+    'metrics',
+    'annotations',
+    'deliveries',
+    'operations',
+    'alerts',
+  ].map((name) => media + 'home/chapter-' + name + '.jpg');
+  const films = [
+    {
+      title: 'Product tour',
+      duration: '2:01',
+      url: movie + '.mp4',
+      chapters: [
+        [0, 'AI chat'],
+        [18, 'Refine live'],
+        [30, 'Publish'],
+        [44, 'Analyses'],
+        [57, 'Metrics'],
+        [68, 'Annotations'],
+        [75, 'Deliveries'],
+        [86, 'Operations'],
+        [100, 'AI alerts'],
+      ],
+    },
+    {
+      title: 'Portal tour',
+      duration: '3:00',
+      url: media + 'portal-tour.mp4',
+      chapters: [
+        [0, 'Library', 'overview'],
+        [10, 'Sources', 'datasources'],
+        [24, 'Reports', 'player-report'],
+        [40, 'Metrics', 'metrics'],
+        [52, 'Git', 'repository'],
+        [66, 'Events', 'annotations'],
+        [78, 'Experiments', 'experiments'],
+        [90, 'Builds', 'operations'],
+        [102, 'Sharing', 'sharing'],
+        [114, 'Analytics', 'analytics'],
+        [124, 'Live queries', 'live-queries'],
+        [134, 'Alerts', 'alerts'],
+        [148, 'Assistant', 'assistant'],
+        [162, 'Store Health', 'store-health-dark'],
+      ],
+    },
+  ];
+  const portalFrame = (slug) =>
+    media + 'tour/' + (slug === 'store-health-dark' ? '' : 'portal-') + slug + '.png';
+  let tour = -1,
+    active = -1;
+  const captions = [
+    [
+      'Ask Trellum Chat a question about late deliveries.',
+      'Select a chart and ask for a breakdown by channel.',
+      'Publish a reviewed report to the portal.',
+      'Save the evidence behind a finding.',
+      'Trace a shared metric to the reports that use it.',
+      'See releases and campaigns alongside the numbers.',
+      'Schedule a report for delivery by email.',
+      'Inspect a report build and its schedule.',
+      'Describe a change you want to hear about.',
+    ],
+    [
+      'Browse the reports available to your team.',
+      'Connect a database and a file to a studio.',
+      'Explore revenue and retention in a report.',
+      'Share metric definitions across reports.',
+      'Connect a Git repository for publishing.',
+      'See product events on the calendar.',
+      'Inspect experiments and their results.',
+      'Check scheduled builds and validation.',
+      'Explore sharing settings for a report.',
+      'See which reports people open.',
+      'Review live query limits.',
+      'Draft an alert for a drop in retention.',
+      'Explore the optional assistant settings.',
+      'Explore the Store Health retail report.',
+    ],
+  ];
+  function setPoster() {
+    video.poster = tour ? portalFrame('player-report') : dashboard;
+  }
+  function revealScene() {
+    if (active < 0) return;
+    const box = scenes.getBoundingClientRect(),
+      r = scenes.children[active].getBoundingClientRect();
+    if (r.right > box.right || r.left < box.left) scenes.scrollLeft += r.left - box.left - 9;
+    if (r.bottom > box.bottom || r.top < box.top) scenes.scrollTop += r.top - box.top - 5;
+  }
+  function mark(t) {
+    const list = films[tour].chapters;
+    const index = list.findLastIndex(([sec]) => t >= sec - 0.02);
+    if (index < 0 || index === active) return;
+    active = index;
+    [...scenes.children].forEach((b, i) => b.setAttribute('aria-current', String(i === index)));
+    $('#position').textContent =
+      String(index + 1).padStart(2, '0') + ' / ' + String(list.length).padStart(2, '0');
+    $('#topic').textContent = captions[tour][index];
+    revealScene();
+  }
+  // Keep ordinary screens on the smaller file. Fullscreen needs the highest resolution.
+  function productSource() {
+    const width = video.getBoundingClientRect().width * (window.devicePixelRatio || 1);
+    const full = document.fullscreenElement === video || video.webkitDisplayingFullscreen;
+    const suffix = full || width > 2100 ? '-2560' : width > 1720 ? '-1920' : width > 1360 ? '-1600' : '';
+    return movie + suffix + '.mp4';
+  }
+  function adjustResolution() {
+    if (tour !== 0) return;
+    const src = productSource();
+    if (src === video.getAttribute('src')) return;
+    const time = video.currentTime;
+    const resume = !video.paused;
+    video.src = src;
+    if (time > 0) video.currentTime = time;
+    if (resume)
+      video.play().catch((e) => {
+        if (e.name !== 'AbortError') failed();
+      });
+  }
+  document.addEventListener('fullscreenchange', adjustResolution);
+  video.addEventListener('webkitbeginfullscreen', adjustResolution);
+  video.addEventListener('webkitendfullscreen', adjustResolution);
+  window.addEventListener('resize', () => {
+    if (!cover.hidden) adjustResolution();
+  });
+
+  function chooseTour(id) {
+    if (tour === id) return;
+    video.pause();
+    video.controls = false;
+    video.replaceChildren();
+    tour = id;
+    active = -1;
+    const f = films[id];
+    press('[data-tour]', $('[data-tour="' + id + '"]'));
+    player.classList.toggle('portal', Boolean(id));
+    $('#screen').classList.remove('started');
+    $('.notice').hidden = true;
+    cover.hidden = false;
+    cover.setAttribute('aria-label', 'Play the ' + f.title.toLowerCase());
+    $('#cover time').textContent = f.duration;
+    $('#outside').href = f.url;
+    video.setAttribute('aria-label', 'Trellum ' + f.title);
+    setPoster();
+    video.src = id ? f.url : productSource();
+    if (id) {
+      const cc = document.createElement('track');
+      cc.kind = 'captions';
+      cc.label = 'English';
+      cc.srclang = 'en';
+      cc.src = media + 'portal-tour.vtt';
+      video.append(cc);
+    }
+    scenes.replaceChildren();
+    f.chapters.forEach(([s, title, slug], index) => {
+      const b = document.createElement('button'),
+        stamp = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+      b.className = 'scene';
+      b.title = title + ' · ' + stamp;
+      b.setAttribute('aria-label', b.title);
+      b.innerHTML = '<img alt=""><b>' + title + '</b><time>' + stamp + '</time>';
+      b.firstChild.src = slug ? portalFrame(slug) : frames[index];
+      b.onclick = () => playAt(s);
+      b.onkeydown = (e) => {
+        const delta = { ArrowLeft: -1, ArrowUp: -1, ArrowDown: 1, ArrowRight: 1 }[e.key];
+        if (!delta) return;
+        e.preventDefault();
+        scenes.children[(index + delta + f.chapters.length) % f.chapters.length].focus();
+      };
+      scenes.append(b);
+    });
+    $('#count').textContent = f.chapters.length + ' chapters';
+    mark(0);
+  }
+  function failed() {
+    const notice = $('.notice');
+    notice.hidden = false;
+    notice.innerHTML =
+      'Playback is unavailable here. <a target="_blank" rel="noopener" href="' +
+      films[tour].url +
+      '">Open the video directly ↗</a>';
+  }
+  function playAt(sec) {
+    video.currentTime = sec;
+    mark(sec);
+    video.play().catch((e) => {
+      if (e.name !== 'AbortError') failed();
+    });
+  }
+  video.onerror = failed;
+  video.onplay = () => {
+    const first = !cover.hidden;
+    video.controls = true;
+    cover.hidden = true;
+    $('#screen').classList.add('started');
+    $('.notice').hidden = true;
+    const box = $('#screen').getBoundingClientRect();
+    if (first && (box.bottom > innerHeight || box.top < 70))
+      $('#screen').scrollIntoView({ block: 'start' });
+  };
+  video.ontimeupdate = video.onseeked = () => mark(video.currentTime);
+  cover.onclick = () => playAt(0);
+  function jump(direction) {
+    const list = films[tour].chapters;
+    playAt(list[(active + direction + list.length) % list.length][0]);
+  }
+  $('#back').onclick = () => jump(-1);
+  $('#next').onclick = () => jump(1);
+  all('[data-tour]').forEach((b) => (b.onclick = () => chooseTour(Number(b.dataset.tour))));
+  all('[data-film]').forEach(
+    (b) =>
+      (b.onclick = () => {
+        chooseTour(0);
+        playAt(Number(b.dataset.film));
+        player.scrollIntoView({ block: 'start' });
+        video.focus({ preventScroll: true });
+      }),
+  );
+  chooseTour(0);
+  const docs = '/docs/latest/';
+  const paths = [
+    [
+      'Your coding agent',
+      $('#recipe').textContent,
+      $('#pathNote').textContent,
+      'Set up your agent',
+      'workflow/working-with-ai-agents/',
+    ],
+    [
+      'CI · project checkout',
+      '# Build portable assets\npython -m trellum.run reports/store-health --no-serve --portable\n\n# Check the output\npython -m trellum validate output/store-health',
+      'Run in a prepared checkout with Trellum installed and the report sources available. Review the diff before publishing.',
+      'Validate in CI',
+      'workflow/validate-in-ci/',
+    ],
+    [
+      'Chat · example question',
+      'Which region had the most late deliveries in September? Show the counts by channel and include the query so I can check the calculation.',
+      'Try this with an authorized fulfilment source. With authoring access you can turn eligible results into a private draft.',
+      'Configure Chat',
+      'portal/ai-assistant/',
+    ],
+    [
+      'generator.py · example',
+      'from trellum.components import DataSource, FilterBar, LineChart\n\nctx.add_section("Delivery trends", [\n    DataSource("daily", daily),\n    FilterBar("daily", daily, filters=[\n        {"column": "region", "label": "Region"}\n    ]),\n    LineChart(daily, x="day", y="late",\n              title="Late orders", dataset_id="daily"),\n])',
+      'Inside your generator, use a daily DataFrame with day, region and late columns. The filter and chart share the daily dataset.',
+      'Explore components',
+      'framework/capabilities/',
+    ],
+  ];
+  function recipe(el) {
+    const [title, body, note, cta, url] = paths[Number(el.dataset.path)];
+    press('[data-path]', el);
+    $('#pathTitle').textContent = title;
+    $('#recipe').textContent = body;
+    $('#pathNote').textContent = note;
+    $('#pathLink span').textContent = cta;
+    $('#pathLink').href = docs + url;
+  }
+  all('[data-path]').forEach((b) => (b.onclick = () => recipe(b)));
+  recipe($('[data-path]'));
+  let timer;
+  async function copyText(str) {
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(str);
+      copied = true;
+    } catch {
+      const focus = document.activeElement;
+      const area = document.createElement('textarea');
+      area.value = str;
+      area.style.cssText = 'position:fixed;left:0;top:0;opacity:0';
+      document.body.append(area);
+      area.select();
+      try {
+        copied = document.execCommand('copy');
+      } catch {
+        copied = false;
+      } finally {
+        area.remove();
+        focus?.focus({ preventScroll: true });
+      }
+    }
+    clearTimeout(timer);
+    $('#toast').textContent = copied ? 'Copied to clipboard' : 'Select the text to copy it manually';
+    timer = setTimeout(() => ($('#toast').textContent = ''), 1900);
+  }
+  $('.install').onclick = () => copyText($('.install').dataset.copy);
+  $('#copyRecipe').onclick = () => copyText($('#recipe').textContent);
+  const readers = [
+    [
+      'Built-in connection',
+      'from trellum import query\n\nsql = ("SELECT order_id, "\n       "region, channel "\n       "FROM orders")\norders = query("warehouse", sql)',
+      'Start with the orders.',
+      'Use a named database connection and keep credentials out of the report. The query returns a pandas DataFrame.',
+    ],
+    [
+      'Built-in reader',
+      'targets = ctx.read_source(\n    "delivery_targets",\n    sheet_name="Service levels"\n)',
+      'Add the promised delivery times.',
+      'Read a configured Excel workbook in your report generator. Match the service level for each region to the orders.',
+    ],
+    [
+      'Python adapter',
+      'import pandas as pd\n\nevents = pd.json_normalize(\n    carrier_response["deliveries"]\n)',
+      'Bring in actual delivery times.',
+      'Fetch events with your carrier’s API client. Turn its JSON response into rows and match them to orders by ID.',
+    ],
+    [
+      'Custom reader',
+      'import pandas as pd\n\nrows = parse_manifest(document)\nmanifest = pd.DataFrame(rows)',
+      'Use the reader your data needs.',
+      'For a custom file or document, write a parser such as parse_manifest. Extract rows first, then pass the resulting table to your report.',
+    ],
+  ];
+  all('[data-source]').forEach((b, i) => {
+    b.onclick = () => {
+      press('[data-source]', b);
+      const [kind, code, title, body] = readers[i];
+      $('.sourcekind').textContent = kind;
+      $('#reader').textContent = code;
+      $('#readTitle').textContent = title;
+      $('#readBody').textContent = body;
+      all('.stream path').forEach((line, n) => line.classList.toggle('on', i === n || n === 4));
+    };
+    if (!i) b.click();
+  });
+  const reviewSteps = [
+    [
+      'Try the example',
+      'This chart shows regions. Ask your agent for a breakdown by channel.',
+      'Select North',
+    ],
+    [
+      'Reviewer · North / 577',
+      '“Split late deliveries by channel so I can compare Partner and Direct.”',
+      'See the revision',
+    ],
+    [
+      'Rebuilt report · North',
+      'Partners handled 74% of the North’s late deliveries. That gives the team a place to investigate next.',
+      'Start again',
+    ],
+  ];
+  let step = 0;
+  function reviewStep(n) {
+    step = n;
+    $('#investigation').dataset.step = n;
+    const [speaker, message, cta] = reviewSteps[n];
+    $('#speaker').textContent = speaker;
+    $('#message').textContent = message;
+    $('#advance').innerHTML = cta + icon('arrow');
+    $('#measure').innerHTML = n === 2 ? '<i></i>Partner 74% <i></i>Direct 26%' : 'Late orders';
+    if (
+      n > 0 &&
+      ($('#investigation').getBoundingClientRect().bottom > innerHeight ||
+        $('#investigation').getBoundingClientRect().top < 70)
+    )
+      $('#investigation').scrollIntoView({ block: 'center' });
+    $('#north').setAttribute(
+      'aria-label',
+      n === 2
+        ? 'North, Partner 74 percent and Direct 26 percent. Restart example.'
+        : n === 1
+          ? 'Show a breakdown by channel'
+          : 'Select North, 577 late deliveries',
+    );
+    $('#evidence span').textContent = n === 2 ? 'Revised capture' : 'Original capture';
+  }
+  $('#advance').onclick = $('#north').onclick = () => reviewStep((step + 1) % 3);
+  reviewStep(0);
+  $('#evidence').onclick = () => reportView(step === 2, false);
+  // Frozen September 2026 counts in the Northwind demo analysis.
+  const devices = [
+    [99072, 53407, 8851, 3657, 1782],
+    [44967, 25962, 5994, 3434, 2358],
+  ];
+  const fmt = (n) => n.toLocaleString('en-US');
+  all('[data-device]').forEach((b, i) => {
+    b.onclick = () => {
+      press('[data-device]', b);
+      const totals = devices[i],
+        rate = ((100 * totals[4]) / totals[0]).toFixed(2) + '%';
+      $('#rate').textContent = rate;
+      $('#lost').textContent = fmt(totals[3] - totals[4]);
+      $('#funnelRows').innerHTML = totals
+        .map(
+          (v, k) =>
+            '<div><span>' +
+            ['Sessions', 'Product views', 'Carts', 'Checkout starts', 'Purchases'][k] +
+            '</span><div><i style="width:' +
+            (100 * v) / totals[0] +
+            '%"></i></div><b>' +
+            fmt(v) +
+            '</b></div>',
+        )
+        .join('');
+      $('#math').textContent =
+        fmt(totals[4]) +
+        ' purchases ÷ ' +
+        fmt(totals[0]) +
+        ' sessions = ' +
+        rate +
+        '. Calculate the ratio on the filtered totals to give each session equal weight.';
+    };
+    if (!i) b.click();
+  });
+  $('#calc').onclick = () => {
+    const open = $('#math').hidden;
+    $('#math').hidden = !open;
+    $('#calc').setAttribute('aria-expanded', String(open));
+    $('#calc').innerHTML = (open ? 'Hide' : 'Show') + ' calculation' + icon('arrow');
+  };
+  const joinButton = $('#joinButton');
+  joinButton.onclick = () => {
+    const open = $('#joined').hidden;
+    $('#joined').hidden = !open;
+    joinButton.setAttribute('aria-expanded', String(open));
+    $('#joinButton span').textContent = open ? 'Hide Python' : 'See the join';
+  };
+  const sourceView = $('#showCode');
+  sourceView.onclick = () => {
+    const on = $('#sourcePreview').hidden;
+    $('#sourcePreview').hidden = !on;
+    $('#funnelView').hidden = on;
+    $('#funnel .switch').hidden = on;
+    sourceView.setAttribute('aria-pressed', String(on));
+    sourceView.innerHTML = icon(on ? 'metric' : 'terminal') + (on ? 'View chart' : 'View Python');
+    $('#calc').hidden = on;
+    $('#math').hidden = on || $('#calc').getAttribute('aria-expanded') !== 'true';
+    $('#generatorLink').hidden = !on;
+  };
+
+  const examples = [
+    {
+      glyph: 'metric',
+      label: 'Metrics',
+      slug: 'metrics',
+      caption:
+        'The late delivery rate averaged 8.1% for the period. Compare the September spike with the events marked on the chart.',
+      guide: 'portal/metrics/',
+      headline: 'See when the delivery rate spiked',
+      facts: ['Late delivery rate', '8.1%', 'Metric used in', '2 reports'],
+      point: [0.64, 0.73],
+      tour: 0,
+      start: 57,
+    },
+    {
+      glyph: 'flask',
+      label: 'Experiments',
+      slug: 'experiments',
+      caption: 'Compare active tests, overlapping dates and report-backed results.',
+      guide: 'portal/experiments/',
+      headline: 'Spot overlapping experiments',
+      facts: ['Running', '3 tests', 'Concluded', '1 test'],
+      point: [0.55, 0.46],
+      tour: 1,
+      start: 78,
+    },
+    {
+      glyph: 'time',
+      label: 'Builds & schedules',
+      slug: 'operations',
+      caption: 'Inspect the last build, its validation results and the next scheduled run.',
+      guide: 'operations/logs-and-monitoring/',
+      headline: 'Find the run that timed out',
+      facts: ['Weekly Carrier SLA', 'Failed', 'Success rate', '75%'],
+      point: [0.24, 0.47],
+      tour: 0,
+      start: 86,
+    },
+    {
+      glyph: 'mail',
+      label: 'Email & PDF delivery',
+      slug: 'delivery',
+      caption: 'Choose a timezone and recipients for a recurring summary with an optional PDF.',
+      guide: 'portal/email-delivery/',
+      headline: 'Schedule a PDF for Monday at 08:00',
+      facts: ['Send weekly', 'Mon · 08:00', 'Attach PDF', 'Enabled'],
+      point: [0.58, 0.29],
+      tour: 0,
+      start: 75,
+    },
+    {
+      glyph: 'bell',
+      label: 'AI alerts',
+      slug: 'alerts',
+      caption: 'Describe what should trigger an alert and test it against a built report.',
+      guide: 'portal/alerts/',
+      headline: 'Test the 10% late delivery threshold',
+      facts: ['Alert above', '10%', 'North', '13.7%'],
+      point: [0.29, 0.34],
+      tour: 0,
+      start: 100,
+    },
+    {
+      glyph: 'report',
+      label: 'Report analytics',
+      slug: 'analytics',
+      caption:
+        'Compare views and unique readers by report. This new demo studio has no recorded visits yet.',
+      guide: 'portal/report-analytics/',
+      headline: 'Check who reads each report',
+      facts: ['Last 30 days', '0 reports read', 'Share views', '0'],
+      point: [0.51, 0.44],
+      tour: 1,
+      start: 114,
+    },
+    {
+      glyph: 'terminal',
+      label: 'Live queries',
+      slug: 'live-queries',
+      caption: 'Set limits for reports that request fresh data when a reader opens them.',
+      guide: 'portal/live-queries/',
+      headline: 'Limit requests per user',
+      facts: ['Default limit', '30 / min', 'Scope', 'Per user'],
+      point: [0.36, 0.51],
+      tour: 1,
+      start: 124,
+    },
+    {
+      glyph: 'shield',
+      label: 'Share links',
+      slug: 'sharing',
+      caption:
+        'An administrator can enable external links and require passwords or expiry dates. This demo keeps sharing disabled.',
+      guide: 'portal/share-links/',
+      headline: 'Control who can create public links',
+      facts: ['Public links', 'Disabled', 'Applies to', 'All studios'],
+      point: [0.37, 0.48],
+      tour: 1,
+      start: 102,
+    },
+    {
+      glyph: 'stack',
+      label: 'Annotations',
+      slug: 'annotations',
+      caption: 'Define events in Git and display them in the calendar and on report charts.',
+      guide: 'portal/annotations-calendar/',
+      headline: 'Trace a launch on the calendar',
+      facts: ['Campaigns', '2', 'Releases', '4'],
+      point: [0.59, 0.48],
+      tour: 0,
+      start: 68,
+    },
+  ];
+
+  examples.forEach(({ glyph, label, slug, caption, guide, headline, facts, tour, start }, i) => {
+    const b = document.createElement('button');
+    b.innerHTML = icon(glyph) + label + icon('arrow');
+    b.onclick = () => {
+      press('.features button', b);
+      const el = $('#featureImg');
+      el.src = tour ? portalFrame(slug) : media + 'home/' + slug + '.jpg';
+      el.alt = headline + ' in the ' + (tour ? 'Nova Play' : 'Bramble Goods') + ' demo';
+      $('#featureFocus b').textContent = headline;
+      $('#featureFocus .mono').textContent =
+        String(i + 1).padStart(2, '0') + ' / ' + String(examples.length).padStart(2, '0');
+      $('.shot').dataset.pick = i;
+      const [a, x, c, y] = facts;
+      $('#lens').innerHTML =
+        '<div><small>' +
+        a +
+        '</small><b>' +
+        x +
+        '</b></div><div><small>' +
+        c +
+        '</small><b>' +
+        y +
+        '</b></div>';
+      $('#featureCaption').textContent = caption;
+      el.dataset.url = el.src;
+      $('#featureClip span').textContent =
+        'Watch at ' + Math.floor(start / 60) + ':' + String(start % 60).padStart(2, '0');
+      $('#featureClip').onclick = () => {
+        chooseTour(tour);
+        playAt(start);
+        player.scrollIntoView({ block: 'start' });
+        video.focus({ preventScroll: true });
+      };
+      $('#featureLink').href = docs + guide;
+    };
+    $('.features').append(b);
+    if (i === 0) b.click();
+  });
+})();

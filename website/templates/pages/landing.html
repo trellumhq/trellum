@@ -1,606 +1,837 @@
 {% extends "base.html" %}
-
-{% comment %}Product landing page: slimmer AI data studio hero, interactive walkthrough video, 3-way workflow switcher, portal features, security, and 30s quickstart.{% endcomment %}
+{% load static %}
 
 {% block title %}{{ BRAND }}: Build data reports with AI, keep everything in Git{% endblock %}
 {% block description %}Build interactive reports, slide decks, scheduled emails, and alerts from any data source with AI. Review everything in Git and self-host it free on your own servers.{% endblock %}
 
-{% block content %}
+{% block styles %}
+<link rel="stylesheet" href="{% static 'home.css' %}?v={{ ASSET_V }}">
+{% endblock %}
+{% block body_attributes %} id="page"{% endblock %}
 
-<header class="hb">
-  <div class="rail rail-hero">
-
-    <div class="hb-hero hb-hero-slim">
-      <div class="hb-eyebrow">
-        <span class="pill-vio">Open-source BI</span>
-        <span class="sep">·</span>
-        <span class="pill-teal">Free &amp; open source</span>
-        <span class="sep">·</span>
-        <span>Self-hosted</span>
-      </div>
-
-      <h1>Your AI data studio, <span class="grad">powered by Git.</span></h1>
-
-      <p class="hb-lead">Build interactive reports with your favorite AI coding tool, a cloud agent, or browser chat. Connect any data source in Python, review changes in Git, and run schedules, deliveries, and alerts <b>free, open-source, and self-hosted</b>.</p>
-
-      <div class="hb-bar">
-        <a class="btn primary" href="/docs/latest/install/try-it/">Self-host free <span class="arr">→</span></a>
-        <a class="btn" href="{{ demo_href }}" rel="noopener">Explore live demos</a>
-        <a class="btn" href="#framework">Start in 30s ↓</a>
-        <div class="pipline inline"><span class="note">Install anywhere:</span> <b>python -m pip install trellum</b></div>
-      </div>
+{% block shell %}
+<svg width="0" height="0" aria-hidden="true" style="position: absolute">
+  <defs>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7" /></symbol>
+    <symbol id="external" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13" /></symbol>
+    <symbol id="copy" viewBox="0 0 24 24">
+      <rect x="8" y="8" width="13" height="13" rx="3" />
+      <path d="M15 5V4a2 2 0 0 0-2-2H5a3 3 0 0 0-3 3v8c0 1.1.9 2 2 2h1" />
+    </symbol>
+    <symbol id="expand" viewBox="0 0 24 24"><path d="M3 9V3h6M3 15v6h6M15 3h6v6M21 15v6h-6" /></symbol>
+    <symbol id="terminal" viewBox="0 0 24 24">
+      <rect x="2" y="3" width="20" height="18" rx="3" />
+      <path d="m6 8 4 4-4 4m7 0h5" />
+    </symbol>
+    <symbol id="branch" viewBox="0 0 24 24">
+      <circle cx="6" cy="5" r="3" />
+      <circle cx="18" cy="6" r="3" />
+      <circle cx="6" cy="19" r="3" />
+      <path d="M6 8v8m12-7c0 5-12 2-12 7" />
+    </symbol>
+    <symbol id="report" viewBox="0 0 24 24">
+      <rect x="2" y="3" width="20" height="18" rx="3" />
+      <path d="M7 16v-3m5 3V8m5 8v-6" />
+    </symbol>
+    <symbol id="time" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </symbol>
+    <symbol id="metric" viewBox="0 0 24 24"><path d="M3 19V5m0 14h18M6 14l4-5 4 3 6-7" /></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="m5 13 5 5L20 6" /></symbol>
+    <symbol id="shield" viewBox="0 0 24 24">
+      <path d="M12 2 3 6v5c0 5 3 9 9 11 6-2 9-6 9-11V6Z" />
+      <path d="m8 12 3 3 5-6" />
+    </symbol>
+    <symbol id="bell" viewBox="0 0 24 24">
+      <path d="M5 10c0-9 14-9 14 0 0 4 1 5 2 7H3c1-2 2-3 2-7M10 21h4" />
+    </symbol>
+    <symbol id="spark" viewBox="0 0 24 24">
+      <path d="M10 3c1 6 3 9 9 10-6 1-8 3-9 9-1-6-3-8-9-9 6-1 8-4 9-10ZM19 2v6m-3-3h6" />
+    </symbol>
+    <symbol id="flask" viewBox="0 0 24 24">
+      <path d="M9 3h6m-5 0v7L4 19c-.5 1 .5 2 2 2h12c1.5 0 2.5-1 2-2l-6-9V3M7 15h10" />
+    </symbol>
+    <symbol id="stack" viewBox="0 0 24 24">
+      <path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5" />
+    </symbol>
+    <symbol id="mail" viewBox="0 0 24 24">
+      <rect x="2" y="4" width="20" height="16" rx="3" />
+      <path d="m3 6 9 7 9-7" />
+    </symbol>
+    <symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" d="M6 4v16l14-8z" /></symbol>
+  </defs>
+</svg>
+<header id="top">
+  <div class="wrap row">
+    <a class="brand" href="/" aria-label="Trellum home">
+      {% include "_lattice.html" %}
+      trellum
+    </a>
+    <nav id="site-nav" aria-label="Main">
+      <a href="#cinema">Tour</a>
+      <a href="#sources">Framework</a>
+      <a href="#features">Portal</a>
+      <a class="wide" href="#governance">Security</a>
+      <a href="#examples">Demos</a>
+      <a href="/docs/latest/">Docs</a>
+      <a class="wide" href="/blog/">Blog</a>
+    </nav>
+    <div class="inline">
+      <button class="iconbutton" id="theme-toggle" aria-label="Switch between light and dark">
+        <svg class="icon" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="4" />
+          <path
+            d="M12 1v2m11 9h-2M12 23v-2M1 12h2M4 4l1.5 1.5m13 13L20 20M4 20l1.5-1.5m13-13L20 4"
+          /></svg>
+        <svg class="icon" viewBox="0 0 24 24"><path d="M21 12A9 9 0 1 1 11 3a7 7 0 0 0 10 9Z" /></svg>
+      </button>
+      <a class="github" href="{{ github_href }}" aria-label="Trellum on GitHub">
+        {% include "_github_mark.html" %}
+        <span>GitHub</span>
+      </a>
+      <a class="btn primary" href="/docs/latest/install/try-it/">
+        Self-host free
+        <svg class="icon arrow" aria-hidden="true"><use href="#arrow"/></svg>
+      </a>
+      <button
+        class="iconbutton"
+        id="nav-toggle"
+        aria-controls="site-nav"
+        aria-expanded="false"
+        aria-label="Menu"
+      >
+        <svg class="icon" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18" /></svg>
+      </button>
     </div>
-
-    <div class="vid-stage vid-hero-max" id="walkthrough">
-      <div class="vid-top">
-        <span class="crumb">{% include "_lattice.html" with size=16 %}Product walkthrough</span>
-        <span>Question → verified report → analyses, metrics, annotations, deliveries &amp; AI alerts</span>
-        <span class="vid-meta" id="vid-meta">2:01 · 1280×800 capture</span>
-      </div>
-      <div class="vid-frame">
-        <video id="walkthrough-video" playsinline preload="none" poster="/static/media/report-walkthrough-poster.png" width="1280" height="800" data-duration="2:01" data-src-1280="/static/media/report-walkthrough.mp4" data-src-1600="/static/media/report-walkthrough-1600.mp4" data-src-1920="/static/media/report-walkthrough-1920.mp4" data-src-2560="/static/media/report-walkthrough-2560.mp4" data-poster-1280="/static/media/report-walkthrough-poster.png" data-poster-2560="/static/media/report-walkthrough-poster-2560.png">
-          <source src="/static/media/report-walkthrough.mp4" type="video/mp4">
-        </video>
-        <button type="button" class="vid-play" id="vid-play-btn" aria-label="Play product walkthrough video">
-          <span>▶</span> Watch walkthrough · 2:01
-        </button>
-      </div>
-      <div class="vid-chapters" role="tablist" aria-label="Walkthrough chapters">
-        <button type="button" class="vid-chap on" role="tab" aria-selected="true" aria-controls="walkthrough-video" tabindex="0" data-seek="0"><b>0:00</b><span>1. AI chat</span></button>
-        <button type="button" class="vid-chap" role="tab" aria-selected="false" aria-controls="walkthrough-video" tabindex="-1" data-seek="18"><b>0:18</b><span>2. Refine live</span></button>
-        <button type="button" class="vid-chap" role="tab" aria-selected="false" aria-controls="walkthrough-video" tabindex="-1" data-seek="30"><b>0:30</b><span>3. Publish</span></button>
-        <button type="button" class="vid-chap" role="tab" aria-selected="false" aria-controls="walkthrough-video" tabindex="-1" data-seek="44"><b>0:44</b><span>4. Analyses</span></button>
-        <button type="button" class="vid-chap" role="tab" aria-selected="false" aria-controls="walkthrough-video" tabindex="-1" data-seek="57"><b>0:57</b><span>5. Metrics</span></button>
-        <button type="button" class="vid-chap" role="tab" aria-selected="false" aria-controls="walkthrough-video" tabindex="-1" data-seek="68"><b>1:08</b><span>6. Annotations</span></button>
-        <button type="button" class="vid-chap" role="tab" aria-selected="false" aria-controls="walkthrough-video" tabindex="-1" data-seek="75"><b>1:15</b><span>7. Deliveries</span></button>
-        <button type="button" class="vid-chap" role="tab" aria-selected="false" aria-controls="walkthrough-video" tabindex="-1" data-seek="86"><b>1:26</b><span>8. Operations</span></button>
-        <button type="button" class="vid-chap" role="tab" aria-selected="false" aria-controls="walkthrough-video" tabindex="-1" data-seek="100"><b>1:40</b><span>9. AI alerts</span></button>
-      </div>
-      <div class="cs-cap">
-        <span>Recorded on a real self-hosted Trellum portal. Pick a chapter to jump ahead, or open fullscreen for crisp 2560×1600.</span>
-        <span><a href="/docs/latest/install/try-it/">Self-host locally →</a></span>
-      </div>
-    </div>
-
   </div>
 </header>
+{% endblock %}
 
-{% comment %}Section 1: 3-Way Authoring Workflow Switcher.{% endcomment %}
-<section class="sect" id="git-flow">
-  <div class="rail">
-    <div class="kick">Work your way · Powered by Git</div>
-    <h2>Build anywhere. Review in Git. Share in the Portal.</h2>
-    <p class="lead">Your reports stay as plain files in your own repo, never locked inside a cloud tool. Pick how you want to work and the Portal builds and serves the rest.</p>
-
-    <div class="flow-tabs" role="tablist" aria-label="Authoring workflow selector">
-      <button type="button" class="flow-tab on" role="tab" aria-selected="true" data-flow="local">1 · Local coding tool</button>
-      <button type="button" class="flow-tab" role="tab" aria-selected="false" data-flow="cloud">2 · Cloud agent or CI</button>
-      <button type="button" class="flow-tab" role="tab" aria-selected="false" data-flow="portal">3 · Browser AI workspace</button>
-    </div>
-
-    <div class="flow-pipeline" id="flow-pipeline">
-      <div class="flow-node">
-        <span class="fn-k">01 · Start anywhere</span>
-        <b id="fn-1-t">Claude Code, Codex, Cursor, or Gemini CLI</b>
-        <p id="fn-1-p">Use the AI coding subscription you already pay for. No extra API keys needed.</p>
-        <code id="fn-1-c">trellum setup project</code>
+{% block content %}
+<section class="hero" id="walkthrough">
+  <div class="fabric" aria-hidden="true"></div>
+  <div class="opening">
+    <div class="intro">
+      <div class="eyebrow">
+        Open source
+        <i></i>
+        Python framework
       </div>
-      <div class="flow-arr" aria-hidden="true">→</div>
-      <div class="flow-node">
-        <span class="fn-k">02 · Build &amp; preview</span>
-        <b id="fn-2-t">Python + any data source + live review</b>
-        <p id="fn-2-p">Pull data from databases, APIs, spreadsheets, or files in Python. Check charts live and click anything to tweak it.</p>
-        <code id="fn-2-c">trellum review start reports/sales</code>
-      </div>
-      <div class="flow-arr" aria-hidden="true">→</div>
-      <div class="flow-node">
-        <span class="fn-k">03 · Review in Git</span>
-        <b id="fn-3-t">Clean pull request or commit</b>
-        <p id="fn-3-p">Every calculation, metric definition, and chart snapshot is a normal file your team can review and version.</p>
-        <code id="fn-3-c">git push origin main</code>
-      </div>
-      <div class="flow-arr" aria-hidden="true">→</div>
-      <div class="flow-node hi">
-        <span class="fn-k">04 · Share in Portal</span>
-        <b id="fn-4-t">Live for your whole team</b>
-        <p id="fn-4-p">Your self-hosted Portal handles scheduled refreshes, build logs, email and PDF delivery, alerts, and permissions.</p>
-        <code id="fn-4-c">Review what ships → Publish</code>
+      <h1>
+        From question to
+        <span>published report.</span>
+      </h1>
+      <p>
+        Write Python or ask your AI agent. Trellum builds interactive HTML reports from the code you
+        review in Git.
+      </p>
+      <div class="actions">
+        <a href="{{ demo_href }}" class="btn primary">
+          Explore live demos
+          <svg class="icon arrow" aria-hidden="true"><use href="#arrow"/></svg>
+        </a>
       </div>
     </div>
-
-    <div class="flow-foot">
-      <span>Plain files in your repo: <code>reports/*/generator.py</code> · <code>report.yaml</code> · <code>metrics.yaml</code> · <code>events.yaml</code> · <code>slides.yaml</code></span>
-      <a href="/docs/latest/workflow/two-workflows/">Compare workflows in docs →</a>
-    </div>
-  </div>
-</section>
-
-{% comment %}Section 2: Full Operational Portal Suite.{% endcomment %}
-<section class="sect alt show" id="features">
-  <div class="rail">
-    <div class="kick studio">Self-hosted Portal · Everything included</div>
-    <h2>Everything a BI tool does, built around AI and Git.</h2>
-    <p class="lead">Schedule refreshes, check build logs, send email and PDF briefs, watch metrics with AI alerts, and share findings with your team.</p>
-
-    <div class="fgrid">
-      <div class="ft">
-        <h3>Review what ships &amp; Operations</h3>
-        <p>Review what ships before publishing, refresh reports on a schedule, and watch live build logs in one place.</p>
-        <div class="pchip">
-          <div class="ps-clock"><span class="ps-face"><span class="ps-hand"></span></span>mon 07:00 · 1.4s · checks passed</div>
-          <span class="ps-upd"><i></i>q3-revenue-fulfilment · healthy ✓</span>
-          <div class="ps-cap left">live terminal &amp; run history</div>
+    <div id="cinema">
+      <div class="movie-top">
+        <div class="films" aria-label="Choose a tour" role="group">
+          <button data-tour="0" aria-pressed="true">
+            <svg class="icon play" aria-hidden="true"><use href="#play"/></svg>
+            Product tour
+            <time>2:01</time>
+          </button>
+          <button data-tour="1" aria-pressed="false">
+            <svg class="icon stack" aria-hidden="true"><use href="#stack"/></svg>
+            Portal tour
+            <time>3:00</time>
+          </button>
         </div>
+        <a
+          id="outside"
+          title="Open video in a new tab"
+          aria-label="Open video in a new tab"
+          target="_blank"
+          rel="noopener"
+          href="/static/media/report-walkthrough.mp4"
+        >
+          <svg class="icon external" aria-hidden="true"><use href="#external"/></svg>
+        </a>
       </div>
-
-      <div class="ft">
-        <h3>Email &amp; PDF deliveries</h3>
-        <p>Send KPI summaries straight to inboxes with full-report PDF attachments on any schedule.</p>
-        <div class="pchip">
-          <div class="ps-row"><i></i>✉ q3-revenue → all-developers<span class="mt">08:30</span></div>
-          <div class="ps-row"><i></i>⎙ board-pack.pdf → exec-team<span class="mt">07:00</span></div>
-          <div class="ps-row"><i></i>✉ churn-cohorts → growth<span class="mt">mon</span></div>
-        </div>
-      </div>
-
-      <div class="ft">
-        <h3>Plain-English AI alerts</h3>
-        <p>Describe what to watch for in plain English, run a test right away, and evaluate rules after every build.</p>
-        <div class="pchip">
-          <span class="ps-code">Rule: <b>“Alert if any region exceeds 10% late”</b></span>
-          <div class="ps-row ps-row-tight"><i></i>Test now · North 13.7% breached<span class="mt">08:00</span></div>
-          <div class="ps-cap left">full run log with supporting numbers</div>
-        </div>
-      </div>
-
-      <div class="ft">
-        <h3>Shared metrics &amp; experiments</h3>
-        <p>Define metrics once in <code>metrics.yaml</code>, inspect live trends and breakdowns for every metric, and track A/B experiments.</p>
-        <div class="pchip">
-          <span class="ps-code">metrics.yaml · <b>gross_revenue</b> v2 · USD</span>
-          <div class="ps-claims"><span><b>q3-fulfilment <i>✓</i></b>uses v2</span><span><b>checkout_v2</b>+4.1% uplift</span></div>
-        </div>
-      </div>
-
-      <div class="ft">
-        <h3>Shared annotations</h3>
-        <p>Log launches, promos, and incidents once in <code>events.yaml</code>. They show by default on every report chart and in one studio calendar.</p>
-        <div class="pchip">
-          <span class="ps-code">events.yaml · <b>studio: shared</b></span>
-          <div class="ps-row"><i class="err"></i>Sep 11 · North carrier cutover<span class="mt">incident</span></div>
-          <div class="ps-row"><i class="vio"></i>Aug 14 · Checkout v2 rollout<span class="mt">release</span></div>
-          <div class="ps-row"><i class="warn"></i>Jul 18 · Summer promo<span class="mt">campaign</span></div>
-          <div class="ps-cap left">shown on every report chart by default</div>
-        </div>
-      </div>
-
-      <div class="ft">
-        <h3>Write-ups, decks &amp; live filters</h3>
-        <p>Share findings as write-ups or arrow-key slide decks, filter live data on the fly, pick from 13+ themes, or connect via <code>/mcp</code>.</p>
-        <div class="pchip">
-          <div class="ps-head"><span class="ps-live"><i></i>LIVE</span> revenue-today <span class="ps-params"><b class="on">all</b><b>EU</b><b>NA</b></span></div>
-          <div class="ps-num">41.2k EUR<small>fresh <span id="tile-age">0</span>s ago</small></div>
-          <svg id="tile-live" viewBox="0 0 300 44" width="100%" height="44" preserveAspectRatio="none" aria-hidden="true"></svg>
-        </div>
-      </div>
-    </div>
-
-    <div class="ana-links">
-      {% if analysis_demo_available %}<a href="{{ demo_href }}checkout-findings/">Read the demo analysis →</a>{% else %}<a href="{{ demo_href }}">Explore demos →</a>{% endif %}
-      <a href="/tour/">Take the 14-slide portal tour →</a>
-      <a href="/docs/latest/portal/organizations-and-studios/">Read portal docs →</a>
-    </div>
-  </div>
-</section>
-
-{% comment %}Section 3: Data Access Control & Self-Hosted Security.{% endcomment %}
-<section class="sect" id="governance">
-  <div class="rail">
-    <div class="kick studio">Access control &amp; security · Self-hosted</div>
-    <h2>Clear data access rules. Full self-hosted control.</h2>
-    <p class="lead">AI stays off until an admin turns it on. Set company-wide access limits, approve data sources per team, require SSO and MFA, and keep every query read-only.</p>
-
-    <div class="gov-layout">
-      <div class="gov-diagram" aria-label="Data access and security model">
-        <div class="gov-tier org">
-          <div class="gov-tier-h"><b>1. Company limits</b><span>Org level</span></div>
-          <p>Org admins decide which people and groups can use each data source. Studios can only narrow from there.</p>
-          <div class="gov-pills">
-            <span class="gov-pill ok">✓ Analytics group</span>
-            <span class="gov-pill ok">✓ Commerce leads</span>
-            <span class="gov-pill">✗ Unapproved users blocked</span>
+      <div class="film-layout">
+        <div class="projection">
+          <div id="screen">
+            <video
+              id="walkthrough-video"
+              width="1280"
+              height="800"
+              playsinline
+              preload="none"
+              aria-label="Trellum product tour"
+              poster="/static/media/home/fulfilment.jpg"
+            ></video>
+            <button id="cover" aria-label="Play the product tour">
+              <span class="watch">
+                <i>
+                  <svg class="icon play" aria-hidden="true"><use href="#play"/></svg>
+                </i>
+                <span id="watchtext">Watch tour</span>
+                <time>2:01</time>
+              </span>
+            </button>
+          </div>
+          <div class="now">
+            <button id="back" aria-label="Previous chapter">
+              <svg class="icon arrow" aria-hidden="true"><use href="#arrow"/></svg>
+            </button>
+            <div class="status-text">
+              <span id="position"></span>
+              <strong id="topic"></strong>
+            </div>
+            <button id="next" aria-label="Next chapter">
+              <svg class="icon arrow" aria-hidden="true"><use href="#arrow"/></svg>
+            </button>
           </div>
         </div>
+        <div id="contents">
+          <div class="index-head">
+            <strong>Jump to a chapter</strong>
+            <span id="count"></span>
+          </div>
+          <div id="scenes" role="group" aria-label="Tour chapters"></div>
+        </div>
+      </div>
+      <p class="notice" hidden></p>
+    </div>
+  </div>
+</section>
 
-        <div class="gov-arrow" aria-hidden="true">↓ teams narrow inside company limits</div>
+<section class="block story" id="sources">
+  <div class="wrap">
+    <div class="tag">
+      <svg class="icon stack" aria-hidden="true"><use href="#stack"/></svg>
+      Data sources
+    </div>
+    <h2>
+      Bring together anything
+      <span class="gradient">Python can read.</span>
+    </h2>
+    <p class="lead">
+      Orders live in your warehouse. Delivery targets sit in a spreadsheet. Your carrier has an API. Join
+      them in Python and build one interactive report.
+    </p>
+    <div class="sourcebox">
+      <div class="connectors" role="group" aria-label="Explore a source">
+        <button data-source="0" aria-pressed="true">
+          <svg class="icon" viewBox="0 0 24 24">
+            <ellipse cx="12" cy="5" rx="8" ry="3" />
+            <path d="M4 5v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0" />
+          </svg>
+          <span>
+            <b>Warehouse</b>
+            <small>PostgreSQL · Snowflake · BigQuery</small>
+          </span>
+        </button>
+        <button data-source="1" aria-pressed="false">
+          <svg class="icon" viewBox="0 0 24 24">
+            <rect x="3" y="3" width="18" height="18" rx="2" />
+            <path d="M3 9h18M3 15h18M9 9v12" />
+          </svg>
+          <span>
+            <b>Files &amp; sheets</b>
+            <small>Excel · CSV · Parquet · Sheets</small>
+          </span>
+        </button>
+        <button data-source="2" aria-pressed="false">
+          <svg class="icon" viewBox="0 0 24 24"><path d="m7 6-5 6 5 6m10-12 5 6-5 6M14 3l-4 18" /></svg>
+          <span>
+            <b>APIs &amp; SDKs</b>
+            <small>Carrier events · Internal tools</small>
+          </span>
+        </button>
+        <button data-source="3" aria-pressed="false">
+          <svg class="icon terminal" aria-hidden="true"><use href="#terminal"/></svg>
+          <span>
+            <b>Custom Python</b>
+            <small>Readers · Parsers · DataFrames</small>
+          </span>
+        </button>
+      </div>
+      <div class="stream" aria-hidden="true">
+        <svg viewBox="0 0 200 300" preserveAspectRatio="none">
+          <defs>
+            <linearGradient id="wire">
+              <stop />
+              <stop offset="1" />
+            </linearGradient>
+          </defs>
+          <g fill="none" stroke="url(#wire)" stroke-width="1.6">
+            <path d="M0 37.5 C72 37.5 26 150 100 150" />
+            <path d="M0 112.5 C55 112.5 38 150 100 150" />
+            <path d="M0 187.5 C55 187.5 38 150 100 150" />
+            <path d="M0 262.5 C72 262.5 26 150 100 150" />
+            <path d="M100 150 H200" />
+          </g>
+        </svg>
+        <div class="loom">{% include "_lattice.html" %}</div>
+      </div>
+      <div class="extract">
+        <div class="row">
+          <span class="mono">generator.py</span>
+          <span class="sourcekind"></span>
+        </div>
+        <pre id="reader"></pre>
+        <div aria-live="polite">
+          <h3 id="readTitle"></h3>
+          <p id="readBody"></p>
+        </div>
+      </div>
+    </div>
+    <div class="handoff">
+      <span>
+        <svg class="icon stack" aria-hidden="true"><use href="#stack"/></svg>
+        <b>Load</b>
+        into pandas
+      </span>
+      <svg class="icon arrow" aria-hidden="true"><use href="#arrow"/></svg>
+      <span>
+        <svg class="icon branch" aria-hidden="true"><use href="#branch"/></svg>
+        <b>Join</b>
+        on order ID
+      </span>
+      <svg class="icon arrow" aria-hidden="true"><use href="#arrow"/></svg>
+      <span>
+        <svg class="icon metric" aria-hidden="true"><use href="#metric"/></svg>
+        <b>Calculate</b>
+        late deliveries
+      </span>
+      <svg class="icon arrow" aria-hidden="true"><use href="#arrow"/></svg>
+      <a href="#investigate">
+        Explore the chart
+        <svg class="icon arrow" aria-hidden="true"><use href="#arrow"/></svg>
+      </a>
+    </div>
+    <div class="sourcesmore">
+      <button id="joinButton" aria-controls="joined" aria-expanded="false">
+        <svg class="icon terminal" aria-hidden="true"><use href="#terminal"/></svg>
+        <span>See the join</span>
+        <svg class="icon arrow" aria-hidden="true"><use href="#arrow"/></svg>
+      </button>
+      <a class="section-link" href="{{ github_href }}/tree/main/trellum#data-layer">
+        Explore the data layer
+        <svg class="icon external" aria-hidden="true"><use href="#external"/></svg>
+      </a>
+    </div>
+    <div id="joined" hidden>
+      <pre>
+deliveries = (
+    orders.merge(events, on="order_id")
+          .merge(targets, on="region")
+)
+deliveries["late"] = (
+    deliveries.hours &gt; deliveries.target_hours
+)</pre>
+      <div>
+        <h3>Which orders arrived late?</h3>
+        <p>
+          In this example, each order has one delivery record and each region has one target. Compare
+          elapsed hours with the regional promise. Count late orders by region and channel to build the
+          chart.
+        </p>
+      </div>
+    </div>
+  </div>
+</section>
 
-        <div class="gov-tier studio">
-          <div class="gov-tier-h"><b>2. Team data-source access</b><span>Studio level</span></div>
-          <p>Grant read access to whole databases, APIs, or files without maintaining fragile per-table rules.</p>
-          <div class="gov-pills">
-            <span class="gov-pill vio">postgres.warehouse</span>
-            <span class="gov-pill vio">stripe_api</span>
-            <span class="gov-pill vio">forecast.xlsx</span>
+<section class="block story alt" id="investigate">
+  <div class="wrap split">
+    <div class="narrative">
+      <div class="tag">
+        <svg class="icon spark" aria-hidden="true"><use href="#spark"/></svg>
+        Browser review
+      </div>
+      <h2>
+        Point to a chart.
+        <br />
+        <span class="gradient">Ask the next question.</span>
+      </h2>
+      <p class="lead">
+        The North had 577 late deliveries. How many did partners handle? Select the North bar to find
+        out.
+      </p>
+      <p class="explain">
+        Trellum sends the selection and your question to your coding agent. The agent edits the report
+        source and rebuilds the preview. You review the change in Git.
+      </p>
+      <button class="section-link" data-film="18">
+        <svg class="icon play" aria-hidden="true"><use href="#play"/></svg>
+        Watch the edit at 0:18
+      </button>
+    </div>
+    <div class="panel" id="investigation" data-step="0">
+      <div class="panelhead row">
+        <b>Late deliveries by region</b>
+        <span class="mono">Q3 2026</span>
+      </div>
+      <div class="chartbody">
+        <div class="row chartmeta">
+          <span id="measure">Late orders</span>
+          <span class="mono">Bramble Goods</span>
+        </div>
+        <div class="bars">
+          <div class="barcol">
+            <div style="height: 41.33%"><span>248</span></div>
+            <b>East</b>
+          </div>
+          <div class="barcol">
+            <button id="north" style="height: 96.17%" aria-label="Select North, 577 late deliveries">
+              <span>577</span>
+              <i></i>
+              <em>Choose North</em>
+            </button>
+            <b>North</b>
+          </div>
+          <div class="barcol">
+            <div style="height: 31%"><span>186</span></div>
+            <b>South</b>
+          </div>
+          <div class="barcol">
+            <div style="height: 48.33%"><span>290</span></div>
+            <b>West</b>
           </div>
         </div>
-
-        <div class="gov-arrow" aria-hidden="true">↓ safe discovery without exposing data</div>
-
-        <div class="gov-tier req">
-          <div class="gov-tier-h"><b>3. Safe discovery &amp; access requests</b><span>In chat</span></div>
-          <p>People without access only see safe descriptions and a one-click <b>Request access</b> card right in chat.</p>
+        <div class="reviewmsg" aria-live="polite">
+          <div class="mono" id="speaker"></div>
+          <p id="message"></p>
         </div>
       </div>
-
-      <div class="gov-cards">
-        <div class="gov-card">
-          <b>Read-only by default</b>
-          <p>Database queries block writes automatically, and API calls stay limited to approved endpoints with server-side auth.</p>
-        </div>
-        <div class="gov-card">
-          <b>SSO &amp; MFA</b>
-          <p>Sign in with OIDC or SAML and require MFA for your company or individual studios. <a href="/docs/latest/portal/access-control/">Access docs →</a></p>
-        </div>
-        <div class="gov-card">
-          <b>Full audit history</b>
-          <p>Every access grant, approval, Git publish, MCP call, and share link is recorded in an append-only log.</p>
-        </div>
-        <div class="gov-card">
-          <b>Encrypted credentials</b>
-          <p>Database, API, and Git secrets stay encrypted on your own server and are never sent to AI models.</p>
-        </div>
+      <div class="panelbottom row">
+        <button id="evidence">
+          <svg class="icon expand" aria-hidden="true"><use href="#expand"/></svg>
+          <span>Original capture</span>
+        </button>
+        <button id="advance"></button>
       </div>
     </div>
   </div>
 </section>
 
-{% comment %}Section 4: 30-Second Quickstart + Browser Review.{% endcomment %}
-<section class="sect alt" id="framework">
-  <div class="rail">
-    <div class="kick">Quickstart</div>
-    <h2>Start from your terminal or cloud agent in 30 seconds.</h2>
-    <p class="lead">Run <code>trellum setup project</code> in any repo to set up built-in analyst and design guides for your AI coding tool. No extra API keys needed, and easy to remove anytime.</p>
-
-    <div class="flow-prompt-wrap">
-      <div class="chatmock agent-prompt-card">
-        <div class="chatmock-head">
-          <span class="who">Paste into Claude Code, Codex, Cursor, Gemini CLI, or any cloud agent</span>
-          <button class="copybtn" type="button" data-copy="agent-prompt">Copy prompt</button>
+<section class="block" id="git-flow">
+  <div class="wrap">
+    <div class="codegrid">
+      <div id="framework">
+        <div class="tag">
+          <svg class="icon branch" aria-hidden="true"><use href="#branch"/></svg>
+          Authoring
         </div>
-        <pre class="prompt" id="agent-prompt">Set up Trellum in this project. Build my first interactive report with the included sample data, run the relevant checks, and open a live browser review. Keep listening for my feedback so we can refine it together.
-
-Trellum: https://trellum.dev
-Setup guide: https://github.com/trellumhq/trellum</pre>
+        <h2>The report lives in your repository.</h2>
+        <p class="lead">
+          Write the Python yourself or ask Claude Code, Codex or Cursor. Review the SQL, calculations and
+          layout together. Run the same build locally and in CI.
+        </p>
+        <div class="tabset" role="group" aria-label="Authoring path">
+          <button aria-pressed="true" data-path="0">AI agent</button>
+          <button aria-pressed="false" data-path="3">Python</button>
+          <button aria-pressed="false" data-path="1">CI</button>
+          <button aria-pressed="false" data-path="2">Portal Chat</button>
+        </div>
+        <a id="pathLink" class="section-link" href="/docs/latest/workflow/working-with-ai-agents/">
+          <span>Set up your agent</span>
+          <svg class="icon arrow" aria-hidden="true"><use href="#arrow"/></svg>
+        </a>
       </div>
+      <div class="terminal" aria-live="polite">
+        <div class="row topline">
+          <span>
+            <svg class="icon terminal" aria-hidden="true"><use href="#terminal"/></svg>
+            <b id="pathTitle">Your coding agent</b>
+          </span>
+          <button class="copy-action" id="copyRecipe">
+            <svg class="icon copy" aria-hidden="true"><use href="#copy"/></svg>
+            Copy
+          </button>
+        </div>
+        <pre id="recipe">Set up Trellum in this project. Build my first interactive report with the included sample data, run the relevant checks, and open a live browser review. Keep listening for my feedback so we can refine it together.
 
-      <div class="flow-files">
-        <b>What <code>trellum setup project</code> sets up for your AI tool:</b>
-        <code>.agents/skills/trellum-analyst/</code>
-        <span>Checks data accuracy, joins, and metric definitions.</span>
-        <code>.agents/skills/trellum-design/</code>
-        <span>Clean chart layouts, readable units, and live browser review.</span>
-        <code>AGENTS.md · CLAUDE.md · metrics.yaml · events.yaml</code>
-        <span>Project context, shared metric definitions, and team-wide chart annotations your team owns. <a href="/docs/latest/workflow/working-with-ai-agents/">Agent docs →</a></span>
+Setup guide: {{ github_href }}</pre>
+        <p class="note" id="pathNote">Run <code>trellum setup project</code> to install project guidance, analyst and design skills.</p>
       </div>
     </div>
+    <div class="routes">
+      <article>
+        <svg class="icon stack" aria-hidden="true"><use href="#stack"/></svg>
+        <h3>Define the metric once</h3>
+        <p>
+          Keep shared calculations in
+          <code>metrics.yaml</code>. Reports that use a definition inherit its formula and track the version they built with.
+        </p>
+      </article>
+      <article>
+        <svg class="icon check" aria-hidden="true"><use href="#check"/></svg>
+        <h3>Test the wiring</h3>
+        <p>
+          Check that charts reference real columns and filters reach the right datasets. Inspect the
+          calculation behind each number before you merge.
+        </p>
+      </article>
+      <article>
+        <svg class="icon branch" aria-hidden="true"><use href="#branch"/></svg>
+        <h3>Publish on your terms</h3>
+        <p>
+          Host the portable HTML on a static site. Add live queries when a reader needs fresh data and
+          your host supports them.
+        </p>
+      </article>
+    </div>
+    <a class="section-link" href="/docs/latest/framework/capabilities/">
+      Explore the framework
+      <svg class="icon external" aria-hidden="true"><use href="#external"/></svg>
+    </a>
+  </div>
+</section>
 
-    <div class="review-story">
-      <div class="kick">Live browser review</div>
-      <h3>Click any chart to leave feedback. Refine it together. <a class="review-full" href="/docs/latest/workflow/refine-reports/">How it works →</a></h3>
-      <div class="review-figures">
-        <figure><a href="/static/media/report-review-before.png"><img loading="lazy" src="/static/media/report-review-before.png" width="2880" height="2000" alt="Q3 Revenue and Fulfilment report with the North bar clicked and a review request to split late deliveries by channel"></a><figcaption>1. Click a chart and describe what you want changed. <a class="review-full" href="/static/media/report-review-before.png">Full size</a></figcaption></figure>
-        <figure><a href="/static/media/report-review-after.png"><img loading="lazy" src="/static/media/report-review-after.png" width="2880" height="2000" alt="Q3 Revenue and Fulfilment report updated in place to a stacked bar chart split by Direct and Partner channels with the review chat panel open on the right showing the agent reply"></a><figcaption>2. Your AI updates the report code, checks the data, and reloads. <a class="review-full" href="/static/media/report-review-after.png">Full size</a></figcaption></figure>
+<section class="block story alt" id="workbench">
+  <div class="wrap split">
+    <div class="narrative">
+      <div class="tag">
+        <svg class="icon metric" aria-hidden="true"><use href="#metric"/></svg>
+        Interactive reports
       </div>
+      <h2>
+        Where do shoppers
+        <span class="gradient">drop out?</span>
+      </h2>
+      <p class="lead">
+        In this September 2026 sample, Northwind gets most of its traffic on mobile. Switch devices to
+        see how many people reach checkout and how many buy.
+      </p>
+      <p class="explain">
+        A single filter updates the funnel and the purchase rate together. Trellum bundles the data into
+        the report, so readers can explore the snapshot without a database connection.
+      </p>
+      <a class="section-link" href="{{ demo_href }}{% if 'cart-funnel' in gallery_slugs %}cart-funnel/{% endif %}">
+        Open the live report
+        <svg class="icon external" aria-hidden="true"><use href="#external"/></svg>
+      </a>
+    </div>
+    <div class="panel" id="funnel">
+      <div class="panelhead row">
+        <b>Cart funnel</b>
+        <div role="group" class="switch" aria-label="Device">
+          <button data-device="0">Mobile</button>
+          <button data-device="1">Desktop</button>
+        </div>
+      </div>
+      <div id="funnelView" class="chartbody">
+        <div class="row stats">
+          <div>
+            <small>Purchase rate</small>
+            <strong id="rate" aria-live="polite"></strong>
+          </div>
+          <div>
+            <small>Lost at checkout</small>
+            <strong id="lost"></strong>
+          </div>
+          <span class="mono">Sep 2026</span>
+        </div>
+        <div id="funnelRows"></div>
+      </div>
+      <div id="sourcePreview" hidden>
+        <div class="mono">Cart Funnel · generator.py · simplified</div>
+        <pre><span>DataSource</span>("stages", long),
+<span>FilterBar</span>("stages", long, filters=[
+    {"column": "device", "label": "Device",
+     "type": "toggle"},
+]),
+<span>FunnelChart</span>(long, label="stage",
+    value="count", title="The Funnel",
+    show_percentages=True,
+    dataset_id="stages")</pre>
+        <p>
+          Python reshapes the daily counts into one row per stage. The filter and chart share the same
+          dataset ID. The full report also filters by date and channel.
+        </p>
+      </div>
+      <div class="panelbottom row">
+        <button id="showCode" aria-pressed="false" aria-controls="sourcePreview">
+          <svg class="icon terminal" aria-hidden="true"><use href="#terminal"/></svg>
+          View Python
+        </button>
+        <a
+          id="generatorLink"
+          href="{{ github_href }}/blob/main/trellum/demo/reports/cart-funnel/generator.py"
+          hidden
+        >
+          Full source
+          <svg class="icon external" aria-hidden="true"><use href="#external"/></svg>
+        </a>
+        <button id="calc" aria-expanded="false" aria-controls="math">
+          Show calculation
+          <svg class="icon arrow" aria-hidden="true"><use href="#arrow"/></svg>
+        </button>
+      </div>
+      <div id="math" hidden></div>
     </div>
   </div>
 </section>
 
-{% comment %}Section 5: Concise Closing CTA Band.{% endcomment %}
-<section class="hb closing-band">
-  <div class="rail">
-    <div class="hb-eyebrow">
-      <span class="pill-vio">Open-source BI</span>
-      <span class="sep">·</span>
-      <span class="pill-teal">Free &amp; open source</span>
-      <span class="sep">·</span>
-      <span>AGPL-3.0-only</span>
+<section class="block outputs" id="examples">
+  <div class="wrap">
+    <div class="tag">
+      <svg class="icon report" aria-hidden="true"><use href="#report"/></svg>
+      Live examples
     </div>
-    <h2>Self-host free. <span class="grad">Own your data studio.</span></h2>
-    <p class="hb-lead">Run the full portal on your own infrastructure with no seat fees and no cloud lock-in. Every report, metric, and slide deck stays in your Git repo.</p>
+    <h2>One question. Three ways to share it.</h2>
+    <p class="lead">
+      Where does Northwind lose shoppers? Explore the latest funnel, examine the September evidence, or
+      take the findings into a meeting.
+    </p>
+    <div class="gallery">
+      <a href="{{ demo_href }}{% if 'cart-funnel' in gallery_slugs %}cart-funnel/{% endif %}">
+        <div class="art">
+          <div class="mini smallchart">
+            <small>Cart funnel · Mobile</small>
+            <span>
+              Sessions
+              <b>99,072</b>
+            </span>
+            <i></i>
+            <span>
+              Viewed a product
+              <b>53,407</b>
+            </span>
+            <i></i>
+            <span>
+              Added to cart
+              <b>8,851</b>
+            </span>
+            <i></i>
+          </div>
+        </div>
+        <div class="row">
+          <b>Explore the report</b>
+          <svg class="icon external" aria-hidden="true"><use href="#external"/></svg>
+        </div>
+        <p>Compare conversion by device and channel.</p>
+      </a>
+      <a href="{{ demo_href }}{% if 'checkout-findings' in gallery_slugs %}checkout-findings/{% endif %}">
+        <div class="art">
+          <div class="mini">
+            <small>Northwind / Findings</small>
+            <strong>1,875 unfinished checkouts.</strong>
+            <span>Only 48.7% of mobile checkout starts ended in a purchase.</span>
+          </div>
+        </div>
+        <div class="row">
+          <b>Read the analysis</b>
+          <svg class="icon external" aria-hidden="true"><use href="#external"/></svg>
+        </div>
+        <p>Check the figures against saved evidence.</p>
+      </a>
+      <a href="{{ demo_href }}{% if 'checkout-presentation' in gallery_slugs %}checkout-presentation/{% endif %}">
+        <div class="art">
+          <img
+            loading="lazy"
+            src="/static/media/home/stage-comparison.png"
+            alt="Mobile and desktop stage conversion compared side by side"
+          />
+        </div>
+        <div class="row">
+          <b>Present the slides</b>
+          <svg class="icon external" aria-hidden="true"><use href="#external"/></svg>
+        </div>
+        <p>Walk through the proposed experiment.</p>
+      </a>
+    </div>
+    <a href="{{ demo_href }}" class="section-link" style="margin: 32px auto 0">
+      Browse all demos
+      <svg class="icon arrow" aria-hidden="true"><use href="#arrow"/></svg>
+    </a>
+  </div>
+</section>
 
-    <div class="hb-ctas">
-      <a class="btn primary" href="/docs/latest/install/try-it/">Self-host with Docker <span class="arr">→</span></a>
-      <a class="btn" href="{{ demo_href }}" rel="noopener">Explore live demos</a>
-      <a class="btn" href="#framework">Copy agent prompt ↑</a>
+<section class="block alt" id="features">
+  <div class="wrap featuregrid">
+    <div>
+      <div class="tag">
+        <svg class="icon stack" aria-hidden="true"><use href="#stack"/></svg>
+        Optional portal
+      </div>
+      <h2>Give your team a home for reports.</h2>
+      <p class="lead">
+        Run Trellum locally or in CI. When your team needs scheduled builds, access controls or
+        deliveries, connect the same Git repository to the optional self-hosted portal.
+      </p>
+      <div class="features" role="group" aria-label="Portal examples"></div>
+      <a href="/tour/" class="section-link">
+        Take the portal tour
+        <svg class="icon arrow" aria-hidden="true"><use href="#arrow"/></svg>
+      </a>
+    </div>
+    <figure class="feature-view">
+      <div id="featureFocus">
+        <b></b>
+        <span class="mono"></span>
+      </div>
+      <div id="lens"></div>
+      <button class="shot" aria-label="Expand portal screenshot">
+        <img id="featureImg" loading="lazy" alt="Metric catalog in the portal" />
+        <span>
+          <svg class="icon expand" aria-hidden="true"><use href="#expand"/></svg>
+        </span>
+      </button>
+      <figcaption>
+        <p id="featureCaption" aria-live="polite"></p>
+        <div class="row figcopy">
+          <button id="featureClip">
+            <svg class="icon" aria-hidden="true"><use href="#play" /></svg>
+            <span></span>
+          </button>
+          <a id="featureLink" class="small-link" href="/docs/latest/portal/metrics/">
+            Read guide
+            <svg class="icon external" aria-hidden="true"><use href="#external"/></svg>
+          </a>
+        </div>
+      </figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="block" id="governance">
+  <div class="wrap trust">
+    <div>
+      <div class="tag">
+        <svg class="icon shield" aria-hidden="true"><use href="#shield"/></svg>
+        Access &amp; security
+      </div>
+      <h2>Your infrastructure. Your access rules.</h2>
+      <p class="lead">
+        Run Trellum on your servers. Decide who can open reports, who can query sources and what your
+        configured AI provider can receive.
+      </p>
+      <a class="section-link" href="/docs/latest/portal/access-control/">
+        Explore access controls
+        <svg class="icon arrow" aria-hidden="true"><use href="#arrow"/></svg>
+      </a>
+    </div>
+    <div>
+      <details open>
+        <summary>AI and source permissions</summary>
+        <p>
+          AI is disabled until an administrator enables it. A shared connection needs organization
+          approval and a studio grant. Allowing a person to find a source lets them request access.
+          <a href="/docs/latest/portal/ai-assistant/">See how Chat uses data ↗</a>
+        </p>
+      </details>
+      <details>
+        <summary>Roles and publishing</summary>
+        <p>
+          Viewers explore permitted reports and ask questions. Developers and administrators can build or
+          publish when they have the required access.
+          <a href="/docs/latest/portal/publishing-from-git/">Publish from Git ↗</a>
+        </p>
+      </details>
+      <details>
+        <summary>Single sign-on and MFA</summary>
+        <p>
+          Connect an OpenID Connect provider or LDAP / Active Directory. Require a second factor for
+          password sign-ins.
+          <a href="/docs/latest/portal/single-sign-on/">Sign-in options ↗</a>
+        </p>
+      </details>
+      <details>
+        <summary>Credentials and audit history</summary>
+        <p>
+          Store connection credentials encrypted on your server. Review recorded actions in the
+          append-only audit log.
+          <a href="/docs/latest/operations/key-rotation/">Key rotation ↗</a>
+        </p>
+      </details>
     </div>
   </div>
 </section>
+
+<section class="block alt closeout">
+  <div class="fabric" aria-hidden="true"></div>
+  <div class="wrap">
+    <h2>
+      Build your first report
+      <span class="gradient">today.</span>
+    </h2>
+    <p class="lead">Try the sample data locally or run the full portal with Docker.</p>
+    <div class="actions">
+      <a class="btn primary" href="/docs/latest/install/try-it/">
+        Try Trellum locally
+        <svg class="icon arrow" aria-hidden="true"><use href="#arrow"/></svg>
+      </a>
+      <a class="btn" href="/docs/latest/install/docker-compose/">
+        Self-host with Docker
+        <svg class="icon external" aria-hidden="true"><use href="#external"/></svg>
+      </a>
+    </div>
+    <button
+      class="install"
+      data-copy="python -m pip install trellum"
+      aria-label="Copy python -m pip install trellum"
+    >
+      <span class="prompt">$</span>
+      python -m pip install trellum
+      <svg class="icon copy" aria-hidden="true"><use href="#copy"/></svg>
+    </button>
+  </div>
+</section>
+
+<dialog id="viewer" aria-labelledby="modalHeading">
+  <div class="row topline">
+    <b id="modalHeading">Product walkthrough</b>
+    <div class="inline">
+      <button id="zoom" aria-pressed="false" aria-controls="zoomBox">Zoom</button>
+      <a class="small-link" id="separate" target="_blank" rel="noopener" href="/#walkthrough">
+        <span>Original</span>
+        <svg class="icon external" aria-hidden="true"><use href="#external"/></svg>
+      </a>
+      <button class="iconbutton" id="dismiss" aria-label="Close">
+        <svg class="icon" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19" /></svg>
+      </button>
+    </div>
+  </div>
+  <div id="zoomBox" tabindex="0" role="region" aria-label="Screenshot">
+    <img id="big" hidden alt="" />
+  </div>
+  <div id="flip" role="group" aria-label="Review captures" hidden>
+    <button>Request</button>
+    <button>Revision</button>
+  </div>
+</dialog>
+<div id="toast" role="status"></div>
 
 {% endblock %}
 
+{% block footer %}
+<footer>
+  <div class="wrap">
+    <a class="brand" href="#walkthrough">
+      {% include "_lattice.html" %}
+      trellum
+    </a>
+    <div class="links">
+      <a href="{{ github_href }}">GitHub</a>
+      <a href="/docs/latest/">Docs</a>
+      <a href="/blog/">Blog</a>
+      <a href="mailto:{{ CONTACT_EMAIL }}">Contact</a>
+      <a href="/privacy/">Privacy</a>
+      <a href="/terms/">Terms</a>
+      <a href="/cookies/">Cookies</a>
+    </div>
+    <a class="mono" href="{{ github_href }}/blob/main/LICENSE">AGPL-3.0-only</a>
+    <a href="#walkthrough" id="return">
+      Back to top
+      <svg class="icon" aria-hidden="true"><use href="#arrow" /></svg>
+    </a>
+  </div>
+</footer>
+{% endblock %}
+
 {% block scripts %}
-<script>
-/* Landing page behaviour: HiDPI walkthrough chapter player, interactive 3-path
- * Git flow switcher, and ambient live metric tile. Vanilla JS, zero colour literals. */
-(function () {
-  'use strict';
-  var $ = function (id) { return document.getElementById(id); };
-  var reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-  /* ---- Walkthrough video + DPI-matched tier selection & chapters ------- */
-  var video = $('walkthrough-video');
-  var playBtn = $('vid-play-btn');
-  var vidMeta = $('vid-meta');
-  var chaps = document.querySelectorAll('.vid-chap');
-
-  if (video) {
-    var durLabel = video.getAttribute('data-duration') || '2:01';
-    var poster1280 = video.getAttribute('data-poster-1280') || video.getAttribute('poster') || '';
-    var poster2560 = video.getAttribute('data-poster-2560') || poster1280;
-    var TIERS = {
-      '1280': { id: '1280', width: 1280, height: 800, src: video.getAttribute('data-src-1280') || '', poster: poster1280 },
-      '1600': { id: '1600', width: 1600, height: 1000, src: video.getAttribute('data-src-1600') || '', poster: poster2560 },
-      '1920': { id: '1920', width: 1920, height: 1200, src: video.getAttribute('data-src-1920') || '', poster: poster2560 },
-      '2560': { id: '2560', width: 2560, height: 1600, src: video.getAttribute('data-src-2560') || '', poster: poster2560 }
-    };
-    var currentTier = null;
-    var tierSwitching = false;
-    var pendingSeek = null;
-    var pendingResume = false;
-    var dprMql = null;
-
-    function isFullscreen() {
-      return Boolean(document.fullscreenElement || document.webkitFullscreenElement);
-    }
-
-    function pickTier() {
-      if (isFullscreen()) { return TIERS['2560']; }
-      var dpr = window.devicePixelRatio || 1;
-      var rect = video.getBoundingClientRect();
-      var cssW = rect.width > 0 ? rect.width : Math.min(1280, Math.max(320, document.documentElement.clientWidth - 48));
-      var physW = Math.round(cssW * dpr);
-      if (physW <= 1360 && TIERS['1280'].src) { return TIERS['1280']; }
-      if (physW <= 1720 && TIERS['1600'].src) { return TIERS['1600']; }
-      if (physW <= 2100 && TIERS['1920'].src) { return TIERS['1920']; }
-      return TIERS['2560'].src ? TIERS['2560'] : TIERS['1280'];
-    }
-
-    function updateMeta(tier) {
-      if (!vidMeta || !tier) { return; }
-      vidMeta.textContent = durLabel + ' · ' + tier.width + '×' + tier.height + (isFullscreen() ? ' fullscreen' : ' capture');
-    }
-
-    function applyTier() {
-      var tier = pickTier();
-      if (!tier || !tier.src) { return; }
-      updateMeta(tier);
-      var activeSrc = video.getAttribute('src');
-      if (currentTier && currentTier.id === tier.id && activeSrc === tier.src) {
-        return;
-      }
-      var hadSrc = Boolean(activeSrc);
-      var savedTime = hadSrc && isFinite(video.currentTime) ? video.currentTime : 0;
-      var wasPlaying = hadSrc ? (!video.paused && !video.ended) : false;
-
-      currentTier = tier;
-      video.dataset.activeTier = tier.id;
-      if (tier.poster) { video.poster = tier.poster; }
-      video.setAttribute('src', tier.src);
-
-      // Keep preload="none" and avoid fetching metadata until playback begins.
-      if (!hadSrc || (video.preload === 'none' && video.readyState === 0 && video.paused)) {
-        return;
-      }
-
-      if (savedTime > 0 && pendingSeek === null) {
-        pendingSeek = savedTime;
-      }
-      pendingResume = wasPlaying;
-      tierSwitching = true;
-      video.load();
-    }
-
-    function bindDprWatcher() {
-      if (dprMql && dprMql.removeEventListener) {
-        dprMql.removeEventListener('change', onDprChange);
-      }
-      var dpr = window.devicePixelRatio || 1;
-      if (typeof window.matchMedia === 'function') {
-        dprMql = window.matchMedia('(resolution: ' + dpr + 'dppx)');
-        if (dprMql.addEventListener) {
-          dprMql.addEventListener('change', onDprChange, { once: true });
-        }
-      }
-    }
-
-    function onDprChange() {
-      bindDprWatcher();
-      applyTier();
-    }
-
-    function setChapByTime(t) {
-      var active = null;
-      Array.prototype.forEach.call(chaps, function (btn) {
-        var start = Number(btn.getAttribute('data-seek')) || 0;
-        if (t >= start - 0.3) { active = btn; }
-      });
-      Array.prototype.forEach.call(chaps, function (btn) {
-        var on = btn === active;
-        btn.classList.toggle('on', on);
-        btn.setAttribute('aria-selected', String(on));
-        btn.setAttribute('tabindex', on ? '0' : '-1');
-      });
-    }
-
-    video.addEventListener('loadedmetadata', function () {
-      var wasSwitching = tierSwitching;
-      var resumePlay = wasSwitching && (pendingResume || !video.paused);
-      tierSwitching = false;
-      pendingResume = false;
-      var seekTo = pendingSeek;
-      pendingSeek = null;
-      if (seekTo !== null && isFinite(video.duration)) {
-        try {
-          video.currentTime = Math.min(seekTo, Math.max(0, video.duration - 0.05));
-        } catch (e) {}
-      }
-      if (resumePlay) {
-        var p = video.play();
-        if (p && typeof p.catch === 'function') { p.catch(function () {}); }
-      }
-    });
-
-    function startPlayback(seekSec) {
-      video.preload = 'metadata';
-      video.controls = true;
-      if (playBtn) { playBtn.classList.add('hidden'); }
-      if (typeof seekSec === 'number') {
-        setChapByTime(seekSec);
-        if (!tierSwitching && video.readyState >= 1) {
-          pendingSeek = null;
-          try { video.currentTime = seekSec; } catch (e) {}
-        } else {
-          pendingSeek = seekSec;
-        }
-      }
-      var p = video.play();
-      if (p && typeof p.catch === 'function') { p.catch(function () {}); }
-    }
-
-    if (playBtn) {
-      playBtn.addEventListener('click', function () { startPlayback(); });
-    }
-    video.addEventListener('click', function () {
-      if (!video.controls) { startPlayback(); }
-    });
-    video.addEventListener('play', function () {
-      video.controls = true;
-      if (playBtn) { playBtn.classList.add('hidden'); }
-    });
-    video.addEventListener('ended', function () {
-      video.controls = false;
-      if (playBtn) { playBtn.classList.remove('hidden'); }
-    });
-    video.addEventListener('timeupdate', function () {
-      if (pendingSeek !== null) { return; }
-      setChapByTime(video.currentTime);
-    });
-
-    Array.prototype.forEach.call(chaps, function (btn, idx) {
-      btn.addEventListener('click', function () {
-        startPlayback(Number(btn.getAttribute('data-seek')) || 0);
-      });
-      btn.addEventListener('keydown', function (ev) {
-        var next = -1;
-        if (ev.key === 'ArrowRight') next = (idx + 1) % chaps.length;
-        else if (ev.key === 'ArrowLeft') next = (idx - 1 + chaps.length) % chaps.length;
-        else if (ev.key === 'Home') next = 0;
-        else if (ev.key === 'End') next = chaps.length - 1;
-        if (next >= 0) {
-          ev.preventDefault();
-          chaps[next].focus();
-          startPlayback(Number(chaps[next].getAttribute('data-seek')) || 0);
-        }
-      });
-    });
-
-    document.addEventListener('fullscreenchange', applyTier);
-    document.addEventListener('webkitfullscreenchange', applyTier);
-    window.addEventListener('resize', applyTier);
-    if (typeof ResizeObserver === 'function') {
-      new ResizeObserver(function () { applyTier(); }).observe(video);
-    }
-
-    bindDprWatcher();
-    applyTier();
-  }
-
-  /* ---- Interactive 3-way workflow switcher ------------------------------- */
-  var FLOWS = {
-    local: [
-      ['Claude Code, Codex, Cursor, or Gemini CLI', 'Use the AI coding subscription you already pay for. No extra API keys needed.', 'trellum setup project'],
-      ['Python + any data source + live review', 'Pull data from databases, APIs, spreadsheets, or files in Python. Check charts live and click anything to tweak it.', 'trellum review start reports/sales'],
-      ['Clean pull request or commit', 'Every calculation, metric definition, and chart snapshot is a normal file your team can review and version.', 'git push origin main'],
-      ['Live for your whole team', 'Your self-hosted Portal handles scheduled refreshes, build logs, email and PDF delivery, alerts, and permissions.', 'Review what ships → Publish']
-    ],
-    cloud: [
-      ['Start from any cloud agent or CI runner', 'Point a remote coding agent at your repo with read-only access to the data sources it needs.', 'pip install trellum && trellum setup project'],
-      ['Generate reports, write-ups, or slide decks', 'The agent connects your data in Python, builds interactive pages, and runs automatic checks before finishing.', 'trellum validate reports/sales'],
-      ['Review plain files with saved previews', 'Teammates inspect readable Python and YAML diffs alongside saved chart screenshots right in Git.', 'gh pr create --fill'],
-      ['Published automatically on merge', 'Once merged, your self-hosted Portal picks up the update, runs schedules on time, and alerts the team.', 'Portal Operations → Healthy ✓']
-    ],
-    portal: [
-      ['Explore and compare data in Chat', 'Ask about data you can access. In organizations with the Chat pilot enabled, compare a PostgreSQL result with a separately authorized table on matching periods, keys, and measures.', 'Workspace → Chat'],
-      ['Create and refine private drafts', 'In organizations with the Chat pilot and private builds and previews enabled, authorized authors can turn a PostgreSQL or report-query table into a private draft and refine it in Chat.', 'Open report'],
-      ['Edit an eligible published report', 'Workspace developers with report-source access can choose Edit in Chat on an eligible native report to import its verified source into a private draft. Attach the draft to make changes and preview them.', 'Edit in Chat'],
-      ['Review and publish when ready', 'An authorized author reviews the source and confirms the destination in a separate publication step for eligible reports.', 'Review source']
-    ]
-  };
-  var flowTabs = document.querySelectorAll('[data-flow]');
-  Array.prototype.forEach.call(flowTabs, function (tab) {
-    tab.addEventListener('click', function () {
-      var spec = FLOWS[tab.dataset.flow];
-      if (!spec) { return; }
-      Array.prototype.forEach.call(flowTabs, function (b) {
-        var on = b === tab;
-        b.classList.toggle('on', on);
-        b.setAttribute('aria-selected', String(on));
-      });
-      spec.forEach(function (step, idx) {
-        var n = idx + 1;
-        $('fn-' + n + '-t').textContent = step[0];
-        $('fn-' + n + '-p').textContent = step[1];
-        $('fn-' + n + '-c').textContent = step[2];
-      });
-    });
-  });
-
-  /* ---- Live feature tile sparkline -------------------------------------- */
-  var staged = new IntersectionObserver(function (entries) {
-    entries.forEach(function (entry) {
-      entry.target.classList.toggle('offstage', !entry.isIntersecting);
-    });
-  }, { threshold: 0 });
-  Array.prototype.forEach.call(
-    document.querySelectorAll('.show'),
-    function (el) { staged.observe(el); }
-  );
-  function onstage(el) { return el && !el.closest('.offstage'); }
-
-  var tile = $('tile-live');
-  var tileAge = $('tile-age');
-  var ticks = [38, 40, 39, 43, 42, 46, 45, 49];
-  var tileSeconds = 0;
-
-  function drawTile() {
-    if (!tile) { return; }
-    var step = 300 / (ticks.length - 1);
-    var points = ticks.map(function (v, i) {
-      return (i * step).toFixed(1) + ',' + (40 - (v / 54) * 34).toFixed(1);
-    }).join(' ');
-    tile.innerHTML =
-      '<polyline points="' + points + '" fill="none" stroke="var(--accent-ink)" stroke-width="2.5"/>' +
-      '<circle r="3.5" fill="var(--accent-ink)" cx="300" cy="' + (40 - (ticks[ticks.length - 1] / 54) * 34).toFixed(1) + '"/>';
-  }
-  drawTile();
-
-  function drift(values, low, high) {
-    var next = values[values.length - 1] + (Math.random() * 4 - 1.7);
-    values.push(Math.max(low, Math.min(high, next)));
-    values.shift();
-  }
-
-  if (reduced) { return; }
-
-  setInterval(function () {
-    if (!onstage(tile)) { return; }
-    drift(ticks, 34, 52);
-    tileSeconds = 0;
-    drawTile();
-  }, 2200);
-  setInterval(function () {
-    if (onstage(tile) && tileAge) { tileSeconds += 1; tileAge.textContent = String(tileSeconds); }
-  }, 1000);
-})();
-</script>
+<script src="{% static 'home.js' %}?v={{ ASSET_V }}" defer></script>
 {% endblock %}
