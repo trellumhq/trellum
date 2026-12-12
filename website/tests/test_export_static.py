@@ -61,6 +61,11 @@ def test_export_writes_the_complete_finite_artifact(tmp_path):
         "static/tour.js",
         "static/trellum-lattice.svg",
         "static/media/nova-play-social.png",
+        "static/media/home/cart-funnel.pdf",
+        "static/media/home/delivery.jpg",
+        "static/media/home/delivery-pdf.jpg",
+        "static/media/home/ops-snapshot.jpg",
+        "static/media/home/ops-error.jpg",
         "tour/index.html",
     } | tour_images <= actual
     assert {
@@ -79,7 +84,7 @@ def test_export_writes_the_complete_finite_artifact(tmp_path):
     assert "That page isn't here" in (output / "404.html").read_text(encoding="utf-8")
     assert '<link rel="canonical" href="https://trellum.dev/">' in (output / "index.html").read_text(encoding="utf-8")
     landing = (output / "index.html").read_text(encoding="utf-8")
-    assert 'href="/demo/checkout-findings/">Read the demo analysis →</a>' in landing
+    assert 'href="/demo/checkout-findings/"' in landing
 
 
 def test_export_uses_gallery_home_when_analysis_is_absent(tmp_path, settings):
@@ -105,7 +110,9 @@ def test_export_uses_gallery_home_when_analysis_is_absent(tmp_path, settings):
     output = tmp_path / "site"
     export(output, demo_artifact=gallery)
     landing = (output / "index.html").read_text(encoding="utf-8")
-    assert 'href="/demo/">Explore demos →</a>' in landing
+    examples = landing.split('id="examples"', 1)[1].split("</section>", 1)[0]
+    assert examples.count('href="/demo/"') == 4
+    assert "/demo/checkout-findings/" not in landing
 
 
 @pytest.mark.parametrize(

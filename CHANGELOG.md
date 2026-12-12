@@ -7,6 +7,15 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Changed
+
+- The homepage shows a sample email and PDF, compares saved and live query
+  results, lists deployment and access options, and keeps authoring examples
+  at a consistent height when switching tabs.
+
+- The homepage now includes chapter navigation for both tours and interactive
+  examples of Python data sources, chart review and filterable reports.
+
 ### Fixed
 
 - Portal menus fade into place and stay within the viewport. Search fields in upward-opening pickers and the assistant stay put while results load.
@@ -17,6 +26,19 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Portal menus now close consistently on Escape and a second click. Report drawers keep keyboard focus inside, return it to the opener and stay clear of the floating assistant.
 - Aligned menu and drawer animations, including reduced-motion behavior. Fixed report options reopening after a quick dismissal.
 - Improved spacing in the mobile Reports toolbar, invitation form and AI settings. Stat captions wrap, long page titles remain readable and mobile filters have larger tap targets.
+- Redact nested audit credentials and common credential-bearing URLs in
+  application diagnostics. Container access logs now omit request URLs,
+  referrers and user agents while retaining request IDs.
+- Require an audit event for personal data, audit log and AI insights downloads
+  and for account erasure. Protect CSV text from formula interpretation.
+- Reduce data loaded for Chat history and audit exports. Resolve membership
+  summaries and sole-admin checks without per-organization queries, and scrub
+  matching audit addresses in one database update.
+- Report backup and restore errors reliably, reject incomplete database
+  restores and supply an optional Compose overlay for SSH backup copies.
+  Production readiness checks now match the exact localhost hostname.
+- Pin the licence notice generator so the portal and runner images build
+  with their third-party licence texts.
 
 ## [0.15.5] — 2026-12-10
 

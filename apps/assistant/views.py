@@ -328,6 +328,41 @@ def _session_rows(request):
     )
 
 
+def _session_summaries(request):
+    """Project the widget list without transferring private conversation bodies."""
+    from django.db.models import IntegerField, JSONField, Value
+    from django.db.models.expressions import RawSQL
+    from django.db.models.functions import Coalesce
+    from .answer_review import NAME
+
+    # Mirror visible_transcript: skip internal entries and assistant messages
+    # whose content consists entirely of answer submissions (or is empty).
+    count = RawSQL("""
+        SELECT count(*)
+        FROM jsonb_array_elements("assistant_assistantsession"."state"->'transcript') item
+        WHERE COALESCE(item->'_internal', 'null') IN ('null','false','0','""','[]','{}')
+        AND CASE item->>'role'
+            WHEN 'user' THEN true
+            WHEN 'assistant' THEN CASE jsonb_typeof(item->'content')
+                WHEN 'array' THEN EXISTS (
+                    SELECT 1 FROM jsonb_array_elements(item->'content') block
+                    WHERE block->>'name' IS DISTINCT FROM %s
+                )
+                ELSE true
+            END
+            ELSE false
+        END
+    """, (NAME,), output_field=IntegerField())
+    return _session_rows(request).only(
+        "title", "scope", "purpose", "report__slug", "created_at", "updated_at",
+        "alert_run__title", "alert_run__rule__name",
+    ).annotate(
+        summary_message_count=count,
+        # A missing key defaults to zero. Explicit JSON null means unknown.
+        summary_cost=Coalesce("state__usage__cost_usd", Value(0.0, output_field=JSONField())),
+    ).order_by("-updated_at", "-pk")[:SESSION_LIST_CAP]
+
+
 def _get_session(request, session_id: int, *, metadata_only=False) -> AssistantSession:
     """One of the requesting user's sessions in this studio, or 404."""
     rows = _session_rows(request)
@@ -356,8 +391,7 @@ def sessions(request, org_slug, studio_slug):  # noqa: ARG001
         from .purposes import requested
         if requested(request) == 'report_qa' and not request.GET.get('report'):
             return JsonResponse({'sessions': []})
-        rows = _session_rows(request).order_by("-updated_at", "-pk")[:SESSION_LIST_CAP]
-        return JsonResponse({"sessions": [s.to_summary() for s in rows]})
+        return JsonResponse({"sessions": [s.to_summary() for s in _session_summaries(request)]})
 
     body = json_body(request)
     from .purposes import requested, LEGACY, REPORT_QA

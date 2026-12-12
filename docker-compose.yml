@@ -213,8 +213,8 @@ services:
       BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
       BACKUP_INTERVAL_SECONDS: ${BACKUP_INTERVAL_SECONDS:-86400}
       BACKUP_DIR: /backups
-      # An rsync/ssh target you control. Unset means backups never leave this
-      # host, which the loop warns about on every run.
+      # For SSH copies use docker-compose.backup-remote.yml and a dedicated
+      # destination. The default image does not include rsync or ssh.
       BACKUP_REMOTE_TARGET: ${BACKUP_REMOTE_TARGET:-}
     volumes:
       - trellum-data:/data:ro        # only read: this service must never mutate state

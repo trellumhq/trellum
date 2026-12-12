@@ -16,6 +16,7 @@ from django.utils import timezone
 from apps.assistant.insights_models import AssistantTurnLog
 from apps.assistant.models import CENT
 from apps.assistant.source_models import SourceAccessRequest, SourceQuery
+from apps.core.exports import csv_cell
 from apps.core.limits import INLINE_LIMIT
 from apps.runner.stats import Percentile
 
@@ -77,18 +78,9 @@ CSV_COLUMNS = (
     "review_limited",
 )
 
-_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
-
 
 def _clean_text(value, limit: int) -> str:
     return " ".join(str(value or "").split())[:limit]
-
-
-def _csv_cell(value) -> str:
-    text = "" if value is None else str(value)
-    if text and text[0] in _FORMULA_PREFIXES:
-        return "'" + text
-    return text
 
 
 def parse_days(raw) -> int:
@@ -571,7 +563,7 @@ class _Echo:
         return value
 
 
-def csv_rows(pks: list[int], chunk_size: int = 1000):
+def csv_rows(org, pks: list[int], chunk_size: int = 1000):
     """Stream turn-log rows in bounded chunks with CSV formula neutralization."""
     writer = csv.writer(_Echo())
     yield writer.writerow(CSV_COLUMNS)
@@ -579,7 +571,10 @@ def csv_rows(pks: list[int], chunk_size: int = 1000):
         chunk = pks[start : start + chunk_size]
         by_pk = {
             row.pk: row
-            for row in AssistantTurnLog.objects.filter(pk__in=chunk).select_related("user", "studio")
+            for row in AssistantTurnLog.objects.filter(org=org, pk__in=chunk).order_by().select_related(
+                "user", "studio"
+            ).only("user__email", "studio__slug", "created_at", "tool_names",
+                   *(name for name in CSV_COLUMNS if name not in {"timestamp", "user", "studio", "tools"}))
         }
         for pk in chunk:
             row = by_pk.get(pk)
@@ -587,17 +582,17 @@ def csv_rows(pks: list[int], chunk_size: int = 1000):
                 continue
             yield writer.writerow([
                 row.created_at.isoformat(),
-                _csv_cell(row.request_id),
-                _csv_cell(row.user.email if row.user_id else ""),
-                _csv_cell(row.studio.slug if row.studio_id else ""),
-                _csv_cell(row.purpose),
-                _csv_cell(row.trigger),
-                _csv_cell(row.provider),
-                _csv_cell(row.model),
-                _csv_cell(row.outcome),
-                _csv_cell(row.response_mode),
-                _csv_cell(row.error_code),
-                _csv_cell(row.error_summary),
+                csv_cell(row.request_id),
+                csv_cell(row.user.email if row.user_id else ""),
+                csv_cell(row.studio.slug if row.studio_id else ""),
+                csv_cell(row.purpose),
+                csv_cell(row.trigger),
+                csv_cell(row.provider),
+                csv_cell(row.model),
+                csv_cell(row.outcome),
+                csv_cell(row.response_mode),
+                csv_cell(row.error_code),
+                csv_cell(row.error_summary),
                 row.duration_ms,
                 row.input_tokens,
                 row.output_tokens,
@@ -606,7 +601,7 @@ def csv_rows(pks: list[int], chunk_size: int = 1000):
                 str(row.cost_usd),
                 row.tool_calls,
                 row.tool_errors,
-                _csv_cell(",".join(row.tool_names or [])),
+                csv_cell(",".join(row.tool_names or [])),
                 row.review_rejections,
                 "true" if row.review_limited else "false",
             ])

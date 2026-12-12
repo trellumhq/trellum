@@ -7,13 +7,15 @@ through the same redaction, size cap and category resolution, so "one table,
 one write path" (see apps/core/models.py's AuditLog docstring) holds for
 system rows too.
 
-Recording must never break the thing it audits. All entry points catch and log
-rather than raise once the row's shape is decided -- a database hiccup while
-writing an audit row is not worth a 500 on the request it was describing.
+All entry points catch and log write failures. Most callers use best-effort
+recording. Exports of personal data, audit logs and AI insights require a
+receipt before releasing data. Erasure rolls back if recording fails.
 """
 from __future__ import annotations
 
 import logging
+
+from django.db import connection, transaction
 
 from apps.core.models import AuditLog
 from apps.core.net import client_ip
@@ -33,37 +35,32 @@ _METADATA_MAX_BYTES = 4096
 #: convention call sites already follow (token_suffix=link.token[-6:],
 #: attempted=str(identifier)[:150]).
 _SENSITIVE_KEY_MARKERS = (
-    "password", "secret", "token", "authorization", "cookie", "key", "credential",
+    "password", "passwd", "secret", "token", "authorization", "cookie", "key", "credential",
 )
 
-#: Keys that would otherwise match a marker above but are booleans/labels, not
-#: the secret itself: token_suffix is the documented safe shape (a suffix,
-#: not the token); require_password is share_policy.* 's own policy flag
-#: (apps/reports/views.py's api_share_policy) -- whether a password is
-#: mandatory, never a password value.
-_REDACTION_ALLOWLIST = {"token_suffix", "require_password"}
 
-
-def _is_sensitive_key(key: str) -> bool:
+def _is_sensitive_key(key: str, value) -> bool:
     lowered = str(key).lower()
-    if lowered in _REDACTION_ALLOWLIST:
+    # Only the share policy flag and the documented six-character suffix.
+    if lowered == "require_password" and isinstance(value, bool):
+        return False
+    if lowered == "token_suffix" and isinstance(value, str) and len(value) == 6:
         return False
     return any(marker in lowered for marker in _SENSITIVE_KEY_MARKERS)
 
 
-def _scrub(d: dict) -> dict:
-    return {k: ("[redacted]" if _is_sensitive_key(k) else v) for k, v in d.items()}
-
-
-def _redact_metadata(metadata: dict) -> dict:
-    """Shallow dict + one nesting level -- see the module docstring on why
-    this is belt-and-suspenders rather than the only line of defense: call
-    sites are expected to never pass a secret in the first place."""
-    top = _scrub(metadata)
-    for k, v in list(top.items()):
-        if isinstance(v, dict):
-            top[k] = _scrub(v)
-    return top
+def _redact_metadata(value, depth=0):
+    """Scrub JSON containers without modifying the caller's data."""
+    if depth > 10:
+        return "[truncated]"
+    if isinstance(value, dict):
+        return {
+            key: "[redacted]" if _is_sensitive_key(key, item) else _redact_metadata(item, depth + 1)
+            for key, item in value.items()
+        }
+    if isinstance(value, (tuple, list)):
+        return [_redact_metadata(item, depth + 1) for item in value]
+    return value
 
 
 def _cap_metadata(metadata: dict) -> dict:
@@ -94,8 +91,22 @@ def _cap_metadata(metadata: dict) -> dict:
     return capped
 
 
-def _prepare_metadata(metadata: dict) -> dict:
-    return _cap_metadata(_redact_metadata(metadata))
+def _prepare_metadata(metadata: dict, api_key_id=None) -> dict:
+    cleaned = _redact_metadata(metadata)
+    if api_key_id is not None:
+        # Keep trusted attribution first so it survives truncation.
+        cleaned.pop("api_key", None)
+        cleaned = {"api_key": api_key_id, **cleaned}
+    return _cap_metadata(cleaned)
+
+
+def _insert(**values):
+    # A rejected INSERT must not leave the caller's transaction aborted.
+    # Autocommit already isolates a single statement.
+    if connection.in_atomic_block:
+        with transaction.atomic():
+            return AuditLog.objects.create(**values)
+    return AuditLog.objects.create(**values)
 
 
 def _resolve_category(action: str) -> str:
@@ -138,7 +149,8 @@ def audit(
 
     try:
         context = _request_context(request, org=org, actor=actor)
-        return AuditLog.objects.create(**_request_values(
+        metadata = _prepare_metadata(metadata, context.pop("api_key_id"))
+        return _insert(**_request_values(
             context, action, category, target, outcome, metadata,
         ))
     except Exception:  # noqa: BLE001 - recording must never break the request
@@ -167,16 +179,12 @@ def _request_context(request, *, org=None, actor=None):
 
 def _request_values(context, action, category, target, outcome, metadata):
     """The same row preparation for single and batched request events."""
-    metadata = _prepare_metadata(metadata)
-    # Only the key's database id, added after redaction like ordinary audit().
-    if context["api_key_id"] is not None:
-        metadata["api_key"] = context["api_key_id"]
     return {
-        **{key: value for key, value in context.items() if key != "api_key_id"},
+        **context,
         "action": action, "category": category, "outcome": outcome,
         "target_type": target._meta.label_lower if target is not None else "",
         "target_id": str(target.pk) if target is not None else "",
-        "metadata": metadata,
+        "metadata": metadata.copy(),
     }
 
 
@@ -188,14 +196,13 @@ def audit_many(request, action: str, targets, *, org=None, actor=None,
     batches of 250; an audit failure rolls back the audit operation's savepoint,
     preserving the surrounding business transaction's best-effort contract.
     """
-    from django.db import transaction
-
     category = _resolve_category(action)
     try:
         targets = list(targets)
         if not targets:
             return []
         context = _request_context(request, org=org, actor=actor)
+        metadata = _prepare_metadata(metadata, context.pop("api_key_id"))
         rows = [AuditLog(**_request_values(
             context, action, category, target, outcome, metadata,
         )) for target in targets]
@@ -218,7 +225,7 @@ def audit_system(action: str, org=None, outcome: str = "success", **metadata) ->
     """
     category = _resolve_category(action)
     try:
-        return AuditLog.objects.create(
+        return _insert(
             org=org,
             actor=None,
             impersonator=None,

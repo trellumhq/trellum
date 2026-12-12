@@ -84,18 +84,35 @@ def _actor_org_facts(user, org, *, api_key=None) -> tuple[str | None, bool]:
     if user.is_superuser:
         return roles.ORG_ADMIN, True
 
+    membership = _actor_memberships(user).filter(org=org).values_list("role", "group_admin").first()
+    if membership is None:
+        return None, False
+    role, is_group_admin = membership
+    return role, role == roles.ORG_ADMIN or is_group_admin
+
+
+def _actor_memberships(user):
     from apps.orgs.models import OrgMembership, PermissionGroupMembership
 
     group_admin = PermissionGroupMembership.objects.filter(
         user=user, group__org_id=OuterRef("org_id"), group__org_role=roles.ORG_ADMIN
     )
-    membership = OrgMembership.objects.filter(org=org, user=user).annotate(
-        group_admin=Exists(group_admin)
-    ).values_list("role", "group_admin").first()
-    if membership is None:
-        return None, False
-    role, is_group_admin = membership
-    return role, role == roles.ORG_ADMIN or is_group_admin
+    return OrgMembership.objects.filter(user=user).annotate(group_admin=Exists(group_admin))
+
+
+def active_membership_summaries(request):
+    """The identity endpoint lists explicit memberships, even for operators."""
+    user = request.user
+    rows = _actor_memberships(user).filter(org__is_active=True)
+    key = getattr(request, "api_key", None)
+    if key is not None:
+        rows = rows.filter(org_id=key.org_id)
+    return [
+        {"slug": slug, "name": name, "org_admin": user.is_superuser or role == roles.ORG_ADMIN or group_admin}
+        for slug, name, role, group_admin in rows.order_by("pk").values_list(
+            "org__slug", "org__name", "role", "group_admin"
+        )
+    ]
 
 
 def actor_studio_access(user, studio, *, org=None) -> StudioAccess:

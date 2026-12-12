@@ -20,6 +20,8 @@ import contextvars
 import json
 import logging
 
+from apps.core.server_logs import SECRET_KEY_PATTERN, redact_text, safe_value
+
 #: The id of the request being served on this thread/task, if any. A ContextVar
 #: rather than thread-local because it survives async and is cleaned up per
 #: context — a leaked id would mislabel unrelated work.
@@ -27,8 +29,12 @@ current_request_id: contextvars.ContextVar[str] = contextvars.ContextVar(
     "trellum_request_id", default=""
 )
 
-#: Never logged, whatever a formatter is asked to include.
-_NEVER_LOG = {"password", "token", "secret", "authorization", "cookie", "api_key"}
+
+class RedactingFormatter(logging.Formatter):
+    """Apply the diagnostic scrubber to the formatted message and traceback."""
+
+    def format(self, record):
+        return redact_text(super().format(record))
 
 
 class RequestIdFilter(logging.Filter):
@@ -54,6 +60,8 @@ class JsonFormatter(logging.Formatter):
         "levelname", "levelno", "lineno", "module", "msecs", "message", "msg",
         "name", "pathname", "process", "processName", "relativeCreated",
         "stack_info", "thread", "threadName", "taskName",
+        # Django attaches the request, whose repr includes its full URL.
+        "request", "response",
     }
 
     def format(self, record: logging.LogRecord) -> str:
@@ -61,13 +69,13 @@ class JsonFormatter(logging.Formatter):
             "time": self.formatTime(record, "%Y-%m-%dT%H:%M:%S%z"),
             "level": record.levelname,
             "logger": record.name,
-            "message": record.getMessage(),
+            "message": redact_text(record.getMessage()),
         }
         request_id = getattr(record, "request_id", "")
         if request_id:
             payload["request_id"] = request_id
         if record.exc_info:
-            payload["exception"] = self.formatException(record.exc_info)
+            payload["exception"] = redact_text(self.formatException(record.exc_info))
 
         # Anything passed as `extra=` — run ids, studio slugs, durations.
         for key, value in record.__dict__.items():
@@ -77,12 +85,8 @@ class JsonFormatter(logging.Formatter):
             # empty, and an empty field on every worker log line is noise.
             if key == "request_id" and not value:
                 continue
-            if key.lower() in _NEVER_LOG:
+            if SECRET_KEY_PATTERN.search(key):
                 continue
-            try:
-                json.dumps(value)
-            except (TypeError, ValueError):
-                value = repr(value)
-            payload[key] = value
+            payload[key] = safe_value(value)
 
         return json.dumps(payload, default=str)

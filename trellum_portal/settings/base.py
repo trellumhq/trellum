@@ -624,6 +624,7 @@ LOGGING = {
     },
     "formatters": {
         "simple": {
+            "class": "apps.core.logging.RedactingFormatter",
             "format": "{asctime} {levelname} {name} [{request_id}] {message}",
             "style": "{",
         },
