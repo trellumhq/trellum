@@ -46,7 +46,7 @@ concurrency limit is reached. Contact your provider to change these.</p>
   {% for s in rows %}
   <tr>
     <td data-label="Studio"><span class="ui-badge">{{ s.slug }}</span></td>
-    <td>
+    <td data-label="Name &amp; description">
       <form id="studio-name-{{ s.pk }}" class="ui-inline-fields" method="post" data-settings-form data-settings-save>
         {% csrf_token %}
         <input type="hidden" name="action" value="rename">
