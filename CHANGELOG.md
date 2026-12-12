@@ -9,6 +9,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Changed
 
+- The homepage demonstrates live queries with a sample customer lookup and
+  shows what a client sees when a shared report link opens or expires.
+
 - The homepage shows a sample email and PDF, compares saved and live query
   results, lists deployment and access options, and keeps authoring examples
   at a consistent height when switching tabs.

@@ -1139,6 +1139,101 @@ html[data-theme="light"] .stream path { stroke: #568e92; }
   #features .features button { justify-content: center; padding: 8px 4px; }
 }
 #features .shot span { background: #141c23; bottom: 8px; right: 8px; }
+.feature-demo {
+  background: #10161c;
+  color: #f4f7f9;
+  padding: clamp(16px,2.2vw,30px);
+  border: 1px solid #303d47;
+  border-top: 0;
+  border-radius: 0 0 12px 12px;
+  font-size: 15px;
+}
+.feature-demo small { display: block; color: #b7c5cf; }
+.feature-demo b { font-weight: 550; }
+.lookup-controls,.sample-users { display: flex; align-items: center; gap: 10px; }
+.lookup-controls { flex-wrap: wrap; font-size: 14px; }
+#supportId,.sample-users button {
+  background: #1b262f;
+  border: 1px solid #405361;
+  border-radius: 7px;
+  color: inherit;
+  font: 500 14px/1.5 var(--mono);
+  padding: 8px 12px;
+}
+#supportId { background: #0a1015; font-size: 16px; width: 9ch; }
+#supportId:disabled { color: #bcc9d0; opacity: 1; }
+#supportId:focus { outline: 2px solid #72e6d3; }
+.sample-users,#savedUser { color: #b7c5cf; margin-left: auto; }
+.sample-users button:is(:hover,[aria-pressed=true]) { border-color: #58bdae; color: #72e6d3; background: #163134; }
+#supportResult { min-height: 270px; }
+#noUser { padding-top: 28px; }
+.user-summary {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr 1fr;
+  gap: 12px;
+  border-block: 1px solid #303d47;
+  margin: 24px 0;
+  padding: 20px 0;
+}
+.user-summary b { display: block; margin-top: 3px; font-size: clamp(16px,1.5vw,20px); letter-spacing: -.025em; }
+#upgradeState { color: #72e6d3; }
+#upgradeState[data-state="Failed"] { color: #ffaba8; }
+#upgradeState[data-state="Pending"] { color: #ffd58a; }
+#userEvents { margin: 6px 0 0; padding: 0; list-style: none; }
+#userEvents li { display: flex; align-items: baseline; gap: 14px; padding: 11px 0; font-size: 14px; }
+#userEvents time { font: 13px var(--mono); color: #b7c5cf; }
+#userEvents time::after { content: ''; display: inline-block; margin-left: 18px; width: 7px; height: 7px; border-radius: 50%; background: #718696; }
+#userEvents li:first-child time::after { background: #72e6d3; }
+.share-stage,#features .shot[data-view="shared"] { width: 100%; aspect-ratio: 1.53; min-height: 390px; }
+.share-stage {
+  display: grid;
+  place-items: center;
+  background: radial-gradient(ellipse at 30% 10%,#21413f,transparent 65%),linear-gradient(135deg,#102229,#29253f);
+}
+.client-note {
+  width: min(100%,490px);
+  background: #121b22;
+  border: 1px solid #43505c;
+  padding: clamp(16px,2vw,26px);
+  border-radius: 10px;
+  box-shadow: 0 14px 32px #0003;
+}
+.note-sender,#openShare { display: flex; align-items: center; gap: 14px; }
+.note-sender { padding-bottom: 16px; margin-bottom: 16px; border-bottom: 1px solid #354550; }
+.client-note .icon { width: 22px; height: 22px; color: #72e6d3; }
+.client-note p { margin-top: 8px; color: #d3dce4; }
+#openShare {
+  margin: 19px 0 10px;
+  width: 100%;
+  padding: 13px 15px;
+  text-align: left;
+  border: 1px solid #38877e;
+  border-radius: 8px;
+  color: #72e6d3;
+  background: #163134;
+}
+#openShare:hover { background: #1d4242; }
+#openShare .icon:last-child { margin-left: auto; }
+#shareExpired b { display: block; font-size: 20px; margin-top: 12px; }
+@media (max-width: 500px) {
+  .feature-demo { font-size: 14px; }
+  .sample-users,#savedUser { margin-left: 0; width: 100%; }
+  .sample-users { justify-content: space-between; gap: 4px; }
+  .sample-users button { padding: 8px; }
+  #savedUser { min-height: 39px; display: flex; align-items: center; }
+  .user-summary { gap: 8px; margin: 18px 0; padding: 16px 0; }
+  .user-summary small { font-size: 11px; }
+  .user-summary b { font-size: 14px; }
+  #userEvents li { font-size: 13px; gap: 9px; }
+  #userEvents time::after { margin-left: 9px; }
+  #openShare { padding: 10px; gap: 8px; }
+  .share-stage,#features .shot[data-view="shared"] { aspect-ratio: 500/574; min-height: 368px; }
+  .share-stage { padding: 12px; }
+}
+@media (max-width: 370px) {
+  #featureVariants button { padding: 9px 6px; font-size: 11px; }
+  #openShare .icon:first-child { display: none; }
+}
 #features .figcopy { border-top: 1px solid var(--edge); padding-top: 14px; }
 #featureFocus { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 0 19px; }
 #featureFocus b { font-size: clamp(18px,2vw,24px); font-weight: 550; line-height: 1.3; letter-spacing: -.03em; }
