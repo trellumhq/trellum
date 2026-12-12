@@ -55,12 +55,15 @@ def test_studio_switcher_lists_every_studio_and_goes_there_directly(login, org_a
         context = serve_browser(browser, client, width=width)
         page = context.new_page()
         page.goto(f'http://shell.test/orgs/{org.slug}/settings/members')
+        page.set_viewport_size({'width': width, 'height': 360})
         _open_sidebar(page, width)
         switcher = page.locator('.tl-console-switcher').filter(has=page.locator('[data-scope-menu]'))
         menu = switcher.locator('[data-scope-menu]')
         # Same links as always: no form, no Go button, no pager, no browse page.
         assert page.locator('form.tl-console-scope-form, a:text("Browse all")').count() == 0
         switcher.locator('summary').click()
+        expect(menu).to_be_visible()
+        assert menu.evaluate('el => el.getBoundingClientRect().bottom <= innerHeight')
         assert menu.locator('a').count() == 30
         assert menu.locator('a[href="/s/%s/enhanced-029/"]' % org.slug).count() == 1
         menu.get_by_role('searchbox').fill('Enhanced 029')

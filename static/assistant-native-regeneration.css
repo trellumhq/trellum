@@ -5,3 +5,13 @@
 }
 
 .native-report-options { width: fit-content; }
+.native-report-options > .tl-console-popover {
+    position: fixed; inset: 0 auto auto 0; width: max-content;
+    overflow-y: auto; overscroll-behavior: contain;
+    background: var(--bg-card); border-color: var(--border);
+}
+.native-report-options > .tl-console-popover:not([data-positioned]) { visibility: hidden; }
+.native-report-options .ui-btn { width: 100%; }
+@media (max-width: 767px) {
+    .native-report-options > summary { min-height: 44px; }
+}

@@ -192,8 +192,31 @@ def test_report_options_keyboard_and_early_dismissal(open_page):
     expect(trigger).to_be_visible()
     page.evaluate("""() => {
         __reportMenu.register({id: 'first', order: 1, label: 'First action'});
+        for (let i = 0; i < 6; i++) {
+            __reportMenu.register({id: 'extra' + i, order: 90 + i, label: 'Action ' + i});
+        }
         __reportMenu.register({id: 'last', order: 100, label: 'Last action'});
     }""")
+
+    # No shell is required. A short report frame should scroll only the menu,
+    # including when opening at its last option from the keyboard.
+    page.set_viewport_size({"width": 900, "height": 210})
+    frame_height = page.evaluate('document.documentElement.scrollHeight')
+    trigger.press('ArrowUp')
+    expect(dropdown).to_be_visible()
+    assert dropdown.evaluate('''menu => {
+        const panel = menu.getBoundingClientRect();
+        const item = document.activeElement.getBoundingClientRect();
+        return panel.left >= 0 && panel.right <= innerWidth && panel.top >= 0 &&
+            panel.bottom <= innerHeight && item.top >= panel.top && item.bottom <= panel.bottom &&
+            menu.scrollHeight > menu.clientHeight && getComputedStyle(menu).transform === 'none';
+    }''')
+    page.keyboard.press('Home')
+    expect(dropdown.get_by_role('menuitem', name='First action')).to_be_focused()
+    assert dropdown.evaluate('el => el.scrollTop <= el.firstElementChild.offsetTop')
+    assert page.evaluate('document.documentElement.scrollHeight') == frame_height
+    page.keyboard.press('Escape')
+    page.set_viewport_size({"width": 1100, "height": 760})
 
     for action in ("escape", "outside"):
         page.evaluate("""async action => {

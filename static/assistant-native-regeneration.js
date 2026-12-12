@@ -5,6 +5,26 @@
     if (!root) return;
     var button = root.querySelector('[data-regenerate]'), link = root.querySelector('[data-regeneration-chat]');
     var status = root.querySelector('[data-regeneration-status]'), controller, timer, disposed = false, canNew = false, failedGets = 0;
+    var options = root.querySelector('.native-report-options');
+    if (options) {
+        var trigger = options.querySelector('summary');
+        var menu = options.querySelector('.tl-console-popover');
+        function dismiss() { options.open = false; }
+        options.addEventListener('toggle', function () {
+            if (options.open) window.TrellumConsoleShell.placeActionMenu(trigger, menu, dismiss, true);
+            else window.TrellumConsoleShell.releaseActionMenu(menu);
+        });
+        document.addEventListener('click', function (event) {
+            if (options.open && !event.composedPath().includes(options)) dismiss();
+        });
+        document.addEventListener('keydown', function (event) {
+            if (!options.open || event.key !== 'Escape' || event.defaultPrevented) return;
+            event.preventDefault();
+            dismiss();
+            trigger.focus({ preventScroll: true });
+        });
+        button.addEventListener('click', dismiss);
+    }
     var key = 'trellum-native-regeneration:' + root.dataset.actor + ':' + root.dataset.url + ':' + root.dataset.receipt;
     var id; try { id = sessionStorage.getItem(key); } catch (_) {}
     function operationIdentity() {

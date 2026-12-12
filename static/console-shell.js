@@ -591,7 +591,13 @@
             if (input) filterScopeMenu(input.parentElement, input);
         });
         root.addEventListener('toggle', function (event) {
-            if (event.target.open && !event.target.hasAttribute('data-console-tree')) closeMenus(event.target);
+            var details = event.target;
+            if (!details.open || details.hasAttribute('data-console-tree')) return;
+            closeMenus(details);
+            if (details.matches('.tl-console-context .tl-console-switcher')) {
+                var bottom = details.querySelector('summary').getBoundingClientRect().bottom;
+                details.style.setProperty('--switcher-bottom', bottom + 'px');
+            }
         }, true);
         document.addEventListener('click', function (event) {
             /* Choice pickers re-render (and detach) the clicked option before

@@ -13,7 +13,7 @@ from apps.datasources.models import DataSource, RepoDataSource
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("width", [1280, pytest.param(390, marks=pytest.mark.heavy)])
+@pytest.mark.parametrize("width", [1280, pytest.param(1024, marks=pytest.mark.heavy), pytest.param(390, marks=pytest.mark.heavy)])
 def test_rendered_file_replace_and_clear(login, org_admin, studio_tree, width, monkeypatch):
     # Playwright callbacks run synchronously on this test thread.
     monkeypatch.setenv("DJANGO_ALLOW_ASYNC_UNSAFE", "true")
@@ -100,6 +100,8 @@ def test_rendered_file_replace_and_clear(login, org_admin, studio_tree, width, m
         def no_clipping():
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             assert page.locator('.ui-table-scroll').evaluate('(el) => el.scrollWidth <= el.clientWidth + 1')
+            # Expanding the sidebar used to squeeze Status down to one character.
+            assert row.locator('[data-label="Status"]').bounding_box()['width'] >= 110
             for control in row.locator('.ui-btn:visible').all():
                 rect = control.bounding_box()
                 assert rect['x'] >= 0 and rect['x'] + rect['width'] <= width + 1
@@ -120,8 +122,16 @@ def test_rendered_file_replace_and_clear(login, org_admin, studio_tree, width, m
         original = studio_tree.project_root / ds.config['path']
         assert original.read_bytes() == workbook.getvalue()
 
+        # The native popover can paint before its asynchronous toggle event.
+        assert menu.evaluate('''el => {
+            el.showPopover();
+            const hidden = getComputedStyle(el).visibility === 'hidden';
+            el.hidePopover();
+            return hidden;
+        }''')
         # Open via keyboard, traverse native controls, dismiss with Escape.
         more.focus()
+        anchor = more.bounding_box()
         page.keyboard.press('Enter')
         expect(menu).to_be_visible()
         expect(more).to_have_attribute('aria-expanded', 'true')
@@ -129,6 +139,8 @@ def test_rendered_file_replace_and_clear(login, org_admin, studio_tree, width, m
         assert menu.evaluate('(el) => el.contains(document.activeElement)')
         menu_rect = menu.bounding_box()
         assert menu_rect['x'] >= 0 and menu_rect['x'] + menu_rect['width'] <= width
+        assert menu_rect['y'] >= 0 and menu_rect['y'] + menu_rect['height'] <= page.viewport_size['height']
+        assert more.bounding_box() == anchor
         capture('more')
         page.keyboard.press('Escape')
         expect(menu).to_be_hidden()

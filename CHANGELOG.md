@@ -9,6 +9,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed
 
+- Portal menus fade into place and stay within the viewport. Search fields in upward-opening pickers and the assistant stay put while results load.
+- Data Sources keeps status labels readable and actions visible when the sidebar leaves less room for the table.
 - Manage, Run and More menus open within the viewport without resizing the table or shifting the page.
 - Paired portal settings with their labels and kept actions spaced when they wrap. Operator and retention tables now stack on phones, and single sign-on opens with only the selected provider's fields visible.
 - Studio role dropdowns on invitations now sit directly below the studio name. Portal navigation preserves the sidebar position and application highlight while switching pages.

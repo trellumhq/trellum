@@ -244,7 +244,11 @@ def test_discovery_keeps_controls_in_place_with_category_overflow(
             if width >= 768:
                 more = page.locator('.folder-more-summary')
                 expect(more).to_be_visible()
+                height = page.evaluate('document.documentElement.scrollHeight')
                 more.click()
+                expect(page.locator('.folder-more-menu')).to_be_visible()
+                assert page.evaluate('document.documentElement.scrollHeight') == height
+                assert page.locator('.folder-more-menu').evaluate('el => el.getBoundingClientRect().bottom <= innerHeight')
                 expect(more).to_have_attribute('aria-expanded', 'true')
                 expect(page.locator('.folder-more-filter')).to_be_focused()
                 page.keyboard.press('Escape')

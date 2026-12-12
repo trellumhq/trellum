@@ -299,7 +299,23 @@
         field.append(glass, search);
         var status = el('p', 'assistant-context-status'); status.id = 'assistantContextStatus'; status.setAttribute('role', 'status');
         var choices = el('div', 'assistant-context-choices');
-        picker.append(head, tabs, kinds, field, status, choices); panel.querySelector('.assistant-input-row').appendChild(picker);
+        var composer = panel.querySelector('.assistant-input-row');
+        var actions = composer.querySelector('.assistant-composer-actions');
+        picker.append(head, tabs, kinds, field, status, choices);
+        composer.appendChild(picker);
+        // Keep the search field stationary as results change. In short sheets
+        // the picker can cover the draft, leaving the composer actions reachable.
+        function fitPicker() {
+            if (picker.hidden) return;
+            var top = panel.getBoundingClientRect().top + 8;
+            var draft = composer.getBoundingClientRect().top;
+            var edge = Math.min(actions.getBoundingClientRect().top, Math.max(draft, top + 288));
+            picker.style.bottom = 'calc(100% + ' + (8 + draft - edge) + 'px)';
+            picker.style.maxHeight = Math.max(0, edge - top - 8) + 'px';
+        }
+        var resize = new ResizeObserver(fitPicker);
+        resize.observe(panel);
+        resize.observe(composer);
         syncContextKinds();
         var pickReport, previousKind;
         function load() {
@@ -360,7 +376,11 @@
             if (reportOnly) search.value = '';
             syncContextKinds();
             contextTrigger = trigger;
-            picker.hidden = false; trigger.setAttribute('aria-expanded', 'true'); search.focus(); load();
+            picker.hidden = false;
+            fitPicker();
+            trigger.setAttribute('aria-expanded', 'true');
+            search.focus({ preventScroll: true });
+            load();
         };
         byId('assistantAddContext').addEventListener('click', function () { openContextPicker(this); });
         search.addEventListener('input', function () {

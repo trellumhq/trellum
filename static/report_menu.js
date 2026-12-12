@@ -51,20 +51,18 @@
         + '.rmw-mobile-options option,.rmw-mobile-options optgroup,.rmw-mobile-scope option{background:var(--bg-card,#fff);color:var(--text-main,var(--text,#111))}'
         + '@media(max-width:767px){#fwOptionsBtn,#fwOptionsDropdown{display:none!important}'
         + '#fwOptionsWrap{flex:0 0 96px;max-width:100%}.fw-header-right .rmw-mobile-options{display:block;width:100%;min-height:44px}}'
-        // The dropdown: right-aligned under the button (position:relative on
-        // #fwOptionsWrap, not the button itself, so the dropdown's own
-        // absolute positioning is unaffected by the button's :hover
-        // transform-free styling).
+        // Options may be inside a short report iframe. Keep its menu out of the
+        // report's scroll area even before the first open.
         + '#fwOptionsWrap{position:relative;display:inline-flex}'
-        + '.rmw-dropdown{position:absolute;top:calc(100% + 6px);right:0;min-width:200px;'
+        + '.rmw-dropdown{position:fixed;inset:0 auto auto 0;box-sizing:border-box;width:max-content;'
+        + 'min-width:200px;max-width:min(320px,100% - 24px);overflow:auto;overscroll-behavior:contain;'
         + 'background:var(--bg-card,var(--bg-main,#fff));border:1px solid var(--border,var(--border-color,#ddd));'
         + 'border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.16);z-index:9150;padding:6px;'
-        + 'opacity:0;visibility:hidden;transform:translateY(-6px);'
-        + 'transition:opacity .12s ease-out,transform .12s ease-out,visibility 0s .12s}'
-        + '.rmw-dropdown.open{opacity:1;visibility:visible;transform:translateY(0);transition-delay:0s}'
-        + '.rmw-item{display:flex;align-items:center;gap:9px;width:100%;text-align:left;padding:8px 10px;'
+        + 'opacity:0;visibility:hidden;transition:opacity .12s ease-out,visibility 0s .12s}'
+        + '.rmw-dropdown.open{opacity:1;visibility:visible;transition-delay:0s}'
+        + '.rmw-item{box-sizing:border-box;display:flex;align-items:center;gap:9px;width:100%;text-align:left;padding:8px 10px;'
         + 'border-radius:6px;border:none;background:none;cursor:pointer;font-size:13px;font-family:inherit;'
-        + 'color:var(--text,var(--text-main,#1a1a2e));white-space:nowrap}'
+        + 'color:var(--text,var(--text-main,#1a1a2e));white-space:normal;overflow-wrap:anywhere}'
         + '.rmw-item-icon{display:inline-flex;flex:none;color:var(--text2,var(--text-muted,#8a8a99))}'
         + '.rmw-item-icon svg{width:16px;height:16px;display:block}'
         + '.rmw-item:hover .rmw-item-icon,.rmw-item:focus-visible .rmw-item-icon{color:inherit}'
@@ -288,7 +286,16 @@
             if (event.key === 'Home') index = 0;
             else if (event.key === 'End' || (index < 0 && event.key === 'ArrowUp')) index = buttons.length - 1;
             else index = (index + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
-            buttons[index].focus({preventScroll: true});
+            focusItem(buttons[index]);
+        });
+        window.addEventListener('resize', function () {
+            if (dropdown.classList.contains('open')) positionMenu(dropdown);
+        });
+        document.addEventListener('scroll', function () {
+            if (!dropdown.classList.contains('open')) return;
+            var anchor = btn.getBoundingClientRect();
+            if (anchor.bottom <= 0 || anchor.top >= document.documentElement.clientHeight) closeMenu(true);
+            else positionMenu(dropdown);
         });
         mobileOptions.addEventListener('change', function () {
             closeMenu(wrap.contains(document.activeElement));
@@ -345,23 +352,44 @@
                 if (idx >= 0 && typeof ITEMS[idx].onSelect === 'function') ITEMS[idx].onSelect();
             });
         }
+        if (dropdown.classList.contains('open')) positionMenu(dropdown);
         if (focusedItem) {
             var replacement = Array.from(buttons).find(function (button) { return button.dataset.itemId === focusedItem; });
-            (replacement || buttons[0]).focus({preventScroll: true});
+            focusItem(replacement || buttons[0]);
         }
     }
 
-    // ── open / close (animated -- ~120ms fade + translateY) ────────────────
+    // This bundle also runs without the portal shell, inside its own document.
+    function positionMenu(menu) {
+        var anchor = document.getElementById('fwOptionsBtn').getBoundingClientRect();
+        var viewport = document.documentElement;
+        var below = viewport.clientHeight - anchor.bottom - 16;
+        var above = anchor.top - 16;
+        var upwards = menu.scrollHeight + 2 > below && above > below;
+        menu.style.maxHeight = Math.max(0, upwards ? above : below) + 'px';
+        menu.style.left = Math.max(12, Math.min(viewport.clientWidth - 12, anchor.right) - menu.offsetWidth) + 'px';
+        menu.style.top = upwards ? 'auto' : (anchor.bottom + 4) + 'px';
+        menu.style.bottom = upwards ? (viewport.clientHeight - anchor.top + 4) + 'px' : 'auto';
+    }
+
+    function focusItem(item) {
+        var menu = item.parentElement;
+        item.focus({preventScroll: true});
+        if (item.offsetTop < menu.scrollTop) menu.scrollTop = item.offsetTop;
+        else if (item.offsetTop + item.offsetHeight > menu.scrollTop + menu.clientHeight) {
+            menu.scrollTop = item.offsetTop + item.offsetHeight - menu.clientHeight;
+        }
+    }
+
     function openMenu(fromEnd) {
         var dropdown = document.getElementById('fwOptionsDropdown');
         var btn = document.getElementById('fwOptionsBtn');
-        // Establish the closed style before changing it, including on first use.
-        void dropdown.offsetHeight;
+        positionMenu(dropdown);
         dropdown.classList.add('open');
         dropdown.inert = false;
         btn.setAttribute('aria-expanded', 'true');
         var item = fromEnd ? dropdown.lastElementChild : dropdown.firstElementChild;
-        if (item) item.focus({preventScroll: true});
+        if (item) focusItem(item);
     }
 
     function closeMenu(restoreFocus) {

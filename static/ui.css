@@ -1203,13 +1203,35 @@ a.ui-card { display: block; color: inherit; text-decoration: none; }
 }
 /* Keep the file and its two frequent actions together; secondary actions
    use a top-layer popover so table scrolling cannot clip them. */
-.ds-table { table-layout: fixed; }
-.ds-table th:first-child { width: 24%; }
-.ds-table th:nth-child(2) { width: 122px; }
-.ds-table th:nth-child(3) { width: 112px; }
-.ds-table th:nth-child(5) { width: 132px; }
-.ds-table th:nth-child(6) { width: 175px; }
-.ds-table th:last-child { width: 104px; }
+/* Reserve space for Status even when the sidebar is expanded. */
+.ui-table-scroll[data-settings-refresh="datasources"] { container: sources / inline-size; }
+.ui-table.ds-table { table-layout: fixed; }
+.ui-table.ds-table th:first-child { width: 23%; }
+.ui-table.ds-table th:nth-child(2) { width: 128px; }
+.ui-table.ds-table th:nth-child(3) { width: min(112px, 9.5cqi); }
+.ui-table.ds-table th:nth-child(5) { width: min(132px, 10.5cqi); }
+.ui-table.ds-table th:nth-child(6) { width: min(175px, 15.5cqi); }
+.ui-table.ds-table th:last-child { width: 108px; }
+@media (min-width: 768px) {
+    @container sources (width < 880px) {
+        .ui-table.ds-table, .ui-table.ds-table tbody { display: block; }
+        .ds-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+        .ds-table tbody tr {
+            display: grid; grid-template-columns: minmax(0, 1.4fr) repeat(3, minmax(0, 1fr));
+            padding-block: 8px; border-bottom: 1px solid var(--border);
+        }
+        .ds-table tbody tr:last-child { border-bottom: 0; }
+        body.mgmt main .ds-table tbody td { min-width: 0; border: 0; }
+        .ds-table tbody td[colspan] { grid-column: 1 / -1; }
+        .ds-table tbody td:first-child { grid-row: span 2; }
+        .ds-table tbody td.ds-actions { align-self: center; text-align: left; }
+        .ds-table td[data-label]:not(.ds-actions)::before {
+            content: attr(data-label); display: block; margin-bottom: 3px;
+            color: var(--text3); font-size: var(--fs-xs); font-weight: 600;
+            text-transform: uppercase; letter-spacing: .05em;
+        }
+    }
+}
 .ds-table td.ds-actions { white-space: normal; }
 .ds-actions > .ui-btn + .ui-btn { margin-top: 6px; }
 .ds-table td { overflow-wrap: anywhere; }
@@ -1235,7 +1257,8 @@ body.mgmt .ds-file-controls [hidden] { display: none; }
     background: var(--bg-card); color: var(--text); box-shadow: var(--shadow);
     text-align: left;
 }
-.ds-action-menu:popover-open { display: grid; gap: 2px; }
+.ds-action-menu:popover-open { display: grid; gap: 2px; overscroll-behavior: contain; }
+.ds-action-menu:not([data-positioned]) { visibility: hidden; }
 body.mgmt .ds-action-menu form.inline { display: block; }
 .ds-action-menu .ui-btn { width: 100%; border-color: transparent; justify-content: flex-start; }
 .ds-action-menu .ui-btn:hover { background: var(--bg-hover); }
@@ -1243,7 +1266,7 @@ body.mgmt .ds-action-menu form.inline { display: block; }
 @media (max-width: 767px) {
     .ds-file-controls .ui-btn, .ds-action-menu .ui-btn { min-height: 44px; }
 }
-.ds-progress { margin-top: 6px; min-width: 140px; }
+.ds-progress { margin-top: 6px; min-width: min(140px, 100%); }
 .ds-progress-bar {
     height: 6px; border-radius: var(--r-sm);
     background: var(--bg-hover); overflow: hidden;

@@ -53,7 +53,7 @@
   .ui-picker .ui-picker-search, .ui-picker .ui-picker-trigger { font-size:16px; }
 }
 @keyframes tl-picker-in {
-  from { opacity: 0; transform: translateY(-4px); }
+  from { opacity: 0; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .ui-picker .ui-picker-popup:not([hidden]) { animation: tl-picker-in 120ms ease-out; }
