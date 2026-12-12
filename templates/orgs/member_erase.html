@@ -79,15 +79,18 @@
     After erasure there is nothing left to export.</p>
   <form method="post">
     {% csrf_token %}
-    <label for="confirm-email">Type <b>{{ subject.email }}</b> to confirm</label>
-    <input id="confirm-email" class="ui-input" type="text" name="confirm_email"
-           autocomplete="off" spellcheck="false" placeholder="{{ subject.email }}">
-    <span class="helptext">Erasing is recorded in the audit trail against this
-      organization, with the date and who did it — and without the address above,
-      so the record does not undo the erasure.</span>
-    <p></p>
-    <button class="ui-btn danger" type="submit">Erase permanently</button>
-    <a class="ui-btn ghost" data-console-nav href="/orgs/{{ org.slug }}/settings/members">Cancel</a>
+    <div class="ui-field">
+      <label for="confirm-email">Type <b>{{ subject.email }}</b> to confirm</label>
+      <input id="confirm-email" class="ui-input" type="text" name="confirm_email"
+             autocomplete="off" spellcheck="false" placeholder="{{ subject.email }}">
+      <span class="helptext">Erasing is recorded in the audit trail against this
+        organization, with the date and who did it — and without the address above,
+        so the record does not undo the erasure.</span>
+    </div>
+    <div class="ui-form-actions">
+      <button class="ui-btn danger" type="submit">Erase permanently</button>
+      <a class="ui-btn ghost" data-console-nav href="/orgs/{{ org.slug }}/settings/members">Cancel</a>
+    </div>
   </form>
 </div>
 {% endblock %}

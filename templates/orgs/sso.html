@@ -63,7 +63,7 @@
     <label class="ui-check-row">{{ form.enabled }} Enable SSO</label>
     <div class="ui-field"><label for="{{ form.auth_method.id_for_label }}">Identity source</label>{{ form.auth_method }}{{ form.auth_method.errors }}</div>
 
-    <div data-reveal="oidc">
+    <div data-reveal="oidc"{% if form.auth_method.value != "oidc" %} hidden{% endif %}>
     <section class="ui-form-section" aria-labelledby="sso-oidc-title"><h2 id="sso-oidc-title">App registration</h2>
     <div class="ui-field"><label for="{{ form.issuer_url.id_for_label }}">Issuer URL</label>{{ form.issuer_url }}{{ form.issuer_url.errors }}
     <span class="helptext">Your identity provider's OpenID Connect issuer; the portal fetches
@@ -77,7 +77,7 @@
     </section>
     </div>
 
-    <div data-reveal="ldap">
+    <div data-reveal="ldap"{% if form.auth_method.value != "ldap" %} hidden{% endif %}>
     <section class="ui-form-section" aria-labelledby="sso-ldap-title"><h2 id="sso-ldap-title">Directory</h2>
     <div class="ui-form-row">
     <div class="ui-field ui-field-wide"><label for="{{ form.ldap_server_uri.id_for_label }}">Server URI</label>{{ form.ldap_server_uri }}{{ form.ldap_server_uri.errors }}<span class="ui-help">{{ form.ldap_server_uri.help_text }} Every connection is TLS and the certificate is always verified.</span></div>
@@ -102,11 +102,11 @@
     stay exempt so a broken SSO config can always be repaired.</span>
     <label class="ui-check-row">{{ form.auto_provision }} Create portal accounts on first SSO login</label>
     <div class="ui-form-row"><div class="ui-field"><label for="{{ form.default_org_role.id_for_label }}">Org role for auto-created users</label>{{ form.default_org_role }}{{ form.default_org_role.errors }}</div>
-    <div class="ui-field" data-recipient-picker data-picker-label="Permission groups" data-picker-search-placeholder="Search permission groups…" data-picker-empty-state="No permission groups are available."><label for="{{ form.default_groups.id_for_label }}">Permission groups for auto-created users</label>{{ form.default_groups }}{{ form.default_groups.errors }}</div></div>
+    <div class="ui-field" data-recipient-picker data-picker-label="Permission groups" data-picker-search-placeholder="Search permission groups…" data-picker-empty-state="No permission groups are available."><label>Permission groups for auto-created users</label>{{ form.default_groups }}{{ form.default_groups.errors }}</div></div>
 
     </section>
     <section class="ui-form-section" aria-labelledby="sso-group-title"><h2 id="sso-group-title">Group mapping</h2>
-    <div data-reveal="oidc">
+    <div data-reveal="oidc"{% if form.auth_method.value != "oidc" %} hidden{% endif %}>
     <div class="ui-field"><label for="{{ form.groups_claim.id_for_label }}">Groups claim</label>{{ form.groups_claim }}{{ form.groups_claim.errors }}<span class="ui-help">{{ form.groups_claim.help_text }}</span></div>
     </div>
     <div class="ui-field"><label for="{{ form.group_map_text.id_for_label }}">{{ form.group_map_text.label }}</label>{{ form.group_map_text }}{{ form.group_map_text.errors }}<span class="ui-help">{{ form.group_map_text.help_text }}</span></div>
@@ -125,8 +125,6 @@
   </form>
   {% endif %}
   </div>
-</div>
-
 </fieldset>
 
 <div data-settings-refresh="sso-test-signin">
@@ -177,7 +175,6 @@
     by {{ cfg.last_test_by.email|default:"a removed user" }} &mdash;
     {% if cfg.last_test_ok %}passed{% else %}did not pass{% endif %}.</p>
   {% endif %}
-</div>
 </div>
 </div>
 
@@ -247,13 +244,18 @@ have proved you own it. <strong>Claimed but unverified domains are ignored.</str
   </tbody>
 </table>
 
-<form method="post" class="inline" style="margin-top:12px">
+<form method="post" class="ui-inline-fields" style="margin-top:12px">
   {% csrf_token %}
   <input type="hidden" name="action" value="claim-domain">
-  <input name="domain" placeholder="example.com" style="min-width:220px">
+  <div class="ui-field">
+    <label for="claim-domain">Email domain</label>
+    <input id="claim-domain" name="domain" placeholder="example.com">
+  </div>
   <button class="ui-btn ghost" type="submit">Claim domain</button>
 </form>
 {% if not domain_verification_required %}
 </details>
 {% endif %}
+</div>
+</div>
 {% endblock %}

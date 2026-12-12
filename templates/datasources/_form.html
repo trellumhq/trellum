@@ -10,14 +10,14 @@
         <div class="ui-field"><label for="{{ form.type.id_for_label }}">{{ form.type.label }}</label>{{ form.type }}{% if form.type.errors %}<div class="ui-field-error" id="id_type_errors" role="alert">{{ form.type.errors }}</div>{% endif %}</div>
         <div class="ui-field ui-field-wide"><label for="{{ form.description.id_for_label }}">{{ form.description.label }}</label>{{ form.description }}{% if form.description.errors %}<div class="ui-field-error" id="id_description_errors" role="alert">{{ form.description.errors }}</div>{% endif %}</div>
         <div class="ui-field ui-field-wide" data-ds-ai-discoverable><label for="{{ form.ai_discoverable.id_for_label }}">{{ form.ai_discoverable.label }}</label>{{ form.ai_discoverable }}{% if form.ai_discoverable.errors %}<div class="ui-field-error" id="id_ai_discoverable_errors" role="alert">{{ form.ai_discoverable.errors }}</div>{% endif %}<span class="ui-help" id="id_ai_discoverable_help">{{ form.ai_discoverable.help_text }}</span></div>
+        {% if not org_page %}
+        <div class="ui-field ui-field-wide">
+          <span class="ui-field-label">Scope</span>
+          <div><span class="scope-chip studio">This studio only</span></div>
+          {% if shell_is_org_admin %}<span class="ui-help">Organization-wide sources are created in <a data-console-nav href="/orgs/{{ org.slug }}/settings/datasources">Organization settings → Data sources</a>.</span>{% endif %}
+        </div>
+        {% endif %}
       </div>
-      {% if not org_page %}
-      <div class="ui-field ui-field-wide">
-        <span class="ui-field-label">Scope</span>
-        <div><span class="scope-chip studio">This studio only</span></div>
-        {% if shell_is_org_admin %}<span class="ui-help">Organization-wide sources are created in <a data-console-nav href="/orgs/{{ org.slug }}/settings/datasources">Organization settings → Data sources</a>.</span>{% endif %}
-      </div>
-      {% endif %}
     </section>
 
     <section class="ui-form-section" data-ds-fields>

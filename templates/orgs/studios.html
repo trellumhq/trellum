@@ -5,13 +5,13 @@
   <div>
   <div class="ui-label page-kicker scope-org">Organization · {{ org.name }}</div>
   <h1>Studios</h1>
-  <p class="muted page-sub">A studio is the sharing boundary: its reports come from its git
-    repository and are visible only to people with a role in it. Slugs are permanent
-    (they key data on disk); display names are free to change.</p>
   </div>
   <span class="spacer"></span>
   <a class="ui-btn primary" data-console-nav href="/orgs/{{ org.slug }}/studios/new">Add Studio</a>
 </header>
+<p class="muted page-sub">A studio is the sharing boundary: its reports come from its git
+    repository and are visible only to people with a role in it. Slugs are permanent
+    (they key data on disk); display names are free to change.</p>
 
 {% if usage.enforced %}
 <h2>Plan usage</h2>
@@ -46,14 +46,20 @@ concurrency limit is reached. Contact your provider to change these.</p>
   {% for s in rows %}
   <tr>
     <td data-label="Studio"><span class="ui-badge">{{ s.slug }}</span></td>
-    <td data-label="Name &amp; description" style="min-width:340px">
-      <form id="studio-name-{{ s.pk }}" class="inline" method="post" style="display:flex;gap:6px;align-items:center;width:100%" data-settings-form data-settings-save>
+    <td>
+      <form id="studio-name-{{ s.pk }}" class="ui-inline-fields" method="post" data-settings-form data-settings-save>
         {% csrf_token %}
         <input type="hidden" name="action" value="rename">
         <input type="hidden" name="studio_id" value="{{ s.pk }}">
-        <input name="name" value="{{ s.name }}" maxlength="200" style="width:140px;flex-shrink:0">
-        <input name="description" value="{{ s.description }}" maxlength="400" placeholder="description" style="flex:1;min-width:120px">
-        <button class="ui-btn ghost" type="submit" style="flex-shrink:0">Save changes</button>
+        <div class="ui-field">
+          <label for="studio-title-{{ s.pk }}">Studio name</label>
+          <input id="studio-title-{{ s.pk }}" name="name" value="{{ s.name }}" maxlength="200">
+        </div>
+        <div class="ui-field">
+          <label for="studio-description-{{ s.pk }}">Description</label>
+          <input id="studio-description-{{ s.pk }}" name="description" value="{{ s.description }}" maxlength="400">
+        </div>
+        <button class="ui-btn ghost" type="submit">Save changes</button>
       </form>
     </td>
     <td data-label="Members">{{ s.member_count }}</td>
@@ -70,7 +76,7 @@ concurrency limit is reached. Contact your provider to change these.</p>
           <form method="post" action="/orgs/{{ org.slug }}/studios/{{ s.slug }}/delete"
                 style="display:flex;gap:6px;padding:6px 10px">
             {% csrf_token %}
-            <input name="confirm_slug" placeholder="{{ s.slug }}">
+            <input name="confirm_slug" aria-label="Confirm studio slug" placeholder="{{ s.slug }}">
             <button class="ui-btn danger" type="submit">Delete</button>
           </form>
         </div>
@@ -105,8 +111,9 @@ concurrency limit is reached. Contact your provider to change these.</p>
       <label for="org-delete-confirm">Type the organization slug <code>{{ org.slug }}</code> to confirm</label>
       <input id="org-delete-confirm" class="ui-input" name="confirm_slug"
              autocomplete="off" placeholder="{{ org.slug }}">
-      <p></p>
-      <button class="ui-btn danger" type="submit">Delete organization</button>
+      <div class="ui-form-actions">
+        <button class="ui-btn danger" type="submit">Delete organization</button>
+      </div>
     </form>
   </details>
 </div>

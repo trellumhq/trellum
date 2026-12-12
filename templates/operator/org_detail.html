@@ -100,25 +100,28 @@ itself. Without a coordinator the figure is computed in the request.{% endcommen
 
 <h2>Studios</h2>
 <div class="panel">
-<table class="ui-table dense">
-  <thead><tr><th>Slug</th><th>Name</th><th>Pool</th><th>Reports</th></tr></thead>
+<table class="ui-table dense" data-mobile-cards>
+  <thead><tr><th>Studio slug</th><th>Build pool</th><th>Reports</th></tr></thead>
   <tbody>
   {% for s in studios %}
-  <tr><td>{{ s.slug }}</td><td>{{ s.name }}</td>
+  <tr><td data-label="Studio slug">{{ s.slug }}</td>
       <td>
-        <form method="post" action="{% url 'operator-studio-pool' org.slug s.slug %}" class="inline">
+        <form method="post" action="{% url 'operator-studio-pool' org.slug s.slug %}" class="ui-inline-fields">
           {% csrf_token %}
-          <select name="pool">
-            {% for value, label in pool_choices %}
-            <option value="{{ value }}" {% if s.pool == value %}selected{% endif %}>{{ label }}</option>
-            {% endfor %}
-          </select>
+          <div class="ui-field">
+            <label for="studio-pool-{{ s.pk }}">Pool for <strong>{{ s.name }}</strong></label>
+            <select id="studio-pool-{{ s.pk }}" name="pool">
+              {% for value, label in pool_choices %}
+              <option value="{{ value }}" {% if s.pool == value %}selected{% endif %}>{{ label }}</option>
+              {% endfor %}
+            </select>
+          </div>
           <button type="submit" class="ui-btn ghost">Move</button>
         </form>
       </td>
-      <td>{{ s.report_count }}</td></tr>
+      <td data-label="Reports">{{ s.report_count }}</td></tr>
   {% empty %}
-  <tr><td colspan="4"><div class="ui-empty">No studios.</div></td></tr>
+  <tr><td colspan="3"><div class="ui-empty">No studios.</div></td></tr>
   {% endfor %}
   </tbody>
 </table>
@@ -127,14 +130,14 @@ itself. Without a coordinator the figure is computed in the request.{% endcommen
 
 <h2>Members</h2>
 <div class="panel">
-<table class="ui-table dense">
+<table class="ui-table dense" data-mobile-cards>
   <thead><tr><th>Email</th><th>Role</th><th></th></tr></thead>
   <tbody>
   {% for m in members %}
   <tr>
-    <td>{{ m.user.email }}</td>
-    <td>{{ m.role }}</td>
-    <td>
+    <td data-label="Email">{{ m.user.email }}</td>
+    <td data-label="Role">{{ m.role }}</td>
+    <td class="ui-row-actions">
       {% if can_impersonate and not m.user.is_operator %}
       <form method="post" action="{% url 'operator-impersonate' org.slug m.user.pk %}" class="inline">
         {% csrf_token %}<button type="submit" class="ui-btn ghost">Act as</button>
@@ -152,15 +155,15 @@ itself. Without a coordinator the figure is computed in the request.{% endcommen
 
 <h2>Recent runs</h2>
 <div class="panel">
-<table class="ui-table dense">
+<table class="ui-table dense" data-mobile-cards>
   <thead><tr><th>When</th><th>Report</th><th>Status</th><th>Peak</th></tr></thead>
   <tbody>
   {% for r in recent_runs %}
   <tr>
-    <td class="muted" style="white-space:nowrap">{{ r.created_at|date:"m-d H:i" }}</td>
-    <td>{{ r.studio.slug }}/{{ r.slug }}</td>
-    <td><span class="ui-badge {% if r.status == 'success' %}ok{% elif r.status == 'queued' or r.status == 'running' %}info{% else %}fail{% endif %}">{{ r.status }}</span></td>
-    <td class="muted">{% if r.peak_memory_mb %}{{ r.peak_memory_mb }} MB{% else %}—{% endif %}</td>
+    <td data-label="When" class="muted" style="white-space:nowrap">{{ r.created_at|date:"m-d H:i" }}</td>
+    <td data-label="Report">{{ r.studio.slug }}/{{ r.slug }}</td>
+    <td data-label="Status"><span class="ui-badge {% if r.status == 'success' %}ok{% elif r.status == 'queued' or r.status == 'running' %}info{% else %}fail{% endif %}">{{ r.status }}</span></td>
+    <td data-label="Peak" class="muted">{% if r.peak_memory_mb %}{{ r.peak_memory_mb }} MB{% else %}—{% endif %}</td>
   </tr>
   {% empty %}
   <tr><td colspan="4"><div class="ui-empty">No runs yet.</div></td></tr>

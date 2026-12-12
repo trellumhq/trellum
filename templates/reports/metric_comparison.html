@@ -4,17 +4,21 @@
 {% block content %}
 <style>
 .mc-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
-.mc-card { min-width:0; padding:16px; border:1px solid var(--border); border-radius:8px; }
+.mc-card { min-width:0; overflow-wrap:anywhere; padding:16px; border:1px solid var(--border); border-radius:8px; }
 .mc-card iframe { width:100%; height:700px; border:0; display:block; }
 .mc-card iframe[hidden] { display:none; }
-.mc-selection, .mc-dates { display:flex; flex-wrap:wrap; align-items:end; gap:12px; margin-bottom:16px; }
-.mc-selection label { display:grid; gap:4px; max-width:100%; }
-.mc-selection select { max-width:100%; }
+.mc-selection, .mc-dates { margin-bottom:16px; }
+.mc-dates { display:flex; flex-wrap:wrap; align-items:end; gap:8px; }
+.mc-dates > .ui-field { flex:0 1 11rem; }
+.mc-selection > .ui-field, .mc-dates > .ui-field { margin:0; }
+body.mgmt main .mc-selection label, body.mgmt main .mc-dates label { margin-top:0; }
+.mc-selection .ui-picker-caption { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .mc-facts { font-size:var(--fs-sm); color:var(--muted); }
 .mc-tabs { display:flex; gap:6px; margin:0 0 18px; border-bottom:1px solid var(--border); }
 .mc-tabs a { padding:8px 12px; color:var(--text2); text-decoration:none; border-bottom:2px solid transparent; }
 .mc-tabs a[aria-current="page"] { color:var(--text); border-color:var(--accent); font-weight:600; }
-@media(max-width:800px) { .mc-grid { grid-template-columns:1fr; } }
+@media(max-width:800px) { .mc-grid { grid-template-columns:minmax(0,1fr); } }
+@media(max-width:767px) { .mc-dates > .ui-field { flex-basis:100%; } }
 </style>
 <header class="page-head"><div class="ui-label page-kicker scope-studio">Studio · {{ studio.name }}</div><h1>Compare metrics</h1></header>
 <nav class="mc-tabs" aria-label="Metrics sections">
@@ -22,17 +26,18 @@
   <a data-console-nav href="{{ workspace_url }}" aria-current="page">Comparison</a>
 </nav>
 <p class="muted">Charts use separate axes and their original units. This view shows trends, without KPI totals. Snapshot metrics show observations at each date, not a filtered balance.</p>
-<form class="mc-selection" id="mcSelection" action="{{ comparison_url }}" method="get" data-console-nav>
+<form class="mc-grid mc-selection" id="mcSelection" action="{{ comparison_url }}" method="get" data-console-nav>
   <input type="hidden" name="from" value="{{ state.from }}"><input type="hidden" name="to" value="{{ state.to }}">
   <input type="hidden" name="split_a" value="{{ state.split_a }}"><input type="hidden" name="split_b" value="{{ state.split_b }}">
   {% if workspace_requested_legacy %}<input type="hidden" name="legacy" value="1">{% endif %}
   {% for card in cards %}
-  <label for="mc-{{ card.slot }}">Metric {{ forloop.counter }}
+  <div class="ui-field">
+    <label for="mc-{{ card.slot }}">Metric {{ forloop.counter }}</label>
     <select id="mc-{{ card.slot }}" name="{{ card.slot }}" class="ui-input" data-choice-picker{% if choice_url %} data-choice-source="{{ choice_url }}"{% endif %} data-picker-label="Metric {{ forloop.counter }}" data-picker-search-placeholder="Search metrics" data-picker-empty-state="No metrics match.">
       <option value="">Remove metric / choose a metric</option>
       {% for m in metrics %}<option value="{{ m.row.name }}" {% if card.row.name == m.row.name %}selected{% endif %}>{{ m.row.label|default:m.row.name }}</option>{% endfor %}
     </select>
-  </label>
+  </div>
   {% endfor %}
 </form>
 {% if not metrics_report_built %}<p class="ui-flash warning">{% if workspace_legacy %}This is a legacy artifact. Rebuild for bounded metric pages, or <a data-console-nav href="?a={{ state.a|urlencode }}&amp;b={{ state.b|urlencode }}&amp;legacy=1">view the legacy comparison explicitly</a>.{% else %}Workspace format unknown, stale or unavailable. Refresh after source reconciliation.{% endif %}</p>{% endif %}
@@ -40,8 +45,14 @@
   {% if workspace_requested_legacy %}<input type="hidden" name="legacy" value="1">{% endif %}
   <input type="hidden" name="a" value="{{ state.a }}"><input type="hidden" name="b" value="{{ state.b }}">
   <input type="hidden" name="split_a" value="{{ state.split_a }}"><input type="hidden" name="split_b" value="{{ state.split_b }}">
-  <label for="mcFrom">Shared start date <input class="ui-input" id="mcFrom" name="from" type="date" value="{{ state.from }}" required></label>
-  <label for="mcTo">Shared end date <input class="ui-input" id="mcTo" name="to" type="date" value="{{ state.to }}" required></label>
+  <div class="ui-field">
+    <label for="mcFrom">Shared start date</label>
+    <input class="ui-input" id="mcFrom" name="from" type="date" value="{{ state.from }}" required>
+  </div>
+  <div class="ui-field">
+    <label for="mcTo">Shared end date</label>
+    <input class="ui-input" id="mcTo" name="to" type="date" value="{{ state.to }}" required>
+  </div>
   <button class="ui-btn">Apply dates to both</button>
 </form>
 <p id="mcStatus" role="status" aria-live="polite">Choose two metrics to compare. Loading selected charts…</p>

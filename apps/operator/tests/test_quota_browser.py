@@ -7,7 +7,7 @@ from playwright.sync_api import expect, sync_playwright
 @pytest.mark.django_db
 # Theme changes no assertion here; width drives the 16px/44px mobile check.
 @pytest.mark.parametrize("width,theme", [(1440, "light"), (390, "dark")])
-def test_quota_form_saves_and_retains_failed_draft(login, org, width, theme):
+def test_quota_form_saves_and_retains_failed_draft(login, org, studio, width, theme):
     operator = get_user_model().objects.create_user(
         email="quota-ops@portal.local", password="pw-Str0ng-pw", is_operator_flag=True
     )
@@ -47,6 +47,15 @@ def test_quota_form_saves_and_retains_failed_draft(login, org, width, theme):
                                    "\n* { animation:none !important; transition:none !important }"))
         page.add_script_tag(content=shell_js)
         page.add_script_tag(content=helper)
+
+        pool = page.get_by_role("combobox", name=f"Pool for {studio.name}")
+        expect(pool).to_be_visible()
+        assert pool.evaluate("""select => {
+            const field = select.getBoundingClientRect();
+            const label = select.labels[0].getBoundingClientRect();
+            return Math.abs(label.left - field.left) < 1 && field.top >= label.bottom &&
+                field.top - label.bottom <= 8 && field.right <= innerWidth;
+        }""")
 
         quota = page.locator("form[data-settings-save]")
         field = quota.locator('[name="max_concurrent_runs"]')

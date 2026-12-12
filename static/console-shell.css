@@ -235,8 +235,8 @@ body.tl-console-drawer-open { overflow: hidden; }
 
 /* Leave two readable lines for the page name when every utility is present. */
 @media (max-width: 389px) {
-    .tl-console-header:has(.tl-console-assistant-picker):has(.tl-console-health-alert:not([hidden])) .tl-console-docs-link { display: none; }
-    .tl-console-header:has(.tl-console-assistant-picker):has(.tl-console-health-alert:not([hidden])) .tl-console-account-docs { display: block; }
+    .tl-console-header:has(.tl-console-assistant-picker) .tl-console-docs-link { display: none; }
+    .tl-console-header:has(.tl-console-assistant-picker) .tl-console-account-docs { display: block; }
 }
 
 @media (max-width: 359px) {

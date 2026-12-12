@@ -210,6 +210,44 @@ def test_phone_layout_keeps_full_headings_and_stat_captions(login, org_admin, or
         browser.close()
 
 
+@pytest.mark.heavy
+def test_phone_settings_keep_labels_controls_and_actions_together(login, org_admin, org, studio):
+    client = login(org_admin)
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        context = serve_browser(browser, client, width=360)
+        page = context.new_page()
+        page.goto('http://shell.test/account')
+        page.get_by_text('Display name', exact=True).click()
+        expect(page.get_by_label('Display name', exact=True)).to_be_focused()
+        expect(page.get_by_label('Repeat new password')).to_be_visible()
+
+        settings_url = f'http://shell.test/orgs/{org.slug}/settings/'
+        page.goto(settings_url + 'studios')
+        editor = page.locator(f'#studio-name-{studio.pk}')
+        expect(editor.get_by_label('Studio name')).to_have_value(studio.name)
+        name = editor.get_by_label('Studio name').bounding_box()
+        description = editor.get_by_label('Description').bounding_box()
+        assert description['y'] >= name['y'] + name['height'] + 8
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+
+        page.goto(settings_url + 'sso')
+        source = page.get_by_label('Identity source')
+        source.select_option('ldap')
+        expect(page.locator('#sso-ldap-title')).to_be_visible()
+        expect(page.locator('#sso-oidc-title')).to_be_hidden()
+        page.locator('#orgSsoForm [data-recipient-picker] > label').click()
+        expect(page.locator('#orgSsoForm .ui-picker-trigger')).to_have_attribute('aria-expanded', 'true')
+
+        page.goto(settings_url + 'assistant')
+        save = page.get_by_role('button', name='Save storage settings').bounding_box()
+        chats = page.locator('#chatStorageForm a').bounding_box()
+        assert chats['y'] >= save['y'] + save['height'] + 8
+        assert page.locator('#orgAssistantForm label.ui-check-row').first.bounding_box()['height'] >= 44
+        context.close()
+        browser.close()
+
+
 def test_sidebar_stays_in_place_before_destination_scripts_load(login, org_admin, org, studio):
     client = login(org_admin)
     client.get(f'/s/{org.slug}/{studio.slug}/')

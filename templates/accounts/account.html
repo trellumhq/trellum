@@ -1,9 +1,11 @@
 {% extends "base.html" %}
 {% block title %}Your account — trellum{% endblock %}
 {% block content %}
-<div class="ui-label page-kicker">Account</div>
-<h1 style="margin:6px 0 2px">Your account</h1>
-<p class="muted" style="margin:0 0 18px">{{ user.email }}{% if user.is_superuser %} · <span class="ui-badge accent">instance operator</span>{% endif %}</p>
+<header class="page-head">
+  <div class="ui-label page-kicker">Account</div>
+  <h1>Your account</h1>
+  <p class="muted page-sub">{{ user.email }}{% if user.is_superuser %} · <span class="ui-badge accent">instance operator</span>{% endif %}</p>
+</header>
 
 <div class="account-grid">
   <section class="panel formrow account-card">
@@ -11,17 +13,20 @@
     <form method="post">
       {% csrf_token %}
       <input type="hidden" name="action" value="profile">
-      <label>Display name</label>
-      <input name="name" value="{{ user.name }}" maxlength="150">
-      <p></p>
-      <button class="ui-btn primary" type="submit">Save</button>
+      <div class="ui-field">
+        <label for="account-name">Display name</label>
+        <input id="account-name" name="name" value="{{ user.name }}" maxlength="150">
+      </div>
+      <div class="ui-form-actions">
+        <button class="ui-btn primary" type="submit">Save</button>
+      </div>
     </form>
   </section>
 
   <section class="panel formrow account-card">
     <h2>Appearance</h2>
-    <label>Mode — organization pages, and any studio on the Trellum theme</label>
-    <div class="shell-theme-row">
+    <div id="account-mode" class="ui-field-label">Mode for organization pages and studios using the Trellum theme</div>
+    <div class="shell-theme-row" role="group" aria-labelledby="account-mode">
       <button type="button" class="ui-btn ghost" onclick="setMgmtTheme('light')">Light</button>
       <button type="button" class="ui-btn ghost" onclick="setMgmtTheme('dark')">Dark</button>
       <button type="button" class="ui-btn ghost" onclick="setMgmtTheme('auto')">Auto</button>
@@ -39,11 +44,21 @@
       {% csrf_token %}
       <input type="hidden" name="action" value="password">
       {{ password_form.non_field_errors }}
-      <label>Current password</label>{{ password_form.old_password }}{{ password_form.old_password.errors }}
-      <label>New password</label>{{ password_form.new_password1 }}{{ password_form.new_password1.errors }}
-      <label>Repeat new password</label>{{ password_form.new_password2 }}{{ password_form.new_password2.errors }}
-      <p></p>
-      <button class="ui-btn primary" type="submit">Change password</button>
+      <div class="ui-field">
+        <label for="{{ password_form.old_password.id_for_label }}">Current password</label>
+        {{ password_form.old_password }}{{ password_form.old_password.errors }}
+      </div>
+      <div class="ui-field">
+        <label for="{{ password_form.new_password1.id_for_label }}">New password</label>
+        {{ password_form.new_password1 }}{{ password_form.new_password1.errors }}
+      </div>
+      <div class="ui-field">
+        <label for="{{ password_form.new_password2.id_for_label }}">Repeat new password</label>
+        {{ password_form.new_password2 }}{{ password_form.new_password2.errors }}
+      </div>
+      <div class="ui-form-actions">
+        <button class="ui-btn primary" type="submit">Change password</button>
+      </div>
     </form>
     {% if user.socialaccount_set.exists %}
     <p class="muted" style="margin-bottom:0">This account is linked to single sign-on; you can always log in
@@ -58,20 +73,29 @@
       <span class="muted">{{ recovery_codes_remaining }} recovery code{{ recovery_codes_remaining|pluralize }} left.</span></p>
     <form method="post" action="/account/security/mfa/regenerate" style="margin-bottom:10px">
       {% csrf_token %}
-      <label>Current password <span class="muted">(regenerate recovery codes)</span></label>
-      <input type="password" name="password" autocomplete="current-password">
-      <button class="ui-btn ghost" type="submit">Generate new recovery codes</button>
+      <div class="ui-field">
+        <label for="recovery-password">Current password <span class="muted">(regenerate recovery codes)</span></label>
+        <input id="recovery-password" type="password" name="password" autocomplete="current-password">
+      </div>
+      <div class="ui-form-actions">
+        <button class="ui-btn ghost" type="submit">Generate new recovery codes</button>
+      </div>
     </form>
     <details>
       <summary>Disable MFA</summary>
       <form method="post" action="/account/security/mfa/disable" style="margin-top:10px">
         {% csrf_token %}
-        <label>Current password</label>
-        <input type="password" name="password" autocomplete="current-password">
-        <label>Authenticator or recovery code</label>
-        <input name="code" autocomplete="one-time-code">
-        <p></p>
-        <button class="ui-btn danger" type="submit">Disable MFA</button>
+        <div class="ui-field">
+          <label for="disable-password">Current password</label>
+          <input id="disable-password" type="password" name="password" autocomplete="current-password">
+        </div>
+        <div class="ui-field">
+          <label for="disable-code">Authenticator or recovery code</label>
+          <input id="disable-code" name="code" autocomplete="one-time-code">
+        </div>
+        <div class="ui-form-actions">
+          <button class="ui-btn danger" type="submit">Disable MFA</button>
+        </div>
       </form>
     </details>
     {% else %}
@@ -129,16 +153,21 @@
     afterwards there is nothing left to export.</p>
   <form method="post" action="/account/delete">
     {% csrf_token %}
-    <label for="delete-confirm-email">Type your email address to confirm</label>
-    <input id="delete-confirm-email" class="ui-input" type="email" name="confirm_email"
-           autocomplete="off" placeholder="{{ request.user.email }}">
+    <div class="ui-field">
+      <label for="delete-confirm-email">Type your email address to confirm</label>
+      <input id="delete-confirm-email" class="ui-input" type="email" name="confirm_email"
+             autocomplete="off" placeholder="{{ request.user.email }}">
+    </div>
     {% if user.has_usable_password %}
-    <label for="delete-password">Current password</label>
-    <input id="delete-password" class="ui-input" type="password" name="password"
-           autocomplete="current-password">
+    <div class="ui-field">
+      <label for="delete-password">Current password</label>
+      <input id="delete-password" class="ui-input" type="password" name="password"
+             autocomplete="current-password">
+    </div>
     {% endif %}
-    <p></p>
-    <button class="ui-btn danger" type="submit">Delete my account</button>
+    <div class="ui-form-actions">
+      <button class="ui-btn danger" type="submit">Delete my account</button>
+    </div>
   </form>
 </details>
 </section>

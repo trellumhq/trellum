@@ -7,11 +7,21 @@
   {{ form.non_field_errors }}
   <form method="post">
     {% csrf_token %}
-    <label>Name</label>{{ form.name }}{{ form.name.errors }}
-    <label>Password</label>{{ form.password1 }}{{ form.password1.errors }}
-    <label>Repeat password</label>{{ form.password2 }}{{ form.password2.errors }}
-    <p></p>
-    <button class="ui-btn primary" type="submit">Create account &amp; join</button>
+    <div class="ui-field">
+      <label for="{{ form.name.id_for_label }}">Name</label>
+      {{ form.name }}{{ form.name.errors }}
+    </div>
+    <div class="ui-field">
+      <label for="{{ form.password1.id_for_label }}">Password</label>
+      {{ form.password1 }}{{ form.password1.errors }}
+    </div>
+    <div class="ui-field">
+      <label for="{{ form.password2.id_for_label }}">Repeat password</label>
+      {{ form.password2 }}{{ form.password2.errors }}
+    </div>
+    <div class="ui-form-actions">
+      <button class="ui-btn primary" type="submit">Create account &amp; join</button>
+    </div>
   </form>
 </div>
 {% endblock %}

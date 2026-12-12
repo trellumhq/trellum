@@ -30,6 +30,10 @@ def test_member_row_lists_every_studio_chip_and_role_form(login, org_admin, org,
     assert all(item["source"] == "direct" for item in row["effective"])
     html = response.content.decode()
     assert html.count(f'id="studio-role-{target.pk}-') == 30
+    for studio in studios:
+        control_id = f"member-studio-role-{target.pk}-{studio.pk}"
+        assert f'<label for="{control_id}">{studio.name} role</label>' in html
+        assert f'<select id="{control_id}" name="role">' in html
     assert "Manage studio access" not in html and "View all" not in html
 
 
@@ -73,7 +77,13 @@ def test_full_member_studio_page_stays_a_paged_route(login, org_admin, org, make
     StudioMembership.objects.bulk_create([StudioMembership(user=target, studio=s, role="viewer") for s in studios])
     client = login(org_admin)
     editor = reverse("org-member-studios", args=[org.slug, target.pk])
-    assert len(client.get(editor).context["rows"]) == 25
+    page = client.get(editor)
+    assert len(page.context["rows"]) == 25
+    html = page.content.decode()
+    for row in page.context["rows"]:
+        studio = row["studio"]
+        assert f'<label for="direct-role-{studio.pk}">Direct role in <strong>{studio.name}</strong>' in html
+        assert f'<select id="direct-role-{studio.pk}" name="role">' in html
     path = reverse("org-member-studio-role", args=[org.slug, target.pk])
     response = client.post(path, {"studio_id": studios[0].pk, "role": "developer", "return_to": "studios", "q": "Edit", "page": "2"}, HTTP_X_TRELLUM_FORM="1")
     assert response.json()["refresh"] == [f"member-studio-effective-{studios[0].pk}"]

@@ -675,9 +675,8 @@
 }());
 
 /* A select that reveals one of several sections (the SSO page's identity
-   source): sections carry data-reveal="<option value>". Without scripting
-   every section renders, so the form still works. Lives here rather than
-   inline because the management CSP is script-src 'self'. */
+   source). Keep the server-rendered visibility in sync with changes and
+   any choice restored by the browser. */
 (function () {
     var sel = document.querySelector('select[data-reveals]');
     if (!sel) return;

@@ -47,8 +47,10 @@
       <div class="ui-field"><label for="{{ storage_form.chat_limit.id_for_label }}">Maximum stored chats per person</label>
       {{ storage_form.chat_limit }}{{ storage_form.chat_limit.errors }}<span class="ui-help">{{ storage_form.chat_limit.help_text }}</span></div>
       <p>All stored chats count, including empty chats, legacy chats and chats with kept work.</p>
-      <button class="ui-btn primary" type="submit">Save storage settings</button>
-      <a class="ui-btn ghost" data-console-nav href="{% url 'org-my-chats' org.slug %}">Manage my chats</a>
+      <div class="ui-form-actions">
+        <button class="ui-btn primary" type="submit">Save storage settings</button>
+        <a class="ui-btn ghost" data-console-nav href="{% url 'org-my-chats' org.slug %}">Manage my chats</a>
+      </div>
     </form>
     <div id="chat-retention-summary" data-settings-refresh="chat-retention-summary">
       {% if retention_error %}<p class="ui-flash error" role="alert">{{ retention_error }}</p>{% else %}
