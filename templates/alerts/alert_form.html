@@ -41,10 +41,10 @@
 
     <section class="ui-form-section">
       <h2>Evaluation schedule</h2>
-      <div class="ui-field al-radio">
-        <label>Trigger</label>
+      <fieldset class="ui-field al-radio">
+        <legend class="ui-field-label">Trigger</legend>
         {{ form.trigger }}{{ form.trigger.errors }}
-      </div>
+      </fieldset>
       <div class="ui-form-row">
         <div class="ui-field" data-schedule>
           <label for="id_freq">Frequency</label>
@@ -58,6 +58,11 @@
           <label for="id_hourly_minute">Minute past the hour</label>
           {{ form.hourly_minute }}{{ form.hourly_minute.errors }}
         </div>
+        <div class="ui-field" data-schedule data-choice-picker>
+          <label for="id_timezone">Timezone</label>
+          {{ form.timezone }}{{ form.timezone.errors }}
+          <span class="ui-help"{% if not rule.pk and not form.is_bound %} data-timezone-default-help{% endif %}>{% if not rule.pk and not form.is_bound %}Defaults to UTC if the browser timezone is unavailable; you can change it.{% else %}Schedule time uses this timezone.{% endif %}</span>
+        </div>
         <div class="ui-field" data-schedule data-freq="weekly">
           <label for="id_weekday">Day of week</label>
           {{ form.weekday }}{{ form.weekday.errors }}
@@ -66,11 +71,6 @@
           <label for="id_month_day">Day of month</label>
           {{ form.month_day }}{{ form.month_day.errors }}
         </div>
-        <div class="ui-field" data-schedule data-choice-picker>
-          <label for="id_timezone">Timezone</label>
-          {{ form.timezone }}{{ form.timezone.errors }}
-          <span class="ui-help"{% if not rule.pk and not form.is_bound %} data-timezone-default-help{% endif %}>{% if not rule.pk and not form.is_bound %}Defaults to UTC if the browser timezone is unavailable; you can change it.{% else %}Schedule time uses this timezone.{% endif %}</span>
-        </div>
       </div>
       {{ form.send_hour.as_hidden }}{{ form.send_minute.as_hidden }}
       {% if form.send_hour.errors or form.send_minute.errors %}<div class="ui-field-errors" role="alert">{{ form.send_hour.errors }}{{ form.send_minute.errors }}</div>{% endif %}
@@ -78,13 +78,14 @@
 
     <section class="ui-form-section">
       <h2>Recipients</h2>
-      <div class="ui-field ui-field-wide" data-recipient-picker{% if form.recipient_source %} data-recipient-source="{{ form.recipient_source }}" data-recipient-people-name="recipients" data-recipient-group-name="recipient_groups"{% endif %}>
-        <label>People, roles and groups</label>
-        <div data-recipient-type="people" class="al-checks">{{ form.recipients }}{{ form.recipients.errors }}</div>
-        <div data-recipient-type="roles" class="al-checks">{{ form.recipient_roles }}{{ form.recipient_roles.errors }}</div>
-        {% if form.recipient_groups %}<div data-recipient-type="groups" class="al-checks">{{ form.recipient_groups }}{{ form.recipient_groups.errors }}</div>
-        {% else %}<p class="ui-help">No permission groups are available.</p>{% endif %}
-        <span class="ui-help">People are limited to members who can see this studio.</span>
+      <div class="ui-field">
+        <div data-recipient-picker{% if form.recipient_source %} data-recipient-source="{{ form.recipient_source }}" data-recipient-people-name="recipients" data-recipient-group-name="recipient_groups"{% endif %}>
+          <label>People, roles and groups</label>
+          <div data-recipient-type="people" class="al-checks">{{ form.recipients }}{{ form.recipients.errors }}</div>
+          <div data-recipient-type="roles" class="al-checks">{{ form.recipient_roles }}{{ form.recipient_roles.errors }}</div>
+          {% if form.recipient_groups %}<div data-recipient-type="groups" class="al-checks">{{ form.recipient_groups }}{{ form.recipient_groups.errors }}</div>{% endif %}
+        </div>
+        <span class="ui-help">People are limited to members who can see this studio.{% if not form.recipient_groups %} No permission groups are available.{% endif %}</span>
       </div>
     </section>
 
@@ -112,8 +113,8 @@
       <button class="ui-btn primary" type="submit">{% if rule.pk %}Save alert{% else %}Create alert{% endif %}</button>
       <button class="ui-btn ghost" type="submit" name="action" value="preview" data-alert-preview>Test draft</button>
       <a class="ui-btn ghost" data-settings-leave data-console-nav href="{{ prefix }}">Cancel</a>
-      <span class="ui-help">Draft tests are billed to you. Saving keeps the rule’s current owner. Preview history is isolated from live history; no mail or budget warning is sent.</span>
     </div>
+    <p class="ui-help">Draft tests are billed to you. Saving keeps the rule’s current owner. Preview history is isolated from live history; no mail or budget warning is sent.</p>
   </div>
 </form>
 <section id="alertPreview" class="panel ui-form-rail" aria-live="polite" aria-busy="false"{% if not result %} hidden{% endif %}>

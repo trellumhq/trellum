@@ -18,6 +18,8 @@ def _prepare_local_health(settings, tmp_path):
     settings.CLEANUP_ENABLED = False
     settings.BACKUP_DIR = tmp_path / "backups"
     settings.BACKUP_DIR.mkdir()
+    for name in ("db-20260101-0000.dump", "studios-20260101-0000.tar.gz", "orgs-20260101-0000.tar.gz"):
+        (settings.BACKUP_DIR / name).write_bytes(b"fixture")
     (settings.BACKUP_DIR / "status.json").write_text(
         json.dumps(
             {

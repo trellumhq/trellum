@@ -1,1 +1,1 @@
-{% load static %}<script src="{% static 'theme-boot-mgmt.js' %}" data-default-mode="{{ org_default_mode|default:'' }}"></script>
+{% load static %}<script src="{% static 'theme-boot-mgmt.js' %}" data-console-context="{{ shell_org.slug|default:'' }}" data-default-mode="{{ org_default_mode|default:'' }}"></script>

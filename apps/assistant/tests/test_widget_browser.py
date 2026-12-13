@@ -177,6 +177,10 @@ def test_history_preserves_kept_conversation_on_delete_refusal(browser, viewport
     artifact = Path('/tmp/trellum-chat301-review')
     artifact.mkdir(exist_ok=True)
     page.screenshot(path=str(artifact / f'delete-guard-{viewport["width"]}.png'), full_page=True)
+    page.keyboard.press('Escape')
+    expect(page.locator('#assistantHistory')).to_be_focused()
+    expect(page.locator('#assistantHistoryPop')).to_be_hidden()
+    expect(page.locator('#assistantPanel')).to_be_visible()
     context.close()
 
 
@@ -339,3 +343,56 @@ def test_availability_refresh_preserves_focused_controls(browser, target):
         expect(page.locator('#assistantInput')).to_be_focused()
         expect(page.locator('#assistantInput')).to_have_value('Preserve my draft')
         assert posts == [] and errors == []
+
+
+@pytest.mark.parametrize('viewport', [
+    {'width': 1440, 'height': 900},
+    pytest.param({'width': 375, 'height': 667}, marks=pytest.mark.heavy),
+])
+def test_context_search_stays_put_as_results_load(browser, viewport):
+    from playwright.sync_api import expect
+    from apps.assistant.views import _widget_bundle
+
+    with browser.new_context(viewport=viewport) as context:
+        page = context.new_page()
+        pending = []
+
+        def respond(route):
+            path = route.request.url.split('?')[0]
+            if path.endswith('/widget.js'):
+                route.fulfill(body=_widget_bundle(), content_type='application/javascript')
+            elif path.endswith('/available'):
+                route.fulfill(json={'available': True, 'suggestions': [], 'studio_name': 'Casino'})
+            elif path.endswith('/sessions') and route.request.method == 'POST':
+                route.fulfill(json={'id': 7, 'scope': 'studio', 'report': None})
+            elif path.endswith('/context'):
+                pending.append(route)
+            elif route.request.resource_type == 'document':
+                route.fulfill(body=PAGE_HTML, content_type='text/html')
+            else:
+                route.fulfill(status=204)
+
+        page.route('**/*', respond)
+        page.goto(PAGE)
+        page.wait_for_selector('#assistantAsk:not(.assistant-hidden)', state='attached')
+        page.keyboard.press('Control+/')
+        trigger = page.locator('#assistantAddContext')
+        trigger.focus()
+        page.locator('#assistantPanel').evaluate('el => Promise.all(el.getAnimations().map(a => a.finished))')
+        initial = trigger.bounding_box()
+        with page.expect_request('**/context?*'):
+            trigger.click()
+        search = page.locator('#assistantContextSearch')
+        expect(search).to_be_focused()
+        loading = search.bounding_box()
+        pending.pop().fulfill(json={'results': [
+            {'kind': 'report', 'id': f'example-{i}', 'revision': 'rev1', 'label': f'Report {i}'}
+            for i in range(20)
+        ]})
+        first = page.locator('.assistant-context-choice').first
+        expect(first).to_be_visible()
+        assert page.locator('.assistant-context-choices').bounding_box()['height'] >= first.bounding_box()['height']
+        assert search.bounding_box() == loading
+        assert trigger.bounding_box() == initial
+        page.keyboard.press('Escape')
+        expect(trigger).to_be_focused()

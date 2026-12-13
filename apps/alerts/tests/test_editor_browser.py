@@ -153,10 +153,24 @@ def test_alert_editor_layout_desktop_mobile_and_dark(rule, login, tmp_path):
         expect(page.locator('[name="weekday"]')).to_be_visible()
         expect(page.locator('[data-hourly]')).to_be_hidden()
         expect(page.locator('[data-freq="monthly"]')).to_be_hidden()
+        timezone_trigger = page.locator('[data-schedule] .ui-picker-trigger')
+        weekly_timezone = timezone_trigger.bounding_box()
+        page.locator('[name="freq"]').select_option("daily")
+        daily_timezone = timezone_trigger.bounding_box()
+        assert daily_timezone["x"] == weekly_timezone["x"]
+        assert daily_timezone["y"] == weekly_timezone["y"]
+        page.locator('[name="freq"]').select_option("weekly")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         page.screenshot(path=str(tmp_path / "alerts-desktop-light.png"), full_page=True)
         field = page.locator("[data-recipient-picker]")
-        field.locator(".ui-picker-trigger").click()
+        trigger = field.locator(".ui-picker-trigger")
+        label = field.locator(":scope > label").bounding_box()
+        control = trigger.bounding_box()
+        help_text = page.locator("[data-recipient-picker] + .ui-help").bounding_box()
+        assert abs(label["x"] - control["x"]) < 1
+        assert 0 < control["y"] - (label["y"] + label["height"]) <= 4
+        assert help_text["y"] >= control["y"] + control["height"]
+        trigger.click()
         assert field.locator(".recipient-picker-option").count() >= 120
         assert field.locator(".ui-picker-options").evaluate("node => node.scrollHeight > node.clientHeight")
         page.screenshot(path=str(tmp_path / "alerts-desktop-picker.png"))

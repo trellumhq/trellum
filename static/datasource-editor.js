@@ -165,21 +165,17 @@ function dsActionMenu(row) {
   cell.appendChild(menu);
   return menu;
 }
-function dsPositionMenu(menu) {
-  var trigger = menu.closest('tr').querySelector('[data-ds-more]');
-  var rect = trigger.getBoundingClientRect();
-  var left = Math.max(8, Math.min(rect.right - menu.offsetWidth, innerWidth - menu.offsetWidth - 8));
-  var top = rect.bottom + 6;
-  if (top + menu.offsetHeight > innerHeight - 8) top = Math.max(8, rect.top - menu.offsetHeight - 6);
-  menu.style.left = left + 'px';
-  menu.style.top = top + 'px';
-}
 document.addEventListener('toggle', function (event) {
   var menu = event.target;
   if (!menu.matches('[data-ds-action-menu]')) return;
-  var open = event.newState === 'open';
-  menu.closest('tr').querySelector('[data-ds-more]').setAttribute('aria-expanded', String(open));
-  if (open) dsPositionMenu(menu);
+  var trigger = menu.closest('tr').querySelector('[data-ds-more]');
+  var open = menu.matches(':popover-open');
+  trigger.setAttribute('aria-expanded', String(open));
+  if (open) {
+    window.TrellumConsoleShell.placeActionMenu(trigger, menu, function () { menu.hidePopover(); });
+  } else {
+    window.TrellumConsoleShell.releaseActionMenu(menu);
+  }
 }, true);
 document.addEventListener('keydown', function (event) {
   if (event.key !== 'Escape') return;
@@ -199,12 +195,6 @@ document.addEventListener('click', function (event) {
     menu.closest('tr').querySelector('[data-ds-more]').focus({preventScroll:true});
   }, 0);
 });
-function dsPositionOpenMenu() {
-  var menu = document.querySelector('[data-ds-action-menu]:popover-open');
-  if (menu) dsPositionMenu(menu);
-}
-window.addEventListener('resize', dsPositionOpenMenu);
-document.addEventListener('scroll', dsPositionOpenMenu, true);
 
 /* ── Uploads ──────────────────────────────────────────────────────────────
    XHR rather than fetch: only XHR reports upload progress, and these files

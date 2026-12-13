@@ -263,6 +263,12 @@ def test_metric_picker_opens_before_search_and_keeps_blank_choice(open_compariso
     page, errors = open_comparison()
     trigger = page.locator('#mc-a').locator("xpath=..").locator('.ui-picker-trigger')
     assert trigger.is_visible()
+    label = page.locator('label[for="mc-a"]').bounding_box()
+    control = trigger.bounding_box()
+    card = page.locator('.mc-card[data-slot="a"]').bounding_box()
+    assert abs(label["x"] - control["x"]) < 1
+    assert 0 < control["y"] - (label["y"] + label["height"]) <= 4
+    assert abs(control["width"] - card["width"]) < 1
     trigger.click()
     options = page.locator('.ui-picker-popup:not([hidden]) .ui-picker-option')
     assert options.count() == 22

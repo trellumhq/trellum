@@ -118,7 +118,25 @@
         }
     }
 
+    // The full heading belongs to the report inside the frame.
+    function syncReportTitle() {
+        var doc = frame && frame.contentDocument;
+        if (doc && doc.body) {
+            doc.body.classList.toggle('tl-console-title-clipped', document.body.classList.contains('tl-console-title-clipped'));
+        }
+    }
+    window.addEventListener('tl-console-title-fit', syncReportTitle);
+
+    // A modal in the report frame cannot cover the host's floating assistant.
+    function syncReportModal(event) {
+        if (frame && frame.contentDocument === event.target.ownerDocument && event.target.matches('dialog')) {
+            document.body.classList.toggle('tl-console-report-modal', !!frame.contentDocument.querySelector('dialog:modal'));
+        }
+    }
+
     function notifyAssistant(report, reportDocument) {
+        document.body.classList.remove('tl-console-report-modal');
+        if (reportDocument) reportDocument.addEventListener('toggle', syncReportModal, true);
         window.dispatchEvent(new CustomEvent('trellum:assistant-context', {
             detail: { report: report || null, document: reportDocument || null }
         }));
@@ -249,6 +267,7 @@
             window.clearTimeout(timeout);
             status.hidden = true;
             frame.hidden = false;
+            syncReportTitle();
             notifyAssistant(active.slug, frame.contentDocument);
         } else if (event.data.type === 'trellum:report-state') {
             var current = reportTarget(active.canonical);

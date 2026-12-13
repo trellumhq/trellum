@@ -25,6 +25,11 @@
     });
     field.appendChild(root);
     var api = helper.popup(root, label), filter = 'all';
+    var fieldLabel = field.querySelector(':scope > label');
+    if (fieldLabel) {
+      api.trigger.id = api.popup.id + '-trigger';
+      fieldLabel.htmlFor = api.trigger.id;
+    }
     var source = field.dataset.recipientSource, generation = 0, controller = null, timeout = null, debounce = null;
     var remoteState = '', remoteData = null, visible = new Set();
     // Every choice is rendered inline and filtered in the browser. Only a very

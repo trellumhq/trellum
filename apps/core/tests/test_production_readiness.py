@@ -27,6 +27,8 @@ def verified_backup(tmp_path, settings):
     directory = tmp_path / "backups"
     directory.mkdir()
     when = datetime.now(timezone.utc) - timedelta(hours=1)
+    for name in ("db-20260101-0000.dump", "studios-20260101-0000.tar.gz", "orgs-20260101-0000.tar.gz"):
+        (directory / name).write_bytes(b"fixture")
     (directory / "status.json").write_text(json.dumps({
         "last_success_at": when.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "ok": True, "detail": "verified", "off_host_copy": True,
@@ -117,3 +119,13 @@ class TestProductionReadiness:
         row = _row()
         assert row["ok"] is False
         assert "ALLOWED_HOSTS" in row["detail"]
+
+
+@pytest.mark.parametrize("base", [
+    "http://localhost.example.com", "http://bi.example.com/localhost", "http://localhost@bi.example.com",
+])
+def test_localhost_exception_uses_the_actual_host(production, settings, base):
+    settings.PORTAL_BASE_URL = base
+    row = _row()
+    assert not row["ok"] and "plain HTTP" in row["detail"]
+    assert base not in row["detail"]

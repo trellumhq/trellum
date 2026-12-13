@@ -49,6 +49,8 @@ def test_group_access_card_picks_searches_and_saves(engine, width, live_server, 
         page.goto(host + path)
         form = page.locator("[data-studio-access]").first
         expect(form).to_be_visible()
+        expect(form.get_by_label("Studio role", exact=True)).to_have_value("viewer")
+        expect(form.get_by_label("Report access", exact=True)).to_have_value("selected")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         picker = form.locator("[data-recipient-picker]")
         picker.locator(".ui-picker-trigger").click()

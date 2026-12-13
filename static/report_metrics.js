@@ -26,28 +26,6 @@
     'use strict';
 
     var CSS = ''
-        // Drawer animation: identical timing/easing to report_views.js's
-        // #rvwOverlay/#rvwDrawer -- see that file's own comment for the
-        // force-reflow-before-first-open half of this.
-        + '#mtpOverlay{position:fixed;inset:0;background:rgba(0,0,0,0.3);z-index:9200;opacity:0;visibility:hidden;transition:opacity .18s ease-out,visibility .18s}'
-        + '#mtpOverlay.open{opacity:1;visibility:visible}'
-        + '#mtpDrawer{position:fixed;top:0;right:0;bottom:0;width:480px;max-width:92vw;'
-        + 'background:var(--bg-card,var(--bg-main,#fff));border-left:1px solid var(--border,var(--border-color,#ddd));'
-        + 'box-shadow:-4px 0 24px rgba(0,0,0,0.16);z-index:9201;opacity:0;visibility:hidden;transform:translateX(100%);'
-        + 'transition:transform .18s ease-out,opacity .18s ease-out,visibility .18s;display:flex;flex-direction:column;font-size:13px;'
-        + 'color:var(--text,var(--text-main,#1a1a2e));font-family:inherit}'
-        + '#mtpDrawer.open{opacity:1;visibility:visible;transform:translateX(0)}'
-        + '#mtpDrawer *{box-sizing:border-box}'
-        + '@media(prefers-reduced-motion:reduce){#mtpOverlay,#mtpDrawer{transition:none}}'
-        + '.mtp-header{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;'
-        + 'padding:16px 20px;border-bottom:1px solid var(--border,var(--border-color,#ddd));flex-shrink:0}'
-        + '.mtp-title{font-size:15px;font-weight:600;margin:0}'
-        + '.mtp-subtitle{font-size:12px;color:var(--text2,var(--text-secondary,#777));margin-top:2px;'
-        + 'max-width:380px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
-        + '.mtp-close{background:none;border:none;font-size:20px;line-height:1;cursor:pointer;'
-        + 'color:var(--text3,var(--text-secondary,#999));padding:0 2px}'
-        + '.mtp-close:hover{color:var(--text,var(--text-main,#1a1a2e))}'
-        + '.mtp-body{flex:1;overflow-y:auto;padding:8px 20px 16px}'
         + '.mtp-card{padding:12px 0;border-bottom:1px solid var(--border,var(--border-color,#ddd))}'
         + '.mtp-card:last-child{border-bottom:none}'
         + '.mtp-card-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}'
@@ -62,7 +40,7 @@
         + '.mtp-empty{color:var(--text3,var(--text-secondary,#999));font-size:12px;padding:10px 0}'
         + '.mtp-flash{border-radius:6px;padding:8px 12px;font-size:12px;margin-bottom:12px}'
         + '.mtp-flash.error{color:var(--red,#dc2626);background:color-mix(in srgb,var(--red,#dc2626) 14%,transparent)}'
-        + '.mtp-foot{font-size:11px;color:var(--text3,var(--text-secondary,#999));padding:12px 20px;'
+        + '.mtp-foot{font-size:11px;color:var(--text3,var(--text-secondary,#999));padding:12px var(--rmw-padding);'
         + 'border-top:1px solid var(--border,var(--border-color,#ddd));flex-shrink:0}'
         + '.mtp-foot a{color:var(--accent,#4e79a7)}';
 
@@ -110,8 +88,8 @@
     }
 
     // ── state ────────────────────────────────────────────────────────────
-    var state = null;   // { prefix, slug, name, triggerEl }
-    var built = false;
+    var state = null;   // { prefix, slug, name }
+    var drawer;
 
     function apiBase() { return state.prefix + '/api/reports/' + encodeURIComponent(state.slug) + '/metrics'; }
 
@@ -128,47 +106,13 @@
 
     // ── DOM scaffold ─────────────────────────────────────────────────────
     function ensureDom() {
-        if (built) return;
-        built = true;
+        if (drawer) return;
         injectStyle();
-
-        var overlay = document.createElement('div');
-        overlay.id = 'mtpOverlay';
-        overlay.addEventListener('click', close);
-        document.body.appendChild(overlay);
-
-        var drawer = document.createElement('div');
-        drawer.id = 'mtpDrawer';
-        drawer.setAttribute('role', 'dialog');
-        drawer.setAttribute('aria-modal', 'true');
-        drawer.setAttribute('aria-labelledby', 'mtpTitle');
-        drawer.innerHTML =
-            '<div class="mtp-header">'
-            + '<div><h2 class="mtp-title" id="mtpTitle">Metrics</h2><div class="mtp-subtitle" id="mtpSubtitle"></div></div>'
-            + '<button type="button" class="mtp-close" id="mtpClose" title="Close" aria-label="Close">&times;</button>'
-            + '</div>'
-            + '<div class="mtp-body" id="mtpBody"></div>'
-            + '<div class="mtp-foot" id="mtpFoot"></div>';
-        document.body.appendChild(drawer);
-
-        document.getElementById('mtpClose').addEventListener('click', close);
-        document.addEventListener('keydown', function (e) {
-            if (e.key !== 'Escape') return;
-            if (!drawer.classList.contains('open')) return;
-            e.stopPropagation();
-            close();
-        });
+        drawer = window.__reportMenu.mountDrawer('mtp', 'Metrics', '<div class="mtp-foot" id="mtpFoot"></div>');
     }
 
     function close() {
-        var overlay = document.getElementById('mtpOverlay');
-        var drawer = document.getElementById('mtpDrawer');
-        if (!drawer || !drawer.classList.contains('open')) return;
-        overlay.classList.remove('open');
-        drawer.classList.remove('open');
-        if (state && state.triggerEl && typeof state.triggerEl.focus === 'function') {
-            state.triggerEl.focus();
-        }
+        if (drawer) drawer.close();
     }
 
     function cardHtml(m) {
@@ -201,27 +145,17 @@
     }
 
     function loadAndRender() {
+        var session = state;
         apiFetch(apiBase()).then(function (r) {
             if (!r.ok) throw new Error('failed to load');
             return r.json();
         }).then(function (d) {
+            if (state !== session) return;
             render(d);
         }).catch(function () {
+            if (state !== session) return;
             document.getElementById('mtpBody').innerHTML =
                 '<div class="mtp-flash error">Could not load this report’s metrics.</div>';
-        });
-    }
-
-    // Force a reflow before the first open -- see report_views.js's
-    // identical helper for why (the "first open doesn't animate" bug).
-    function playOpen(overlay, drawer) {
-        if (!overlay || !drawer) return;
-        void drawer.offsetHeight;
-        requestAnimationFrame(function () {
-            requestAnimationFrame(function () {
-                overlay.classList.add('open');
-                drawer.classList.add('open');
-            });
         });
     }
 
@@ -232,13 +166,11 @@
     // a long-lived tab.
     function open(prefix, slug, name, triggerEl, seed) {
         ensureDom();
-        state = { prefix: prefix, slug: slug, name: name, triggerEl: triggerEl || document.activeElement };
+        state = { prefix: prefix, slug: slug, name: name };
         document.getElementById('mtpSubtitle').textContent = name || slug;
         document.getElementById('mtpBody').innerHTML = '<div class="mtp-empty">Loading…</div>';
         document.getElementById('mtpFoot').innerHTML = '';
-        playOpen(document.getElementById('mtpOverlay'), document.getElementById('mtpDrawer'));
-        var closeBtn = document.getElementById('mtpClose');
-        if (closeBtn) closeBtn.focus();
+        drawer.open(triggerEl);
         if (seed) { render(seed); } else { loadAndRender(); }
     }
 

@@ -62,22 +62,24 @@ Each chip names where its role comes from.</p>
     <td class="ui-row-actions" data-label="Actions">
       <details class="shell-dd">
         <summary aria-label="Manage {{ row.m.user.email }}">Manage</summary>
-        <div class="shell-menu shell-menu-right" style="min-width:250px">
+        <div class="shell-menu shell-menu-right">
           <span class="shell-menu-note">Studio roles</span>
           {% for e in row.studio_editor %}
-          <form id="studio-role-{{ row.m.user_id }}-{{ e.studio.pk }}" class="inline" method="post" data-settings-form data-settings-save
-                style="padding:4px 10px;display:flex;gap:6px;align-items:center"
+          <form id="studio-role-{{ row.m.user_id }}-{{ e.studio.pk }}" class="member-studio-role" method="post" data-settings-form data-settings-save
                 action="/orgs/{{ org.slug }}/settings/members/{{ row.m.user_id }}/studio-role">
             {% csrf_token %}<input type="hidden" name="q" value="{{ q|default:'' }}"><input type="hidden" name="page" value="{{ page.number }}">
             <input type="hidden" name="studio_id" value="{{ e.studio.pk }}">
-            <span style="flex:1">{{ e.studio.slug }}</span>
-            <select name="role" aria-label="{{ e.studio.slug }} role">
-              <option value="" {% if not e.direct_role %}selected{% endif %}>none</option>
-              {% for value, label in studio_role_choices %}
-              <option value="{{ value }}" {% if e.direct_role == value %}selected{% endif %}>{{ label }}</option>
-              {% endfor %}
-            </select>
-            <button class="ui-btn ghost" type="submit">Save changes</button>
+            <label for="member-studio-role-{{ row.m.user_id }}-{{ e.studio.pk }}">{{ e.studio.name }} role</label>
+            <div class="member-studio-role-controls">
+              <select id="member-studio-role-{{ row.m.user_id }}-{{ e.studio.pk }}" name="role">
+                <option value="" {% if not e.direct_role %}selected{% endif %}>none</option>
+                {% for value, label in studio_role_choices %}
+                <option value="{{ value }}" {% if e.direct_role == value %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+              </select>
+              <button class="ui-btn ghost" type="submit">Save changes</button>
+            </div>
+            <span data-settings-dirty-status></span>
           </form>
           {% empty %}<span class="shell-menu-note">No studios yet.</span>{% endfor %}
           {% if studios_capped %}<a data-console-nav href="/orgs/{{ org.slug }}/settings/members/{{ row.m.user_id }}/studios">Manage studio access</a>{% endif %}

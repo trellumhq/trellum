@@ -289,8 +289,9 @@ identity another tenant still employs, and you are not told which ones those
 are. The confirmation screen says which of the two is about to happen, and
 lists exactly what will be deleted, anonymised and kept, before you confirm.
 
-The erasure itself is written to the audit log. That record is how you evidence
-later that the request was honoured.
+The erasure and its audit event commit together. When the audit event cannot
+be recorded, the portal cancels the erasure. Personal data downloads also
+require an audit event before the file is returned.
 
 ## Files left by deleted studios and organizations
 

@@ -258,3 +258,43 @@ class TestCsvExport:
         body = b"".join(resp.streaming_content).decode()
         rows = list(csv.reader(io.StringIO(body)))[1:]
         assert rows == []
+
+
+@pytest.mark.parametrize(("path", "module"), [
+    ("audit/export.csv", "apps.orgs.audit.views"),
+    ("ai-insights/export.csv", "apps.assistant.insights_views"),
+    ("members/{pk}/export.json", "apps.orgs.views"),
+])
+def test_export_requires_a_recorded_event(login, org_admin, org, member, monkeypatch, path, module):
+    monkeypatch.setattr(f"{module}.audit", lambda *args, **kwargs: None)
+    response = login(org_admin).get(f"/orgs/{org.slug}/settings/{path.format(pk=member.pk)}")
+    assert response.status_code == 503
+    assert "Content-Disposition" not in response
+    assert not response.streaming and member.email not in response.content.decode()
+
+
+def test_csv_cells_are_text_and_source_is_unchanged(login, org_admin, org):
+    row = AuditLog.objects.create(org=org, action="auth.login", user_agent=" =1+1", target_id="@test")
+    response = login(org_admin).get(f"/orgs/{org.slug}/settings/audit/export.csv")
+    assert "no-store" in response["Cache-Control"]
+    data = list(csv.DictReader(io.StringIO(b"".join(response.streaming_content).decode())))
+    assert data[0]["user_agent"] == "' =1+1" and data[0]["target_id"] == "'@test"
+    row.refresh_from_db()
+    assert row.user_agent == " =1+1" and row.target_id == "@test"
+
+
+@pytest.mark.heavy
+def test_csv_projection_omits_account_fields_at_both_sizes(org, org_admin, member, other_org, django_assert_num_queries):
+    from apps.orgs.audit.views import _csv_rows
+
+    unrelated = AuditLog.objects.create(org=other_org, action="auth.login")
+    for size in (10, 1000):
+        events = AuditLog.objects.bulk_create([
+            AuditLog(org=org, actor=member, impersonator=org_admin, action="member.invite")
+            for _ in range(size)
+        ])
+        with django_assert_num_queries(1) as queries:
+            rows = list(_csv_rows(org, [row.pk for row in events]))
+        assert len(rows) == size + 1 and '"password"' not in queries[0]["sql"]
+        assert list(csv.reader(rows))[1][1:3] == [member.email, org_admin.email]
+    assert len(list(_csv_rows(org, [unrelated.pk]))) == 1

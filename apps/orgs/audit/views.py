@@ -30,6 +30,7 @@ from apps.core.audit_actions import (
     emittable_actions,
     label_for,
 )
+from apps.core.exports import csv_cell, unaudited_export
 from apps.core.models import AuditLog
 from apps.core.permissions import require_org_role
 
@@ -58,7 +59,9 @@ _STRUCTURED_FILTER_KEYS = {"actor", "action", "outcome", "from", "to", "page"}
 
 
 def _base_queryset(org):
-    return AuditLog.objects.filter(org=org).select_related("actor", "impersonator")
+    return AuditLog.objects.filter(org=org).select_related("actor", "impersonator").only(
+        "created_at", "actor__email", "impersonator__email", *CSV_COLUMNS[3:]
+    )
 
 
 def _apply_filters(request, qs):
@@ -168,7 +171,7 @@ def _tiles_and_pills(org):
         }
         for row in (
             window.exclude(outcome="success")
-            .select_related("actor")
+            .select_related("actor").only("actor__email", "metadata", "ip", "action", "created_at")
             .order_by("-created_at")[:5]
         )
     ]
@@ -248,7 +251,7 @@ class _Echo:
         return value
 
 
-def _csv_rows(pks: list, chunk_size: int = 1000):
+def _csv_rows(org, pks: list, chunk_size: int = 1000):
     """Stream rows for exactly the primary keys captured before the
     audit.export row was written -- see audit_export_csv. Re-fetched in
     chunks (not held as model instances all at once) so a 100k-row export
@@ -260,26 +263,21 @@ def _csv_rows(pks: list, chunk_size: int = 1000):
     yield writer.writerow(CSV_COLUMNS)
     for start in range(0, len(pks), chunk_size):
         chunk = pks[start:start + chunk_size]
+        # Fetch only exported fields. Keep the tenant constraint on the
+        # streaming read too, even though the captured IDs were scoped.
         by_pk = {
-            row.pk: row
-            for row in AuditLog.objects.filter(pk__in=chunk).select_related("actor", "impersonator")
+            pk: fields
+            for pk, *fields in AuditLog.objects.filter(org=org, pk__in=chunk).order_by().values_list(
+                "pk", "created_at", "actor__email", "impersonator__email", *CSV_COLUMNS[3:]
+            )
         }
         for pk in chunk:
-            row = by_pk.get(pk)
-            if row is None:
-                continue  # deleted between listing and streaming -- skip, don't crash
+            if pk not in by_pk:
+                continue  # Purged after the list was captured.
+            timestamp, *text_fields, metadata = by_pk[pk]
             yield writer.writerow([
-                row.created_at.isoformat(),
-                row.actor.email if row.actor_id else "",
-                row.impersonator.email if row.impersonator_id else "",
-                row.action,
-                row.category,
-                row.outcome,
-                row.target_type,
-                row.target_id,
-                row.ip or "",
-                row.user_agent,
-                json.dumps(row.metadata, default=str),
+                timestamp.isoformat(), *(csv_cell(field) for field in text_fields),
+                json.dumps(metadata, default=str),
             ])
 
 
@@ -300,11 +298,13 @@ def audit_export_csv(request, org_slug):  # noqa: ARG001
     # Exporting the audit log is itself audited -- the design's whole point
     # for this row existing. Written before the stream starts so it lands
     # even if the client disconnects partway through a large download.
-    audit(
+    if audit(
         request, "audit.export", org=org,
         filters={k: v for k, v in applied.items() if v}, row_count=row_count,
-    )
+    ) is None:
+        return unaudited_export()
 
-    response = StreamingHttpResponse(_csv_rows(pks), content_type="text/csv")
+    response = StreamingHttpResponse(_csv_rows(org, pks), content_type="text/csv")
+    response["Cache-Control"] = "private, no-store"
     response["Content-Disposition"] = 'attachment; filename="audit-log.csv"'
     return response

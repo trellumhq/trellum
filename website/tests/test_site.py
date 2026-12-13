@@ -22,11 +22,11 @@ def test_public_pages_render(client, path):
 def test_static_product_contract(client):
     body = client.get("/").content.decode()
     assert "AGPL-3.0-only" in body
-    assert "Free &amp; open source" in body
-    assert "Your AI data studio," in body
-    assert "powered by Git." in body
-    assert "free, open-source, and self-hosted" in body
-    assert "Python + any data source + live review" in body
+    text = " ".join(re.sub("<[^>]+>", " ", body).split())
+    assert "Open source Python framework" in text
+    assert "From question to published report." in text
+    assert "Bring together anything Python can read." in text
+    assert "The report lives in your repository." in text
     assert "\u2014" not in body
     prose = re.sub(
         r"<!--.*?-->|<(?:pre|code|script)\b[^>]*>.*?</(?:pre|code|script)>",
@@ -39,58 +39,60 @@ def test_static_product_contract(client):
     assert ">Beta<" not in body
     assert 'id="walkthrough"' in body
     assert 'id="walkthrough-video"' in body
-    assert body.count('class="vid-chap ') + body.count('class="vid-chap"') == 9
+    assert 'preload="none"' in body
+    assert 'data-tour="0"' in body and 'data-tour="1"' in body
     assert "/static/media/report-walkthrough.mp4" in body
-    assert "/static/media/report-walkthrough-poster.png" in body
-    for attr in ("data-src-1280", "data-src-1600", "data-src-1920", "data-src-2560"):
-        assert attr in body
-    media_root = Path(settings.BASE_DIR) / "static" / "media"
+    assert 'poster="/static/media/home/fulfilment.jpg"' in body
+    static = Path(settings.BASE_DIR) / "static"
+    player = (static / "home.js").read_text(encoding="utf-8")
+    media_root = static / "media"
+    assert len(list((media_root / "home").glob("chapter-*.jpg"))) == 9
+    for suffix in ("-1600", "-1920", "-2560"):
+        assert suffix in player
+    for media_name in ("portal-tour.mp4", "portal-tour.vtt"):
+        assert media_name in player
+        assert (media_root / media_name).is_file()
     for media_name in (
         "report-walkthrough.mp4",
         "report-walkthrough-1600.mp4",
         "report-walkthrough-1920.mp4",
         "report-walkthrough-2560.mp4",
-        "report-walkthrough-poster.png",
-        "report-walkthrough-poster-2560.png",
+        "home/fulfilment.jpg",
+        "home/stage-comparison.png",
     ):
         assert (media_root / media_name).is_file()
     for review_shot in ("report-review-before.png", "report-review-after.png"):
         png = (media_root / review_shot).read_bytes()
         assert png[:8] == b"\x89PNG\r\n\x1a\n"
         assert struct.unpack(">II", png[16:24]) == (2880, 2000)
-    assert "Shared annotations" in body
-    assert "events.yaml" in body
-    assert 'id="git-flow"' in body
-    assert 'data-flow="local"' in body
-    assert 'data-flow="cloud"' in body
-    assert 'data-flow="portal"' in body
-    assert "Start from your terminal or cloud agent in 30 seconds." in body
-    assert (
-        body.index('id="git-flow"')
-        < body.index('id="features"')
-        < body.index('id="governance"')
-        < body.index('id="framework"')
+    assert "metrics.yaml" in body
+    assert body.count("data-source=") == 4
+    assert body.count("data-path=") == 4
+    sections = (
+        "walkthrough", "sources", "investigate", "git-flow", "framework",
+        "workbench", "examples", "features", "governance",
     )
+    positions = [body.index(f'id="{section}"') for section in sections]
+    assert positions == sorted(positions)
     assert "https://github.com/trellumhq/trellum" in body
     assert 'href="/demo/"' in body
-    assert 'href="/demo/">Explore demos →</a>' in body
-    assert 'checkout-findings/">Read the demo analysis' not in body
+    assert "Explore live demos" in body
+    assert "/demo/checkout-findings/" not in body
     assert "demo." + "trellum.dev" not in body
     assert "python -m pip install trellum" in body
-    assert 'id="agent-prompt"' in body
-    assert 'data-copy="agent-prompt"' in body
+    assert 'id="recipe"' in body
+    assert 'id="copyRecipe"' in body
     assert "run the relevant checks, and open a live browser review" in body
     assert 'class="htab' not in body
     assert "virtual environment" not in body
     assert "python -m trellum" not in body
     assert "trellum init" not in body
     assert "trellum setup project" in body
-    assert "trellum review start reports/sales" in body
     site_js = (Path(settings.BASE_DIR) / "static" / "site.js").read_text(encoding="utf-8")
     assert "btn.dataset.copyLabel" in site_js
     assert "who opened it" not in body
     assert "MFA on every tier" not in body
-    assert "Review what ships" in body
+    assert "One question. Three ways to share it." in body
     assert client.get("/waitlist/").status_code == 404
     assert client.get("/healthz").status_code == 404
     assert settings.MIDDLEWARE == []
@@ -381,7 +383,11 @@ def test_blog_feed_builds_without_a_database(client):
 
 def test_assets_are_cache_busted(client):
     body = client.get("/").content.decode()
-    assert re.search(r'/static/site\.css\?v=\d+', body)
+    assert re.search(r'/static/home\.css\?v=\d+', body)
+    assert re.search(r'/static/home\.js\?v=\d+', body)
+    tour = client.get("/tour/").content.decode()
+    assert re.search(r'/static/site\.css\?v=\d+', tour)
+    assert "/static/home." not in tour
     assert re.search(r'/static/site\.js\?v=\d+', body)
 
 

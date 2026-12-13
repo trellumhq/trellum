@@ -8,17 +8,17 @@
 {% include "operator/_nav.html" %}
 
 <div class="panel">
-<table class="ui-table">
+<table class="ui-table" data-mobile-cards>
   <thead><tr><th>Slug</th><th>Name</th><th>Studios</th><th>Members</th><th>Building</th><th>Status</th></tr></thead>
   <tbody>
   {% for org in orgs %}
   <tr>
-    <td><a data-console-nav href="{% url 'operator-org-detail' org.slug %}"><strong>{{ org.slug }}</strong></a></td>
-    <td>{{ org.name }}</td>
-    <td>{{ org.studio_count }}</td>
-    <td>{{ org.member_count }}</td>
-    <td>{{ org.active_runs }}</td>
-    <td>
+    <td data-label="Slug"><a data-console-nav href="{% url 'operator-org-detail' org.slug %}"><strong>{{ org.slug }}</strong></a></td>
+    <td data-label="Name">{{ org.name }}</td>
+    <td data-label="Studios">{{ org.studio_count }}</td>
+    <td data-label="Members">{{ org.member_count }}</td>
+    <td data-label="Building">{{ org.active_runs }}</td>
+    <td data-label="Status">
       {% if org.is_active %}<span class="ui-badge ok">active</span>
       {% else %}<span class="ui-badge fail">suspended</span>{% endif %}
     </td>

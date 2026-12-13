@@ -396,7 +396,7 @@ body:has(#privateReportLoading:not([hidden])) .tl-console-loading-feedback { opa
 .assistant-workspace #assistantPanel .assistant-input-row { margin: 10px max(12px, calc((100% - 1200px) / 2)); }
 .assistant-workspace #assistantPanel .assistant-activity { margin: 6px max(12px, calc((100% - 1200px) / 2)) 0; }
 .assistant-workspace #assistantPanel .assistant-clarify { margin: 6px max(12px, calc((100% - 1200px) / 2)) 0; max-height: min(460px, 55dvh); }
-.assistant-workspace #assistantPanel .assistant-context-picker { max-height: min(400px, 55dvh); }
+.assistant-workspace #assistantPanel .assistant-context-picker { height: min(400px, 55dvh); }
 .assistant-workspace #assistantPanel .assistant-clarify:not([hidden]) + .assistant-input-row { margin-top: 0; }
 .assistant-workspace.authoring-overlay-open #assistantPanel .assistant-input-row { margin: 12px; }
 .assistant-workspace.authoring-overlay-open #assistantPanel .assistant-activity { margin: 8px 12px 0; }

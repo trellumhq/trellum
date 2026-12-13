@@ -147,3 +147,48 @@ class TestWorkerModulesUseLoggers:
 
         source = (Path(settings.BASE_DIR) / module).read_text(encoding="utf-8")
         assert "print(" not in source, f"{module} still prints instead of logging"
+
+
+@pytest.mark.parametrize("path", [
+    "/share/not-for-logs/assets/data.json",
+    "/invite/not-for-logs",
+    "/password-reset/MTE/not-for-logs/",
+    "/notify/unsubscribe/not-for-logs",
+    "/accounts/oidc/demo/login/callback/?code=not-for-logs&state=not-for-logs",
+])
+def test_request_credentials_removed_across_diagnostic_outputs(rf, path):
+    import sys
+    from apps.core.logging import RedactingFormatter
+    from apps.core.server_logs import event_from_record
+
+    try:
+        raise ValueError("client_secret=not-for-logs")
+    except ValueError:
+        record = logging.LogRecord("django.request", logging.WARNING, __file__, 1,
+                                   "Not Found: %s", (path,), sys.exc_info())
+    record.request = rf.get(path)
+    record.request_id = "trace-id"
+    record.reason = [{"access_token": "not-for-logs", "safe": "ok"}]
+    record.client_secret = "not-for-logs"
+    for output in (RedactingFormatter().format(record), JsonFormatter().format(record),
+                   str(event_from_record(record))):
+        assert "not-for-logs" not in output
+        assert "Not Found" in output and "ValueError" in output
+    payload = json.loads(JsonFormatter().format(record))
+    assert "request" not in payload and "client_secret" not in payload
+    assert payload["reason"] == [{"safe": "ok"}]
+    assert payload["request_id"] == "trace-id"
+    assert record.reason[0]["access_token"] == "not-for-logs"
+
+
+def test_container_access_log_uses_valid_gunicorn_flags_and_omits_raw_urls(settings):
+    import shlex
+    from gunicorn.config import Config
+
+    script = (settings.BASE_DIR / "docker/entrypoint.sh").read_text()
+    command = script.split("exec gunicorn ", 1)[1].split(";;", 1)[0].replace("\\\n", " ")
+    args = Config().parser().parse_args(shlex.split(command[command.index("--access-log"):]))
+    assert args.accesslog == "-"
+    assert "%({x-request-id}o)s" in args.access_log_format
+    for atom in ("r", "U", "q", "f", "a"):
+        assert f"%({atom})" not in args.access_log_format

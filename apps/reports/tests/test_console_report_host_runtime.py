@@ -47,7 +47,7 @@ def _catalog_html(*, fast_timeout: bool = False) -> str:
 <div data-console-shell data-console-default-mode="light">
  <aside class="tl-console-sidebar"><a href="/s/demo/casino/">Reports</a></aside>
   <header class="tl-console-header"><button data-console-toggle>Menu</button>
-   <span data-console-page-title>Reports</span><span style="flex:1"></span></header>
+   <span class="tl-console-page-title" data-console-page-title>Reports</span><span style="flex:1"></span></header>
  <button data-console-backdrop>Close</button>
 </div>
 <div data-console-catalog data-console-inert style="height:1800px;padding-top:520px">
@@ -353,17 +353,26 @@ def test_report_history_filter_bridge_and_shell_identity(report_browser):
         assert frame.locator(".fw-header-left").evaluate(
             "el => getComputedStyle(el).display"
         ) == "none"
+        title = page.locator("[data-console-page-title]")
+        title.evaluate("el => el.style.maxWidth = '40px'")
+        expect(frame.locator(".fw-header-left")).to_be_visible()
+        title.evaluate("el => el.style.maxWidth = ''")
+        expect(frame.locator(".fw-header-left")).to_be_hidden()
         assert frame.locator("#reportOption").evaluate(
             "el => getComputedStyle(el).minHeight"
         ) == "44px"
         frame.locator('[data-item-id="share"]').wait_for(state="attached")
+        pill = page.locator("#assistantPill")
+        expect(pill).to_be_visible()
         frame.locator("select.rmw-mobile-options").select_option(label="Share")
+        expect(pill).to_be_hidden()
         frame.locator("#rswEmbed").check()
         frame.locator("#rswEmbedOrigins").fill("https://app.example.com")
         frame.locator("#rswNewForm button[type=submit]").click()
         frame.locator(".rsw-chip.embed").wait_for()
         assert frame.locator(".rsw-chip.embed").text_content() == "Embed"
         frame.locator("#rswClose").click()
+        expect(pill).to_be_visible()
 
         frame.locator("#reportBody").evaluate("window._fwUrlSync.write()")
         page.wait_for_function("location.search.includes('range=30d')")

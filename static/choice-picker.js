@@ -53,6 +53,13 @@
     picker.popup.style.width = (Math.min(Math.max(rect.width, 300 * scale), width - 16) / scale) + 'px';
     picker.popup.style.maxHeight = (Math.max(0, Math.min(400 * scale, full ? height - 16 : available)) / scale) + 'px';
     picker.popup.style.left = (Math.max(left + 8, Math.min(rect.left, left + width - picker.popup.offsetWidth * scale - 8)) / scale) + 'px';
+    // When opening above, reserve the initial list height so filtering and
+    // remote responses cannot pull the search box away from the pointer.
+    if (upwards && !full) {
+      if (!picker.popup.style.height) picker.popup.style.height = picker.popup.offsetHeight + 'px';
+    } else {
+      picker.popup.style.height = '';
+    }
     var desiredTop = full ? top + 8 : upwards ? rect.top - picker.popup.offsetHeight * scale - 4 : rect.bottom + 4;
     picker.popup.style.top = (Math.max(top + 8, Math.min(desiredTop, top + height - picker.popup.offsetHeight * scale - 8)) / scale) + 'px';
   }
@@ -94,6 +101,7 @@
     api.close = function (focus) {
       if (panel.hidePopover && panel.matches(':popover-open')) panel.hidePopover();
       panel.hidden = true;
+      panel.style.height = '';
       trigger.setAttribute('aria-expanded', 'false');
       if (active === api) active = null;
       if (focus && trigger.isConnected) trigger.focus({ preventScroll: true });

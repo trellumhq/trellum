@@ -7,10 +7,22 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.16.0] — 2026-12-13
+
 ### Added
 
 - Organization admins can select Trellum or OpenCode for workspace Chat. New connections offer a streamed model and tool check before switching to OpenCode. AI settings include offline model hints and a choice of reasoning effort. Workspace Chat and request exports identify the active runtime.
 - On installations with private execution enabled, report authors can draft a report from a Chat table, edit a chart alongside its preview and compare prepared versions before deciding which to keep.
+
+### Changed
+
+- The homepage demonstrates live queries with a sample customer lookup and
+  shows what a client sees when a shared report link opens or expires.
+- The homepage shows a sample email and PDF, compares saved and live query
+  results, lists deployment and access options, and keeps authoring examples
+  at a consistent height when switching tabs.
+- The homepage now includes chapter navigation for both tours and interactive
+  examples of Python data sources, chart review and filterable reports.
 
 ### Fixed
 
@@ -29,6 +41,27 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Private report follow-up edits now keep tracking a saved draft even when execution has not completed or is unavailable, and multi-draft selection prompts no longer switch the system prompt into read-only wording.
 - Vertica Chat SQL guidance and AST validation now reject unsupported `ORDER BY ... NULLS FIRST/LAST` syntax with an explicit `CASE WHEN ... IS NULL` sort alternative.
 - Protected private preview rendering in confined Docker workers now falls back to a throwaway `network=none`, read-only, default-seccomp/AppArmor sibling container of the worker's verified image digest when nested Bubblewrap user namespaces are restricted; `TRELLUM_ANALYSIS_ENABLED`, `TRELLUM_ANALYSIS_BACKEND`, and `TRELLUM_PRIVATE_ANALYSIS_IMAGE` are now wired through `base.py` and `docker-compose.yml` (still disabled by default).
+- Portal menus fade into place and stay within the viewport. Search fields in upward-opening pickers and the assistant stay put while results load.
+- Data Sources keeps status labels readable and actions visible when the sidebar leaves less room for the table.
+- Manage, Run and More menus open within the viewport without resizing the table or shifting the page.
+- Paired portal settings with their labels and kept actions spaced when they wrap. Operator and retention tables now stack on phones, and single sign-on opens with only the selected provider's fields visible.
+- Studio role dropdowns on invitations now sit directly below the studio name. Portal navigation preserves the sidebar position and application highlight while switching pages.
+- Portal menus now close consistently on Escape and a second click. Report drawers keep keyboard focus inside, return it to the opener and stay clear of the floating assistant.
+- Aligned menu and drawer animations, including reduced-motion behavior. Fixed report options reopening after a quick dismissal.
+- Improved spacing in the mobile Reports toolbar, invitation form and AI settings. Stat captions wrap, long page titles remain readable and mobile filters have larger tap targets.
+- Redact nested audit credentials and common credential-bearing URLs in
+  application diagnostics. Container access logs now omit request URLs,
+  referrers and user agents while retaining request IDs.
+- Require an audit event for personal data, audit log and AI insights downloads
+  and for account erasure. Protect CSV text from formula interpretation.
+- Reduce data loaded for Chat history and audit exports. Resolve membership
+  summaries and sole-admin checks without per-organization queries, and scrub
+  matching audit addresses in one database update.
+- Report backup and restore errors reliably, reject incomplete database
+  restores and supply an optional Compose overlay for SSH backup copies.
+  Production readiness checks now match the exact localhost hostname.
+- Pin the licence notice generator so the portal and runner images build
+  with their third-party licence texts.
 
 ## [0.15.5] — 2026-12-10
 

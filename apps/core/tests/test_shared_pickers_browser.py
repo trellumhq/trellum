@@ -271,6 +271,11 @@ def test_geometry_near_bottom_long_labels_and_shared_rail(browser, width, theme)
     assert page.locator(".ui-form-row > .ui-field").first.evaluate("node=>getComputedStyle(node).marginBottom") == "0px"
     assert page.locator(".ui-form-row > .ui-field > label").first.evaluate("node=>getComputedStyle(node).marginTop") == "0px"
     popup.screenshot(path=str(ROOT / ".artifacts" / f"shared-picker-{browser.browser_type.name}-{width}-{theme}.png"))
+    search = popup.locator(".ui-picker-search")
+    before = search.bounding_box()["y"]
+    search.fill("London")
+    expect(popup.locator(".ui-picker-option")).to_have_count(1)
+    assert abs(search.bounding_box()["y"] - before) < 1
     context.close()
 
 

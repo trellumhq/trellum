@@ -11,9 +11,10 @@ def page_html(*, test_timeout=30000):
     script = (ROOT / "static/datasource-editor.js").read_text(encoding="utf-8")
     script = script.replace("}, 30000);", "}, " + str(test_timeout) + ");")
     driver = (ROOT / "static/settings-forms.js").read_text(encoding="utf-8")
+    shell = (ROOT / "static/console-shell.js").read_text(encoding="utf-8")
     mgmt = (ROOT / "static/management.js").read_text(encoding="utf-8")
     css = (ROOT / "static/ui.css").read_text(encoding="utf-8")
-    return f"<style>{css}</style>" + """
+    return f"<!doctype html><style>{css}</style>" + """
       <meta charset="utf-8"><body class="mgmt"><main>
       <div style="height:600px"></div>
       <table class="ui-table ds-table" data-mobile-cards>
@@ -82,7 +83,7 @@ def page_html(*, test_timeout=30000):
           };
         };
       </script>
-    """ + f"<script>{script}</script><script>{driver}</script><script>{mgmt}</script>"
+    """ + f"<script>{script}</script><script>{driver}</script><script>{mgmt}</script><script>{shell}</script>"
 
 
 def load_page(page, **kwargs):

@@ -238,6 +238,12 @@ a.crumb-link:hover { border-color: var(--scope-org); text-decoration: none; }
     display: flex; flex-direction: column;
 }
 .shell-menu-right { left: auto; right: 0; }
+/* Native details can paint before toggle. Never let a menu extend a table's scroll area. */
+.ui-table-scroll .shell-dd > .shell-menu {
+    position: fixed; inset: 0 auto auto 0; width: min(320px, 100% - 24px);
+    overflow-y: auto; overscroll-behavior: contain;
+}
+.ui-table-scroll .shell-dd > .shell-menu:not([data-positioned]) { visibility: hidden; }
 .shell-menu a:not(.ui-btn), .shell-menu button:not(.ui-btn) {
     text-align: left; padding: 6px 10px; border-radius: var(--r-sm);
     color: var(--text); text-decoration: none; font-size: var(--fs-base);
@@ -247,8 +253,10 @@ a.crumb-link:hover { border-color: var(--scope-org); text-decoration: none; }
 .shell-menu a:not(.ui-btn):hover, .shell-menu button:not(.ui-btn):hover { background: var(--bg-hover); text-decoration: none; }
 .shell-menu a.active { color: var(--accent-ink); font-weight: 600; }
 .shell-menu-note { padding: 6px 10px; color: var(--text3); font-size: var(--fs-sm); }
-.shell-menu form.inline > span:not([data-settings-dirty-status]) { min-width: 100%; }
-body.mgmt main .shell-menu form.inline > select { flex: 1 1 0; }
+.shell-menu .studio-delete {
+    display: grid; grid-template-columns: minmax(0, 1fr) max-content;
+    gap: var(--sp-2); padding: 6px 10px;
+}
 
 /* ── Studio tab bar (_studio_nav.html) ───────────────────────────────────────
    One navigation for every studio-scoped page, sticky directly under the
@@ -442,6 +450,14 @@ body.mgmt main .shell-menu form.inline > select { flex: 1 1 0; }
     color: var(--accent-ink); border-bottom-color: var(--accent-ink); font-weight: 600;
 }
 
+@media (max-width: 767px) {
+    .settings-tabs:has(> .settings-tabs-title) { flex-wrap: wrap; }
+    .settings-tabs-title { flex-basis: 100%; }
+    .settings-tabs:has(> .settings-tabs-title) a {
+        display: flex; align-items: center; min-height: 44px; padding-inline: 8px;
+    }
+}
+
 /* (Cross-document view transitions were opted in here for a crossfade on
    full-page navigations, but framework-generated report pages don't opt in,
    so navigating from the portal to a report started a transition the report
@@ -528,13 +544,14 @@ body.mgmt main th,
     .page-head, .page-head-row { margin-bottom: 12px; }
     .page-head-row { align-items: flex-start; gap: 8px; }
     .page-head-row > .spacer { display: none; }
+    .page-head > .page-kicker + .page-head-row { margin-block-start: var(--sp-2); }
     .page-kicker { display: flex; flex-wrap: wrap; align-items: center; column-gap: 6px; }
     .page-kicker a { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; }
     .page-sub { margin-bottom: 10px; }
     .scope-banner { padding: 6px 10px; font-size: var(--fs-sm); }
     .scope-banner-text { overflow-wrap: anywhere; }
-    body.mgmt.tl-console-title-known .page-head h1,
-    body.mgmt.tl-console-title-known .page-head-row h1 {
+    body.mgmt.tl-console-title-known:not(.tl-console-title-clipped) .page-head h1,
+    body.mgmt.tl-console-title-known:not(.tl-console-title-clipped) .page-head-row h1 {
         position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
         overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
     }
@@ -660,7 +677,7 @@ body.mgmt input[type="checkbox"], body.mgmt input[type="radio"] { width: auto; }
 .ui-form-row > .ui-field-wide { grid-column:1 / -1; }
 .ui-form-section .ui-field { margin-bottom:16px; }
 .ui-form-section .ui-form-row > .ui-field { margin-bottom:0; }
-.ui-form-row > .ui-field > label { margin-top:0; }
+.ui-form-section .ui-form-row + :is(.ui-field, .ui-form-row) { margin-top: var(--sp-4); }
 @media (max-width:767px) {
     .ui-form-section { padding:16px; margin-bottom:16px; }
     .ui-form-row { grid-template-columns:minmax(0, 1fr); }
@@ -674,7 +691,20 @@ body.mgmt input[type="checkbox"], body.mgmt input[type="radio"] { width: auto; }
 }
 .ui-form-grid > .ui-field-wide { grid-column: 1 / -1; }
 .ui-field { min-width: 0; margin: 0 0 12px; }
-.ui-field > label { display: block; font-size: var(--fs-md); color: var(--text2); margin: 0 0 4px; }
+.ui-field > label, .ui-field > .ui-field-label { display: block; font-size: var(--fs-md); color: var(--text2); margin: 0 0 4px; }
+/* Short row editors keep each label above its control, including when wrapped. */
+.ui-inline-fields {
+    display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: end;
+    width: 100%; max-width: 48rem; min-width: 0;
+}
+.ui-inline-fields > .ui-field { flex: 1 1 12rem; margin: 0; }
+.ui-inline-fields > .ui-field:only-of-type { max-width: 22rem; }
+@media (max-width: 767px) {
+    .ui-inline-fields > .ui-field { flex-basis: 100%; }
+}
+.ui-inline-fields > .settings-form-status { flex-basis: 100%; margin: 0; }
+.ui-inline-fields > .settings-form-status:empty { display: none; }
+.ui-break { overflow-wrap: anywhere; }
 /* Short by nature — ports, intervals, counts. Opt in; never the default. */
 .ui-field.narrow .ui-input,
 .ui-field.narrow input, .ui-field.narrow select { max-width: 12ch; }
@@ -725,12 +755,12 @@ body.mgmt input[type="checkbox"], body.mgmt input[type="radio"] { width: auto; }
 
 /* Keep the delivery center's filters and schedule history compact without
    changing the shared table behavior used elsewhere. */
-.delivery-filters { display: grid; align-items: end; gap: 10px; }
-.delivery-filters.studio-filters { grid-template-columns: repeat(4, minmax(0, 1fr)) auto; }
-.delivery-filters.global-filters { grid-template-columns: repeat(6, minmax(0, 1fr)) auto; }
-body.mgmt main .delivery-filters label { min-width: 0; margin: 0; }
-.delivery-filters input, .delivery-filters select { display: block; width: 100%; min-width: 0; }
-.delivery-filters button { justify-self: start; align-self: end; margin-bottom: 0; }
+.delivery-filters { display: grid; align-items: start; gap: 12px; }
+.delivery-filters.studio-filters { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.delivery-filters.global-filters { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.delivery-filters > .ui-field { margin: 0; }
+.delivery-filters > .ui-field > .ui-input { min-width: 0; min-height: 38px; }
+.delivery-filters .ui-picker-caption { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .delivery-type-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 16px; border-bottom: 1px solid var(--border); }
 .delivery-type-tabs a { display: inline-flex; padding: 9px 12px; color: var(--text2); text-decoration: none; border-bottom: 2px solid transparent; }
 .delivery-type-tabs a[aria-current="page"] { color: var(--text); border-color: var(--accent); font-weight: 600; }
@@ -746,13 +776,12 @@ body.mgmt main .ui-table.delivery-list td { vertical-align: top; }
 .delivery-row-detail [data-flash-slot]:empty { display: none; }
 body.mgmt main .ui-table.delivery-list tbody tr.delivery-row-detail:has([data-flash-slot]:empty) { display: none; }
 @media (max-width: 1100px) {
-    .delivery-filters.studio-filters { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .delivery-filters.studio-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .delivery-filters.global-filters { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 767px) {
     .delivery-filters.studio-filters,
     .delivery-filters.global-filters { grid-template-columns: minmax(0, 1fr); }
-    .delivery-filters button { align-self: start; }
     body.mgmt .delivery-list .delivery-status,
     body.mgmt .delivery-list .ui-row-actions { min-width: 0; }
     body.mgmt main .ui-table.delivery-list tbody td.ui-row-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -806,7 +835,6 @@ body.mgmt main .ui-table.delivery-list tbody tr.delivery-row-detail:has([data-fl
     body.mgmt .settings-content form.inline,
     body.mgmt .settings-content form.inline input,
     body.mgmt .settings-content form.inline select { max-width: 100%; }
-    body.mgmt .settings-content .shell-menu { min-width: min(280px, calc(100vw - 40px)) !important; }
     body.mgmt .analytics-search { width: 100%; max-width: 100%; }
     body.mgmt input:not([type="checkbox"]):not([type="radio"]),
     body.mgmt select, body.mgmt textarea { font-size: 16px; }
@@ -875,7 +903,11 @@ body.mgmt main .ui-table.delivery-list tbody tr.delivery-row-detail:has([data-fl
    sessions table stays outside the grid at full width. */
 .account-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; margin-bottom: 16px; }
 @media (max-width: 720px) { .account-grid { grid-template-columns: 1fr; } }
-.account-card { margin: 0; }
+.account-grid > .account-card { margin: 0; min-width: 0; }
+.account-card { overflow-wrap: anywhere; }
+.account-card .shell-theme-row { padding: 0; gap: var(--sp-2); margin-block: var(--sp-2); }
+.account-card .shell-theme-row button { justify-content: center; }
+.account-card .ui-field-label { color: var(--text2); font-size: var(--fs-sm); }
 .account-card > h2:first-child { margin-top: 0; }
 .account-divider { border: none; border-top: 1px solid var(--border); margin: 16px 0; }
 
@@ -1035,19 +1067,15 @@ details.ui-panel[open] > summary { margin-bottom: 12px; }
 a.ui-card { display: block; color: inherit; text-decoration: none; }
 .ui-card.interactive:hover { border-color: var(--accent); }
 
-/* ── Stat tiles (overview KPI row) ─────────────────────────────────────────
-   Promoted verbatim from the page-local copies pasted into Experiments and
-   Audit log (ui-consistency-punchlist.md item 8) — it already consumed only
-   tokens, so promoting it changed nothing visually, just the one place it
-   is now defined. */
-.ui-stat-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 14px; margin: 18px 0; }
+/* ── Stat tiles (overview KPI row) ────────────────────────────────────── */
+.ui-stat-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: var(--sp-4); margin: var(--sp-5) 0; }
 .ui-stat {
     background: var(--bg-card); border: 1px solid var(--border);
-    border-radius: var(--r-lg); padding: 14px 16px;
+    border-radius: var(--r-lg); padding: var(--sp-4);
 }
 .ui-stat .lbl { font-size: var(--fs-xs); font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--text3); }
 .ui-stat .num { font-size: 28px; font-weight: 700; line-height: 1.2; margin-top: 2px; font-variant-numeric: tabular-nums; }
-.ui-stat .sub { font-size: var(--fs-md); color: var(--text3); min-height: 1.4em; max-height: 1.4em; overflow: hidden; }
+.ui-stat .sub { font-size: var(--fs-md); color: var(--text3); min-height: 1.5em; overflow-wrap: anywhere; }
 
 /* ── Chips (taxonomy/metadata — mono, uppercase, tiny) ────────────────────
    Promoted from the Metrics catalog's page-local `.met-chip`/`.met-spec`
@@ -1133,10 +1161,12 @@ a.ui-card { display: block; color: inherit; text-decoration: none; }
    as a joined pair of ghost buttons; the checked one takes the filter-pill
    active tint) and the native <dialog> the Publish flow uses. */
 .text-warn { color: var(--warn); }
-.repo-status { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+.repo-status { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 16px; }
 .repo-status > div { display: grid; gap: 6px; align-content: start; }
-.repo-mode { margin-top: 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.repo-mode .helptext { flex-basis: 100%; margin: 0; }
+.repo-mode { margin-top: var(--sp-4); }
+.repo-mode .ui-form-actions { margin-top: var(--sp-1); }
+.repo-mode .ui-help { margin-top: var(--sp-2); }
+.repo-audience-note, .repo-status, .repo-mode .ui-help { overflow-wrap: anywhere; }
 .repo-actions { justify-content: flex-end; }
 .repo-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
 .repo-commit-list { margin: 6px 0 0; padding-left: 16px; font-size: var(--fs-md); color: var(--text2); }
@@ -1155,6 +1185,12 @@ a.ui-card { display: block; color: inherit; text-decoration: none; }
 .ui-dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 .ui-dialog h2 { margin: 0 0 10px; }
 
+.email-extra-headers { margin-top: var(--sp-4); }
+.email-extra-headers > summary { cursor: pointer; }
+@media (max-width: 767px) {
+    .email-extra-headers > summary { min-height: 44px; padding-block: 12px; box-sizing: border-box; }
+}
+
 /* ── Upload progress (data-source files, which run to hundreds of MB) ─────── */
 /* The file input is the label's own hit area, so the label can be a .ui-btn
    and still open the picker without any script. */
@@ -1167,13 +1203,35 @@ a.ui-card { display: block; color: inherit; text-decoration: none; }
 }
 /* Keep the file and its two frequent actions together; secondary actions
    use a top-layer popover so table scrolling cannot clip them. */
-.ds-table { table-layout: fixed; }
-.ds-table th:first-child { width: 24%; }
-.ds-table th:nth-child(2) { width: 122px; }
-.ds-table th:nth-child(3) { width: 112px; }
-.ds-table th:nth-child(5) { width: 132px; }
-.ds-table th:nth-child(6) { width: 175px; }
-.ds-table th:last-child { width: 104px; }
+/* Reserve space for Status even when the sidebar is expanded. */
+.ui-table-scroll[data-settings-refresh="datasources"] { container: sources / inline-size; }
+.ui-table.ds-table { table-layout: fixed; }
+.ui-table.ds-table th:first-child { width: 23%; }
+.ui-table.ds-table th:nth-child(2) { width: 128px; }
+.ui-table.ds-table th:nth-child(3) { width: min(112px, 9.5cqi); }
+.ui-table.ds-table th:nth-child(5) { width: min(132px, 10.5cqi); }
+.ui-table.ds-table th:nth-child(6) { width: min(175px, 15.5cqi); }
+.ui-table.ds-table th:last-child { width: 108px; }
+@media (min-width: 768px) {
+    @container sources (width < 880px) {
+        .ui-table.ds-table, .ui-table.ds-table tbody { display: block; }
+        .ds-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+        .ds-table tbody tr {
+            display: grid; grid-template-columns: minmax(0, 1.4fr) repeat(3, minmax(0, 1fr));
+            padding-block: 8px; border-bottom: 1px solid var(--border);
+        }
+        .ds-table tbody tr:last-child { border-bottom: 0; }
+        body.mgmt main .ds-table tbody td { min-width: 0; border: 0; }
+        .ds-table tbody td[colspan] { grid-column: 1 / -1; }
+        .ds-table tbody td:first-child { grid-row: span 2; }
+        .ds-table tbody td.ds-actions { align-self: center; text-align: left; }
+        .ds-table td[data-label]:not(.ds-actions)::before {
+            content: attr(data-label); display: block; margin-bottom: 3px;
+            color: var(--text3); font-size: var(--fs-xs); font-weight: 600;
+            text-transform: uppercase; letter-spacing: .05em;
+        }
+    }
+}
 .ds-table td.ds-actions { white-space: normal; }
 .ds-actions > .ui-btn + .ui-btn { margin-top: 6px; }
 .ds-table td { overflow-wrap: anywhere; }
@@ -1199,7 +1257,8 @@ body.mgmt .ds-file-controls [hidden] { display: none; }
     background: var(--bg-card); color: var(--text); box-shadow: var(--shadow);
     text-align: left;
 }
-.ds-action-menu:popover-open { display: grid; gap: 2px; }
+.ds-action-menu:popover-open { display: grid; gap: 2px; overscroll-behavior: contain; }
+.ds-action-menu:not([data-positioned]) { visibility: hidden; }
 body.mgmt .ds-action-menu form.inline { display: block; }
 .ds-action-menu .ui-btn { width: 100%; border-color: transparent; justify-content: flex-start; }
 .ds-action-menu .ui-btn:hover { background: var(--bg-hover); }
@@ -1207,7 +1266,7 @@ body.mgmt .ds-action-menu form.inline { display: block; }
 @media (max-width: 767px) {
     .ds-file-controls .ui-btn, .ds-action-menu .ui-btn { min-height: 44px; }
 }
-.ds-progress { margin-top: 6px; min-width: 140px; }
+.ds-progress { margin-top: 6px; min-width: min(140px, 100%); }
 .ds-progress-bar {
     height: 6px; border-radius: var(--r-sm);
     background: var(--bg-hover); overflow: hidden;
@@ -1276,6 +1335,12 @@ body.mgmt label { display: block; font-size: var(--fs-sm); color: var(--text2); 
    picker opens with no script). The block rule above would stretch it across
    its cell and push the buttons beside it onto their own line. */
 body.mgmt label.ui-btn { display: inline-flex; margin: 0; font: 500 var(--fs-base)/1.4 var(--font); }
+body.mgmt .ui-field > label:first-child { margin-top: 0; }
+fieldset.al-radio { border: 0; padding: 0; }
+fieldset.al-radio > legend { padding: 0; }
+body.mgmt .al-radio label { display: flex; align-items: center; gap: var(--sp-2); margin: 0; }
+body.mgmt .al-radio label > input,
+body.mgmt label.ui-check-row > input { flex: none; margin: 0; }
 body.mgmt label.ui-check-row { display: flex; gap: 8px; align-items: center; }
 body.mgmt form.inline {
     display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 0;
@@ -1389,6 +1454,8 @@ code.copy {
     display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
     gap: 8px; margin-bottom: var(--sp-3);
 }
+body.mgmt label.theme-sw { margin: 0; display: flex; }
+.theme-sw:has(input:focus-visible) { outline: 2px solid var(--scope); outline-offset: 3px; }
 .theme-sw {
     position: relative; display: flex; flex-direction: column; gap: 7px;
     border: 1px solid var(--border); border-radius: var(--r-md);
@@ -1455,16 +1522,38 @@ code.copy {
        shell controls and portal filters live outside main and keep their own
        sizing contracts. */
     body.mgmt main .ui-btn:not([hidden]),
+    body.mgmt main .ui-pill:not([hidden]),
+    body.mgmt main .ui-row-actions > .shell-dd > summary,
     body.mgmt main button:not([hidden]),
     body.mgmt main select:not([hidden]) { min-height: 44px; }
     body.mgmt main input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
     body.mgmt main textarea { min-height: 44px; }
-    body.mgmt .chat-delete-confirmation .ui-check-row,
-    body.mgmt .chat-retention-confirmation .ui-check-row { min-height: 44px; }
+    body.mgmt main .al-radio label,
+    body.mgmt main label.ui-check-row { min-height: 44px; }
+    :is(.account-card, .settings-content) details:not([class]) > summary,
     .generated-retention-settings summary { min-height: 44px; padding-block: 12px; box-sizing: border-box; }
 }
 
 .settings-form-status{display:inline-block;margin-left:10px;font-size:.875rem}.settings-form-error{display:block;color:var(--danger,#b42318);font-size:.875rem;margin-top:4px}form[data-settings-state="error"] .settings-form-status{color:var(--danger,#b42318)}
+
+/* Keep the invitation's role, group, studio and delivery controls distinct. */
+.invitation-form { display: grid; gap: var(--sp-4); }
+.invitation-form > fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.invitation-form legend { padding: 0; margin-bottom: var(--sp-1); }
+/* The permission picker replaces its checkboxes after the scripts load.
+   Reserve the height of the trigger on first paint. */
+:is(.invitation-form, #orgSsoForm) [data-recipient-picker]:not(:has(> .recipient-picker)) > div {
+    height: 38px; overflow: hidden; visibility: hidden;
+}
+@media (max-width: 767px) {
+    :is(.invitation-form, #orgSsoForm) [data-recipient-picker]:not(:has(> .recipient-picker)) > div { height: 44px; }
+}
+.invitation-studios p { margin: 0 0 var(--sp-3); }
+.invitation-studios label { overflow-wrap: anywhere; }
+.invitation-studios strong { color: var(--text); }
+.ui-form-section .invitation-form > .ui-field { margin: 0; }
+.invitation-form .ui-check-row { min-height: 44px; }
+.invitation-form > .ui-btn { justify-self: start; }
 
 /* Invitation delivery feedback wraps inside its row without widening the table. */
 body.mgmt .invitation-actions { white-space: normal; text-align: left; width: 240px; }
@@ -1488,3 +1577,15 @@ body.mgmt .invitation-resend .settings-form-status { display: block; margin: 8px
 html:has([data-native-report]) { overflow-y: auto; }
 [data-native-licence] { margin-top: 16px; }
 [data-native-licence] pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow: auto; }
+
+.member-studio-role { padding: var(--sp-1) var(--sp-2); }
+body.mgmt .member-studio-role > label { margin: 0 0 var(--sp-1); }
+.member-studio-role-controls {
+    display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2);
+}
+body.mgmt .member-studio-role-controls select {
+    flex: 1 1 7rem; width: auto; min-width: 0;
+}
+.member-studio-role-controls .ui-btn { flex: 0 0 auto; }
+.member-studio-role .settings-form-status { display: block; margin: 0; }
+.member-studio-role .settings-form-status:not(:empty) { margin-top: var(--sp-1); }

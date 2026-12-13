@@ -30,6 +30,9 @@ The confirmation screen states which of the two is about to happen.
 from __future__ import annotations
 
 from django.db import transaction
+from django.db.models import Case, F, Func, JSONField, Q, Value, When
+from django.db.models.expressions import CombinedExpression
+from django.db.models.functions import JSONObject
 from django.utils import timezone
 
 from apps.accounts.models import ApiKey, Invitation, RecoveryCode, TotpDevice, UserSession
@@ -69,9 +72,7 @@ ERASED_EMAIL_DOMAIN = "erased.invalid"
 #: ``apps/orgs/tests/test_personal_data.py::test_every_email_bearing_audit_...``.
 EMAIL_METADATA_KEYS = ("email", "attempted", "target_email", "asserted_email")
 
-#: The actions that carry one of the keys above. Filtering by action uses
-#: AuditLog's ``(action, -created_at)`` index and stays portable, where a
-#: JSON-value query would be neither.
+#: Restrict address matching to the indexed set of email-bearing actions.
 EMAIL_BEARING_ACTIONS = (
     "auth.lockout",
     "auth.login_failed",
@@ -661,25 +662,18 @@ def _scrub_audit_metadata(user) -> int:
     email = (user.email or "").lower()
     if not email:
         return 0
-    scrubbed = 0
-    # ponytail: one pass over the email-bearing actions, no JSON index. Erasure
-    # is an admin-triggered one-off; add a GIN index on metadata if this ever
-    # runs often enough to matter.
-    for row in AuditLog.objects.filter(action__in=EMAIL_BEARING_ACTIONS).iterator():
-        metadata = row.metadata or {}
-        hits = [
-            key
-            for key in EMAIL_METADATA_KEYS
-            if str(metadata.get(key, "")).lower() == email
-        ]
-        if not hits:
-            continue
-        for key in hits:
-            metadata[key] = "[erased]"
-        row.metadata = metadata
-        row.save(update_fields=["metadata"])
-        scrubbed += 1
-    return scrubbed
+    # Match and patch in one PostgreSQL statement. Strip nulls only from
+    # the patch so a missing key stays missing and unrelated JSON is intact.
+    matches = Q()
+    replacements = {}
+    for key in EMAIL_METADATA_KEYS:
+        hit = Q(**{f"metadata__{key}__iexact": email})
+        matches |= hit
+        replacements[key] = Case(When(hit, then=Value("[erased]")))
+    patch = Func(JSONObject(**replacements), function="jsonb_strip_nulls")
+    return AuditLog.objects.filter(matches, action__in=EMAIL_BEARING_ACTIONS).update(
+        metadata=CombinedExpression(F("metadata"), "||", patch, output_field=JSONField())
+    )
 
 
 def _tombstone(user) -> None:
@@ -701,6 +695,10 @@ def _tombstone(user) -> None:
     user.save()
     user.groups.clear()
     user.user_permissions.clear()
+
+
+class ErasureAuditError(Exception):
+    """The erasure transaction could not record its receipt."""
 
 
 @transaction.atomic
@@ -733,9 +731,8 @@ def erase(request, user, org) -> dict:
         for label, qs in account_footprint(user).items():
             removed[label] = qs.delete()[0]
         scrubbed = _scrub_audit_metadata(user)
-        _tombstone(user)
 
-    audit(
+    if audit(
         request,
         "person.erase",
         target=user,
@@ -743,5 +740,8 @@ def erase(request, user, org) -> dict:
         scope="account" if full else "organization",
         rows_deleted=sum(removed.values()),
         audit_rows_scrubbed=scrubbed,
-    )
+    ) is None:
+        raise ErasureAuditError
+    if full:
+        _tombstone(user)
     return {"full": full, "removed": removed, "audit_rows_scrubbed": scrubbed}

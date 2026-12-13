@@ -605,3 +605,40 @@ def test_preview_matches_erase_with_full_assistant_and_work_cascades(
     assert not PrivateWork.objects.filter(pk=work.pk).exists()
     assert not AssistantSession.objects.filter(pk=session.pk).exists()
 
+
+
+def test_audit_scrub_only_changes_matching_keys_and_counts_each_row_once(subject, org):
+    original = {"email": subject.email.upper(), "attempted": subject.email,
+                "target_email": "another@example.test", "extra": {"blank": None}}
+    row = AuditLog.objects.create(org=org, action="member.invite", metadata=original)
+    unrelated = AuditLog.objects.create(org=org, action="report.view", metadata=original)
+    assert personal_data._scrub_audit_metadata(subject) == 1
+    assert personal_data._scrub_audit_metadata(subject) == 0
+    row.refresh_from_db()
+    unrelated.refresh_from_db()
+    assert row.metadata == {**original, "email": "[erased]", "attempted": "[erased]"}
+    assert unrelated.metadata == original
+
+
+@pytest.mark.heavy
+def test_audit_erasure_has_one_update_regardless_of_history(subject, org, django_assert_num_queries):
+    for size in (10, 1000):
+        AuditLog.objects.bulk_create([
+            AuditLog(org=org, action="auth.login_failed", metadata={"attempted": subject.email})
+            for _ in range(size)
+        ])
+        with django_assert_num_queries(1):
+            assert personal_data._scrub_audit_metadata(subject) == size
+
+
+def test_erasure_rolls_back_if_receipt_is_unavailable(login, subject, org, org_admin, monkeypatch):
+    address = subject.email
+    row = AuditLog.objects.create(org=org, action="member.invite", metadata={"email": address})
+    monkeypatch.setattr(personal_data, "audit", lambda *args, **kwargs: None)
+    response = login(org_admin).post(_erase_url(org, subject), {"confirm_email": address})
+    assert response.url == _erase_url(org, subject)
+    subject.refresh_from_db()
+    row.refresh_from_db()
+    assert subject.email == address and subject.is_active
+    assert OrgMembership.objects.filter(org=org, user=subject).exists()
+    assert row.metadata["email"] == address

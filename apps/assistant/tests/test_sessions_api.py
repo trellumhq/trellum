@@ -338,3 +338,62 @@ class TestBoundedHistory:
             AssistantSession.objects.create(user=viewer, org=org, studio=studio_tree, title=f"s{i}")
         titles = [s["title"] for s in login(viewer).get(f"{prefix}/sessions").json()["sessions"]]
         assert titles == ["s4", "s3", "s2"]
+
+
+@pytest.mark.parametrize("usage", [{}, {"cost_usd": None}, {"cost_usd": 1.234567}])
+def test_projected_summary_matches_full_conversation(login, viewer, session, prefix, usage):
+    session.state = {"usage": usage, "transcript": [
+        {"role": "user", "content": "question"},
+        {"role": "user", "_internal": True, "content": "correction"},
+        {"role": "assistant", "content": []},
+        {"role": "assistant", "content": [{"name": "submit_answer"}]},
+        {"role": "assistant", "content": [{"name": "submit_answer"}, {"text": "shown"}]},
+        {"role": "assistant", "content": "legacy reply"},
+        {"role": "tool", "content": "result"},
+    ]}
+    session.save()
+    assert session.to_summary()["message_count"] == 3
+    response = login(viewer).get(f"{prefix}/sessions")
+    assert response.json()["sessions"] == [session.to_summary()]
+
+
+@pytest.mark.heavy
+def test_chat_history_selects_summary_payload_only(login, viewer, org, studio_tree, prefix, report_row):
+    from django.db import connection
+    from apps.alerts.models import AlertRule, AlertRun
+
+    client = login(viewer)
+    rule = AlertRule.objects.create(org=org, studio=studio_tree, report=report_row, name="Rule fallback")
+    alert = AlertRun.objects.create(rule=rule, evidence={"data": "a" * 32768})
+    transcript = [
+        {"role": "user", "content": "u" * 65536},
+        {"role": "assistant", "content": [{"type": "text", "text": "a" * 65536}]},
+    ]
+    query_counts = []
+    for previous, total in ((0, 25), (25, 200)):
+        AssistantSession.objects.bulk_create(
+            AssistantSession(user=viewer, org=org, studio=studio_tree, report=report_row,
+                             alert_run=alert, purpose="report_qa", scope="report",
+                             title=f"Chat {index}", authoring_context={"data": "c" * 16384},
+                             state={"transcript": transcript, "usage": {"cost_usd": None}})
+            for index in range(previous, total)
+        )
+        queries = []
+
+        def capture(execute, sql, params, many, context):
+            queries.append((sql, params))
+            return execute(sql, params, many, context)
+
+        with connection.execute_wrapper(capture):
+            response = client.get(f"{prefix}/sessions", {"purpose": "report_qa", "report": report_row.slug})
+        sessions = response.json()["sessions"]
+        assert [row["title"] for row in sessions] == [f"Chat {i}" for i in reversed(range(total))]
+        assert all(row["message_count"] == 2 and row["alert_title"] == rule.name
+                   and row["report"] == report_row.slug for row in sessions)
+        query_counts.append(len(queries))
+        [(sql, params)] = [(q, p) for q, p in queries if 'FROM "assistant_assistantsession"' in q]
+        # Measure selected records before Django turns them into model objects.
+        with connection.cursor() as cursor:
+            cursor.execute(f"SELECT sum(octet_length(projected::text)) FROM ({sql}) projected", params)
+            assert cursor.fetchone()[0] <= total * 2048
+    assert query_counts[0] == query_counts[1]

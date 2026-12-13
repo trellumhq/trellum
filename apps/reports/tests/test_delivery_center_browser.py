@@ -80,7 +80,7 @@ def test_list_add_edit_and_cancel_use_dedicated_pages(delivery_browser):
     expect(page).to_have_url('https://example.test' + listing)
 
 
-@pytest.mark.parametrize('width,columns', [(390, 1), (800, 3), (1440, 5)])
+@pytest.mark.parametrize('width,columns', [(390, 1), (800, 2), (1440, 4)])
 def test_delivery_list_is_compact_and_usable_at_common_widths(delivery_browser, width, columns):
     page, pages, listing, edit, create, api, browser = delivery_browser
     if browser.browser_type.name != 'chromium':
@@ -88,9 +88,19 @@ def test_delivery_list_is_compact_and_usable_at_common_widths(delivery_browser, 
     page.set_viewport_size({'width': width, 'height': 900})
     page.goto('https://example.test' + listing)
     page.add_style_tag(content=(ROOT / 'static/ui.css').read_text(encoding='utf-8'))
+    page.add_style_tag(content=(ROOT / 'static/choice-picker.css').read_text(encoding='utf-8'))
+    page.add_script_tag(content=(ROOT / 'static/choice-picker.js').read_text(encoding='utf-8'))
     filters = page.locator('.delivery-filters')
-    assert len(page.locator('form.delivery-filters > label').all()) + 1 >= columns
+    labels = filters.locator('.ui-field > label')
+    expect(labels).to_have_text(['Search', 'Report', 'Creator', 'Enabled'])
     assert page.evaluate('(el) => getComputedStyle(el).gridTemplateColumns.split(" ").length', filters.element_handle()) == columns
+    report_label = labels.filter(has_text='Report').bounding_box()
+    trigger = filters.locator('.ui-picker-trigger')
+    report_trigger = trigger.bounding_box()
+    assert abs(report_label['x'] - report_trigger['x']) < 1
+    assert 0 < report_trigger['y'] - (report_label['y'] + report_label['height']) <= 4
+    filters.locator('[name=report]').evaluate('select => { select.options[0].text = "Long report name ".repeat(20); select._trellumChoice.refresh(); }')
+    assert trigger.bounding_box()['height'] == report_trigger['height']
     assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
     expect(page.locator('[data-delivery-row]')).to_have_count(1)
     actions = page.locator('[data-delivery-row] .ui-row-actions')
@@ -111,7 +121,7 @@ def test_legacy_delivery_filters_fit_one_desktop_row(delivery_browser):
     page.goto('https://example.test/me/deliveries')
     page.add_style_tag(content=(ROOT / 'static/ui.css').read_text(encoding='utf-8'))
     filters = page.locator('.delivery-filters.global-filters')
-    assert page.evaluate('(el) => getComputedStyle(el).gridTemplateColumns.split(" ").length', filters.element_handle()) == 7
+    assert page.evaluate('(el) => getComputedStyle(el).gridTemplateColumns.split(" ").length', filters.element_handle()) == 6
     assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
 
 

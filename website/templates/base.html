@@ -22,14 +22,14 @@
 <meta name="twitter:image" content="{{ SITE_BASE_URL }}{% static 'media/nova-play-social.png' %}">
 <meta name="twitter:image:alt" content="Nova Play game analytics in Trellum: player KPIs and daily active users by platform, using synthetic data.">
 {% include "_theme_boot.html" %}
-<link rel="stylesheet" href="{% static 'site.css' %}?v={{ ASSET_V }}">
+{% block styles %}<link rel="stylesheet" href="{% static 'site.css' %}?v={{ ASSET_V }}">{% endblock %}
 {% block head_extra %}{% endblock %}
 </head>
-<body>
+<body{% block body_attributes %}{% endblock %}>
 <a class="skip" href="#main">Skip to content</a>
-{% include "_shell.html" %}
+{% block shell %}{% include "_shell.html" %}{% endblock %}
 <main id="main">{% block content %}{% endblock %}</main>
-{% include "_footer.html" %}
+{% block footer %}{% include "_footer.html" %}{% endblock %}
 <script src="{% static 'site.js' %}?v={{ ASSET_V }}" defer></script>
 {% block scripts %}{% endblock %}
 </body>

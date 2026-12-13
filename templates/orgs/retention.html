@@ -36,7 +36,9 @@
       Values embedded in report source also remain. Regeneration uses current data, which can differ from the earlier result.</p>
       <p>A longer retention window or switching cleanup off preserves data and cancels a pending reduction.</p>
     </details>
-    <button class="ui-btn" type="submit">Save retention</button>
+    <div class="ui-form-actions">
+      <button class="ui-btn" type="submit">Save retention</button>
+    </div>
   </form>
   <form id="generatedCancelForm" method="post" action="{% url 'org-generated-retention-cancel' org.slug %}" data-settings-form data-settings-save {% if not org.pending_generated_retention %}hidden{% endif %}>
     {% csrf_token %}<input type="hidden" name="retention_version" value="{{ generated_version }}">
@@ -89,18 +91,18 @@
 <h2>Expiring in the next 7 days</h2>
 {% if expiring %}
 <div class="panel">
-<table class="ui-table">
+<table class="ui-table" data-mobile-cards>
   <thead>
     <tr><th>Report / file</th><th>Kind</th><th>Built / abandoned</th><th>Size</th><th>Time left</th></tr>
   </thead>
   <tbody>
   {% for item in expiring %}
   <tr>
-    <td><strong>{{ item.name }}</strong></td>
-    <td>{% if item.kind == "built" %}<span class="ui-badge">built output</span>{% else %}<span class="ui-badge">upload</span>{% endif %}</td>
-    <td class="muted">{{ item.when|date:"Y-m-d" }}</td>
-    <td class="muted">{{ item.size|filesizeformat }}</td>
-    <td><span class="ui-badge warn">{% if item.days_left <= 0 %}today{% else %}{{ item.days_left }} day{{ item.days_left|pluralize }}{% endif %}</span></td>
+    <td data-label="Report / file"><strong>{{ item.name }}</strong></td>
+    <td data-label="Kind">{% if item.kind == "built" %}<span class="ui-badge">built output</span>{% else %}<span class="ui-badge">upload</span>{% endif %}</td>
+    <td data-label="Built / abandoned" class="muted">{{ item.when|date:"Y-m-d" }}</td>
+    <td data-label="Size" class="muted">{{ item.size|filesizeformat }}</td>
+    <td data-label="Time left"><span class="ui-badge warn">{% if item.days_left <= 0 %}today{% else %}{{ item.days_left }} day{{ item.days_left|pluralize }}{% endif %}</span></td>
   </tr>
   {% endfor %}
   </tbody>
@@ -122,32 +124,32 @@ display name over email, one badge carrying its own meaning.{% endcomment %}
   on long leave, telling them to sign in once is the whole fix.</p>
 {% if dormant %}
 <div class="panel">
-<table class="ui-table">
+<table class="ui-table" data-mobile-cards>
   <thead>
     <tr><th>Member</th><th>Last signed in</th><th>Stage</th><th>Next</th><th>Deleted on</th></tr>
   </thead>
   <tbody>
   {% for row in dormant %}
   <tr>
-    <td>
+    <td data-label="Member">
       <strong>{{ row.user.display_name }}</strong><br>
       <span class="muted">{{ row.user.email }}</span>
     </td>
-    <td class="muted">
+    <td data-label="Last signed in" class="muted">
       {% if row.never_signed_in %}Never — joined {{ row.last_seen|date:"Y-m-d" }}
       {% else %}{{ row.last_seen|date:"Y-m-d" }}{% endif %}
     </td>
-    <td>
+    <td data-label="Stage">
       {% if row.stage == "disabled" %}<span class="ui-badge warn">sign-in switched off</span>
       {% elif row.stage == "warned" %}<span class="ui-badge warn">warned by email</span>
       {% else %}<span class="ui-badge">not warned yet</span>{% endif %}
     </td>
-    <td class="muted">
+    <td data-label="Next" class="muted">
       {% if row.next_at %}{{ row.next_at|date:"Y-m-d" }}
         ({% if row.days_left <= 0 %}today{% else %}in {{ row.days_left }} day{{ row.days_left|pluralize }}{% endif %})
       {% else %}—{% endif %}
     </td>
-    <td class="muted">{% if row.erase_on %}{{ row.erase_on|date:"Y-m-d" }}{% else %}never{% endif %}</td>
+    <td data-label="Deleted on" class="muted">{% if row.erase_on %}{{ row.erase_on|date:"Y-m-d" }}{% else %}never{% endif %}</td>
   </tr>
   {% endfor %}
   </tbody>

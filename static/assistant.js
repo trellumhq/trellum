@@ -179,7 +179,7 @@
         '  <div class="assistant-sub">Ask about reports, charts &amp; data</div></div>' +
         '  <span style="flex:1"></span>' +
         '  <button id="assistantTall" class="assistant-sheet-only" title="Expand" aria-label="Expand" aria-pressed="false">⤢</button>' +
-        '  <button id="assistantHistory" title="Conversation history" aria-label="Conversation history" aria-haspopup="true" aria-expanded="false">History</button>' +
+        '  <button id="assistantHistory" aria-controls="assistantHistoryPop" title="Conversation history" aria-label="Conversation history" aria-haspopup="true" aria-expanded="false">History</button>' +
         '  <button id="assistantNew" title="Start a new conversation" aria-label="Start a new conversation">+</button>' +
         '  <button id="assistantClose" title="Close" aria-label="Close the assistant">✕</button>' +
         '</div>' +
@@ -300,7 +300,23 @@
         field.append(glass, search);
         var status = el('p', 'assistant-context-status'); status.id = 'assistantContextStatus'; status.setAttribute('role', 'status');
         var choices = el('div', 'assistant-context-choices');
-        picker.append(head, tabs, kinds, field, status, choices); panel.querySelector('.assistant-input-row').appendChild(picker);
+        var composer = panel.querySelector('.assistant-input-row');
+        var actions = composer.querySelector('.assistant-composer-actions');
+        picker.append(head, tabs, kinds, field, status, choices);
+        composer.appendChild(picker);
+        // Keep the search field stationary as results change. In short sheets
+        // the picker can cover the draft, leaving the composer actions reachable.
+        function fitPicker() {
+            if (picker.hidden) return;
+            var top = panel.getBoundingClientRect().top + 8;
+            var draft = composer.getBoundingClientRect().top;
+            var edge = Math.min(actions.getBoundingClientRect().top, Math.max(draft, top + 288));
+            picker.style.bottom = 'calc(100% + ' + (8 + draft - edge) + 'px)';
+            picker.style.maxHeight = Math.max(0, edge - top - 8) + 'px';
+        }
+        var resize = new ResizeObserver(fitPicker);
+        resize.observe(panel);
+        resize.observe(composer);
         syncContextKinds();
         var pickReport, previousKind;
         function load() {
@@ -361,7 +377,11 @@
             if (reportOnly) search.value = '';
             syncContextKinds();
             contextTrigger = trigger;
-            picker.hidden = false; trigger.setAttribute('aria-expanded', 'true'); search.focus(); load();
+            picker.hidden = false;
+            fitPicker();
+            trigger.setAttribute('aria-expanded', 'true');
+            search.focus({ preventScroll: true });
+            load();
         };
         byId('assistantAddContext').addEventListener('click', function () { openContextPicker(this); });
         search.addEventListener('input', function () {
@@ -524,6 +544,7 @@
     function closePanel(fromPop) {
         if (workspace) return;
         if (!isOpen()) return;
+        toggleHistory(false);
         invalidateContext();
         pauseSource();
         if (_resultAbort) _resultAbort.abort();
@@ -807,7 +828,7 @@
         });
         byId('assistantNew').addEventListener('click', function () { toggleHistory(false); newSession(); });
         byId('assistantHistory').addEventListener('click', function () { toggleHistory(); });
-        panel.addEventListener('click', function (ev) {
+        document.addEventListener('click', function (ev) {
             if (!historyPop().hidden && !historyPop().contains(ev.target) && !byId('assistantHistory').contains(ev.target)) toggleHistory(false);
         });
         byId('assistantSend').addEventListener('click', send);
@@ -824,14 +845,21 @@
         input().addEventListener('input', function () { autosize(); captureClarificationDraft(); });
 
         document.addEventListener('keydown', function (ev) {
-            if (ev.key === '/' && (ev.ctrlKey || ev.metaKey) && !ev.altKey) {
+            var shortcut = ev.key === '/' && (ev.ctrlKey || ev.metaKey) && !ev.altKey;
+            if (ev.defaultPrevented || (!shortcut && ev.key !== 'Escape')) return;
+            if (document.body.matches('.tl-console-drawer-open, .tl-console-report-modal')
+                    || document.querySelector('body > [aria-modal="true"].open, dialog[open]')) return;
+            if (shortcut) {
                 ev.preventDefault();
                 togglePanel(ask);
             } else if (ev.key === 'Escape' && isOpen()) {
                 ev.preventDefault();
                 var picker = byId('assistantContextPicker');
                 if (picker && !picker.hidden) { closeContextPicker(); }
-                else if (!historyPop().hidden) toggleHistory(false);
+                else if (!historyPop().hidden) {
+                    toggleHistory(false);
+                    byId('assistantHistory').focus({ preventScroll: true });
+                }
                 else closePanel();
             }
         });

@@ -97,3 +97,41 @@ class TestMeApi:
         assert body["authenticated"] is True
         assert body["email"] == org_admin.email
         assert body["orgs"] == [{"slug": "demo", "name": "Demo", "org_admin": True}]
+
+    def test_group_admin_is_scoped_and_inactive_memberships_are_hidden(
+        self, login, org, other_org, member, make_group, attach_group,
+    ):
+        from apps.core import roles
+
+        group = make_group("Managers", org_role=roles.ORG_ADMIN)
+        attach_group(member, group)
+        OrgMembership.objects.create(user=member, org=other_org)
+        client = login(member)
+        rows = client.get("/api/me").json()["orgs"]
+        assert {row["slug"]: row["org_admin"] for row in rows} == {org.slug: True, other_org.slug: False}
+        org.is_active = False
+        org.save(update_fields=["is_active"])
+        assert [row["slug"] for row in client.get("/api/me").json()["orgs"]] == [other_org.slug]
+
+    def test_superuser_still_lists_only_actual_memberships(self, login, org, other_org, superuser):
+        OrgMembership.objects.create(user=superuser, org=org)
+        assert login(superuser).get("/api/me").json()["orgs"] == [
+            {"slug": org.slug, "name": org.name, "org_admin": True},
+        ]
+
+    @pytest.mark.heavy
+    def test_membership_queries_do_not_grow_per_org(self, login, member):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        client = login(member)
+        counts = []
+        for added in (0, 100):
+            for i in range(added):
+                org = Organization.objects.create(slug=f"org-{i}", name=f"Org {i}")
+                OrgMembership.objects.create(org=org, user=member)
+            with CaptureQueriesContext(connection) as queries:
+                rows = client.get("/api/me").json()["orgs"]
+            assert len(rows) == added + 1 and not any(row["org_admin"] for row in rows)
+            counts.append(len(queries))
+        assert counts[0] == counts[1]

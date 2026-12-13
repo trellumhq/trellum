@@ -25,7 +25,7 @@
       <form id="studio-member-role-{{ sm.user_id }}" class="inline" method="post" action="/s/{{ org.slug }}/{{ studio.slug }}/settings/members/set" data-settings-form data-settings-save>
         {% csrf_token %}
         <input type="hidden" name="user_id" value="{{ sm.user_id }}">
-        <select name="role" class="ui-input" style="min-width:110px">
+        <select name="role" class="ui-input" aria-label="Direct assignment for {{ sm.user.email }}">
           {% for value, label in studio_role_choices %}
           <option value="{{ value }}" {% if sm.role == value %}selected{% endif %}>{{ label }}</option>
           {% endfor %}
@@ -82,7 +82,7 @@
   </div>
   <div class="ui-field">
   <label for="studioMemberAddRole">Role</label>
-  <select id="studioMemberAddRole" name="role" class="ui-input" style="min-width:110px">
+  <select id="studioMemberAddRole" name="role" class="ui-input">
     {% for value, label in studio_role_choices %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
   </select>
   </div>

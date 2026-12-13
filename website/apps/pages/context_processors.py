@@ -4,7 +4,7 @@ from django.conf import settings
 def _asset_version() -> str:
     """Cache-bust assets using their newest source modification time."""
     newest = 0.0
-    for name in ("site.css", "site.js", "tour.js"):
+    for name in ("site.css", "site.js", "tour.js", "home.css", "home.js"):
         path = settings.BASE_DIR / "static" / name
         if path.is_file():
             newest = max(newest, path.stat().st_mtime)
@@ -23,7 +23,7 @@ def brand(request):
         "github_href": settings.GITHUB_URL,
         "WEBSITE_REPO_URL": settings.WEBSITE_REPO_URL,
         "demo_href": settings.DEMO_URL,
-        "analysis_demo_available": getattr(settings, "ANALYSIS_DEMO_AVAILABLE", False),
+        "gallery_slugs": getattr(settings, "GALLERY_SLUGS", set()),
         "agent_prompt": agent_prompt(),
         "ASSET_V": _asset_version(),
     }

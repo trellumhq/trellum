@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import time
 from datetime import datetime, timezone
+from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.db import connections
@@ -321,8 +322,8 @@ def run_checks(*, quick: bool = False) -> list[dict]:
             drill = f"restore-tested {days}d ago"
         else:
             raise RuntimeError(
-                f"the last restore drill FAILED — these backups do not produce a "
-                f"working database (newest is {age:.0f}h old)"
+                f"the last restore drill FAILED — check the drill output "
+                f"(newest verified dump is {age:.0f}h old)"
             )
 
         if not st.off_host_copy:
@@ -495,8 +496,11 @@ def run_checks(*, quick: bool = False) -> list[dict]:
         if "*" in getattr(settings, "ALLOWED_HOSTS", []):
             problems.append("ALLOWED_HOSTS contains '*', which disables host validation")
         base_url = getattr(settings, "PORTAL_BASE_URL", "")
-        if base_url.startswith("http://") and "localhost" not in base_url:
-            problems.append(f"PORTAL_BASE_URL is plain HTTP ({base_url})")
+        parsed = urlsplit(base_url)
+        if parsed.scheme == "http" and parsed.hostname != "localhost":
+            problems.append("PORTAL_BASE_URL is plain HTTP")
+        elif parsed.scheme not in ("http", "https") or not parsed.hostname:
+            problems.append("PORTAL_BASE_URL needs a valid HTTP or HTTPS origin")
 
         if problems:
             raise RuntimeError("; ".join(problems))
