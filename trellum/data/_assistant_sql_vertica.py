@@ -12,7 +12,12 @@ import threading
 import time
 
 from trellum.data._assistant_sql_embedded import MetadataCursor, evidence
-from trellum.data._assistant_sql_policy import SYSTEM_SCHEMAS, referenced_relations, relation_grants, validate
+from trellum.data._assistant_sql_policy import (
+    SYSTEM_SCHEMAS,
+    referenced_relations,
+    relation_grants,
+    validate,
+)
 from trellum.data._tls import (
     build_ssl_context,
     classify_pre_exec_error,

@@ -9,7 +9,8 @@ from dataclasses import dataclass
 
 from trellum.data import assistant_query as pg
 from trellum.data._assistant_sql_policy import validate
-from trellum.data._assistant_sql_process import dispatch, validate_catalog_search as validate_catalog_search
+from trellum.data._assistant_sql_process import dispatch
+from trellum.data._assistant_sql_process import validate_catalog_search as validate_catalog_search
 
 QueryRejected = pg.QueryRejected
 QueryExecutionError = pg.QueryExecutionError
