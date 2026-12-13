@@ -62,6 +62,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   Production readiness checks now match the exact localhost hostname.
 - Pin the licence notice generator so the portal and runner images build
   with their third-party licence texts.
+- Upgraded Django to `6.1.4` to resolve `CVE-2026-132092` and `CVE-2026-124827`.
 
 ## [0.15.5] — 2026-12-10
 
