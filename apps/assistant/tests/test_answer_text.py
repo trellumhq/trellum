@@ -382,11 +382,12 @@ def test_signed_native_batches_submission_redaction_and_followup_roundtrip(monke
     args = submission(entry)
     bad = copy.deepcopy(args)
     bad["claims"][0]["expected"] = "__PRIVATE_REJECTED_ARGUMENT__"
+    query = {"source_id": 1, "sql": "SELECT 42 AS value"}
     native = [
-        FakeResponse([Thinking(), TextBlock("__PRIVATE_DRAFT__"), ToolUseBlock("batch-first", "query_source", {}),
-                      ToolUseBlock("batch-second", "query_source", {})], "tool_use"),
-        FakeResponse([Thinking(), ToolUseBlock("batch-third", "query_source", {}),
-                      ToolUseBlock("batch-last", "query_source", {})], "tool_use"),
+        FakeResponse([Thinking(), TextBlock("__PRIVATE_DRAFT__"), ToolUseBlock("batch-first", "query_source", query),
+                      ToolUseBlock("batch-second", "query_source", query)], "tool_use"),
+        FakeResponse([Thinking(), ToolUseBlock("batch-third", "query_source", query),
+                      ToolUseBlock("batch-last", "query_source", query)], "tool_use"),
         FakeResponse([Thinking(), ToolUseBlock("reject-submit", review.NAME, bad)], "tool_use"),
         FakeResponse([Thinking(), ToolUseBlock("accept-submit", review.NAME, args)], "tool_use"),
         FakeResponse([Thinking(), ToolUseBlock("followup-submit", review.NAME, args)], "tool_use"),
