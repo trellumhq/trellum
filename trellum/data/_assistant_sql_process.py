@@ -58,8 +58,26 @@ def _terminal_evidence(proc, result, ready, local):
     return evidence
 
 
+def validate_catalog_search(search):
+    """Validate up to eight whitespace-separated literal Vertica catalog terms."""
+    if search is None:
+        return
+    try:
+        if (isinstance(search, str) and 1 <= len(search) <= 256
+                and '\x00' not in search and len(search.encode('utf-8')) <= 256
+                and 1 <= len(search.split()) <= 8):
+            return
+    except UnicodeError:
+        pass
+    raise QueryRejected('Catalog search must be non-empty UTF-8 with at most 8 terms and 256 bytes.')
+
+
 def dispatch(engine, conn_info, query, relations, *, timeout_seconds=10,
-             max_rows=200, max_bytes=65536, cancelled=None, on_started=None):
+             max_rows=200, max_bytes=65536, cancelled=None, on_started=None, search=None):
+    if search is not None:
+        if engine != 'vertica' or query is not None:
+            raise QueryRejected('Catalog search is available only for Vertica source descriptions.')
+        validate_catalog_search(search)
     if (type(timeout_seconds) not in (int, float) or not 0.05 <= timeout_seconds <= 60
             or type(max_rows) is not int or not 1 <= max_rows <= 10000
             or type(max_bytes) is not int or not 1024 <= max_bytes <= 4 * 1024 * 1024):
@@ -69,10 +87,12 @@ def dispatch(engine, conn_info, query, relations, *, timeout_seconds=10,
     if any(str(key).startswith('ssh') for key in conn_info):
         raise QueryRejected('Chat SQL over SSH requires a pinned-host-key transport and verified database TLS; this transport is unavailable.')
     _bounded_config(conn_info)
+    request = dict(engine=engine, conn_info=conn_info, query=query, relations=relations,
+                   timeout_seconds=timeout_seconds, max_rows=max_rows, max_bytes=max_bytes)
+    if search is not None:
+        request['search'] = search
     try:
-        payload = json.dumps(dict(engine=engine, conn_info=conn_info, query=query,
-                                  relations=relations, timeout_seconds=timeout_seconds,
-                                  max_rows=max_rows, max_bytes=max_bytes), allow_nan=False).encode() + b'\n'
+        payload = json.dumps(request, allow_nan=False).encode() + b'\n'
         if len(payload) > 65536:
             raise ValueError
     except (ValueError, TypeError):

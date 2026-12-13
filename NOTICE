@@ -18,9 +18,13 @@ in `trellum/THIRD-PARTY.md`, which distinguishes:
     (`trellum/static/vendor/`), and
   - DEPENDED-UPON packages, installed from PyPI at build time.
 
-The control plane's own runtime dependencies are pinned in
-`requirements-django.txt`. A CycloneDX and an SPDX SBOM are generated for every
-released image and published alongside it, signed with the release; see
+The control plane's Python dependencies are pinned in `requirements-django.txt`.
+Its optional workspace runtime uses OpenCode's MIT-licensed embedded tool loop.
+The JavaScript dependency lock and OpenCode licence are in `runtime/opencode/`.
+Offline model hints are derived from models.dev (MIT, copyright 2025 models.dev).
+See `runtime/opencode/MODELS-DEV-LICENSE` for the full licence.
+A CycloneDX and an SPDX SBOM are generated for every released image and
+published alongside it, signed with the release; see
 `.github/workflows/release.yml`.
 
 All third-party components remain under the licences granted by their

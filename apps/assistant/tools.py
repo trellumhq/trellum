@@ -423,6 +423,11 @@ def format_df_markdown(df, max_rows: int) -> str:
 # The studio-scoped toolbox
 # ---------------------------------------------------------------------------
 
+def unreadable_doc_path(toolbox, path):
+    readable = f"reports/{toolbox.report_slug}" if toolbox.is_report_bound else ", ".join(READ_ALLOWLIST)
+    return f"Error: '{path}' is outside the readable part of this studio. Readable prefixes: {readable}."
+
+
 class AssistantToolbox:
     """Read tools, private source writes and shared proposals for one studio.
 
@@ -780,6 +785,7 @@ class AssistantToolbox:
         self.proposal = None
         self.source_access_card = None
         self.source_pending = None
+        self.private_draft = None
         from apps.assistant.source_tools import SOURCE_NAMES, execute as execute_source
         if name in SOURCE_NAMES:
             fn = lambda a: execute_source(self, name, a)
@@ -1472,11 +1478,7 @@ class AssistantToolbox:
             return registry_text(self, detail=True)
         p = self._resolve_read_path(raw)
         if p is None:
-            readable = f"reports/{self.report_slug}" if self.is_report_bound else ", ".join(READ_ALLOWLIST)
-            return (
-                f"Error: '{raw}' is outside the readable part of this studio. "
-                f"Readable prefixes: {readable}."
-            )
+            return unreadable_doc_path(self, raw)
         rel = p.relative_to(self.project_root.resolve()).as_posix()
         source_report_slug = None
         if self.actor is not None and rel.startswith("reports/") and len(Path(rel).parts) > 2:

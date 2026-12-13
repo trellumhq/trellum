@@ -18,6 +18,16 @@ from .models import AssistantSession
 from .work_models import WorkRevision
 
 COPY_REPORT = "copy_private_report"
+EDIT_REPORT = "edit_private_report"
+RATE_GUIDANCE = (
+    "Check the displayed units against the reviewed answer. For a percentage KPI prefer a dataset-bound "
+    "KpiRow with agg='ratio', numerator and denominator columns in raw units and format='percent'. "
+    "The renderer scales their ratio once. For a KpiCard or a KpiRow WITHOUT dataset_id, "
+    "format='percent' takes a fraction: 0.125 displays 12.50%. If SQL already multiplied by 100 "
+    "or a snapshot contains 12.5 meaning 12.5%, divide by 100 once before passing that value. "
+    "For an explicit constant in a KpiRow WITH dataset_id use percentage units instead. "
+    "For weighted rates calculate the ratio of totals. Check for zero denominators and missing observations."
+)
 COPY_GUIDANCE = (
     "For an exact separate copy of a saved private report, use copy_private_report with source_work_id, "
     "expected_source_revision and the requested title. Copy the saved private revision directly, including "
@@ -81,6 +91,17 @@ AUTHORING_SCHEMAS = [
             {"work_id": {"type": "string"}, "expected_revision": {"type": "string"},
              "title": {"type": "string", "minLength": 1, "maxLength": 200}},
             ["work_id", "expected_revision", "title"], write=True),
+    _schema(EDIT_REPORT, "Apply small, precise edits to an existing private report. Read the exact current revision first. "
+            "Each before text must occur once in its original file. Include surrounding lines if needed. "
+            "Saves one new revision with unchanged files and inputs preserved. Build it with run_private_source.",
+            {"work_id": {"type": "string"}, "expected_revision": {"type": "string"},
+             "edits": {"type": "array", "minItems": 1, "maxItems": 12, "items": {
+                 "type": "object", "properties": {
+                     "path": {"type": "string", "maxLength": 512},
+                     "before": {"type": "string", "minLength": 1, "maxLength": 8192},
+                     "after": {"type": "string", "maxLength": 8192}},
+                 "required": ["path", "before", "after"], "additionalProperties": False}}},
+            ["work_id", "expected_revision", "edits"], write=True),
     _schema(COPY_REPORT, "Copy the latest or kept revision of a private report exactly, changing only its display title. "
             "Use for an explicitly requested separate copy of a private draft. To repair an explicitly named "
             "existing copy, pass both destination fields to append to that work. Build the returned revision "
@@ -134,13 +155,15 @@ def _accepted_result(toolbox, context):
     from .source_models import SourceQuery
 
     state = toolbox.session.state
-    entries = state.get("transcript", [])[-200:]
-    accepted = next((e["_answer_evidence"] for e in reversed(entries)
-                     if e.get("role") == "assistant" and e.get("_answer_evidence")), [])
+    transcript = state.get("transcript", [])
+    entries = transcript[-200:]
+    reply = getattr(toolbox, "reply_target", None)
+    selected = answer_review.accepted_answer_index(transcript, reply)
+    accepted = transcript[selected]["_answer_evidence"] if selected is not None else []
     # Retained answers predating the per-message marker can use the completed
     # review only when its answer was actually delivered.
     review = state.get("_answer_review") or {}
-    if not accepted and review.get("status") == "accepted" and entries:
+    if not accepted and reply is None and review.get("status") == "accepted" and entries:
         last = entries[-1]
         if (last.get("role") == "assistant" and last.get("stop_reason") == "stop"
                 and not last.get("_internal") and len(state["transcript"]) > review.get("start", 0)):
@@ -241,6 +264,44 @@ def _snapshot_bounds(ids, context):
             raise work.WorkError("Inherited query inputs exceed the 8 MiB execution limit.")
 
 
+def _edit_report(saved, edits):
+    """Resolve every match against the same immutable parent before applying any."""
+    from .table_reports import DATASET_INPUT, INPUT
+
+    files = saved["files"]
+    if work.digest(files) != saved["source_hash"] or work.source_kind(files) != "report":
+        raise work.WorkError("Select an intact private Python report revision to edit.")
+    if not isinstance(edits, list) or not 1 <= len(edits) <= 12:
+        raise work.WorkError("Supply between one and twelve report edits.")
+    sources = {f["path"]: f["content"] for f in files}
+    ranges = {}
+    for edit in edits:
+        if (not isinstance(edit, dict) or set(edit) != {"path", "before", "after"}
+                or not all(isinstance(s, str) for s in edit.values())):
+            raise work.WorkError("Each edit requires a path, before text and after text.")
+        path, before, after = edit["path"], edit["before"], edit["after"]
+        if path not in sources or PurePosixPath(path).name in {DATASET_INPUT, PurePosixPath(INPUT).name}:
+            raise work.WorkError("Edit an existing report file. Generated input helpers are read-only.")
+        if not before or before == after or max(len(before), len(after)) > 8192:
+            raise work.WorkError("Provide a distinct replacement for a non-empty passage of up to 8192 characters.")
+        source = sources[path]
+        start = source.find(before)
+        if start < 0 or source.find(before, start + 1) >= 0:
+            raise work.WorkError("The passage must match exactly once. Read the revision and include more context.")
+        ranges.setdefault(path, []).append((start, start + len(before), after))
+    for path, replacements in ranges.items():
+        end = len(sources[path])
+        for start, stop, replacement in sorted(replacements, reverse=True):
+            if stop > end:
+                raise work.WorkError("Report edits overlap. Combine them into one replacement.")
+            sources[path] = sources[path][:start] + replacement + sources[path][stop:]
+            end = start
+    result = _ordinary([{"path": path, "content": content} for path, content in sources.items()])
+    if work.digest(result) == saved["source_hash"]:
+        raise work.WorkError("These edits would leave the report unchanged.")
+    return result
+
+
 def _rename_report(files, title):
     from trellum.preview.analysis_document import parse_bounded_yaml
     import yaml
@@ -338,6 +399,11 @@ def mutate(toolbox, name, args):
         pins = access.merge(copy_revision.provenance, pins)
     elif name == "rename_private_report":
         files = _rename_report(work.read_revision(destination, expected, **context)["files"], args["title"])
+    elif name == EDIT_REPORT:
+        files = _edit_report(work.read_revision(destination, expected, **context), args["edits"])
+        parent_work = work._work(destination, context["studio"], context["actor"], context["session"])
+        parent = work._revision(expected, parent_work)
+        files = table_reports.preserve_dataset_input(parent, files, context)
     elif name == table_reports.NAME:
         files, snapshot, table_query_ids = table_reports.prepare(toolbox, args, context)
         if snapshot:
@@ -515,6 +581,11 @@ def mutate(toolbox, name, args):
     if expected:
         from . import context_refs
         context_refs.advance_work(toolbox, source.pk, expected, revision.pk)
+    toolbox.private_draft = {
+        "work": result["work_id"],
+        "revision": result["revision_id"],
+        "kind": result.get("source_kind") or "report",
+    }
     return result
 
 
@@ -618,14 +689,21 @@ def execute(toolbox, name, args):
                     "Date columns: FilterBar date_range REQUIRES typed Python date objects (df['day'] = pd.to_datetime(df['day']).dt.date), NOT plain strings. "
                     "Unsupported in native preview: RawHTML, header_summary, category_colors, annotations, trend_line, ratios on LineChart, custom themes."
                 )
-                parts = ["# Copying a private report\n\n" + COPY_GUIDANCE]
+                # The tool reply is bounded. Keep the actual renderer contract and input layout ahead
+                # of the longer standalone guides, even as the guides grow.
+                parts = ["# Private report units\n\n" + RATE_GUIDANCE,
+                         "# private-preview-v1\n\n" + preview_v1_note,
+                         "# snapshots\n\n" + snapshots_guidance,
+                         "# Copying a private report\n\n" + COPY_GUIDANCE]
                 for sub in ("analyst", "design", "generator", "components", "report-yaml"):
                     section = agentdoc.guide(sub)
                     if section is not None:
                         parts.append(f"# {sub}\n\n{section.render()}")
-                parts.append(f"# private-preview-v1\n\n{preview_v1_note}")
-                parts.append(f"# snapshots\n\n{snapshots_guidance}")
                 guidance = "\n\n---\n\n".join(parts)
+                if len(guidance) > 32000:
+                    guidance = (guidance[:31800].rsplit("\n", 1)[0] +
+                        "\n\nFurther details available via private_source_guidance by topic: "
+                        "analyst, design, generator, components, report-yaml.")
             elif args["topic"] == "analysis-results":
                 from importlib.resources import files
                 guidance = files("trellum").joinpath("docs", "analysis-results.md").read_text(encoding="utf-8")

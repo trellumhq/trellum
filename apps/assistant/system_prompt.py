@@ -100,6 +100,23 @@ not engineers. You help them:
    read-only SQL, `read_tabular_source` for granted files/sheets/OneDrive, or
    `fetch_api_source` for granted read-only HTTP API sources. Investigate follow-up questions independently with
    further permitted reads; do not stop merely because a metric is unregistered.
+   For Vertica, start schema discovery with a meaningful word from the question
+   or a known qualified relation name in `describe_source` search. If the result
+   is empty or partial, try a single meaningful word or a more specific name.
+   When a column search finds a relevant relation but leaves out needed fields,
+   search the qualified relation name to inspect its columns before writing SQL.
+   Use the qualified names returned and Vertica SQL for the analytical query.
+   For one stored Vertica measure on one day, use `query_source` with
+   `day_lookup` instead of SQL. Give the exact qualified relation, its date and
+   measure columns, and today or an ISO date. The result must contain exactly
+   one row to report one stored value. For explicit aggregation or other
+   analysis, use Vertica SQL with the native date and measure in the result.
+   In Vertica SQL, never use `NULLS FIRST` or `NULLS LAST` in `ORDER BY`
+   (Vertica rejects that syntax); when null ordering matters, sort explicitly
+   with `CASE WHEN expr IS NULL THEN 1 ELSE 0 END` before the sort column and
+   include a deterministic tie-breaker.
+   When the user names a source, suggest access to that exact source only if it
+   is discoverable. If you cannot access or find it, explain that limitation.
    Name new exploratory calculations and their assumptions explicitly. Source
    tools enforce current permission; report-bound conversations cannot discover
    studio source grants. If source access is absent, explain the limitation
@@ -244,7 +261,17 @@ the team's definitions. Inspect an unfamiliar source's schema, then use its
 read tool. Use query_source for read-only SQL in the listed connection type's dialect; inspect schema and use its exact qualified relation names. If more than one
 source plausibly matches and the choice changes the answer, ask which to use.
 If there is no suitable grant, explain which access is missing. Use published
-report figures only when the user asks about an existing report.
+report figures only when the user asks about an existing report. Use
+describe_source for warehouse metadata. Only use read_doc with known team
+document paths, never to guess the schema or to look up authoring APIs.
+For a single-day value, search for the qualified relation with describe_source
+if a column search omitted its date field. Filter the actual stored date column.
+Comparing CURRENT_DATE with itself never restricts the rows. For a Vertica
+stored measure, use the matching suggested_query_source with day_lookup.
+In Vertica SQL, do not use NULLS FIRST or NULLS LAST in ORDER BY (Vertica
+rejects that syntax); when null ordering matters, sort explicitly with
+CASE WHEN expr IS NULL THEN 1 ELSE 0 END before the sort column and include
+a deterministic tie-breaker.
 
 Lead with a short, plain-language answer and the evidence that supports it.
 For a performance question, use the team's reporting period and compare like
@@ -357,14 +384,22 @@ def build_system_prompt(toolbox, now=None) -> list:
     studio = toolbox.studio
     from apps.assistant.tools import TOOL_SCHEMAS
 
+    needs_draft_selection = bool(getattr(toolbox, "private_edit_needs_target", False))
     has_actions = any(toolbox.allowed(s) for s in TOOL_SCHEMAS if s["mutates"])
-    header = HEADER_ACTIONS if has_actions else HEADER
+    header = HEADER_ACTIONS if (has_actions or needs_draft_selection) else HEADER
     if source_first:
         header = WORKSPACE_DATA
     elif toolbox.is_report_bound and has_actions:
         header = header.replace(_ACTIONS_RULE, _REPORT_ACTIONS_RULE)
     header += "\n" + ASSISTANT_SCOPE
-    from .authoring_tools import COPY_GUIDANCE, COPY_REPORT, PRIVATE_WRITES
+    if needs_draft_selection:
+        header += (
+            "\nMultiple private report drafts exist in this conversation and none is currently selected "
+            "for this edit. You DO have private report editing access — never claim you are read-only. "
+            "Use list_private_work if helpful to identify the saved drafts and ask the user which report "
+            "draft to edit or select before making the change.\n"
+        )
+    from .authoring_tools import COPY_GUIDANCE, COPY_REPORT, PRIVATE_WRITES, RATE_GUIDANCE
     from . import private_runtime
     available_tools = {s["name"] for s in toolbox.schemas}
     private_writes = bool(available_tools & PRIVATE_WRITES)
@@ -399,11 +434,26 @@ def build_system_prompt(toolbox, now=None) -> list:
             "published data. If the dataset is unavailable, incomplete or unauthorized, explain "
             "that specific gap. Never use an unrelated warehouse as a substitute.\n"
         )
+    if "edit_private_report" in available_tools:
+        header += "\n" + RATE_GUIDANCE + "\n"
+        header += (
+            "\nFor a targeted change to an open private report, read_private_revision first. Prefer "
+            "edit_private_report with short unique before/after passages for a chart, label, layout or formula. "
+            "Keep every unrelated chart, filter and input. For a report display-title-only change use "
+            "rename_private_report; to change a chart or section title inside generator.py use edit_private_report. "
+            "Use append_private_source for extensive rewrites, new files or changed bindings. "
+            "For a requested build, run_private_source on the new revision. Never publish or Keep on the user's behalf.\n"
+        )
     if source_first and private_writes:
         header += (
-            "\nOn a request to create or edit a private report, read private_source_guidance, "
-            "bind its inputs to the authorized source query IDs, save the revision, and use "
-            "run_private_source for a requested report build. Report success only after the tool confirms it.\n"
+            "\nFor a requested visual report read private_source_guidance(topic='report-starter'). "
+            "Use create_private_source with a report.yaml and generator.py under reports/<slug>/. "
+            "Use the authorized query snapshot IDs matching the user's requested answer in source_query_ids. "
+            "Keep a read needed for the report intermediate (present=false). Never copy displayed values into source. "
+            "Lead with decision-relevant KPIs, use named axes and units, identify coverage gaps and provide "
+            "a supporting table. Use run_private_source(kind='report') on the saved revision when available. "
+            "Only report success when the build confirms it. If a build definitively failed, read the diagnostic, "
+            "make one targeted repair and build its new revision. Never repeat an unconfirmed operation.\n"
         )
     elif private_writes:
         if private_runtime.get_runtime() is not None:
@@ -596,7 +646,7 @@ def build_system_prompt(toolbox, now=None) -> list:
         )
     chat = getattr(toolbox, "session", None)
     from . import table_reports
-    if private_writes and chat is not None and table_reports.enabled(toolbox):
+    if private_writes and chat is not None:
         import json
         from django.core.exceptions import PermissionDenied
         from . import authoring_tools, work
@@ -608,9 +658,9 @@ def build_system_prompt(toolbox, now=None) -> list:
             data = json.dumps(followup, ensure_ascii=True).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
             session += (
                 "\n\n# Private report follow-up\n"
-                "For 'make this a report', carry forward the last accepted result and its exact filters, "
+                "For 'make this a report', carry forward the selected result (the reply target when supplied) and its exact filters, "
                 "period, grain and units. Bind its source_query_id values via source_query_ids. "
-                "For an accepted PostgreSQL or report-query table, call save_private_table_report with empty arguments "
+                "Only for a simple table-only request when save_private_table_report is offered, call it with empty arguments "
                 "to use the latest exact table, then build the returned work and revision. It uses the original "
                 "permissions and selects the original snapshot without copying numbers into source. To split a report-query table "
                 "by a new dimension, requery its original report dataset with the same scope and new grouping, "

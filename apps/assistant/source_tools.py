@@ -9,9 +9,16 @@ from django.core.exceptions import PermissionDenied
 from django.urls import reverse
 
 from apps.assistant import source_queries
+from apps.assistant.source_day_lookup import SCHEMA as DAY_LOOKUP_SCHEMA
 from apps.assistant.source_access import discoverable_restricted_sources, grants_for
 from apps.assistant.source_models import SQL_SOURCE_TYPES
 from apps.core import roles
+
+
+DEFERRED_RESULT = (
+    "Not executed (deferred): one source read runs at a time. Wait for the pending source read to finish, "
+    "then request this tool one at a time if still needed."
+)
 
 
 def _schema(name, description, properties, required=()):
@@ -21,8 +28,10 @@ def _schema(name, description, properties, required=()):
 
 SOURCE_SCHEMAS = [
     _schema("list_data_sources", "List data sources you may read (SQL databases including Vertica, read-only HTTP APIs, uploaded/repo files, Google Sheets, and OneDrive/SharePoint files). Source IDs are grant IDs. Use search to narrow a truncated list.", {"search": {"type": "string"}}),
-    _schema("describe_source", "Read source schema metadata: table and column names/types for a SQL database source, or sheet/tab names, column headers, inferred types, and row counts for a file, Google Sheets, or OneDrive/SharePoint source. Starts a durable read; the application waits or resumes automatically. Call only ONE source read tool per turn (never in parallel). Never query or read a source before understanding its schema.",
-            {"source_id": {"type": "integer"}}, ["source_id"]),
+    _schema("describe_source", "Read source schema metadata: table and column names/types for a SQL database source, or sheet/tab names, column headers, inferred types, and row counts for a file, Google Sheets, or OneDrive/SharePoint source. Starts a durable read; the application waits or resumes automatically. Call only ONE source read tool per turn (never in parallel). Never query or read a source before understanding its schema. For Vertica, start with a meaningful word from the question or a known qualified relation name. If the results are empty, truncated, or preview_truncated, refine the search before concluding metadata is unavailable. A column search may omit other fields on the same relation. Search its qualified name to inspect remaining columns needed for the query.",
+            {"source_id": {"type": "integer"},
+             "search": {"type": "string", "minLength": 1, "maxLength": 256,
+                        "description": "Vertica only. Search qualified relation or column names case-insensitively with up to 8 literal words and 256 UTF-8 bytes."}}, ["source_id"]),
     _schema("compare_source_periods", "Compare two adjacent equal-length calendar periods from one authorized PostgreSQL "
             "relation. Use a documented additive numeric measure and DATE column, summing all rows without filters. "
             "End at the latest source date unless an explicit end date is requested. Returns dates, totals, change "
@@ -31,8 +40,10 @@ SOURCE_SCHEMAS = [
              "date_column": {"type": "string"}, "value_column": {"type": "string"},
              "days": {"type": "integer", "minimum": 1, "maximum": 366}, "end_date": {"type": "string"}},
             ["source_id", "relation", "date_column", "value_column", "days"]),
-    _schema("query_source", "Run ONE read-only analytical SELECT or CTE per turn against an authorized SQL database source, using that source's dialect and qualification rules (never call multiple query_source, describe_source, fetch_api_source, or read_tabular_source tools in parallel — wait for the result first). Use the exact qualified table names discovered via describe_source (including catalog/project when applicable), and return scalar columns only: JSON/array aggregators such as jsonb_agg, json_agg, array_agg, string_agg, and jsonb_build_array are not allowed. Use canonical metric definitions where available; otherwise explain the calculation. Each query fetches up to 5,000 rows (2 MiB) into the full sandbox snapshot (snapshots/<query UUID>.json) while returning a compact preview of the first 50 rows (plus total_rows and preview_truncated) in chat, so multi-dimensional breakdowns run cleanly in a single query without chunking or packing rows. The application handles waiting; do not repeatedly submit the same query.",
-            {"source_id": {"type": "integer"}, "sql": {"type": "string"}}, ["source_id", "sql"]),
+    _schema("query_source", "Run ONE read-only analytical SELECT or CTE per turn against an authorized SQL database source, using that source's dialect and qualification rules (never call multiple query_source, describe_source, fetch_api_source, or read_tabular_source tools in parallel — wait for the result first). For one stored measure on an exact date in Vertica, use day_lookup alone instead of sql. If it returns no rows or two rows, do not report a single total. For general SQL, use the exact qualified table names discovered via describe_source (including catalog/project when applicable), and return scalar columns only: JSON/array aggregators such as jsonb_agg, json_agg, array_agg, string_agg, and jsonb_build_array are not allowed. Use canonical metric definitions where available; otherwise explain the calculation. Each query fetches up to 5,000 rows (2 MiB) into the full sandbox snapshot (snapshots/<query UUID>.json) while returning a compact preview of the first 50 rows (plus total_rows and preview_truncated) in chat, so multi-dimensional breakdowns run cleanly in a single query without chunking or packing rows. The application handles waiting; do not repeatedly submit the same query.",
+            {"source_id": {"type": "integer"},
+             "sql": {"type": "string", "description": "Read-only SQL for general queries. Omit for a day_lookup. For a single day, return the native date and exact measure. Avoid rounding, formatted strings and LIMIT 1. Trellum formats the returned value."},
+             "day_lookup": DAY_LOOKUP_SCHEMA}, ["source_id"]),
     _schema("fetch_api_source", "Run ONE read-only HTTPS request per turn against an authorized HTTP API data source (never call multiple source read tools in parallel — wait for the result first). Credentials are injected securely by the worker and never exposed to the model or sandbox. Specify a path starting with '/', optional scalar query params, optional json_path (dot-separated path such as 'rates', 'daily', 'data.results', or '1' to select a nested array/object), and optional method='POST' + JSON body only when allow_post is true. Results are normalized into up to 5,000 scalar rows (2 MiB) saved as a full sandbox snapshot (snapshots/<query UUID>.json) with a 50-row chat preview.",
             {"source_id": {"type": "integer"}, "path": {"type": "string"},
              "query": {"type": "object"}, "method": {"type": "string", "enum": ["GET", "POST"]},
@@ -123,10 +134,17 @@ def _private_edit_route(toolbox, text, refs, active_report):
     review_start = (state.get("_answer_review") or {}).get("start", 0)
     entries = transcript[max(review_start, len(transcript) - 200):]
     start = next((i for i in range(len(entries) - 1, -1, -1) if entries[i].get("role") == "user"), len(entries))
-    recent = {entry["private_result"]["work"] for entry in entries[start:]
-              if entry.get("name") == "run_private_source" and entry.get("role") == "tool"
-              and (entry.get("private_result") or {}).get("kind") == "report"
-              and entry["private_result"].get("work")}
+    recent = set()
+    for entry in entries[start:]:
+        if entry.get("role") != "tool":
+            continue
+        if (entry.get("name") == "run_private_source"
+                and (entry.get("private_result") or {}).get("kind") == "report"
+                and entry["private_result"].get("work")):
+            recent.add(entry["private_result"]["work"])
+        elif ((entry.get("private_draft") or {}).get("kind") == "report"
+                and entry["private_draft"].get("work")):
+            recent.add(entry["private_draft"]["work"])
     previous = state.get("_private_edit_work_id")
     ambiguous = state.get("_private_edit_needs_target", False)
     edit = bool(_PRIVATE_EDIT.match(text) or _CHART_CHANGE.search(text) and not _NEW_REPORT.search(text))
@@ -140,11 +158,15 @@ def _private_edit_route(toolbox, text, refs, active_report):
         return previous, False
     if edit:
         from .work_models import PrivateWork
-        needs_target = PrivateWork.objects.filter(
-            session=toolbox.session, studio=toolbox.studio, org_id=toolbox.studio.org_id,
-            user=toolbox.actor, revisions__source_kind="report",
-        ).exists()
-        return None, needs_target
+        work_ids = list(
+            PrivateWork.objects.filter(
+                session=toolbox.session, studio=toolbox.studio, org_id=toolbox.studio.org_id,
+                user=toolbox.actor, revisions__source_kind="report",
+            ).distinct().values_list("pk", flat=True)[:2]
+        )
+        if len(work_ids) == 1:
+            return str(work_ids[0]), False
+        return None, len(work_ids) > 1
     return None, False
 
 
@@ -316,6 +338,64 @@ def result_for(toolbox, job):
     return payload
 
 
+_SIMPLE_LOOKUP = re.compile(r"(?:what (?:is|was|are|were)|how (?:much|many)) ([^,.!?;\n]+) from (.+)", re.I)
+_OTHER_INTENT = re.compile(
+    r"\b(?:and|or|if|unless|whether|when|compare|versus|instead|also|either|assuming|provided|before|after|then|"
+    r"access|permissions?|approv\w*|grant\w*|request\w*|configur\w*)\b", re.I,
+)
+
+
+def restricted_lookup_reply(state, entry, result):
+    """Use a checked card to finish a simple lookup of the exact named source."""
+    if entry["name"] != "suggest_source_access_request" or entry.get("is_error"):
+        return None
+    card = entry.get("source_access_card")
+    if not card:
+        return None
+    name = card.get("datasource_name")
+    if not name or entry["input"].get("datasource_name", "").strip() != name:
+        return None
+    history = state["transcript"][state["_answer_review"]["start"]:]
+    user = history[0] if history else {}
+    question = user.get("content")
+    if user.get("role") != "user" or not isinstance(question, str):
+        return None
+    for previous in history[:-1]:
+        if previous.get("role") != "tool" or previous.get("_internal"):
+            continue
+        if previous.get("name") == "list_data_sources":
+            continue
+        if (previous.get("name") in {"describe_source", "query_source", "fetch_api_source", "read_tabular_source"}
+                and previous.get("is_error") is True and not previous.get("provenance")
+                and not previous.get("source_access_card")):
+            continue
+        return None
+    lookup = _SIMPLE_LOOKUP.fullmatch(question.strip().removesuffix("?").rstrip())
+    if not lookup or lookup[2].casefold() != name.casefold() or _OTHER_INTENT.search(lookup[1]):
+        return None
+    try:
+        offered = json.loads(result)
+    except ValueError:
+        return None
+    if not isinstance(offered, dict) or offered.get("offered") is not True:
+        return None
+    if any(offered.get(key) != card.get(key) for key in ("datasource_name", "approver_role", "request_status")):
+        return None
+
+    approver = {"organization_admin": "an organization administrator",
+                "studio_admin": "a studio administrator"}.get(card.get("approver_role"))
+    status = card.get("request_status")
+    if not approver:
+        return None
+    if status == "pending" and card.get("pending_request_id"):
+        return f"I don’t have read access to that source. The card shows your pending request for {approver} to review."
+    if status == "none" and card.get("configure_url"):
+        return "I don’t have read access to that source. Use Configure AI access on the card to grant access explicitly."
+    if status == "none" and card.get("request_url"):
+        return f"I don’t have read access to that source. Use the card to request access from {approver}."
+    return None
+
+
 def execute(toolbox, name, args):
     if not available(toolbox):
         return "Error: Start a studio conversation to use your authorized data sources."
@@ -471,10 +551,18 @@ def execute(toolbox, name, args):
         else:
             admit_kind = "describe" if name == "describe_source" else "query"
             admit_sql = args.get("sql", "")
+        day_lookup = None
+        if name == "query_source" and "day_lookup" in args:
+            day_lookup = args["day_lookup"]
+            if not isinstance(day_lookup, dict) or "sql" in args:
+                raise source_queries.QueryAdmissionError("Provide either day_lookup or sql.")
         job, created = source_queries.admit(
             studio=toolbox.studio, actor=toolbox.actor, session=toolbox.session,
             grant_id=args.get("source_id"), kind=admit_kind,
-            sql=admit_sql, idempotency_key=key)
+            sql=admit_sql, search=args.get("search") if name == "describe_source" else None,
+            day_lookup=day_lookup,
+            suggest_day_lookup=name == "query_source" and getattr(toolbox, "workspace_source_first", False),
+            idempotency_key=key)
         if created:
             toolbox.session.state["_source_steps"] = toolbox.session.state.get("_source_steps", 0) + 1
         payload = result_for(toolbox, job)
@@ -545,6 +633,8 @@ def resume(session, *, actor, studio, query_id):
             entry["result"] = '<data source="source-query">' + json.dumps(payload) + "</data>"
             entry["provenance"] = prov
             entry["is_error"] = payload["state"] != SourceQuery.SUCCEEDED
+            if prov and entry.get("name") == "query_source":
+                session.state["_observed_resumed_source"] = entry["tool_use_id"]
             break
     else:
         raise ValueError("The pending source response is unavailable.")

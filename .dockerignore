@@ -48,3 +48,5 @@ trellum/.venv/
 trellum/build/
 trellum/dist/
 trellum/*.egg-info/
+
+runtime/opencode/node_modules/

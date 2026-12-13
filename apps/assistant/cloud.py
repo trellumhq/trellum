@@ -58,12 +58,18 @@ def _required(values, *names):
         raise TransportError("authentication", "Required cloud credentials or configuration are missing.")
 
 
-def _aws_client(config, service, timeout):
+def aws_endpoint(config, service):
+    region = config.cloud_config.get("region", "")
+    if not isinstance(region, str) or not re.fullmatch(r"[a-z]{2}(?:-[a-z]+)+-[0-9]+", region):
+        raise TransportError("unsupported", "Enter a valid AWS region.")
+    suffix = "amazonaws.com.cn" if region.startswith("cn-") else "amazonaws.com"
+    return f"https://{service}.{region}.{suffix}"
+
+
+def aws_session(config, timeout):
     import boto3
     from botocore.config import Config
-    region = config.cloud_config.get("region", "")
-    if not re.fullmatch(r"[a-z]{2}(?:-[a-z]+)+-\d+", region):
-        raise TransportError("unsupported", "Enter a valid AWS region.")
+    region = config.cloud_config["region"]
     credentials = config.cloud_credentials
     if config.auth_mode == "access_key":
         _required(credentials, "access_key_id", "secret_access_key")
@@ -83,23 +89,34 @@ def _aws_client(config, service, timeout):
         session = boto3.Session(region_name=region, botocore_session=native_session)
     else:
         raise TransportError("authentication", "Choose AWS access keys or an authorized workload identity.")
-    suffix = "amazonaws.com.cn" if region.startswith("cn-") else "amazonaws.com"
-    return session.client(service, region_name=region, endpoint_url=f"https://{service}.{region}.{suffix}",
+    return session
+
+
+def _aws_client(config, service, timeout):
+    from botocore.config import Config
+    endpoint = aws_endpoint(config, service)
+    session = aws_session(config, timeout)
+    return session.client(service, region_name=config.cloud_config["region"], endpoint_url=endpoint,
                           config=Config(connect_timeout=timeout or 30, read_timeout=timeout or 30, retries={"max_attempts": 0}))
 
 
-def azure_openai_client(config, timeout=None):
-    """Use Azure's v1 endpoint and a refreshable SDK bearer-token callback."""
-    from openai import OpenAI
-    credential = None
+def azure_endpoint(config):
     try:
         endpoint = urlsplit(config.base_url)
         host = endpoint.hostname or ""
-        if (endpoint.scheme != "https" or endpoint.username or endpoint.password or endpoint.port not in (None, 443)
+        if (endpoint.scheme != "https" or endpoint.username is not None or endpoint.port not in (None, 443)
                 or endpoint.query or endpoint.fragment or not re.fullmatch(r"[a-z0-9][a-z0-9-]*\.(?:openai|services\.ai)\.azure\.com", host)
                 or endpoint.path.rstrip("/") not in ("", "/openai/v1")):
-            raise TransportError("authentication", "Azure credentials require a trusted Azure OpenAI HTTPS endpoint.")
-        base_url = f"https://{host}/openai/v1/"
+            raise ValueError
+    except ValueError:
+        raise TransportError("authentication", "Azure credentials require a trusted Azure OpenAI HTTPS endpoint.") from None
+    return f"https://{host}/openai/v1/"
+
+
+def azure_auth(config, timeout):
+    """Return a key or token callback and the credential the caller must close."""
+    credential = None
+    try:
         if config.auth_mode == "api_key":
             if not config.api_key:
                 raise TransportError("authentication", "An Azure API key is required.")
@@ -125,6 +142,18 @@ def azure_openai_client(config, timeout=None):
                     return token_provider()
                 except Exception as exc:
                     raise _failure(exc) from None
+        return key, credential
+    except Exception as exc:
+        _close(credential)
+        raise _failure(exc) from None
+
+
+def azure_openai_client(config, timeout=None):
+    """Use Azure's v1 endpoint and a refreshable SDK bearer-token callback."""
+    from openai import OpenAI
+    base_url = azure_endpoint(config)
+    key, credential = azure_auth(config, timeout)
+    try:
         client = OpenAI(base_url=base_url, api_key=key, max_retries=0)
         if credential is not None:
             original_close = client.close
@@ -155,14 +184,17 @@ def _google_auth_request(request, deadline):
     return bounded_request
 
 
-def _vertex_client(config, timeout):
-    from google import genai
-    from google.genai import types
-    deadline = time.monotonic() + (timeout or 30)
+def vertex_endpoint(config):
     values = config.cloud_config
     _required(values, "project", "location")
     if not re.fullmatch(r"[a-z][a-z0-9-]*", values["project"]) or not re.fullmatch(r"[a-z][a-z0-9-]*", values["location"]):
         raise TransportError("unsupported", "Enter a valid Google Cloud project and location.")
+    location = values["location"]
+    return "https://aiplatform.googleapis.com" if location == "global" else f"https://{location}-aiplatform.googleapis.com"
+
+
+def vertex_credentials(config, timeout):
+    deadline = time.monotonic() + (timeout or 30)
     if config.auth_mode == "service_account":
         from google.oauth2 import service_account
         info = config.cloud_credentials.get("service_account")
@@ -181,9 +213,16 @@ def _vertex_client(config, timeout):
     def refresh(request):
         original_refresh(_google_auth_request(request, deadline))
     credentials.refresh = refresh
-    location = values["location"]
-    base_url = "https://aiplatform.googleapis.com" if location == "global" else f"https://{location}-aiplatform.googleapis.com"
-    return genai.Client(enterprise=True, project=values["project"], location=location, credentials=credentials,
+    return credentials
+
+
+def _vertex_client(config, timeout):
+    from google import genai
+    from google.genai import types
+    base_url = vertex_endpoint(config)
+    credentials = vertex_credentials(config, timeout)
+    values = config.cloud_config
+    return genai.Client(enterprise=True, project=values["project"], location=values["location"], credentials=credentials,
                         http_options=types.HttpOptions(base_url=base_url, api_version="v1", timeout=int((timeout or 30) * 1000),
                                                        retry_options=types.HttpRetryOptions(attempts=1)))
 

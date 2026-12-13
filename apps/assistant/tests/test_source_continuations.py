@@ -113,7 +113,7 @@ def test_worker_rechecks_boundaries_before_provider(source_context, executor, lo
         SourceQuery.objects.filter(pk=pending["id"]).update(
             finished_at=timezone.now() - source_queries.ACCEPTED_TTL - timedelta(seconds=1))
     else:
-        monkeypatch.setattr("apps.assistant.budget.precheck", lambda *args: (False, "Budget exhausted."))
+        monkeypatch.setattr("apps.assistant.budget.precheck", lambda *args, **kwargs: (False, "Budget exhausted."))
     assert source_continuations.process_next() is (change != "cancel_reply")
     assert not source_continuations.process_next()
     assert calls == [1]
@@ -168,7 +168,7 @@ def test_manual_resume_and_cancel_race_worker_claim(source_context, executor, lo
     assert not session.in_flight_until
 
 
-@pytest.mark.parametrize("failure", ["server", "crash"])
+@pytest.mark.parametrize("failure", ["server", "crash", "connection", "protocol"])
 def test_unknown_provider_outcome_does_not_replay(source_context, executor, login, monkeypatch, failure):
     studio, user, session, grant = source_context
     calls = []
@@ -178,7 +178,7 @@ def test_unknown_provider_outcome_does_not_replay(source_context, executor, logi
         if len(calls) == 1:
             yield source_call(grant)
         else:
-            raise TransportError("server", "Provider outcome unknown")
+            raise TransportError(failure, "private provider detail")
 
     monkeypatch.setattr(llm, "_adapter", lambda name: provider)
     client, base, pending = begin(source_context, login)
@@ -191,7 +191,15 @@ def test_unknown_provider_outcome_does_not_replay(source_context, executor, logi
         assert client.get(base).json()["continuation_interrupted"]
     else:
         assert source_continuations.process_next()
-        assert client.get(base).json()["source_continuation_error"] == source_continuations.UNCONFIRMED
+        message = client.get(base).json()["source_continuation_error"]
+        assert message.endswith(source_continuations.UNCONFIRMED)
+        assert "private provider detail" not in message and "synthetic.invalid" not in message
+        if failure == "server":
+            assert message == source_continuations.UNCONFIRMED
+        elif failure == "connection":
+            assert message.startswith("The connection to the model failed after the data source step.")
+        else:
+            assert "incomplete or invalid reply" in message
     assert not source_continuations.process_next()
     late = client.post(base + "/message", {"resume_source_query": pending["id"]}, content_type="application/json")
     assert late.status_code == 409

@@ -235,3 +235,124 @@ def test_vertica_bounded_truncation_requires_terminal_proof(monkeypatch, byte_cu
         assert result['truncated']
         assert len(result['rows']) < 10 if byte_cut else len(result['rows']) == 10
         assert result['query'] == adapter.validate('vertica', req['query'], ['main.sales'])
+
+
+def test_catalog_search_filters_before_limit_and_respects_grants():
+    # Execute the catalog SQL against fixture rows to check SQL semantics rather
+    # than hand the adapter pre-filtered results. Live Vertica remains separate.
+    import re
+    import sqlite3
+
+    with sqlite3.connect(':memory:') as db:
+        db.create_function('REGEXP_LIKE', 2, lambda value, pattern: bool(re.search(pattern, value)))
+        db.executescript("""
+            ATTACH DATABASE ':memory:' AS v_catalog;
+            CREATE TABLE v_catalog.tables (table_id, is_system_table, is_temp_table);
+            CREATE TABLE v_catalog.views (table_id, is_system_view, is_local_temp_view);
+            CREATE TABLE v_catalog.columns (
+                table_id, table_schema, table_name, column_name, data_type, ordinal_position, is_system_table
+            );
+            CREATE TABLE v_catalog.view_columns AS
+                SELECT table_id, table_schema, table_name, column_name, data_type, ordinal_position
+                FROM v_catalog.columns;
+            INSERT INTO v_catalog.tables VALUES
+                (1, 0, 0), (2, 0, 1), (3, 1, 0), (4, 0, 0), (5, 0, 0), (6, 0, 0), (7, 0, 0);
+            INSERT INTO v_catalog.columns VALUES
+                (2, 'analytics', 'a_temp', 'revenue', 'int', 1, 0),
+                (3, 'analytics', 'a_system', 'revenue', 'int', 1, 1),
+                (4, 'V_MONITOR', 'a_excluded', 'revenue', 'int', 1, 0),
+                (5, 'analytics', 'zz_facts', 'revenue_gross', 'NUMERIC(14,2)', 1, 0),
+                (5, 'analytics', 'zz_facts', 'other', 'INTEGER', 2, 0),
+                (5, 'analytics', 'zz_facts', 'revenue_blob', 'VARBINARY', 3, 0),
+                (5, 'analytics', 'zz_facts', 'literal_%Q', 'INTEGER', 4, 0),
+                (6, 'restricted', 'facts', 'revenue_net', 'INTEGER', 1, 0),
+                (7, 'analytics', 'a_zz_facts', 'revenue_guess', 'INTEGER', 1, 0);
+            INSERT INTO v_catalog.views VALUES (8, 0, 0), (9, 1, 0), (10, 0, 1);
+            INSERT INTO v_catalog.view_columns VALUES
+                (8, 'analytics', 'zz_revenue_view', 'day', 'DATE', 1),
+                (8, 'analytics', 'zz_revenue_view', 'total', 'INT', 2),
+                (9, 'analytics', 'a_system_view', 'revenue', 'INT', 1),
+                (10, 'analytics', 'a_temp_view', 'revenue', 'INT', 1);
+        """)
+        db.executemany('INSERT INTO v_catalog.columns VALUES (?, ?, ?, ?, ?, ?, ?)', (
+            (1, 'aaa', 'early', f'col{i}', 'INT', i, 0) for i in range(1, 2501)
+        ))
+        cursor = Cursor()
+
+        def execute(sql, params):
+            cursor.sql.append(sql)
+            cursor.rows = iter(db.execute(sql, params))
+
+        cursor.execute = execute
+        hits, more = adapter._search_metadata(cursor, None, 'ReVeNuE', 2)
+        assert [row[2] for row in hits] == ['revenue_guess', 'revenue_gross']
+        assert more
+        assert len(cursor.sql) == 1 and 'ReVeNuE' not in cursor.sql[0]
+        hits, more = adapter._search_metadata(cursor, None, 'ANALYTICS.ZZ_REVENUE_VIEW', 2)
+        assert [row[2] for row in hits] == ['day', 'total']
+        assert not more
+        grants = {('analytics', 'zz_facts'), ('analytics', 'zz_revenue_view')}
+        hits, more = adapter._search_metadata(cursor, grants, 'revenue', 100)
+        assert [row[2] for row in hits] == ['revenue_gross', 'day', 'total']
+        assert not more
+        hits, more = adapter._search_metadata(cursor, grants, '_%q', 2)
+        assert [row[2] for row in hits] == ['literal_%Q']
+        assert not more
+        hits, more = adapter._search_metadata(cursor, grants, '  Gross   ReVeNuE  ', 2)
+        assert [row[2] for row in hits] == ['revenue_gross']
+        assert not more
+        assert adapter._search_metadata(cursor, grants, 'gross other', 100) == ([], False)
+        assert adapter._search_metadata(cursor, grants, "' OR 1=1 --", 100) == ([], False)
+
+
+@pytest.mark.parametrize('search', ['', '  ', 'a\x00b', 'é' * 129, '\ud800', 'a ' * 9, 42])
+def test_rejects_invalid_catalog_search_before_dispatch(search):
+    from trellum.data.assistant_sql import executor_for
+
+    with pytest.raises(QueryRejected, match='non-empty UTF-8'):
+        executor_for('vertica').describe_source({}, ['*'], search=search)
+
+
+@pytest.mark.parametrize('engine', ['postgres', 'sqlite', 'clickhouse'])
+def test_rejects_catalog_search_for_other_engines(engine):
+    from trellum.data.assistant_sql import executor_for
+
+    with pytest.raises(QueryRejected, match='only for Vertica'):
+        executor_for(engine).describe_source({}, ['*'], search='revenue')
+
+
+def test_vertica_rejects_nulls_first_last_and_accepts_explicit_null_sort_key():
+    from trellum.data._assistant_sql_policy import validate
+
+    for bad in (
+        'SELECT business_date, gross FROM analytics.daily ORDER BY gross DESC NULLS LAST',
+        'SELECT business_date, gross FROM analytics.daily ORDER BY gross ASC NULLS FIRST',
+        'SELECT business_date, ROW_NUMBER() OVER (ORDER BY gross DESC NULLS LAST) AS rn FROM analytics.daily',
+    ):
+        with pytest.raises(QueryRejected, match='NULLS FIRST or NULLS LAST'):
+            validate('vertica', bad, ['analytics.daily'])
+
+    explicit = validate(
+        'vertica',
+        'SELECT business_date, gross FROM analytics.daily '
+        'WHERE business_date BETWEEN DATE \'2026-12-06\' AND DATE \'2026-12-12\' '
+        'ORDER BY CASE WHEN gross IS NULL THEN 1 ELSE 0 END, gross DESC, business_date ASC LIMIT 3',
+        ['analytics.daily'],
+    )
+    assert 'NULLS' not in explicit.upper()
+    assert 'ORDER BY' in explicit.upper()
+
+    plain = validate(
+        'vertica',
+        'SELECT business_date, gross FROM analytics.daily ORDER BY gross DESC, business_date ASC LIMIT 3',
+        ['analytics.daily'],
+    )
+    assert 'NULLS' not in plain.upper()
+
+    # Other SQL dialects that support NULLS LAST stay unaffected.
+    redshift = validate(
+        'redshift',
+        'SELECT business_date, gross FROM analytics.daily ORDER BY gross DESC NULLS LAST',
+        ['analytics.daily'],
+    )
+    assert 'NULLS LAST' in redshift.upper()

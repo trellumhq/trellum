@@ -51,6 +51,103 @@ def test_jobs_resume_with_actual_evidence_without_new_user_message(source_contex
         source_tools.check_history(session, actor=box.actor, studio=box.studio)
 
 
+@pytest.fixture
+def vertica_context(source_context, executor, monkeypatch):
+    datasource = source_context[3].datasource
+    datasource.type = "vertica"
+    datasource.save(update_fields=["type"])
+    monkeypatch.setattr(source_queries, "sql_executor", lambda source_type: executor)
+    return source_context
+
+
+@pytest.mark.parametrize(
+    "case,search,count,width,expected_hint",
+    [
+        ("catalog", "net_revenue%", 1, 0, "narrower search"),
+        ("row_cap", "net_revenue%", 100, 0, "narrower search"),
+        ("byte_cap", "net_revenue%", 20, 500, "narrower search"),
+        ("empty", "gross revenue", 0, 0, "single meaningful word"),
+        ("column_match", "gross revenue", 1, 0, "when needed fields are missing"),
+    ],
+)
+def test_vertica_catalog_search_survives_queue_and_narrows_preview(
+        vertica_context, executor, case, search, count, width, expected_hint):
+    box = toolbox(vertica_context)
+    grant = vertica_context[3]
+    schema = next(tool for tool in box.schemas if tool["name"] == "describe_source")
+    assert schema["input_schema"]["properties"]["search"]["type"] == "string"
+    args = {"source_id": grant.pk, "search": search}
+    box.source_call_id = "catalog"
+    first = json.loads(source_tools.execute(box, "describe_source", args))
+    same = json.loads(source_tools.execute(box, "describe_source", args))
+    assert same["id"] == first["id"]
+    conflict = source_tools.execute(box, "describe_source", {**args, "search": "sales"})
+    assert "another source read" in conflict
+
+    result = executor.describe_source.return_value
+    row = ["analytics", "sales", f"gross_revenue{'é' * width}", "decimal", "YES"]
+    result.update(columns=["table_schema", "table_name", "column_name", "data_type", "is_nullable"],
+                  rows=[row] * count, truncated=case == "catalog", query="DESCRIBE")
+    assert source_queries.process_next(worker_id="synthetic")
+    job = SourceQuery.objects.get(pk=first["id"])
+    box.session.state["_source_pending"] = {"id": first["id"], "tool_use_id": "catalog"}
+    box.session.transcript.append({"role": "tool", "tool_use_id": "catalog", "result": "pending"})
+    assert source_tools.resume(box.session, actor=box.actor, studio=box.studio, query_id=job.pk)
+    response = box.session.transcript[-1]["result"]
+    payload = json.loads(response.removeprefix('<data source="source-query">').removesuffix("</data>"))
+    assert job.state == SourceQuery.SUCCEEDED
+    assert executor.describe_source.call_args.kwargs["search"] == search
+    assert executor.describe_source.call_args.args[1] == ["*"]
+    executor.validate_query.assert_not_called()
+    rows = payload["result"]["rows"]
+    assert rows == [row] * len(rows)
+    assert bool(rows) == bool(count)
+    assert len(rows) <= source_queries.PREVIEW_ROWS
+    assert len(response.encode()) < 8 * 1024
+    assert len(job.result["rows"]) == count == payload["result"]["total_rows"]
+    assert payload["result"]["preview_truncated"] is (case in {"row_cap", "byte_cap"})
+    assert payload["result"]["truncated"] is (case == "catalog")
+    assert expected_hint in payload["guidance"]
+    assert response.index('"guidance"') < response.index('"rows"')
+
+    replay = json.loads(source_tools.execute(box, "describe_source", args))
+    assert replay["result"] == payload["result"]
+    assert replay["guidance"] == payload["guidance"]
+
+
+@pytest.mark.parametrize("search", ["", " ", "é" * 129, "nul\x00", ["revenue"]])
+def test_vertica_catalog_search_rejects_invalid_input(vertica_context, executor, search):
+    box = toolbox(vertica_context)
+    response = source_tools.execute(box, "describe_source", {
+        "source_id": vertica_context[3].pk, "search": search,
+    })
+    assert "Catalog search must be non-empty UTF-8" in response
+    assert not SourceQuery.objects.exists()
+    executor.describe_source.assert_not_called()
+
+
+def test_describe_search_rejects_postgres(source_context, executor):
+    response = source_tools.execute(toolbox(source_context), "describe_source", {
+        "source_id": source_context[3].pk, "search": "revenue",
+    })
+    assert "only in describe_source for Vertica" in response
+    assert not SourceQuery.objects.exists()
+
+
+def test_catalog_search_rechecks_grant_before_execution(vertica_context, executor):
+    grant = vertica_context[3]
+    response = json.loads(source_tools.execute(toolbox(vertica_context), "describe_source", {
+        "source_id": grant.pk, "search": "revenue",
+    }))
+    grant.users.clear()
+    assert source_queries.process_next(worker_id="synthetic")
+    job = SourceQuery.objects.get(pk=response["id"])
+    assert job.state == SourceQuery.FAILED
+    assert job.message == source_queries.MSG_REVOKED
+    assert job.result == {}
+    executor.describe_source.assert_not_called()
+
+
 def test_source_step_limit_survives_resumption(source_context, executor):
     box = toolbox(source_context)
     box.session.state["_source_steps"] = 12
@@ -734,14 +831,15 @@ def test_source_resume_delivers_reviewed_narrative(source_context, executor, fak
     assert client.get(pending["status_url"]).status_code == 403
 
 
-def test_explicit_raw_rows_deliver_once_after_source_resume(source_context, executor, fake_llm, login, settings):
+@pytest.mark.parametrize("prompt", ["Return the raw query results.", "Show a reviewed table of sales counts."])
+def test_explicit_raw_rows_deliver_once_after_source_resume(source_context, executor, fake_llm, login, settings, prompt):
     studio, actor, session, grant = source_context
     settings.TRELLUM_GROUNDED_CHAT_ORGS = {str(studio.org_id)}
     args = {"source_id": grant.pk, "sql": "SELECT count(*) FROM analytics.sales", "present": True}
     calls = fake_llm(FakeResponse([ToolUseBlock("read", "query_source", args)], "tool_use"))
     client = login(actor)
     url = f"/s/{studio.org.slug}/{studio.slug}/api/assistant/sessions/{session.pk}/message"
-    events = frames(client.post(url, {"message": "Return the raw query results."}, content_type="application/json"))
+    events = frames(client.post(url, {"message": prompt}, content_type="application/json"))
     pending = next(data for name, data in events if name == "source_wait")
     assert pending["present"] and source_queries.process_next(worker_id="explicit-raw-output")
     events = frames(client.post(url, {"resume_source_query": pending["id"]}, content_type="application/json"))

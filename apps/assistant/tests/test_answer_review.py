@@ -52,6 +52,14 @@ def evidence(kind="source_query", **changes):
         "input": {}, "result": "structured result", "is_error": False, "provenance": prov}
 
 
+def read_tool(entry, *, call_id="tool-1"):
+    args = {}
+    if entry["name"] == "query_source":
+        source = entry["provenance"]
+        args = {"source_id": source["source_id"], "sql": source["query"]}
+    return tool(args, name=entry["name"], id=call_id)
+
+
 def state_for(entry=None):
     state = {"transcript": [{"role": "user", "content": "What is the sales count?"}]}
     review.start(state)
@@ -166,7 +174,7 @@ def test_draft_does_not_escape_progress_boundaries(monkeypatch, ending):
         if ending == "usage":
             yield response([{"type": "text", "text": draft}])
         else:
-            yield response([{"type": "text", "text": draft}, tool({}, name="query_source")])
+            yield response([{"type": "text", "text": draft}, read_tool(box.entry)])
     box = Box(pending=ending == "pending")
     if ending == "pending":
         box.session = SimpleNamespace(pk=1, state={}, _turn_token=None)
@@ -191,7 +199,7 @@ def test_valid_cells_only_render_from_actual_tool_results(monkeypatch, kind):
         args["checks"]["reconciliation"] = {"state": "assessed", "note": "Direct cell observation, no further arithmetic.",
                                                "evidence": [{k: args["claims"][0][k] for k in ("tool_result_id", "evidence_hash")}]}
         return submit_response(args)
-    events, state, calls, box = run(monkeypatch, [[response([tool({}, name=entry["name"], id="evidence-call")])], final], box=Box(entry))
+    events, state, calls, box = run(monkeypatch, [[response([read_tool(entry, call_id="evidence-call")])], final], box=Box(entry))
     text = rendered(events)
     assert 'value: 42' in text
     assert "not independently proven" in text
@@ -430,7 +438,7 @@ def test_action_reply_requires_current_question_proposal():
 def test_alert_forced_tool_keeps_existing_protocol(monkeypatch):
     entry = evidence()
     box = Box(entry)
-    events, state, calls, _ = run(monkeypatch, [[response([tool({}, name=entry["name"])])]], box=box,
+    events, state, calls, _ = run(monkeypatch, [[response([read_tool(entry)])]], box=box,
                                  purpose="alert", force_tool=entry["name"], max_turns=1)
     assert "_answer_review" not in state
     assert review.NAME not in [schema["name"] for schema in calls[0][2]]
@@ -489,7 +497,7 @@ def test_deadline_at_final_permission_check_cannot_deliver_answer(monkeypatch):
 def test_review_gate_preserves_private_native_continuation(monkeypatch, metadata):
     entry = evidence()
     replies = [[response([{"type": "text", "text": "__DRAFT_PROSE__"},
-                          tool({}, name=entry["name"], id="evidence-call")], private=metadata)],
+                          read_tool(entry, call_id="evidence-call")], private=metadata)],
                lambda state: submit_response(submission(state["transcript"][-1]))]
     events, state, calls, _ = run(monkeypatch, replies)
     assistant = next(e for e in calls[1][0] if e["role"] == "assistant")
@@ -764,3 +772,102 @@ def test_report_clarification_uses_server_picker_and_keeps_chart_questions():
     box.session.purpose = "report_qa"
     text, feedback = review.submit(args, state_for(), box)
     assert text is None and "requires clarification in a studio conversation" in feedback
+
+
+def test_explicit_clarification_first_validates_plain_question_before_any_read(monkeypatch):
+    draft = "Which revenue measure should I use, and what reporting period should it cover?"
+    earlier = evidence(source_name="private earlier source")
+    state = state_for(earlier)
+    events, state, calls, _ = run(
+        monkeypatch, [[response([{"type": "text", "text": "To clarify: " + draft}])]], state=state,
+        message="I want to check revenue. Ask me which measure and period I mean first.",
+        reply_to={"excerpt": "the private earlier result"},
+    )
+    assert len(calls) == 1
+    messages, _, offered, _ = calls[0]
+    assert len(offered) == 1 and offered[0]["name"] == review.NAME
+    assert offered[0]["input_schema"]["properties"]["mode"]["enum"] == ["clarification"]
+    assert set(offered[0]["input_schema"]["properties"]) == set(offered[0]["input_schema"]["required"]) == {"mode", "text"}
+    assert messages == [{"role": "user", "content": "I want to check revenue. Ask me which measure and period I mean first."}]
+    assert rendered(events) == "Clarification (assistant-authored):\n\n" + draft
+    assert events[-1]["clarification"] == {"fields": [], "questions": []}
+    assert state["_answer_review"]["status"] == "accepted"
+    assert state["_answer_review"]["evidence"] == []
+
+
+@pytest.mark.parametrize("draft", [
+    "Revenue was 123. Which period do you mean?",
+    "Which period includes the verified sales?",
+    "Which period showed 123 in sales?",
+])
+def test_clarification_first_rejects_mixed_or_unsafe_draft(monkeypatch, draft):
+    events, state, calls, _ = run(
+        monkeypatch,
+        [[response([{"type": "text", "text": draft}])],
+         submit_response({"mode": "clarification", "text": "Which reporting period should I use?"})],
+        message="Ask me which period to use before querying.",
+    )
+    assert len(calls) == 2 and state["_answer_review"]["attempts"] == 1
+    assert draft not in rendered(events) + json.dumps(state["transcript"])
+    assert "Which reporting period should I use?" in rendered(events)
+
+
+@pytest.mark.parametrize("message", [
+    "Don't ask me which period. Use the latest available day.",
+    "Ask me which published report I should use.",
+])
+def test_other_requests_keep_ordinary_review_and_report_chooser(monkeypatch, message):
+    _, _, calls, box = run(
+        monkeypatch, [submit_response({"mode": "limitation"})],
+        message=message,
+    )
+    schemas = {schema["name"]: schema for schema in calls[0][2]}
+    assert box.entry["name"] in schemas
+    assert "report" in schemas[review.NAME]["input_schema"]["properties"]["clarify"]["items"]["enum"]
+
+
+
+def test_clarification_first_recovers_valid_native_text_with_malformed_options(monkeypatch):
+    question = "Which measure and reporting period should I use?"
+    events, state, _, _ = run(
+        monkeypatch, [submit_response({
+            "mode": "clarification", "text": question,
+            "questions": [{"options": "not a valid structured question"}],
+        })],
+        message="Ask me which measure and period I mean first.",
+    )
+    assert state["_answer_review"]["status"] == "accepted"
+    assert state["_answer_review"]["attempts"] == 0
+    assert rendered(events).endswith(question)
+    assert events[-1]["clarification"] == {"fields": [], "questions": []}
+
+
+def test_clarification_first_recovery_still_rejects_unsafe_native_text(monkeypatch):
+    events, state, _, _ = run(
+        monkeypatch, [
+            submit_response({"mode": "clarification", "text": "Which period included 123 sales?", "questions": 4}),
+            submit_response({"mode": "clarification", "text": "Which period should I use?"}, id="retry"),
+        ],
+        message="Ask me which period I mean first.",
+    )
+    assert state["_answer_review"]["attempts"] == 1
+    assert "123" not in rendered(events)
+    assert rendered(events).endswith("Which period should I use?")
+
+
+@pytest.mark.parametrize("request_text,question", [
+    ("I want to check revenue. Ask me which metric and date range I mean first.",
+     "Which measure and reporting period should I use?"),
+    ("Ask for clarification first.", "Which details should I use?"),
+])
+def test_repeated_invalid_clarification_submissions_get_a_safe_question(monkeypatch, request_text, question):
+    invalid = {"mode": "clarification", "questions": [{"label": "123"}]}
+    events, state, calls, _ = run(
+        monkeypatch, [submit_response(invalid), submit_response(invalid, id="retry")], message=request_text,
+    )
+    assert len(calls) == 2
+    assert all([tool["name"] for tool in call[2]] == [review.NAME] for call in calls)
+    assert state["_answer_review"]["status"] == "accepted"
+    assert state["_answer_review"]["mode"] == "clarification"
+    assert state["_answer_review"]["attempts"] == 2
+    assert rendered(events).endswith(question) and "123" not in rendered(events)

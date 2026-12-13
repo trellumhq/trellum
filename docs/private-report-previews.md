@@ -106,10 +106,15 @@ namespaces under the active container runtime, seccomp and Linux security policy
 The image provisions Bubblewrap and util-linux, but does not grant capabilities
 or change those host/runtime policies. Docker's default restrictions can reject
 namespace creation with `No permissions to create a new namespace` or
-`Operation not permitted`; that is `profile-unavailable`,
-even when the wheel itself renders correctly outside the profile. A deployment
-needs a separately reviewed rendering-worker policy permitting this exact unprivileged
-namespace profile before the probe can pass. Do not disable seccomp/AppArmor or
+`Operation not permitted`; that is `profile-unavailable` when no confined sibling
+isolation boundary is available, even when the wheel itself renders correctly
+outside the profile. On a standard Docker worker with Docker socket access and
+the immutable `/opt/trellum-preview` installation, the renderer can fall back
+to a throwaway sibling container of the worker's exact verified image digest
+with `network_mode=none`, read-only rootfs, masked `/app` and base
+`site-packages`, `cap_drop=ALL`, `no-new-privileges:true`, default Docker
+seccomp and AppArmor, no mounted volumes, non-root UID 10001 and the same
+resource/time ceilings. Do not disable seccomp/AppArmor or
 use privileged mode to obtain a passing check. Until the actual probe passes,
 trusted preview execution remains unavailable. This check does not qualify
 OpenSandbox or the AnalysisController for arbitrary Python execution.

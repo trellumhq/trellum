@@ -75,6 +75,7 @@ CSV_COLUMNS = (
     "tools",
     "review_rejections",
     "review_limited",
+    "runtime",
 )
 
 _FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
@@ -113,6 +114,7 @@ class TurnRecorder:
         trigger: str,
         provider: str,
         model: str,
+        runtime: str = "trellum",
         request_id: str = "",
     ):
         self.org = org
@@ -123,6 +125,7 @@ class TurnRecorder:
         self.trigger = (trigger or "message")[:16]
         self.provider = (provider or "")[:32]
         self.model = (model or "")[:120]
+        self.runtime = runtime
         self.request_id = (request_id or "")[:64]
         self._started = time.monotonic()
         self.input_tokens = 0
@@ -231,7 +234,7 @@ class TurnRecorder:
         if review_limited and not error_summary:
             rejections = review.get("rejections") or []
             if rejections:
-                error_summary = _clean_text(" | ".join(str(r) for r in rejections[-2:]), 240)
+                error_summary = _clean_text(" | ".join(dict.fromkeys(str(r) for r in rejections[-2:])), 240)
         if error_code == "turn_cancelled":
             outcome = AssistantTurnLog.CANCELLED
         elif error_code:
@@ -256,6 +259,7 @@ class TurnRecorder:
                 trigger=self.trigger,
                 provider=self.provider,
                 model=self.model,
+                runtime=self.runtime,
                 outcome=outcome,
                 response_mode=response_mode,
                 error_code=error_code,
@@ -609,4 +613,5 @@ def csv_rows(pks: list[int], chunk_size: int = 1000):
                 _csv_cell(",".join(row.tool_names or [])),
                 row.review_rejections,
                 "true" if row.review_limited else "false",
+                _csv_cell(row.runtime or "trellum"),
             ])

@@ -918,15 +918,22 @@ def _assistant_saved_connection(cfg):
     from apps.assistant.provider_registry import effective_base_url
     return {"provider": cfg.provider, "base_url": effective_base_url(cfg.provider, cfg.base_url),
             "auth_mode": cfg.effective_auth_mode, "cloud_config": cfg.cloud_config or {}, "model": cfg.model,
-            "openai_api": cfg.openai_api or "chat_completions"}
+            "openai_api": cfg.openai_api or "chat_completions", "opencode_effort": cfg.opencode_effort or ""}
 
 
 def _assistant_check_updates(cfg):
+    from apps.assistant import llm
+
     stored = (cfg.connection_check or {}) if cfg else {}
     checks = stored.get("checks", {}) if cfg and stored.get("revision") == cfg.config_revision else {}
     updates = {}
-    for name, label in (("chat", "Chat"), ("alerts", "Alerts"), ("usage", "Cost metering")):
+    for name, label in (("chat", "Chat"), ("opencode_chat", "OpenCode workspace Chat"),
+                        ("alerts", "Alerts"), ("usage", "Cost metering")):
         check = checks.get(name)
+        if name == "opencode_chat" and check and check.get("ok"):
+            ready, reason = llm.opencode_ready(llm.LLMConfig.from_config(cfg))
+            if not ready:
+                check = {"ok": False, "message": reason}
         state = ("Verified" if check.get("ok") else "Unavailable") if check else "Not tested"
         updates["assistant-" + name + "-check"] = label + ": " + state + (" — " + check.get("message", "") if check else "")
     return updates
@@ -942,7 +949,12 @@ def _assistant_pricing_state(config):
 @require_org_role(roles.ORG_ADMIN)
 def assistant_settings(request, org_slug):  # noqa: ARG001
     """Bring-your-own-key configuration shared by chat and alert evaluations."""
-    from .forms import AssistantConfigForm, ChatStorageForm, ChatRetentionForm
+    from .forms import AssistantConfigForm, ChatStorageForm, ChatRetentionForm, WorkspaceRuntimeForm
+    from . import workspace_runtime
+    if request.method == "GET" and request.GET.get("section") == "workspace-runtime":
+        return workspace_runtime.status(request)
+    if request.method == "POST" and request.POST.get("section") == "workspace-runtime":
+        return workspace_runtime.select(request)
     from . import chat_retention
     from django.core.exceptions import ValidationError
     from django.urls import reverse
@@ -986,13 +998,25 @@ def assistant_settings(request, org_slug):  # noqa: ARG001
             if is_settings_request(request):
                 return settings_error(request, form=storage_form)
     cfg = OrgAssistantConfig.objects.filter(org=request.org).first()
+    initial_runtime = not cfg or (not cfg.enabled and not cfg.workspace_runtime)
     if request.method == "POST" and request.POST.get('section') != 'storage':
         form = AssistantConfigForm(request.POST, instance=cfg, org=request.org)
         valid = form.is_valid()
         if valid:
             from django.core.exceptions import ValidationError
+            runtime_check = None
             try:
-                form.save()
+                with transaction.atomic():
+                    form.save()
+                    if (initial_runtime and form.instance.enabled and not form.instance.workspace_runtime
+                            and form.cleaned_data["prefer_opencode"]):
+                        runtime_check = workspace_runtime.first_activation(request, form.instance)
+                    elif not form.instance.workspace_runtime and (form.instance.enabled or not initial_runtime):
+                        # Remember a native choice across disable/enable cycles, including legacy connections.
+                        form.instance.workspace_runtime = "trellum"
+                        form.instance.save(update_fields=["workspace_runtime"])
+                    elif set(form.changed_data) - {"share_report_source", "actions_enabled", "config_revision", "prefer_opencode"}:
+                        runtime_check = workspace_runtime.recheck_active(request, form.instance)
             except ValidationError as exc:
                 form.add_error(None, exc)
                 valid = False
@@ -1006,7 +1030,7 @@ def assistant_settings(request, org_slug):  # noqa: ARG001
 
             config = llm.LLMConfig.from_config(form.instance)
             hints = llm.mismatch_hints(config)
-            readiness_ok, readiness_reason = llm.is_available(request.org)
+            readiness_ok, readiness_reason = llm.is_available(request.org, purpose="workspace")
             pricing_known, pricing_state = _assistant_pricing_state(config)
             open_pricing = (
                 not pricing_known and (
@@ -1020,7 +1044,9 @@ def assistant_settings(request, org_slug):  # noqa: ARG001
                     request, message,
                     values={name: "" for name in ("api_key", "access_key_id", "secret_access_key", "session_token", "client_secret", "service_account")},
                     config_revision=form.instance.config_revision,
+                    workspace_runtime_check=runtime_check,
                     saved_connection=_assistant_saved_connection(form.instance),
+                    show_initial_runtime=not form.instance.enabled and not form.instance.workspace_runtime,
                     checks=form.instance.connection_check.get("checks", {}),
                     has_key=bool(form.instance.api_key),
                     has_cloud_credentials=bool(form.instance.cloud_credentials),
@@ -1046,7 +1072,7 @@ def assistant_settings(request, org_slug):  # noqa: ARG001
         form = AssistantConfigForm(instance=cfg, org=request.org)
 
     from apps.assistant import llm
-    readiness_ok, readiness_reason = llm.is_available(request.org)
+    readiness_ok, readiness_reason = llm.is_available(request.org, purpose="workspace")
     if cfg:
         pricing_known, pricing_state = _assistant_pricing_state(llm.LLMConfig.from_config(cfg))
     else:
@@ -1073,6 +1099,8 @@ def assistant_settings(request, org_slug):  # noqa: ARG001
                 .order_by("-cost_usd")[:20]
             ),
         }
+    runtime_state = workspace_runtime.snapshot(request.org)
+    from apps.assistant.opencode_catalog import catalog, PROVIDER_EFFORTS
     return render(
         request,
         "orgs/assistant.html",
@@ -1080,6 +1108,11 @@ def assistant_settings(request, org_slug):  # noqa: ARG001
             "org": request.org,
             "form": form,
             "cfg": cfg,
+            "runtime_state": runtime_state,
+            "show_initial_runtime": initial_runtime,
+            "model_hints": {"models": catalog(), "efforts": PROVIDER_EFFORTS},
+            "runtime_form": WorkspaceRuntimeForm(initial={"workspace_runtime": runtime_state["selected"],
+                "runtime_revision": runtime_state["runtime_revision"], "switch_token": runtime_state["switch_token"]}),
             "storage_form": storage_form,
             "chat_inactivity_days": retention_effective,
             "retention_error": retention_error,
@@ -1108,9 +1141,9 @@ def assistant_test(request, org_slug):  # noqa: ARG001
 
     from .models import OrgAssistantConfig
 
-    cfg = OrgAssistantConfig.objects.filter(org=request.org).first()
+    cfg = OrgAssistantConfig.objects.select_related("workspaceruntimeswitch").filter(org=request.org).first()
     if cfg is None:
-        available, reason = llm.is_available(request.org)
+        available, reason = llm.is_available(request.org, purpose="workspace")
         return JsonResponse({
             "ok": False, "message": "Save the settings first.", "latency_ms": 0,
             "assistant_available": available, "assistant_reason": reason,
@@ -1119,12 +1152,27 @@ def assistant_test(request, org_slug):  # noqa: ARG001
     checks = result.get("checks", {})
     # The network operation ran without a database lock. Its result belongs only
     # to the exact saved connection that was probed.
-    stored = OrgAssistantConfig.objects.filter(pk=cfg.pk, config_revision=cfg.config_revision).update(
-        connection_check={"revision": cfg.config_revision, "checks": checks},
-    )
+    def switch_identity(row):
+        switch = getattr(row, "workspaceruntimeswitch", None)
+        return (row.effective_workspace_runtime, switch.token if switch else None)
+
+    with transaction.atomic():
+        current = OrgAssistantConfig.objects.select_for_update().filter(pk=cfg.pk, config_revision=cfg.config_revision).first()
+        stored = bool(current and switch_identity(current) == switch_identity(cfg))
+        if stored:
+            old = current.connection_check or {}
+            previous_proof = (old.get("checks") or {}).get("opencode_chat")
+            if old.get("revision") == cfg.config_revision and previous_proof and "opencode_chat" not in checks:
+                checks = {**checks, "opencode_chat": previous_proof}
+            current.connection_check = {"revision": cfg.config_revision, "checks": checks}
+            current.save(update_fields=["connection_check"])
+            result["checks"] = checks
+            if current.effective_workspace_runtime == "opencode":
+                from .workspace_runtime import recheck_active
+                result["workspace_runtime_check"] = recheck_active(request, current, force=True)
     result["config_revision"] = cfg.config_revision or 1
     result["stale"] = not bool(stored)
-    result["assistant_available"], result["assistant_reason"] = llm.is_available(request.org)
+    result["assistant_available"], result["assistant_reason"] = llm.is_available(request.org, purpose="workspace")
     return JsonResponse(result)
 
 

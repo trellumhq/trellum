@@ -7,6 +7,7 @@ from django import forms
 from django.db import transaction
 
 from apps.assistant.provider_registry import AUTH_CHOICES, PROVIDERS, effective_base_url, workload_allowed
+from apps.assistant.opencode_catalog import EFFORTS, efforts
 
 from apps.core import roles
 from apps.studios.models import Studio
@@ -38,6 +39,10 @@ class WriteOnlyTextarea(forms.Textarea):
 class AssistantConfigForm(forms.ModelForm):
     """Write-only credentials are preserved only for the same connection identity."""
 
+    prefer_opencode = forms.BooleanField(required=False, initial=True)
+    opencode_effort = forms.ChoiceField(required=False, choices=[
+        ("", "Model default"), *((e, "Extra high" if e == "xhigh" else e.title()) for e in EFFORTS),
+    ])
     api_key = forms.CharField(required=False, widget=forms.PasswordInput(render_value=False))
     auth_mode = forms.ChoiceField(choices=AUTH_CHOICES, required=False)
     config_revision = forms.IntegerField(required=False, widget=forms.HiddenInput)
@@ -55,7 +60,7 @@ class AssistantConfigForm(forms.ModelForm):
     class Meta:
         model = OrgAssistantConfig
         fields = [
-            "enabled", "provider", "auth_mode", "openai_api", "api_key", "model", "base_url",
+            "enabled", "provider", "auth_mode", "openai_api", "api_key", "model", "base_url", "opencode_effort",
             "price_in_per_mtok", "price_out_per_mtok", "share_report_source",
             "actions_enabled", "monthly_budget_usd", "per_user_budget_usd",
         ]
@@ -80,6 +85,10 @@ class AssistantConfigForm(forms.ModelForm):
         self._original["auth_mode"] = self.instance.effective_auth_mode
         self._original["openai_api"] = self.instance.openai_api or "chat_completions"
         self._original["cloud_credentials"] = self.instance.cloud_credentials or {}
+        self._original["opencode_effort"] = self.instance.opencode_effort or None
+        if self.is_bound and "opencode_effort" not in self.data:
+            self.data = self.data.copy()
+            self.data["opencode_effort"] = self.instance.opencode_effort or ""
         for name, value in (self.instance.cloud_config or {}).items():
             if name in self.fields:
                 self.initial[name] = value
@@ -116,6 +125,10 @@ class AssistantConfigForm(forms.ModelForm):
         if mode not in preset["auth_modes"]:
             self.add_error("auth_mode", "Choose an authentication mode supported by this provider.")
         endpoint = cleaned["base_url"] = (cleaned.get("base_url") or "").rstrip("/")
+        effort = cleaned.get("opencode_effort") or None
+        cleaned["opencode_effort"] = effort
+        if effort and effort not in efforts(provider, cleaned.get("model") or preset["default_model"], endpoint):
+            self.add_error("opencode_effort", "Choose a listed reasoning level or use the model default.")
         if endpoint:
             try:
                 url = urlsplit(endpoint)
@@ -223,7 +236,7 @@ class AssistantConfigForm(forms.ModelForm):
         obj.cloud_credentials = self.cleaned_data["cloud_credentials"]
         changed = (self.identity(self.cleaned_data) != self.identity(self._original)
                    or any(getattr(obj, name) != self._original[name]
-                          for name in ("api_key", "model", "cloud_credentials", "openai_api")))
+                          for name in ("api_key", "model", "cloud_credentials", "openai_api", "opencode_effort")))
         obj.config_revision = self._original["config_revision"] or 1
         if changed:
             obj.config_revision += (1 if obj.pk else 0)
@@ -235,6 +248,7 @@ class AssistantConfigForm(forms.ModelForm):
                     saved = type(obj).objects.select_for_update().get(pk=obj.pk)
                     if saved.config_revision != self._original["config_revision"]:
                         raise forms.ValidationError("AI settings changed while saving. Review the current connection and save again.")
+                    obj.workspace_runtime = saved.workspace_runtime
                     if not changed:
                         obj.connection_check = saved.connection_check or {}
                 obj.save()
@@ -278,6 +292,12 @@ class InviteForm(forms.Form):
             if role:
                 grants.append({"studio_id": studio.pk, "role": role})
         return grants
+
+
+class WorkspaceRuntimeForm(forms.Form):
+    workspace_runtime = forms.ChoiceField(label="Workspace chat runtime", choices=OrgAssistantConfig.WORKSPACE_RUNTIMES)
+    runtime_revision = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
+    switch_token = forms.UUIDField(required=False, widget=forms.HiddenInput)
 
 
 class ChatStorageForm(forms.Form):

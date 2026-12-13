@@ -75,6 +75,27 @@ def test_encrypted_immutable_output_and_exact_keep_survive_edit(candidate, ctx, 
     assert not Output.objects.exists() and not AnalysisCandidate.objects.exists() and not Slot.objects.exists()
 
 
+def test_version_switch_is_scoped_to_ready_authorized_previews(candidate, ctx, fast_renderer):
+    first = prepared(candidate, ctx)
+    previews = preview.deliver(first.pk, **ctx)
+    assert previews["versions"] == {}
+    preview.keep(first.pk, **ctx)
+    second = work.append_revision(candidate[0], parent_revision=candidate[1],
+        files=[{"path": "report.py", "content": "# new title"}], **ctx)
+    changed = synthetic_candidate(ctx, revision=second)
+    job = preview.admit(changed[2], idempotency_key="second-preview", **ctx)
+    assert preview.deliver(first.pk, **ctx)["versions"] == {}
+    assert preview.run_once()
+    assert preview.deliver(job.pk, **ctx)["versions"] == {"previous": {"preparation": str(first.pk), "number": 1}}
+    assert preview.deliver(first.pk, **ctx)["versions"] == {"next": {"preparation": str(job.pk), "number": 2}}
+    candidate[0].refresh_from_db()
+    assert str(candidate[0].kept_preview_id) == previews["id"]
+    with transaction.atomic():
+        Output.objects.all()._erase_generated_payload(identity=Output.objects.get(preparation=job).pk,
+                                                      expired_at=timezone.now())
+    assert preview.deliver(first.pk, **ctx)["versions"] == {}
+
+
 def test_claim_checks_authority_before_decrypt_and_delivery_reads_only_prepared_blob(candidate,ctx,fast_renderer,monkeypatch):
     from apps.core.crypto import EncryptedJSONField
     job=prepared(candidate,ctx)

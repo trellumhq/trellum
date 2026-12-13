@@ -404,8 +404,7 @@ def prepare(toolbox, args, context):
         raise work.WorkError("Provide both the work and expected revision for an edit.")
     entries = toolbox.session.state["transcript"]
     start = max(0, len(entries) - 200)
-    table_idx = next((i for i in range(len(entries) - 1, start - 1, -1) if entries[i].get("role") == "assistant"
-                      and entries[i].get("_answer_evidence")), None)
+    table_idx = answer_review.accepted_answer_index(entries, getattr(toolbox, "reply_target", None))
     table = entries[table_idx] if table_idx is not None else {}
     accepted = table.get("_answer_evidence", [])
     identity = {k: args[k] for k in ("tool_result_id", "evidence_hash") if k in args}

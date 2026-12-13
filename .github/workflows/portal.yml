@@ -340,7 +340,10 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '22'
+          node-version: '24'
+
+      - name: Install the pinned OpenCode loop for the local provider tests
+        run: npm ci --prefix runtime/opencode --omit=dev --ignore-scripts --no-audit --no-fund
 
       - name: Verify Docker and Compose for disposable database tests
         run: |
@@ -797,7 +800,7 @@ jobs:
             python manage.py runworker > worker.log 2>&1 &
             echo $! >> worker.pids
           fi
-          for i in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             curl -sf http://127.0.0.1:8060/healthz >/dev/null && break
             sleep 2
           done
@@ -845,7 +848,7 @@ jobs:
           sleep 2
           python manage.py runserver 127.0.0.1:8060 --noreload > web2.log 2>&1 &
           echo $! > web.pid
-          for i in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             curl -sf http://127.0.0.1:8060/healthz >/dev/null && break
             sleep 2
           done

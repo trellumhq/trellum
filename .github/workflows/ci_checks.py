@@ -43,7 +43,7 @@ BENCHMARK_FILES = {
     ".github/workflows/test_benchmark_metrics.py",
 }
 SANDBOX_PREFIXES = (
-    "apps/runner/", "trellum/", "docker/",
+    "apps/runner/", "trellum/", "docker/", "runtime/opencode/",
 )
 SANDBOX_FILES = {
     "Dockerfile", "Dockerfile.runner", "requirements-django.txt", "requirements-test.txt",

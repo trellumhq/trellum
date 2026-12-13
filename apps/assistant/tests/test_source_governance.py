@@ -22,7 +22,7 @@ from apps.assistant.source_access import (
 )
 from apps.assistant.source_grant_forms import OrgSourcePolicyForm, SourceGrantForm
 from apps.assistant.tools import AssistantToolbox
-from apps.assistant.tests.test_message_sse import FakeResponse, TextBlock, ToolUseBlock, fake_llm, frames  # noqa: F401
+from apps.assistant.tests.test_message_sse import FakeResponse, ToolUseBlock, fake_llm, frames  # noqa: F401
 from apps.core import roles
 from apps.core.models import AuditLog
 from apps.datasources.models import DataSource
@@ -310,11 +310,13 @@ def test_sse_emits_source_access_card_and_hydrates_on_reload(
     client = login(dev)
     url = f"/s/{org.slug}/{studio.slug}/api/assistant/sessions/{session.pk}/message?purpose=workspace"
 
-    fake_llm(
+    calls = fake_llm(
         FakeResponse([ToolUseBlock("card1", "suggest_source_access_request", {
             "datasource_name": "payment_api", "reason": "Inspect refund rates",
         })], "tool_use"),
-        FakeResponse([TextBlock("The **payment_api** source requires Organization Admin approval. Use the card above to request access.")], "end_turn"),
+        FakeResponse([ToolUseBlock("finish", "submit_answer", {
+            "mode": "limitation", "text": "Ask your organization administrator for payment source access.",
+        })], "tool_use"),
     )
     resp = client.post(url, data=json.dumps({"message": "Check refunds in payment_api"}), content_type="application/json")
     events = frames(resp)
@@ -322,6 +324,7 @@ def test_sse_emits_source_access_card_and_hydrates_on_reload(
     assert len(card_events) == 1
     assert card_events[0]["datasource_name"] == "payment_api"
     assert card_events[0]["approver_role"] == "organization_admin"
+    assert len(calls) == 2  # General requests retain the model's normal review turn.
     assert SourceAccessRequest.objects.count() == 0
 
     # Reload session detail after submitting access request -> live status hydrated.
@@ -338,6 +341,89 @@ def test_sse_emits_source_access_card_and_hydrates_on_reload(
     assert card["pending_request_id"] == req["id"]
     assert card["cancel_url"]
     assert card["configure_url"] == ""
+
+
+@pytest.mark.django_db(transaction=True)
+def test_simple_lookup_stops_after_real_restricted_source_offer(
+    org, studio, make_user, grant_studio, assistant_config, fake_llm, login,
+):
+    viewer = make_user("lookup-viewer@demo.example", org=org)
+    grant_studio(viewer, studio, roles.VIEWER)
+    DataSource.objects.create(
+        studio=studio, name="store_warehouse", type="vertica",
+        config={"host": "warehouse.invalid", "database": "shop", "user": "reader", "password": "unseen"},
+    )
+    session = AssistantSession.objects.create(
+        org=org, studio=studio, user=viewer, scope=AssistantSession.SCOPE_FULL, purpose="workspace",
+    )
+    fake_llm(
+        FakeResponse([ToolUseBlock("missing", "describe_source", {"source_id": 987654})], "tool_use"),
+        FakeResponse([ToolUseBlock("card", "suggest_source_access_request", {
+            "datasource_name": "store_warehouse",
+        })], "tool_use"),
+    )
+    url = f"/s/{org.slug}/{studio.slug}/api/assistant/sessions/{session.pk}/message?purpose=workspace"
+    events = frames(login(viewer).post(url, data=json.dumps({
+        "message": "What is today's gross revenue from store_warehouse?",
+    }), content_type="application/json"))
+    assert [payload["datasource_name"] for kind, payload in events if kind == "source_access_card"] == ["store_warehouse"]
+    failed = next(payload for kind, payload in events if kind == "tool_result" and payload["id"] == "missing")
+    assert failed["is_error"] and failed["provenance"] is None
+    assert sum(kind == "usage" for kind, _ in events) == 2
+    assert "Use the card to request access from a studio administrator." in "".join(
+        payload["text"] for kind, payload in events if kind == "text_delta"
+    )
+    assert SourceAccessRequest.objects.count() == 0
+    session.refresh_from_db()
+    review = session.state["_answer_review"]
+    assert (review["mode"], review["status"], review["evidence"]) == ("limitation", "accepted", [])
+
+
+@pytest.mark.parametrize("prompt, offered, status, expected", [
+    ("What is today's gross revenue from store_warehouse?", True, "none", "request access"),
+    ("What is today's gross revenue from store_warehouse?", True, "pending", "pending request"),
+    ("What is today's gross revenue from different_source?", True, "none", None),
+    ("What is today's gross revenue from store_warehouse?", False, "none", None),
+    ("What is today's gross revenue from store_warehouse or other_source?", True, "none", None),
+    ("What permissions are needed from store_warehouse?", True, "none", None),
+    ("What is today's gross revenue if available from store_warehouse?", True, "none", None),
+    ("What is today's gross revenue from store_warehouse? Then request access.", True, "none", None),
+])
+def test_restricted_lookup_only_completes_for_exact_simple_offer(prompt, offered, status, expected):
+    info = {"datasource_name": "store_warehouse", "approver_role": "studio_admin", "request_status": status}
+    entry = {
+        "role": "tool", "name": "suggest_source_access_request", "input": {"datasource_name": "store_warehouse"},
+        "source_access_card": {**info, "request_url": "/requests", "pending_request_id": 1 if status == "pending" else None},
+    }
+    state = {"_answer_review": {"start": 0}, "transcript": [{"role": "user", "content": prompt}, entry]}
+    reply = source_tools.restricted_lookup_reply(state, entry, json.dumps({**info, "offered": offered}))
+    if expected is None:
+        assert reply is None
+    else:
+        assert expected in reply
+
+
+@pytest.mark.parametrize("previous, completes", [
+    ({"name": "list_data_sources"}, True),
+    ({"name": "describe_source", "is_error": True, "provenance": None}, True),
+    ({"name": "query_source", "is_error": True, "provenance": None}, True),
+    ({"name": "query_source", "is_error": True, "provenance": {"rows": [[1]]}}, False),
+    ({"name": "describe_source", "is_error": False}, False),
+    ({"name": "suggest_source_access_request", "source_access_card": {"datasource_name": "other"}}, False),
+])
+def test_restricted_lookup_preserves_existing_reads_and_other_cards(previous, completes):
+    info = {"datasource_name": "store_warehouse", "approver_role": "studio_admin", "request_status": "none"}
+    entry = {
+        "role": "tool", "name": "suggest_source_access_request", "input": {"datasource_name": "store_warehouse"},
+        "source_access_card": {**info, "request_url": "/requests"},
+    }
+    state = {"_answer_review": {"start": 0}, "transcript": [
+        {"role": "user", "content": "What is today's gross revenue from store_warehouse?"},
+        {"role": "tool", **previous},
+        entry,
+    ]}
+    reply = source_tools.restricted_lookup_reply(state, entry, json.dumps({**info, "offered": True}))
+    assert bool(reply) is completes
 
 
 @pytest.mark.parametrize("source_type", ["http_api", "vertica"])

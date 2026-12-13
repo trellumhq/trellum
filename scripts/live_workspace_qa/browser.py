@@ -119,14 +119,17 @@ class Browser:
     async def audit(self, mode, ids=(), **extra):
         require(set(ids) <= set(self.chats.values()), "Audit attempted outside this run's QA conversations")
         params = dict(mode=mode, ids=list(ids), org=self.args.org, studio=self.args.studio,
-                      report=self.args.report, target_source=self.args.target_source, **extra)
+                      report=self.args.report, target_source=self.args.target_source, profile=self.args.profile, **extra)
         env = dict(os.environ, LIVE_QA_AUDIT=json.dumps(params))
         command = json.loads(env["LIVE_QA_DJANGO"])
         if self.args.audit_container:
             command = ["docker", "exec", "-e", "LIVE_QA_AUDIT", self.args.audit_container, *command]
+        script = (HERE / "audit.py").read_text()
+        if mode == "vertica_fixture":
+            script = (HERE / "vertica_identity.py").read_text() + "\n" + script
         try:
             result = await asyncio.to_thread(
-                subprocess.run, [*command, "shell", "-v", "0", "-c", (HERE / "audit.py").read_text()],
+                subprocess.run, [*command, "shell", "-v", "0", "-c", script],
                 env=env, capture_output=True, text=True, timeout=30, check=True,
             )
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
@@ -178,10 +181,10 @@ class Browser:
     def locate(self, selector):
         return self.page.locator(selector)
 
-    async def ready(self):
+    async def ready(self, *, send_timeout_ms=5000):
         await expect(self.locate("#assistantInput")).to_be_visible()
         await expect(self.locate("#assistantInput")).to_be_enabled()
-        await expect(self.locate("#assistantSend")).to_have_text("Send")
+        await expect(self.locate("#assistantSend")).to_have_text("Send", timeout=send_timeout_ms)
 
     async def navigate(self, path, page=None):
         require(path.startswith("/") and not path.startswith("//"), f"Invalid relative path: {path}")
@@ -209,11 +212,13 @@ class Browser:
         await context.route("**/*", self.route)
         self.page = await context.new_page()
         self.page.set_default_timeout(12000)
+        chat_only = self.args.profile == "vertica"
+        start = self.base + "/chat" if chat_only else self.published
         if self.args.dev_login:
-            await self.login(self.page, actor, self.published)
+            await self.login(self.page, actor, start)
         else:
-            await self.navigate(self.published)
-        await expect(self.locate("#fwOptionsWrap")).to_be_visible(timeout=20000)
+            await self.navigate(start)
+        await expect(self.locate("#assistantInput" if chat_only else "#fwOptionsWrap")).to_be_visible(timeout=20000)
 
     def observe(self, page):
         page.on("console", lambda msg: self.log("console", level=msg.type, text=msg.text[:2000]))
@@ -557,16 +562,21 @@ class Browser:
             require(count <= expected, f"Duplicate durable submission for {key}")
             if (count == expected and legs and not snap["busy"] and not snap["pending"]
                     and legs[-1]["outcome"] != "paused"):
-                metered = any(row["provider"] == "openai" and row["model"] == self.args.model
+                metered = any(row["provider"] == self.fixture["provider"]["provider"] and row["model"] == self.args.model
                               and row["request_id"] and (row["input_tokens"] + row["cache_read_tokens"] + row["output_tokens"]) > 0
                               for row in legs)
+                if self.args.profile == "vertica":
+                    expected_runtime = self.args.switch_to if self.args.switch_to and key == "V02" else self.args.workspace_runtime
+                    require(all(row["runtime"] == expected_runtime and row["model"] == self.args.model
+                                and row["provider"] == self.fixture["provider"]["provider"] for row in legs),
+                            "A message or source continuation used a different runtime or model")
                 if stopped:
                     require(legs[-1]["outcome"] == "cancelled" and legs[-1]["error_code"] == "turn_cancelled",
                             "Stop did not cancel the original turn")
                     require(metered or self.stopped_before_usage(turn, legs, snap),
                             "No metered turn or evidenced early Stop")
                 else:
-                    require(metered, "No metered OpenAI request for this turn")
+                    require(metered, "No metered request to the configured model for this turn")
                     require(legs[-1]["outcome"] == "succeeded", f"Unexpected real turn outcome: {legs[-1]}")
                 turn["after"] = snap
                 self.persist()
@@ -583,7 +593,16 @@ class Browser:
         self.answer_occurrence = self.turns[key]["before"]["users"].count(self.answer_prompt) + 1
         if not await self.locate("#assistantInput").is_visible() and await self.locate("#privateReportChat").is_visible():
             await self.locate("#privateReportChat").click()
-        await self.ready()
+        # A terminal DB row can precede the next five-second browser status
+        # poll and its transcript fetch. Wait for the original tab to finish.
+        turn = self.turns[key]
+        legs = snap["usage"][len(turn["before"]["usage"]):]
+        worker = any(row["trigger"] == "source_resume" for row in legs)
+        remaining = min(turn["wait_until"], self.end) - time.monotonic()
+        require(remaining > 0, "Turn exceeded its time limit before the chat became ready")
+        start = time.monotonic()
+        await self.ready(send_timeout_ms=max(1, int(1000 * min(12 if worker else 5, remaining))))
+        self.log("chat_ready", key=key, after_worker=worker, wait_ms=round(1000 * (time.monotonic() - start)))
         bodies = self.locate("#assistantMessages .assistant-msg.user .assistant-message-body")
         exact = re.compile(r"^\s*" + r"\s+".join(map(re.escape, self.answer_prompt.split())) + r"\s*$")
         await expect(bodies.filter(has_text=exact).nth(self.answer_occurrence - 1)).to_be_visible()

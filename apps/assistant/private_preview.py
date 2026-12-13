@@ -321,6 +321,33 @@ def status(identifier, **context):
             'data_expired_at': expired_at.isoformat() if expired_at is not None else None}
 
 
+def _neighbouring_previews(revision, renderer, context):
+    """Return only authorized IDs. Each version must still pass delivery on open."""
+    outputs = Output.objects.filter(
+        revision__work_id=revision.work_id, renderer=renderer, preparation__state="ready",
+        data_expired_at__isnull=True, candidate__data_expired_at__isnull=True,
+    )
+    versions = {}
+    for key, query, order in (
+        ("previous", outputs.filter(revision__number__lt=revision.number), "-revision__number"),
+        ("next", outputs.filter(revision__number__gt=revision.number), "revision__number"),
+    ):
+        row = query.order_by(order, "-created_at", "-pk").values(
+            "revision_id", "preparation_id", "binding", "candidate_id").first()
+        if not row:
+            continue
+        try:
+            job = _job(row["preparation_id"], context)
+        except (PermissionDenied, work.WorkError, GeneratedDataExpired):
+            continue
+        other = job._source_revision
+        if (job.renderer == renderer and job.binding == row["binding"] and job.state == "ready"
+                and job.candidate_id == row["candidate_id"] and other.pk == row["revision_id"]
+                and other.work_id == revision.work_id):
+            versions[key] = {"preparation": str(job.pk), "number": other.number}
+    return versions
+
+
 def deliver(identifier, **context):
     job = _job(identifier, context)
     renderer = process.installation().fingerprint
@@ -340,6 +367,7 @@ def deliver(identifier, **context):
     if row.content_digest is not None and work.digest(result) != row.content_digest:
         raise work.WorkError('Prepared report integrity check failed.')
     return {**result, 'id': str(row.pk), 'revision': str(row.revision_id),
+            'versions': _neighbouring_previews(job._source_revision, renderer, context),
             'revision_number': job._source_revision.number, 'candidate': str(row.candidate_id), 'preparation': str(job.pk)}
 
 

@@ -104,6 +104,12 @@ def validate(engine, sql, relations):
             if isinstance(node, exp.Table) and (not isinstance(node.this, exp.Identifier)
                     or set(node.args) - {'this', 'db', 'catalog', 'alias'}):
                 raise ValueError
+            if (engine == 'vertica' and isinstance(node, exp.Ordered)
+                    and bool(node.args.get('desc')) != bool(node.args.get('nulls_first'))):
+                raise QueryRejected(
+                    'Vertica does not support NULLS FIRST or NULLS LAST in ORDER BY; '
+                    'use CASE WHEN expr IS NULL THEN 1 ELSE 0 END before the sort column instead.'
+                )
         seen = set()
         referenced = set()
         for scope in traverse_scope(tree):
@@ -120,6 +126,8 @@ def validate(engine, sql, relations):
             raise ValueError
         return tree.sql(dialect=DIALECTS[engine], identify=True, comments=False,
                         unsupported_level=sqlglot.ErrorLevel.RAISE)
+    except QueryRejected:
+        raise
     except Exception:
         raise QueryRejected('Query uses an unsupported operation or relation.') from None
 

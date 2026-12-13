@@ -1247,6 +1247,12 @@ build or publish reports, even with a write-scoped API key. For a viewer's
 report request, explain that a developer must author it and continue helping
 with the permitted data question.
 
+For studio Chat reads against Vertica, use `describe_source` with a term such as
+`gross revenue` or a known qualified relation name. If the preview is empty,
+try a single relevant word. If it is partial or lists only a matching column,
+search the qualified relation to find additional fields. Use the returned names
+and Vertica SQL for the permitted analytical query.
+
 The authoring and publishing loop below is for **developers and administrators
 with repository access**. The portal tools do not author report source.
 Local work comes first:

@@ -21,6 +21,7 @@ DETAIL_FIELDS = SUMMARY_FIELDS + (
     "dimensions", "dataset", "time_agg", "date_col",
 )
 UNAVAILABLE = "Metric registry unavailable in this conversation; no canonical definition was checked."
+SHARING_DISABLED = "Error: reading metric source is turned off for this organization."
 
 
 def _load(root, *, document=False):
@@ -88,7 +89,7 @@ def registry_text(toolbox, *, detail=False):
     if toolbox.is_report_bound or toolbox._access_error():
         return "Error: " + UNAVAILABLE
     if detail and not toolbox.share_report_source:
-        return "Error: reading metric source is turned off for this organization."
+        return SHARING_DISABLED
     try:
         metrics = _load(toolbox.project_root)
     except (OSError, ValueError, UnicodeError, yaml.YAMLError):

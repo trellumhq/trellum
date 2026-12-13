@@ -12,7 +12,7 @@ import threading
 import time
 
 from trellum.data._assistant_sql_embedded import MetadataCursor, evidence
-from trellum.data._assistant_sql_policy import referenced_relations, relation_grants, validate
+from trellum.data._assistant_sql_policy import SYSTEM_SCHEMAS, referenced_relations, relation_grants, validate
 from trellum.data._tls import (
     build_ssl_context,
     classify_pre_exec_error,
@@ -87,6 +87,53 @@ def _read_boundary(cursor, seconds):
     cursor.execute("SET SESSION RUNTIMECAP '%s seconds'" % max(0.05, seconds))
     cursor.execute('SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY')
     cursor.execute('SET SEARCH_PATH TO v_catalog')
+
+
+def _search_metadata(cursor, grants, search, max_rows):
+    reserved_schemas = sorted(SYSTEM_SCHEMAS | {'v_temp_schema'})
+    schema_markers = ', '.join('?' for _ in reserved_schemas)
+    params = list(reserved_schemas)
+    grant_filter = ''
+    if grants is not None:
+        pairs = sorted(grants)
+        # Exact grant comparisons use the same catalog identifiers as query authorization.
+        grant_filter = 'AND (' + ' OR '.join(
+            '(table_schema = ? AND table_name = ?)' for _ in pairs
+        ) + ') '
+        params.extend(part for pair in pairs for part in pair)
+
+    terms = search.split()
+    term_filter = (
+        "AND INSTR(LOWER(table_schema || '.' || table_name || '.' || column_name), "
+        "LOWER(CAST(? AS VARCHAR(256)))) > 0 "
+    )
+    params.extend(terms)
+    params.extend(('^' + _SCALAR_TYPE_RE.pattern + '$', search.strip()))
+    limit = min(2000, max_rows) + 1
+    rows = _rows(
+        cursor,
+        'WITH catalog_columns AS ('
+        'SELECT c.table_schema, c.table_name, c.column_name, c.data_type, c.ordinal_position '
+        'FROM v_catalog.columns c JOIN v_catalog.tables t ON c.table_id = t.table_id '
+        'WHERE NOT c.is_system_table AND NOT t.is_system_table AND NOT t.is_temp_table '
+        'UNION ALL '
+        'SELECT c.table_schema, c.table_name, c.column_name, c.data_type, c.ordinal_position '
+        'FROM v_catalog.view_columns c JOIN v_catalog.views v ON c.table_id = v.table_id '
+        'WHERE NOT v.is_system_view AND NOT v.is_local_temp_view'
+        ') SELECT table_schema, table_name, column_name, data_type, ordinal_position '
+        'FROM catalog_columns WHERE '
+        f'LOWER(table_schema) NOT IN ({schema_markers}) '
+        "AND SUBSTR(LOWER(table_schema), 1, 3) <> 'pg_' "
+        "AND SUBSTR(LOWER(table_schema), 1, 7) <> 'sqlite_' "
+        f'{grant_filter}'
+        f'{term_filter * len(terms)}'
+        'AND REGEXP_LIKE(LOWER(data_type), CAST(? AS VARCHAR(1024))) '
+        "ORDER BY CASE WHEN LOWER(table_schema || '.' || table_name) = LOWER(CAST(? AS VARCHAR(256))) "
+        f'THEN 0 ELSE 1 END, table_schema, table_name, ordinal_position, column_name LIMIT {limit}',
+        params,
+        limit=limit,
+    )
+    return rows[:limit - 1], len(rows) == limit
 
 
 def _metadata(cursor, grants, *, describe=False):
@@ -179,7 +226,11 @@ def run(request, ready):
         grants = relation_grants('vertica', request['relations'])
         if grants is None and request['query']:
             grants = referenced_relations('vertica', request['query'])
-        metadata, more = _metadata(cursor, grants, describe=request['query'] is None)
+        search = request.get('search')
+        if search is None:
+            metadata, more = _metadata(cursor, grants, describe=request['query'] is None)
+        else:
+            metadata, more = _search_metadata(cursor, grants, search, request['max_rows'])
         ready()
         ready_reached = True
 

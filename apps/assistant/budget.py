@@ -69,7 +69,7 @@ def _blocked_reason(org_cap, user_cap, org_spend, user_spend) -> tuple[bool, str
     return False, ""
 
 
-def precheck(org, user) -> tuple[bool, str]:
+def precheck(org, user, *, runtime="trellum", qualifying=False) -> tuple[bool, str]:
     """(allowed, reason) — call BEFORE every LLM request."""
     org_cap, user_cap = _caps(org)
     if org_cap is None and user_cap is None:
@@ -77,8 +77,11 @@ def precheck(org, user) -> tuple[bool, str]:
     from apps.orgs.models import OrgAssistantConfig
     cfg = OrgAssistantConfig.objects.filter(org=org).first()
     checked = cfg.connection_check or {} if cfg else {}
-    usage = checked.get("checks", {}).get("usage", {}) if cfg and checked.get("revision") == cfg.config_revision else {}
-    if usage.get("ok") is False:
+    checks = checked.get("checks", {}) if cfg and checked.get("revision") == cfg.config_revision else {}
+    usage = checks.get("usage", {})
+    if not qualifying and runtime == "opencode" and checks.get("opencode_chat", {}).get("metered") is not True:
+        return False, "Test the OpenCode model connection to verify usage metering."
+    if not qualifying and runtime == "trellum" and usage.get("ok") is False:
         return False, usage.get("message") or "Test the AI connection to verify usage metering."
     blocked, reason = _blocked_reason(
         org_cap, user_cap, LlmUsage.month_total(org), LlmUsage.user_month_total(org, user)

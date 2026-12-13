@@ -140,9 +140,12 @@ interpretation can use the full analytical review.
 
 An eligible report result can also be presented after the query finishes.
 Trellum binds the columns and execution details to the current question. For
-a direct PostgreSQL read in workspace Chat, the worker can return the
-completed rows as an exploratory table. The portal rechecks the source grant
-and the saved query result before showing the table.
+a direct SQL read in workspace Chat, including PostgreSQL or Vertica, the
+worker can return the completed rows as an exploratory table. For example,
+ask “Show a reviewed table of gross and net revenue by business date.”
+The portal rechecks the source grant and the saved query result before
+showing the table. If you also ask for a briefing, a recommendation or an
+explanation, Chat keeps the rows as evidence for the written answer.
 
 For an unfiltered sum from one PostgreSQL table, Chat can compare two
 adjacent periods of the same length. The result gives both date ranges,
@@ -172,10 +175,10 @@ each attempt. The latter records elapsed time just before the server sends
 the accepted table to the browser. Both use metadata only.
 
 In workspace Chat, an authorized author can ask “Turn that into a report”
-after receiving a complete PostgreSQL table or a report-query table. With
+after receiving a complete SQL table or a report-query table. With
 private builds and previews enabled, select **Open report** to see the draft.
 Ask “Rename this report” with a new title or “Add a bar chart” to edit the same
-draft. A PostgreSQL draft retains the authorized query result. A draft based
+draft. A SQL draft retains the authorized query result. A draft based
 on a published report retains its reviewed snapshot. Source permissions and
 data retention still apply when opening or building the draft.
 Publishing a report requires an eligible source that can be shared with the
@@ -283,15 +286,15 @@ Chat SQL supports PostgreSQL, MySQL, Vertica, ClickHouse, SQL Server, Redshift,
 Trino, Databricks, Snowflake, BigQuery, SQLite and DuckDB. Use the connection's
 SQL dialect and fully qualified table names. The dedicated period-comparison
 tool remains PostgreSQL-specific; other engines use analytical SQL for the
-same comparison. The executor checks the current source identity, allowed
-relations and read-only query shape before execution. Remote sources require
-verified TLS; SSH-tunneled Chat SQL is unavailable.
+same comparison. Source reads use the configured credentials, enforce the
+current Chat source grant and validate the SQL as read-only. Transport settings
+depend on the connector. SSH-tunneled Chat SQL is unavailable.
 
 | Connection | Setup for Chat reads |
 | --- | --- |
 | PostgreSQL | Dedicated nonowner reader with `CONNECT`, schema `USAGE` and `SELECT`; no administrator, bypass-RLS, replication or application write privileges. Reviewed views are supported. |
 | MySQL | Dedicated SELECT-only identity, verified TLS; schema qualification uses the configured database. |
-| Vertica | Dedicated nonowner reader with direct SELECT/USAGE grants and no custom roles or inherited privileges; verified TLS. Only base tables and native scalar columns are supported. |
+| Vertica | Dedicated nonowner reader with `USAGE` on approved schemas and `SELECT` on approved tables or views. Metadata follows what the connection identity can see and what the Chat grant allows. Chat supports scalar columns on tables and views. |
 | ClickHouse | Dedicated SELECT-only identity and HTTPS; database resource limits remain necessary. |
 | SQL Server | Dedicated database reader, verified TLS and Microsoft ODBC Driver 18. The portal image includes the driver and `pyodbc`; custom worker installations must install both. Default schema is `dbo`. |
 | Redshift | Dedicated reader and verified TLS. Default schema is `public`. |
@@ -301,15 +304,54 @@ verified TLS; SSH-tunneled Chat SQL is unavailable.
 | BigQuery | Explicit project, **Dataset** and inline service-account JSON with read access to that dataset. Worker ambient credentials and credentials files are not used. |
 | SQLite / DuckDB | Existing database file inside the source's storage directory; only base tables. External files, extensions and custom functions or macros are unavailable. |
 
-Run a runner worker to process reads. Admission allows one active read per
-conversation, four per organization and 32 across the installation. SQL reads
-have a ten-second client deadline, at most 5,000 returned rows and 2 MiB of
-saved evidence. The Chat preview shows up to 50 rows. Schema inspection is
-bounded and reports truncation; querying an exact table does not require the
-whole database catalog to fit the inspection preview. Connection and cleanup
-work are also bounded. Database-side runtime and memory limits remain
-necessary: terminating a client cannot always confirm that remote work stopped.
-Unconfirmed outcomes retain their reservation and are never silently replayed.
+Vertica Chat uses the connection's TLS mode. `disable` is the default.
+`require` encrypts the connection without checking server identity.
+`verify-full` verifies the certificate and hostname using the system trust
+store or the supplied PEM CA bundle.
+
+For a large Vertica catalog, ask about a meaningful name such as **gross
+revenue** or give an exact qualified relation such as `commerce.daily_sales`.
+Chat searches available relation and column names before applying row limits.
+If the preview is empty or partial, it can try a more specific name or a single
+meaningful word. A column search may omit neighboring fields. Searching for the
+qualified relation can reveal the date or other columns needed to build the query.
+
+For a question such as “What was gross revenue yesterday?”, Chat can show a
+single dated measure directly from a completed, authorized Vertica query.
+It names the source and uses the amount and unit from the query evidence.
+If Chat first samples a few rows to find the date column, it can still use
+the subsequent exact lookup on that same table. Only the final query supplies
+the answer. Conflicting sample values block this shortcut.
+If the organization has disabled sharing metric definitions, Chat can still
+show the observed value from a source the user can read. The answer says
+the business definition remains unverified. It does not expose a disabled file.
+When exactly one relation in the catalog preview has both a DATE column
+and a matching numeric measure, Chat can suggest an exact daily lookup to the
+model. Multiple matching measures or date columns prevent the suggestion.
+The suggestion itself reads no sales data.
+The stored-value lookup reads up to two matches. An empty result or several
+matching rows require further investigation before Chat can report one amount.
+For an exact daily result, Chat can recognize a range starting on the requested
+date and ending just before the next date when the catalog confirms a DATE
+column and the result includes that date. If the query displays a DATE as
+text, it must still match the requested date in `YYYY-MM-DD` format.
+If rounding would hide the original amount, Chat can request the unrounded
+measure or sum before answering.
+If you ask Chat to clarify the measure and period first, it can ask for both
+before reading the warehouse.
+
+If the model leaves out a required field in a single source read, workspace
+Chat can ask it to correct the request up to twice. The worker receives a
+read only after its required fields are present.
+
+Run a runner worker to process reads. The default admission limits are one active
+read per conversation, four per organization and 32 across the installation.
+Chat SQL reads have a 25-second client deadline, and queries return at most
+5,000 rows and 2 MiB of saved evidence. The query preview and the Vertica
+catalog preview each show up to 50 rows within their byte limits. The client
+has bounded cleanup time. Keep database-side runtime and memory limits in
+place, since client termination can leave remote completion unconfirmed.
+Unconfirmed reads retain their reservation and are never silently replayed.
 Access is rechecked before execution and whenever a result is delivered.
 
 ## Where your data goes
@@ -599,6 +641,60 @@ then save. Discover or enter a model, enable AI, save again, and use **Test
 connection**. Discovery failure does not block manual model entry. Settings
 save in place and preserve drafts in neighboring forms.
 
+### Choose the workspace Chat runtime
+
+Under **Organization settings → AI settings → Workspace Chat**, select
+**Trellum** or **OpenCode**. Existing connections keep their runtime. When
+you first enable a connection, **Check OpenCode and use it for workspace Chat
+when enabled** is selected. Clear it to start with Trellum and avoid the
+additional model check. The selector applies to
+workspace conversations across the organization. Report chats, alert evaluations
+and report-build completions use their existing Trellum provider configuration.
+
+The first time you select OpenCode, a worker tests the saved connection and
+model. It asks the model to call a test tool, gives it a new receipt, and
+requires the model to return that receipt in a streamed reply. This uses two
+model requests and synthetic content. The provider can charge for those
+requests. A budgeted organization also needs saved prices and token usage
+from both steps. Settings show the result and which runtime is active.
+A failed first check leaves Trellum selected. Switching back to Trellum
+takes effect immediately when its connection is ready. If Trellum still
+needs a connection test, the worker runs it first using up to three
+synthetic requests. These can incur provider charges. OpenCode stays
+selected until the check succeeds.
+
+OpenCode supports **Responses** with a direct OpenAI API key. Trellum requests
+stateless replies and keeps encrypted reasoning with the private conversation
+for tool continuations. For **Chat Completions**, use an API key or a gateway
+that handles authentication. Choose a matching OpenAI, LiteLLM, OpenRouter,
+DeepSeek or custom connection. Other supported routes include Anthropic
+Messages, Azure OpenAI v1 Chat Completions, Amazon Bedrock Converse and
+Google publisher models on Vertex AI. Model availability depends on the
+specific endpoint, credentials and model.
+
+**Reasoning effort** applies to OpenCode workspace turns. Start with the
+model default. Where supported, higher effort can increase latency and cost.
+The installed catalog supplies context size, indicative prices, reasoning
+choices and API hints for known models. Catalog prices never set your budget
+rates. You can enter a model ID manually, including a model released after
+the catalog was built. A different connection, model, effort, credential or
+OpenCode build needs a fresh check. **Test connection** rechecks the selected
+OpenCode model. A successful tool check verifies protocol compatibility.
+It does not establish access to a particular warehouse or the accuracy of
+an answer to a business question.
+To check the answer delivered to a user against known warehouse data, use the
+Vertica acceptance harness in `scripts/qa/vertica_chat` in the source distribution.
+
+The workspace Chat header shows the selected runtime, and a running turn
+shows the runtime that admitted it. Both runtimes use the same source grants,
+read-only warehouse execution, action approvals and answer review. You can
+continue a completed conversation after a runtime switch on the same saved
+connection. The next runtime receives the conversation's visible questions and
+answers when the earlier model used private tool history. Pending reads and
+private continuations belong to their original configuration. If you change
+the connection during a read, open a fresh conversation when prompted. The
+request CSV includes the runtime for messages and resumed reads.
+
 Cloud connections use these fields:
 
 - **Azure OpenAI:** an HTTPS Azure resource endpoint, deployment name, and
@@ -759,24 +855,54 @@ budget cap. It links to AI settings when your role permits configuration.
 If the availability check fails, the entry offers **Retry** without requiring
 a page reload.
 
-**The panel says the model provider returned an error.** The request left
-the portal and came back broken. The panel shows a safe explanation of the failure. Organization admins can
-check streaming, tool support and metering from AI settings. Check that the provider matches
-the endpoint's dialect (an Anthropic provider needs an endpoint speaking the
-Anthropic Messages API, not the OpenAI format), then run **Test connection**
-on the settings page: it fails the same way, with the same detail, without
-anyone having to ask a question.
+**The panel says the model provider returned an error.** Review the message
+in Chat. Organization administrators can check the selected endpoint and API
+format in AI settings, then use **Test connection** to check streaming, tool
+support and metering. The test uses a small synthetic conversation. A longer
+investigation can still fail after the test passes.
+
+**The model connection failed after the data source step.** A warehouse
+query can finish before the model writes its reply. If the connection breaks
+at that point, Chat keeps the failure visible after reload and does not repeat
+the request. An administrator can look up the source continuation in the
+assistant request export and check the model connection from the worker.
 
 
-## Private source and run foundation
+## Draft and revise a report from Chat
 
-`run_private_source` checks the exact source revision and returns
-`analysis_unavailable` without admitting a run or reserving capacity. There is no
-setting or model argument that activates execution through this tool. Durable
-Chat execution continuation and inline analysis delivery are not available yet.
-The internal controller remains a separate trusted worker service; request and
-status handlers do not call it. Local tests do not qualify runtime containment
-or establish compliance certification.
+With developer access, organization actions and private execution enabled,
+choose **Draft report** beneath a table in a workspace answer. Chat selects
+that answer as the reply target and adds an editable request to your composer.
+It preserves anything you had typed. Review the request and send it when
+ready. Describe the decision the reader needs to make, the comparisons that
+matter and any filters the report needs. The authoring tools recheck access
+to the original results before using them.
+
+Check the first preview against the answer before keeping a version. For a
+weighted rate, compare the displayed percentage with the ratio of the two
+totals. For example, a gap of £25 on £200 gross should display as 12.5%.
+You can ask Chat to fix just that KPI and keep the chart and table unchanged.
+
+Open the preview and choose **Chat** to work alongside the report on a wide
+screen. **Float chat** and **Dock chat** change the layout while keeping the
+conversation and unsent text. Smaller screens use a floating panel. Select an
+element to give the assistant more context, then describe a change. For
+example, ask it to rename the daily chart, keep its data and rebuild the
+preview. A targeted edit saves a new source revision. An ambiguous match or a
+concurrent edit stops the save.
+
+Use **Previous** and **Next** to compare prepared versions of the same
+report. Each preview requires current access. Switching versions leaves the
+kept copy unchanged. **Keep this version** preserves the version you are
+looking at in your private conversation. Publication requires separate review.
+
+An operator must configure the isolated execution backend and preview worker
+before an assistant can build a private preview. A saved source revision and
+a successful query can both exist while the preview worker is unavailable.
+An operator can check rendering in the worker with
+`python manage.py preview_readiness`. Without a runtime, a request
+to execute private source returns `analysis_unavailable`. Chat settings and
+model instructions cannot enable execution.
 
 Full-studio conversations provide private work storage. With organization actions
 enabled, a developer can ask the assistant to create or revise ordinary Trellum

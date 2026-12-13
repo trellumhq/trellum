@@ -32,7 +32,8 @@ class ClassificationTests(unittest.TestCase):
             classify(["apps/core/views.py"]),
             {"portal": "yes", "sandbox": "no", "code": "no", "data": "no", "benchmark": "no"},
         )
-        for path in ("requirements-test.txt", "Dockerfile", "apps/runner/executor.py"):
+        for path in ("requirements-test.txt", "Dockerfile", "apps/runner/executor.py",
+                     "runtime/opencode/workspace.mjs", "runtime/opencode/package-lock.json"):
             self.assertEqual(
                 classify([path]),
                 {"portal": "yes", "sandbox": "yes", "code": "no", "data": "no", "benchmark": "no"},

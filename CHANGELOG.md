@@ -7,6 +7,29 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Organization admins can select Trellum or OpenCode for workspace Chat. New connections offer a streamed model and tool check before switching to OpenCode. AI settings include offline model hints and a choice of reasoning effort. Workspace Chat and request exports identify the active runtime.
+- On installations with private execution enabled, report authors can draft a report from a Chat table, edit a chart alongside its preview and compare prepared versions before deciding which to keep.
+
+### Fixed
+
+- Vertica Chat can find authorized tables, views and columns beyond the catalog preview by searching before applying result limits. Empty or partial previews include guidance for refining the search.
+- Chat accepts ordinary clarification questions without report picker fields and supports limitations that explain what could not be verified.
+- A request to clarify a measure or period first can be answered before reading a source. For a simple dated Vertica lookup, Chat can deliver the returned measure directly after rechecking the query and its source grant.
+- A bounded sample of a Vertica table no longer prevents Chat from answering a subsequent exact daily lookup on that table. Chat checks both results and cites only the final lookup.
+- An unavailable project document or disabled metric source no longer blocks an independently checked daily Vertica result when no document content was read.
+- Workspace Chat can ask the model to supply a missing argument for a single source read before sending it to the worker.
+- Chat recognizes an HTTP 403 refusal when a gateway returns an HTML error page during a send. It keeps gateway diagnostics out of the conversation and never retries the refused request automatically.
+- In the single-query pilot, Chat recognizes requests for a reviewed, compact or daily table and keeps the full analysis when the question also asks for a briefing or recommendation.
+- Switching back to Trellum on a connection verified only for OpenCode now runs any required native connection test before switching.
+- A model connection failure after a data source step stays visible when reopening Chat. Unconfirmed requests are never replayed automatically.
+- Private report authoring instructions now give the renderer's percentage units and query snapshot format before the longer reference material.
+- For a single-day Vertica measure, Chat catches a plain unfiltered sum or a comparison of the database clock with itself before querying the warehouse.
+- Private report follow-up edits now keep tracking a saved draft even when execution has not completed or is unavailable, and multi-draft selection prompts no longer switch the system prompt into read-only wording.
+- Vertica Chat SQL guidance and AST validation now reject unsupported `ORDER BY ... NULLS FIRST/LAST` syntax with an explicit `CASE WHEN ... IS NULL` sort alternative.
+- Protected private preview rendering in confined Docker workers now falls back to a throwaway `network=none`, read-only, default-seccomp/AppArmor sibling container of the worker's verified image digest when nested Bubblewrap user namespaces are restricted; `TRELLUM_ANALYSIS_ENABLED`, `TRELLUM_ANALYSIS_BACKEND`, and `TRELLUM_PRIVATE_ANALYSIS_IMAGE` are now wired through `base.py` and `docker-compose.yml` (still disabled by default).
+
 ## [0.15.5] — 2026-12-10
 
 ### Changed

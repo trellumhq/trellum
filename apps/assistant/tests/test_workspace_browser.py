@@ -104,6 +104,31 @@ def author_workspace_browser(viewer, studio_tree, request):
     return request.getfixturevalue('workspace_browser')
 
 
+@pytest.mark.parametrize("existing", [False, True])
+@pytest.mark.django_db(transaction=True)
+def test_non_json_forbidden_send_is_a_refusal_and_never_replayed(workspace_browser, existing):
+    page, base, old, turns, errors = workspace_browser
+    if existing:
+        page.goto(base + f'/chat?conversation={old.pk}')
+        expect(page.locator('#assistantMessages')).to_contain_text('Earlier private answer')
+    writes = []
+    def reject(route):
+        if route.request.method != 'POST':
+            return route.continue_()
+        writes.append(route.request.url)
+        route.fulfill(status=403, content_type='text/html', body='<h1>Private gateway diagnostic</h1>')
+    path = f'/sessions/{old.pk}/message' if existing else '/sessions'
+    page.route('**/api/assistant' + path, reject)
+    page.locator('#assistantInput').fill('Revenue for yesterday')
+    page.locator('#assistantSend').click()
+    status = page.locator('#assistantSystemStatus')
+    expect(status).to_contain_text('Chat request refused (403)')
+    expect(status).not_to_contain_text('unconfirmed')
+    expect(status).not_to_contain_text('Private gateway diagnostic')
+    expect(page.locator('#assistantInput')).to_be_disabled()
+    assert len(writes) == 1 and not turns and not errors
+
+
 @pytest.mark.django_db(transaction=True)
 def test_new_send_inline_evidence_reopen_reload_back_and_widget(workspace_browser):
     page, base, old, turns, errors = workspace_browser
@@ -166,7 +191,8 @@ def test_submitted_new_chat_draft_is_not_restored_as_another_new_chat(workspace_
 
 
 @pytest.mark.django_db(transaction=True)
-def test_browser_navigation_preserves_pending_source_and_draft(workspace_browser, executor, monkeypatch):
+@pytest.mark.parametrize("connection_failure", [False, True])
+def test_browser_navigation_preserves_pending_source_and_draft(workspace_browser, executor, monkeypatch, connection_failure):
     from apps.assistant import source_continuations, source_queries
     from apps.assistant.models import SourceQuery, SourceReadGrant
     from apps.datasources.models import DataSource
@@ -184,6 +210,8 @@ def test_browser_navigation_preserves_pending_source_and_draft(workspace_browser
         if len(calls) == 1:
             yield response([tool(name='query_source', args={
                 'source_id': grant.pk, 'sql': 'SELECT count(*) FROM analytics.sales'})])
+        elif connection_failure:
+            raise ConnectionError('private synthetic detail')
         else:
             yield response([tool(name='submit_answer', args={'mode': 'limitation'})])
     monkeypatch.setattr(llm, '_adapter', lambda provider: adapter)
@@ -203,10 +231,16 @@ def test_browser_navigation_preserves_pending_source_and_draft(workspace_browser
     assert source_queries.process_next(worker_id='browser-navigation-synthetic')
     assert source_continuations.process_next()
     page.go_back()
-    expect(page.locator('.assistant-source-table td').last).to_have_text('42')
+    if connection_failure:
+        expect(page.locator('.assistant-error-banner:visible').first).to_contain_text('connection to the model failed')
+    else:
+        expect(page.locator('.assistant-source-table td').last).to_have_text('42')
     expect(page.locator('#assistantSend')).to_have_text('Send')
     expect(page.locator('#assistantInput')).to_have_value('Draft for later')
     page.reload()
+    if connection_failure:
+        expect(page.locator('.assistant-error-banner:visible').first).to_contain_text('connection to the model failed')
+        expect(page.locator('body')).not_to_contain_text('private synthetic detail')
     expect(page.locator('#assistantInput')).to_have_value('Draft for later')
     expect(page.locator('#assistantMessages .assistant-msg.user')).to_have_count(1)
     assert len(calls) == 2 and executor.execute_query.call_count == 1
@@ -1235,8 +1269,9 @@ def test_incomplete_turn_notice_desktop_mobile_and_followup_clears(workspace_bro
     page.screenshot(path=str(artifacts / 'incomplete-turn-desktop.png'))
     page.set_viewport_size({'width': 390, 'height': 844})
     expect(notice).to_be_visible()
+    # Finish the desktop sidebar's exit transition before measuring the mobile layout.
+    page.screenshot(path=str(artifacts / 'incomplete-turn-mobile.png'), animations='disabled')
     assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
-    page.screenshot(path=str(artifacts / 'incomplete-turn-mobile.png'))
     page.set_viewport_size({'width': 1600, 'height': 900})
 
     # Follow-up reply clears the stale notice cleanly.
@@ -1614,9 +1649,14 @@ def test_report_overlay_persistence_height_minimize_scroll_and_live_refresh(work
     del_icon_box = page.locator(f'#chatHistoryList button[data-chat-delete="{old.pk}"] .assistant-delete-icon').bounding_box()
     assert del_icon_box is not None and del_icon_box['width'] >= 18 and del_icon_box['height'] >= 18
 
-    # 1. Opening chat overlay shows taller container without covering report toolbar, Minimize button, and scrolls to bottom.
+    # 1. The default dock leaves the report toolbar alongside Chat. Check the original floating layout too.
     page.locator('#privateReportChat').click()
     expect(page.locator('[data-assistant-workspace].authoring-overlay-open')).to_have_count(1)
+    dock = page.locator('[data-assistant-mount]').bounding_box()
+    review = page.locator('#publicationReviewOpen').bounding_box()
+    assert review['x'] + review['width'] <= dock['x']
+    page.get_by_role('button', name='Float chat', exact=True).click()
+    expect(page.locator('#privateChatLayout')).to_have_text('Dock chat')
     minimize_btn = page.locator('#privateOverlayClose')
     expect(minimize_btn).to_be_visible()
     expect(minimize_btn).to_contain_text('Minimize')

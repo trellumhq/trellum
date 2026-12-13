@@ -61,6 +61,7 @@ class AssistantTurnLog(models.Model):
     trigger = models.CharField(max_length=16, default="message")
     provider = models.CharField(max_length=32, blank=True, default="")
     model = models.CharField(max_length=120, blank=True, default="")
+    runtime = models.CharField(max_length=16, null=True, blank=True)
     outcome = models.CharField(max_length=16, choices=OUTCOME_CHOICES, default=SUCCEEDED)
     response_mode = models.CharField(max_length=24, blank=True, default="")
     error_code = models.CharField(max_length=32, blank=True, default="")
