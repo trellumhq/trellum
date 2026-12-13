@@ -608,5 +608,5 @@ def csv_rows(org, pks: list[int], chunk_size: int = 1000):
                 csv_cell(",".join(row.tool_names or [])),
                 row.review_rejections,
                 "true" if row.review_limited else "false",
-                _csv_cell(row.runtime or "trellum"),
+                csv_cell(row.runtime or "trellum"),
             ])
