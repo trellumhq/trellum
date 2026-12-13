@@ -6,7 +6,7 @@
 <script src="{% static 'actions.js' %}" defer></script>
 <section class="assistant-workspace" data-assistant-workspace data-org-slug="{{ shell_org.slug }}" data-publication-studio="{{ shell_studio.name }}" data-regeneration-author="{{ regeneration_author|yesno:'1,0' }}" data-assistant-user="{{ user.pk }}" aria-label="Chat workspace">
   <div class="assistant-workspace-main">
-    <header class="assistant-workspace-heading"><div class="assistant-workspace-title"><h1 id="chatViewTitle">Conversation</h1><details class="assistant-privacy"><summary>Private chat</summary><p>Your conversation and temporary or kept drafts are not listed for other studio members. Keep preserves work in this chat. Repository publication and Portal activation are separate reviewed actions. Requests may be processed by the configured provider; operator access and retention policy still apply.</p></details></div><section id="privateWorkDetail" class="assistant-work-detail-bar" aria-label="Selected work details" aria-live="polite" hidden></section><p id="chatAvailability" role="status"></p><p id="chatStatus" role="status">Checking assistant availability…</p></header>
+    <header class="assistant-workspace-heading"><div class="assistant-workspace-title"><h1 id="chatViewTitle">Conversation</h1><span id="workspaceChatRuntime" class="subtle" hidden></span><details class="assistant-privacy"><summary>Private chat</summary><p>Your conversation and temporary or kept drafts are not listed for other studio members. Keep preserves work in this chat. Repository publication and Portal activation are separate reviewed actions. Requests may be processed by the configured provider; operator access and retention policy still apply.</p></details></div><section id="privateWorkDetail" class="assistant-work-detail-bar" aria-label="Selected work details" aria-live="polite" hidden></section><p id="chatAvailability" role="status"></p><p id="chatStatus" role="status">Checking assistant availability…</p></header>
     <div class="assistant-workspace-body">
       <div id="privateReportLoading" class="assistant-report-loading" role="status" aria-live="polite" hidden>
         <div class="assistant-report-loading-card">
@@ -15,7 +15,13 @@
           <button type="button" class="ui-btn ghost" id="privateReportLoadingCancel">Cancel</button>
         </div>
       </div>
-      <div data-assistant-mount><div class="assistant-overlay-heading" hidden><strong>Authoring chat</strong><button type="button" class="ui-btn ghost assistant-overlay-minimize" id="privateOverlayClose" aria-label="Minimize chat" title="Minimize chat (Esc)"><svg class="assistant-tree-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M5 10h10"/></svg><span>Minimize</span></button></div></div>
+      <div data-assistant-mount>
+        <div class="assistant-overlay-heading" hidden>
+          <strong>Authoring chat</strong>
+          <button type="button" class="ui-btn ghost" id="privateChatLayout" aria-pressed="true" title="Switch between a docked and floating chat">Dock chat</button>
+          <button type="button" class="ui-btn ghost assistant-overlay-minimize" id="privateOverlayClose" aria-label="Minimize chat" title="Minimize chat (Esc)"><svg class="assistant-tree-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M5 10h10"/></svg><span>Minimize</span></button>
+        </div>
+      </div>
       <section id="privateAnalysisPane" class="assistant-analysis-pane" aria-label="Analysis" hidden>
         <div class="assistant-analysis-toolbar" role="toolbar" aria-label="Analysis actions">
           <button type="button" class="ui-btn ghost" id="privateAnalysisBack">← Back to chat</button>
@@ -29,6 +35,10 @@
         <div id="privateReportTabs" role="tablist" aria-label="Open reports"></div>
         <div class="assistant-report-toolbar">
           <span id="privateReportVersion"></span>
+          <div class="assistant-versions" id="privateReportVersions" role="group" aria-label="Compare report versions" hidden>
+            <button type="button" class="ui-btn ghost" id="privateReportPrevious" hidden></button>
+            <button type="button" class="ui-btn ghost" id="privateReportNext" hidden></button>
+          </div>
           <button type="button" class="ui-btn primary" id="privateReportKeep" hidden>Keep this version</button>
           <button type="button" class="ui-btn primary" id="privateReportPrepare" hidden>Prepare preview</button>
           <button type="button" class="ui-btn ghost" id="privateReportCancel" hidden>Cancel preparation</button>

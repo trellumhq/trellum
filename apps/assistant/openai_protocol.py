@@ -50,7 +50,14 @@ def catalog_entry(config, model):
         if unsupported_model(model, api):
             return None
         checks = config.connection_check or {}
-        tested = checks.get("revision") == config.config_revision and bool(checks.get("checks", {}).get("chat", {}).get("ok")) and model == config.model
-        return {"id": model, "label": f"{model} · {api} · {'chat tested on saved connection' if tested else 'not tested'}",
+        if config.workspace_runtime == "opencode":
+            from .opencode_qualification import opencode_ready
+            tested = model == config.model and opencode_ready(config)[0]
+            verified = "OpenCode tested on saved connection"
+        else:
+            tested = (model == config.model and checks.get("revision") == config.config_revision
+                      and bool(checks.get("checks", {}).get("chat", {}).get("ok")))
+            verified = "chat tested on saved connection"
+        return {"id": model, "label": f"{model} · {api} · {verified if tested else 'not tested'}",
                 "protocol": api, "tested": tested}
     return {"id": model, "label": model}

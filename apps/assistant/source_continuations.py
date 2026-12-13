@@ -15,6 +15,27 @@ UNCONFIRMED = "The explanation outcome is unconfirmed. It cannot be safely repea
 UNAVAILABLE = "The source reply could not continue. Check your access and AI settings."
 
 
+def reply_failure(code, provider_kind):
+    """Only fixed messages may outlive the worker, even for an administrator."""
+    if code == "provider":
+        cause = {
+            "connection": "The connection to the model failed after the data source step.",
+            "protocol": "The model returned an incomplete or invalid reply after the data source step.",
+            "tool_arguments": "The model omitted required information after the data source step.",
+            "authentication": "The model provider rejected the connection credentials.",
+            "quota": "The model provider reported an account usage limit.",
+            "rate_limit": "The model provider limited requests after the data source step.",
+            "unsupported": "The model provider could not accept the follow-up request.",
+        }.get(provider_kind)
+    else:
+        cause = {
+            "cut_off": "The model reply was cut off after the data source step.",
+            "deadline": "The time limit expired after the data source step.",
+            "metering": "The model provider did not report the usage required for this request.",
+        }.get(code)
+    return f"{cause} {UNCONFIRMED}" if cause else UNCONFIRMED
+
+
 def arm(session, query_id, provider_identity):
     """Called under the same lock and transaction as the pause checkpoint."""
     pending = session.state.get("_source_pending") or {}
@@ -28,7 +49,7 @@ def arm(session, query_id, provider_identity):
 
 
 @transaction.atomic
-def consume(session, *, actor, studio, query_id, provider_identity):
+def consume(session, *, actor, studio, query_id, provider_identity, runtime="trellum"):
     """Commit consumption under the generation claim before contacting a provider."""
     from .source_tools import resume
 
@@ -36,7 +57,14 @@ def consume(session, *, actor, studio, query_id, provider_identity):
     turns.check(session)
     pending = session.state.get("_source_pending") or {}
     if not pending.get("server_owned"):
-        return resume(session, actor=actor, studio=studio, query_id=query_id)
+        # Older client-owned reads predate runtime selection and used Trellum.
+        original = session.state.get("_source_provider_identity")
+        if (original is None and runtime != "trellum") or (original is not None and original != provider_identity):
+            raise PermissionDenied
+        ready = resume(session, actor=actor, studio=studio, query_id=query_id)
+        if ready:
+            session.state.pop("_source_provider_identity", None)
+        return ready
     job = SourceQuery.objects.only("state", "message", "finished_at", "cancel_requested", "chat_resume_at").get(
         pk=query_id, session=session, user=actor, studio=studio, org_id=studio.org_id,
     )

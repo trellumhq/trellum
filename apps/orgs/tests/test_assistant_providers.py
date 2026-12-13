@@ -226,6 +226,8 @@ def test_previous_release_insert_survives_current_schema(org, login, org_admin, 
     assert all(getattr(cfg, name) is None for name in
                ("auth_mode", "cloud_config", "cloud_credentials", "config_revision", "connection_check"))
     runtime = LLMConfig.from_config(cfg)
+    assert cfg.workspace_runtime is None
+    assert cfg.effective_workspace_runtime == runtime.workspace_runtime == "trellum"
     assert runtime.auth_mode == mode
     assert runtime.api_key == (key or GATEWAY_PLACEHOLDER_KEY)
     assert runtime.cloud_config == runtime.cloud_credentials == runtime.connection_check == {}

@@ -522,3 +522,44 @@ def test_stream_turn_litellm_quirk_recovery_end_to_end(monkeypatch):
     assert "GOP3 revenue was 100\\.00 then 150\\.50." in rendered(events)
     assert any(e.get("type") == "done" and len(e.get("charts") or []) == 1 for e in events)
 
+
+
+def test_ordinary_clarification_needs_a_question_without_field_tags():
+    text_question = "Should revenue use booked sales or collected payments?"
+    structured_question = {
+        "id": "revenue_definition",
+        "question": text_question,
+        "options": [{"label": "Booked sales"}, {"label": "Collected payments"}],
+    }
+    for payload in ({"text": text_question}, {"questions": [structured_question]}):
+        state = state_for(_line_evidence())
+        text, feedback = review.submit({"mode": "clarification", **payload}, state, Box())
+        assert feedback is None
+        assert text.endswith(text_question)
+        assert review.done_event(state)["clarification"] == {
+            "fields": [], "questions": payload.get("questions", []),
+        }
+
+    text, feedback = review.submit({"mode": "clarification"}, state_for(_line_evidence()), Box())
+    assert text is None and "specific clarification question" in feedback
+
+
+@pytest.mark.parametrize("text", [
+    "I couldn't verify which revenue definition the source uses.",
+    "The gross revenue definition could not be independently verified from the available metadata.",
+    "The refund treatment couldn’t be verified with the available source.",
+])
+def test_limitation_can_express_inability_to_verify(text):
+    rendered, feedback = review.submit(
+        {"mode": "limitation", "text": text}, state_for(_line_evidence()), Box(),
+    )
+    assert feedback is None and rendered == text
+
+
+def test_limitation_still_rejects_positive_assurance_after_negation():
+    text, feedback = review.submit(
+        {"mode": "limitation", "text": "Refund treatment could not be verified, but the result is certified."},
+        state_for(_line_evidence()), Box(),
+    )
+    assert text is None and "cannot assert verification or approval" in feedback
+    assert "State what you could not verify" in feedback

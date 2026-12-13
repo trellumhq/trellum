@@ -55,6 +55,32 @@ verification-on behavior. Keep your existing environment file when upgrading.
 Before sharing an instance with unrelated organizations, follow the
 [domain verification steps](/docs/latest/portal/single-sign-on/#turning-verification-back-on).
 
+### OpenCode for workspace Chat
+
+The portal image includes the pinned OpenCode engine and Node.js. Deploy the same
+portal build for web and worker processes and run the release migrations as part
+of the usual upgrade. A worker runs the organization's model compatibility check
+and resumes approved source reads.
+
+For a source installation, use Node.js 24 or later and run
+`npm ci --prefix runtime/opencode --omit=dev --ignore-scripts` from the
+repository checkout used by each web and worker process. Keep Node.js on the
+service's executable path. The portal starts a time-limited child process when
+an OpenCode workspace turn runs and closes it when the turn ends or pauses.
+Each turn uses the organization's saved endpoint and credentials and receives
+only the Trellum tools offered to that actor. The worker rechecks authority
+before resuming a saved conversation.
+
+An organization admin can select OpenCode under **AI settings → Workspace Chat**.
+The first enablement form offers to run a two-request tool check and switch
+to OpenCode on success. Existing runtime choices are preserved. Model hints
+come from an offline catalog shipped with the portal. The model check contacts
+the saved provider and may use billable tokens. After an
+engine upgrade, use **Test connection** on an active OpenCode configuration
+to verify its model against the new build. Private report execution and
+rendering require their own isolated workers for either runtime. Enabling
+OpenCode grants no shell, file system, repository or plugin tools to Chat.
+
 ### AI workload identities
 
 Organization AI settings normally use encrypted organization credentials.

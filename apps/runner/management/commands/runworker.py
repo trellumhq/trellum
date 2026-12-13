@@ -256,6 +256,9 @@ class Command(BaseCommand):
             from apps.assistant.regeneration import start_for_worker as start_regeneration
             regeneration_thread = start_regeneration(is_runner=is_runner, pools=settings.TRELLUM_RUNNER_POOLS)
 
+        from apps.orgs.workspace_runtime import start_for_worker as start_runtime_checks
+        runtime_thread = start_runtime_checks(is_runner=is_runner) if not opts["once"] else None
+
         last_reap = time.time()  # _recover_stale_runs already ran above
         try:
             while not shutdown.is_set():
@@ -293,6 +296,8 @@ class Command(BaseCommand):
                     break
                 time.sleep(1)
         finally:
+            if runtime_thread is not None:
+                runtime_thread.stop()
             if regeneration_thread is not None:
                 regeneration_thread.stop()
             if publication_thread is not None:

@@ -377,6 +377,18 @@ TRELLUM_SANDBOX_PROJECT_RW = env.bool("TRELLUM_SANDBOX_PROJECT_RW", default=Fals
 # CPU allowance per sandboxed build (fractional cores).
 TRELLUM_SANDBOX_CPUS = env.float("TRELLUM_SANDBOX_CPUS", default=1.0)
 
+# Private Chat report and analysis execution (opt-in; disabled by default).
+# When enabled with backend="docker", the worker runs private revisions in
+# throwaway network=none sibling containers from TRELLUM_PRIVATE_ANALYSIS_IMAGE.
+TRELLUM_ANALYSIS_ENABLED = env.bool("TRELLUM_ANALYSIS_ENABLED", default=False)
+TRELLUM_ANALYSIS_BACKEND = env("TRELLUM_ANALYSIS_BACKEND", default="")
+TRELLUM_PRIVATE_ANALYSIS_IMAGE = env("TRELLUM_PRIVATE_ANALYSIS_IMAGE", default="")
+TRELLUM_PRIVATE_ANALYSIS_MEMORY_MB = env.int("TRELLUM_PRIVATE_ANALYSIS_MEMORY_MB", default=512)
+TRELLUM_PRIVATE_ANALYSIS_CPUS = env.float("TRELLUM_PRIVATE_ANALYSIS_CPUS", default=1.0)
+TRELLUM_PRIVATE_ANALYSIS_TIMEOUT_S = env.int("TRELLUM_PRIVATE_ANALYSIS_TIMEOUT_S", default=60)
+TRELLUM_PRIVATE_ANALYSIS_PIDS_LIMIT = env.int("TRELLUM_PRIVATE_ANALYSIS_PIDS_LIMIT", default=64)
+TRELLUM_PRIVATE_ANALYSIS_DEPLOYMENT_ID = env("TRELLUM_PRIVATE_ANALYSIS_DEPLOYMENT_ID", default="local-docker-sandbox")
+
 # How long an operator may act as another user before the session ends itself.
 TRELLUM_IMPERSONATION_MINUTES = env.int("TRELLUM_IMPERSONATION_MINUTES", default=30)
 

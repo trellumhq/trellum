@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import selectors
 import signal
+import socket
 import subprocess
 import sys
 import sysconfig
@@ -166,18 +167,217 @@ def _command(installed):
             '/runtime/bin/python', '-I', '-B', '-m', 'trellum.preview.worker']
 
 
-def render(payload, installed, *, alive, supervision=None, max_input=MAX_INPUT, max_output=MAX_OUTPUT):
-    """Bound all pipes while checking cancellation; kill and reap before return.
+def _parse_result(out):
+    result = json.loads(out)
+    if type(result) is not dict or result.get('protocol') != 1:
+        raise ValueError('Protocol')
+    if 'error' in result:
+        messages = {'unsupported-content': 'This report uses unsupported native preview content.',
+                    'unsupported-version': 'This report needs a supported preview format.',
+                    'invalid-preview': 'This report does not match the native preview format.',
+                    'resource-limit': 'This report exceeds native preview limits.'}
+        raise PreviewUnavailable(messages.get(result['error'], 'Preview preparation failed.'))
+    if set(result) != {'protocol', 'title', 'html', 'runtime', 'source_url', 'licence', 'licence_text'}:
+        raise ValueError('Protocol')
+    if any(type(result[k]) is not str for k in ('title', 'html', 'runtime', 'source_url', 'licence', 'licence_text')):
+        raise ValueError('Protocol')
+    if len(result['title']) > 512 or len(result['runtime']) > 64 or len(result['source_url']) > 2048:
+        raise ValueError('Protocol')
+    if result['licence'] != 'AGPL-3.0-only' or len(result['licence_text']) > 50000:
+        raise ValueError('Protocol')
+    return result
 
-    The process group and private PID namespace die together. Capacity belongs
-    to the caller until this finally block has reaped the supervisor, regardless
-    of lease expiry, permission loss or erasure. stderr is never disclosed.
+
+def _docker_sibling_available(installed):
+    return bool(installed is not None and installed.prefix == PREFIX and os.path.exists('/var/run/docker.sock'))
+
+
+def _render_docker(payload, installed, *, alive, supervision, effective_output):
+    """Confined throwaway sibling container fallback when bwrap userns is blocked.
+
+    Runs the exact verified worker image digest under default Docker seccomp and
+    AppArmor with network=none, read-only rootfs, masked /app, no mounted
+    volumes, no capabilities, clean env, and bounded pipes/deadline.
     """
-    effective_input = min(int(max_input), MAX_INPUT)
-    effective_output = min(int(max_output), MAX_OUTPUT)
-    if type(payload) is not bytes or len(payload) > effective_input:
-        raise PreviewUnavailable('The preview input exceeds its limit.')
-    supervision = supervision if supervision is not None else Supervision()
+    try:
+        import docker
+        from docker.errors import DockerException, NotFound
+    except ImportError:
+        raise NamespaceCreationDenied('The trusted preview renderer is unavailable.') from None
+    try:
+        client = docker.from_env(timeout=15)
+        me = client.containers.get(socket.gethostname())
+        image_id = str(getattr(me.image, 'id', '') or '')
+        if not image_id.startswith('sha256:'):
+            raise NamespaceCreationDenied('The trusted preview renderer is unavailable.')
+    except NamespaceCreationDenied:
+        raise
+    except Exception:
+        raise NamespaceCreationDenied('The trusted preview renderer is unavailable.') from None
+
+    tmpfs = {
+        '/tmp': 'rw,noexec,nosuid,size=32m',
+        '/app': 'ro,noexec,nosuid,size=1m',
+    }
+    stdlib_site = sysconfig.get_path('stdlib') + '/site-packages'
+    if Path(stdlib_site).exists():
+        tmpfs[stdlib_site] = 'ro,noexec,nosuid,size=1m'
+
+    entrypoint = [
+        '/usr/bin/prlimit', '--as=1610612736', '--cpu=20', '--nproc=4096',
+        '--nofile=64', '--fsize=0', '--core=0', '--',
+        str(PREFIX / 'bin/python'), '-I', '-B', '-m', 'trellum.preview.worker',
+    ]
+    container = None
+    sock = None
+    termination_lock = threading.Lock()
+    removed = False
+
+    def terminate():
+        nonlocal removed
+        with termination_lock:
+            if container is None or removed:
+                supervision.may_be_running = False
+                return
+            try:
+                container.remove(force=True)
+                removed = True
+                supervision.may_be_running = False
+            except NotFound:
+                removed = True
+                supervision.may_be_running = False
+            except Exception:
+                # Retain conservative reservation if daemon cannot confirm stop.
+                pass
+
+    watchdog = threading.Timer(TIMEOUT, terminate)
+    watchdog.daemon = True
+    try:
+        container = client.containers.create(
+            image=image_id,
+            entrypoint=entrypoint,
+            stdin_open=True,
+            tty=False,
+            network_mode='none',
+            read_only=True,
+            tmpfs=tmpfs,
+            cap_drop=['ALL'],
+            security_opt=['no-new-privileges:true'],
+            user='10001:10001',
+            mem_limit='1536m',
+            nano_cpus=1_000_000_000,
+            pids_limit=64,
+            working_dir='/tmp',
+            environment={
+                'PATH': '/usr/bin:/bin',
+                'LC_ALL': 'C.UTF-8',
+                'PWD': '/tmp',
+                'OPENBLAS_NUM_THREADS': '1',
+                'OMP_NUM_THREADS': '1',
+            },
+            labels={'trellum.private-preview': '1'},
+        )
+    except (DockerException, OSError):
+        supervision.may_be_running = False
+        raise PreviewUnavailable('The trusted preview renderer is unavailable.') from None
+
+    out, err, buf = bytearray(), bytearray(), bytearray()
+    position = 0
+    write_closed = False
+    supervision.may_be_running = True
+    try:
+        sock = container.attach_socket(params={'stdin': 1, 'stdout': 1, 'stderr': 1, 'stream': 1})
+        raw = getattr(sock, '_sock', sock)
+        container.start()
+        watchdog.start()
+        deadline, check_at = time.monotonic() + TIMEOUT, 0
+        raw.setblocking(False)
+        with selectors.DefaultSelector() as selector:
+            events = selectors.EVENT_READ | (selectors.EVENT_WRITE if payload else 0)
+            if not payload:
+                try:
+                    raw.shutdown(socket.SHUT_WR)
+                except OSError:
+                    pass
+                write_closed = True
+            selector.register(raw, events)
+            while selector.get_map():
+                now = time.monotonic()
+                if now >= deadline:
+                    raise PreviewUnavailable('Preview preparation exceeded its time limit.')
+                if now >= check_at:
+                    if not alive():
+                        raise PreviewUnavailable('Preview preparation was cancelled.')
+                    check_at = now + .25
+                for _, event in selector.select(min(.1, deadline - now)):
+                    if event & selectors.EVENT_WRITE and not write_closed:
+                        try:
+                            sent = raw.send(payload[position:position + 65536])
+                            position += sent
+                        except BlockingIOError:
+                            pass
+                        except (BrokenPipeError, ConnectionResetError, OSError):
+                            position = len(payload)
+                        if position >= len(payload):
+                            try:
+                                raw.shutdown(socket.SHUT_WR)
+                            except OSError:
+                                pass
+                            write_closed = True
+                            selector.modify(raw, selectors.EVENT_READ)
+                    if event & selectors.EVENT_READ:
+                        try:
+                            chunk = raw.recv(65536)
+                        except BlockingIOError:
+                            continue
+                        except (ConnectionResetError, OSError):
+                            chunk = b''
+                        if not chunk:
+                            selector.unregister(raw)
+                            break
+                        buf.extend(chunk)
+                        while len(buf) >= 8:
+                            stype = buf[0]
+                            size = int.from_bytes(buf[4:8], 'big')
+                            if size > max(effective_output, MAX_STDERR):
+                                raise PreviewUnavailable('Preview preparation exceeded its output limit.')
+                            if len(buf) < 8 + size:
+                                break
+                            frame = bytes(buf[8:8 + size])
+                            del buf[:8 + size]
+                            if stype == 1:
+                                if len(out) + len(frame) > effective_output:
+                                    raise PreviewUnavailable('Preview preparation exceeded its output limit.')
+                                out.extend(frame)
+                            elif stype == 2:
+                                if len(err) + len(frame) > MAX_STDERR:
+                                    raise PreviewUnavailable('Preview preparation exceeded its output limit.')
+                                err.extend(frame)
+        wait_timeout = max(.1, deadline - time.monotonic())
+        status = container.wait(timeout=wait_timeout)
+        exit_code = status.get('StatusCode') if isinstance(status, dict) else None
+        if exit_code != 0:
+            raise PreviewUnavailable('The trusted preview renderer is unavailable.')
+        return _parse_result(out)
+    except (ValueError, OSError, DockerException) as exc:
+        if isinstance(exc, PreviewUnavailable):
+            raise
+        raise PreviewUnavailable('Preview preparation failed.') from None
+    finally:
+        watchdog.cancel()
+        if sock is not None:
+            try:
+                sock.close()
+            except Exception:
+                pass
+        try:
+            terminate()
+        finally:
+            if watchdog.ident is not None:
+                watchdog.join(timeout=1)
+
+
+def _render_bwrap(payload, installed, *, alive, supervision, effective_output):
     termination_lock = threading.Lock()
     def terminate():
         with termination_lock:
@@ -258,24 +458,7 @@ def render(payload, installed, *, alive, supervision=None, max_input=MAX_INPUT, 
                 if err.startswith(b'bwrap: No permissions to create a new namespace,'):
                     raise NamespaceCreationDenied('The trusted preview renderer is unavailable.')
                 raise PreviewUnavailable('The trusted preview renderer is unavailable.')
-        result = json.loads(out)
-        if type(result) is not dict or result.get('protocol') != 1:
-            raise ValueError('Protocol')
-        if 'error' in result:
-            messages = {'unsupported-content': 'This report uses unsupported native preview content.',
-                        'unsupported-version': 'This report needs a supported preview format.',
-                        'invalid-preview': 'This report does not match the native preview format.',
-                        'resource-limit': 'This report exceeds native preview limits.'}
-            raise PreviewUnavailable(messages.get(result['error'], 'Preview preparation failed.'))
-        if set(result) != {'protocol', 'title', 'html', 'runtime', 'source_url', 'licence', 'licence_text'}:
-            raise ValueError('Protocol')
-        if any(type(result[k]) is not str for k in ('title', 'html', 'runtime', 'source_url', 'licence', 'licence_text')):
-            raise ValueError('Protocol')
-        if len(result['title']) > 512 or len(result['runtime']) > 64 or len(result['source_url']) > 2048:
-            raise ValueError('Protocol')
-        if result['licence'] != 'AGPL-3.0-only' or len(result['licence_text']) > 50000:
-            raise ValueError('Protocol')
-        return result
+        return _parse_result(out)
     except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
         if isinstance(exc, PreviewUnavailable):
             raise
@@ -289,3 +472,27 @@ def render(payload, installed, *, alive, supervision=None, max_input=MAX_INPUT, 
                 watchdog.join(timeout=1)
             for pipe in (process.stdin, process.stdout, process.stderr):
                 pipe.close()
+
+
+def render(payload, installed, *, alive, supervision=None, max_input=MAX_INPUT, max_output=MAX_OUTPUT):
+    """Bound all pipes while checking cancellation; kill and reap before return.
+
+    The process group and private PID namespace die together. Capacity belongs
+    to the caller until this finally block has reaped the supervisor, regardless
+    of lease expiry, permission loss or erasure. stderr is never disclosed.
+    """
+    effective_input = min(int(max_input), MAX_INPUT)
+    effective_output = min(int(max_output), MAX_OUTPUT)
+    if type(payload) is not bytes or len(payload) > effective_input:
+        raise PreviewUnavailable('The preview input exceeds its limit.')
+    supervision = supervision if supervision is not None else Supervision()
+    try:
+        return _render_bwrap(
+            payload, installed, alive=alive, supervision=supervision, effective_output=effective_output,
+        )
+    except NamespaceCreationDenied:
+        if _docker_sibling_available(installed):
+            return _render_docker(
+                payload, installed, alive=alive, supervision=supervision, effective_output=effective_output,
+            )
+        raise

@@ -87,6 +87,26 @@
     <script src="{% static 'chat-retention.js' %}" defer></script>
   </section>
 
+  <section class="ui-form-section" aria-labelledby="workspace-runtime-title">
+    <h2 id="workspace-runtime-title">Workspace Chat</h2>
+    <form id="workspaceRuntimeForm" method="post" data-settings-form data-settings-save
+          data-status-url="?section=workspace-runtime" data-active="{{ runtime_state.active }}"
+          data-pending="{{ runtime_state.pending|yesno:'true,false' }}" data-message="{{ runtime_state.message }}">
+      {% csrf_token %}<input type="hidden" name="section" value="workspace-runtime">
+      {{ runtime_form.runtime_revision }}{{ runtime_form.switch_token }}
+      <div class="ui-field">
+        <label for="{{ runtime_form.workspace_runtime.id_for_label }}">Chat runtime</label>
+        {{ runtime_form.workspace_runtime }}
+        <div id="workspaceRuntimeSetup"{% if cfg %} hidden{% endif %}>
+          <span class="ui-help">Save a provider connection before choosing a runtime.</span>
+        </div>
+        <span class="ui-help">If the selected runtime needs a model check, Chat stays on its current runtime until the check passes. OpenCode uses up to two model requests and Trellum up to three. These can use provider credits.</span>
+      </div>
+      <p class="ui-help" id="workspaceRuntimeActive" aria-live="polite">Active runtime · {% if runtime_state.active == "opencode" %}OpenCode{% else %}Trellum{% endif %}</p>
+      <span data-settings-dirty-status class="settings-form-status" role="status">{{ runtime_state.message }}</span>
+    </form>
+  </section>
+
   <form id="orgAssistantForm" method="post" data-settings-form data-settings-save
         data-test-url="{% url 'org-assistant-test' org.slug %}"
         data-models-url="{% url 'org-assistant-models' org.slug %}"
@@ -94,6 +114,10 @@
     {% csrf_token %}{{ form.config_revision }}
     {{ form.non_field_errors }}
     <label class="ui-check-row">{{ form.enabled }} Enable AI for chats, alerts and report builds in this organization</label>
+    <div id="assistant-initial-runtime"{% if not show_initial_runtime %} hidden{% endif %}>
+      <label class="ui-check-row">{{ form.prefer_opencode }} Check OpenCode and use it for workspace Chat when enabled</label>
+      <span class="ui-help">Enabling AI with this option makes two short model requests that may use credits. Trellum stays active until the check passes.</span>
+    </div>
 
     <section class="ui-form-section" aria-labelledby="assistant-provider-title">
     <h2 id="assistant-provider-title">Provider and connection</h2>
@@ -143,6 +167,12 @@
     <span class="helptext">For a new provider, save its connection with AI disabled, discover or enter a model, then enable AI and test the connection.</span>
     <span class="helptext" role="status" id="assistant-model-status">Discovery lists accessible IDs, not compatibility. Test the selected model and API with your saved connection.</span>
     <span class="helptext">{{ form.model.help_text }}</span>
+    <p class="ui-help" id="assistant-model-info" aria-live="polite"></p>
+    <div class="ui-field">
+      <label for="{{ form.opencode_effort.id_for_label }}">OpenCode reasoning effort</label>
+      {{ form.opencode_effort }}{{ form.opencode_effort.errors }}
+      <span class="ui-help">Applies only to workspace Chat with OpenCode. Higher effort may use more time and credits. Saving a change while OpenCode is active runs its tool check again.</span>
+    </div>
     {# Shown only when the model name looks like the other vendor's; the server says the same after a save. #}
     <span class="helptext" id="model-hint"
           data-openai="This model looks like an Anthropic model, but the provider is OpenAI."
@@ -196,6 +226,7 @@
     </div>
   </form>
 {{ provider_presets|json_script:"assistant-provider-presets" }}
+{{ model_hints|json_script:"assistant-model-hints" }}
 {{ saved_connection|json_script:"assistant-saved-connection" }}
 <script src="{% static 'assistant-settings.js' %}" defer></script>
 </div>

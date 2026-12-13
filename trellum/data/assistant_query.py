@@ -467,8 +467,10 @@ def execute_query(conn_info: dict, sql: str, relations: list[str], *, timeout_se
                      max_rows=max_rows, max_bytes=max_bytes, cancelled=cancelled, on_started=on_started)
 
 
-def describe_source(conn_info: dict, relations: list[str], **kwargs) -> dict:
+def describe_source(conn_info: dict, relations: list[str], *, search=None, **kwargs) -> dict:
     """Read permitted table and column metadata through the same bounded executor."""
+    if search is not None:
+        raise QueryRejected('Catalog search is available only for Vertica source descriptions.')
     if _is_wildcard(relations):
         return _dispatch(conn_info, _wildcard_metadata_query(), None, metadata=True, **kwargs)
     allowed = _relations(relations)

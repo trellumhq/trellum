@@ -65,7 +65,21 @@ def test_tree_two_reports_overlay_queue_keep_and_back(author_workspace_browser, 
     page.wait_for_function("Object.keys(sessionStorage).some(k => k.startsWith('trellum-report-view:'))")
     page.locator('#privateReportChat').click()
     expect(page.locator('#assistantInput')).to_have_value('A conversation draft to preserve')
+    chat = page.locator('[data-assistant-mount]')
+    layout = page.locator('#privateChatLayout')
+    expect(layout).to_have_text('Float chat')
+    pane = page.locator('#privateReportPane').bounding_box()
+    assert pane['x'] + pane['width'] <= chat.bounding_box()['x']
+    send = page.locator('#assistantSend').bounding_box()
+    assert send['y'] + send['height'] <= page.viewport_size['height']
+    capture(page, 'report-docked-desktop.png')
+    layout.click()
+    expect(layout).to_have_text('Dock chat')
+    pane = page.locator('#privateReportPane').bounding_box()
+    assert pane['x'] + pane['width'] > chat.bounding_box()['x']
     capture(page, 'report-overlay-desktop.png')
+    layout.click()
+    expect(page.locator('#assistantInput')).to_have_value('A conversation draft to preserve')
     page.locator('#privateOverlayClose').click()
     page.locator('#privateReportSelect').click()
     with page.expect_response(lambda r: '/assistant/context?' in r.url) as resolved:
@@ -107,6 +121,73 @@ def test_tree_two_reports_overlay_queue_keep_and_back(author_workspace_browser, 
     expect(page.locator('#assistantInput')).to_have_value('Synthetic revenue preview · Total: Explain this total')
     assert page.locator('#privateReportFrame iframe').get_attribute('sandbox') == 'allow-scripts'
     assert errors == [] and turns == []
+
+
+@pytest.mark.django_db(transaction=True)
+def test_draft_report_links_answer_preserves_text_and_waits_for_send(
+        author_workspace_browser, assistant_config, monkeypatch):
+    from apps.assistant import private_runtime
+    page, base, old, turns, errors = author_workspace_browser
+    monkeypatch.setattr(private_runtime, 'get_runtime', lambda: object())
+    type(assistant_config).objects.filter(pk=assistant_config.pk).update(actions_enabled=True)
+    old.state['transcript'].extend([
+        {'role': 'user', 'content': 'Revenue by day'},
+        {'role': 'assistant', 'content': 'Results\n\n| Day | Gross |\n| --- | --- |\n| Friday | 100 |'},
+    ])
+    old.save(update_fields=['state'])
+    page.goto(base + f'/chat?conversation={old.pk}')
+    button = page.locator('.assistant-draft-report')
+    expect(button).to_be_visible()
+    field = page.locator('#assistantInput')
+    field.fill('Break it out by region.')
+    button.click()
+    button.click()
+    assert field.input_value().count('Build a new private report') == 1
+    assert field.input_value().endswith('Break it out by region.')
+    expect(page.locator('#assistantReplyExcerpt')).to_contain_text('Results')
+    assert not errors and not turns
+    capture(page, 'draft-from-table.png')
+    type(assistant_config).objects.filter(pk=assistant_config.pk).update(actions_enabled=False)
+    page.reload()
+    expect(page.locator('#assistantInput')).to_be_enabled()
+    expect(button).to_be_hidden()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_previous_next_versions_preserve_kept_preview_and_pin_url(author_workspace_browser, fast_renderer):
+    from apps.assistant import work
+    from apps.assistant.tests.private_preview_fixtures import synthetic_candidate
+    page, base, old, turns, errors = author_workspace_browser
+    ctx = {'studio': old.studio, 'actor': old.user, 'session': old}
+    one = synthetic_candidate(ctx, title='Baseline')
+    first = previews.admit(one[2], idempotency_key='baseline', **ctx)
+    assert previews.run_once()
+    previews.keep(first.pk, **ctx)
+    revision = work.append_revision(one[0], parent_revision=one[1],
+        files=[{'path': 'report.py', 'content': '# changed'}], **ctx)
+    two = synthetic_candidate(ctx, revision=revision, title='Edited')
+    previews.admit(two[2], idempotency_key='changed', **ctx)
+    assert previews.run_once()
+    page.goto(base + f'/chat?conversation={old.pk}')
+    choose(page, two)
+    frame = page.locator('#privateReportFrame iframe')
+    expect(frame).to_have_attribute('title', re.compile('Edited'))
+    previous = page.locator('#privateReportPrevious')
+    expect(previous).to_contain_text('Previous v1')
+    previous.click()
+    expect(frame).to_have_attribute('title', re.compile('Baseline'))
+    expect(page.locator('#privateReportKeep')).to_have_text('Kept this version')
+    assert 'preparation=' + str(first.pk) in page.url
+    page.reload()
+    expect(frame).to_have_attribute('title', re.compile('Baseline'))
+    next_button = page.locator('#privateReportNext')
+    expect(next_button).to_contain_text('Next v2')
+    next_button.click()
+    expect(frame).to_have_attribute('title', re.compile('Edited'))
+    expect(page.locator('#privateReportKeep')).to_have_text('Keep this version')
+    assert 'preparation=' not in page.url
+    assert not errors and not turns
+    capture(page, 'report-versions.png')
 
 
 @pytest.mark.django_db(transaction=True)

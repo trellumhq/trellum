@@ -23,6 +23,24 @@
         var workQueued = false, reconcileUntil = 0, failureUntil = 0, postDiscardCheck = false;
         var restored = false, selectionTarget = null, queue = [], overlayPreferredWork = null, overlayDismissedForTurn = false;
         var selectButton = byId('privateReportSelect');
+        var versions = byId('privateReportVersions'), layout = byId('privateChatLayout');
+        var docked = true;
+        try { docked = localStorage.getItem('trellum-authoring-layout') !== 'float'; } catch (e) {}
+        function layoutChat() {
+            root.classList.toggle('authoring-docked', docked);
+            layout.setAttribute('aria-pressed', String(docked));
+            layout.textContent = docked ? 'Float chat' : 'Dock chat';
+        }
+        if (layout) {
+            layoutChat();
+            layout.addEventListener('click', function () {
+                var messages = byId('assistantMessages');
+                var atEnd = messages && messages.scrollHeight - messages.clientHeight - messages.scrollTop <= 2;
+                docked = !docked; layoutChat();
+                if (atEnd && assistant.scrollToBottom) assistant.scrollToBottom();
+                try { localStorage.setItem('trellum-authoring-layout', docked ? 'dock' : 'float'); } catch (e) {}
+            });
+        }
         var sendQueueButton = byId('privateReportSend');
         var queuePane = byId('privateQueue');
         var opening = null, renderTimer = null, body = root.querySelector('.assistant-workspace-body');
@@ -297,6 +315,7 @@
         });
         function prefix() { return base + '/sessions/' + conversation; }
         function resetFrameChrome() {
+            if (versions) versions.hidden = true;
             selectButton.disabled = true; selectButton.setAttribute('aria-pressed', 'false'); selectionTarget = null;
             displayed = null; keep.hidden = true; licence.hidden = true; source.removeAttribute('href');
             byId('privateReportLicenceText').textContent = '';
@@ -396,6 +415,33 @@
             var entry = selection(); if (entry) publication.open(entry.row);
         });
         function selection() { return active && open.get(active); }
+        function paintVersions() {
+            if (!versions) return;
+            var entry = selection(), buttons = 0;
+            var latest = entry && entry.row;
+            versions.hidden = true;
+            if (!displayed || !latest || isDocWork(latest)) return;
+            ['previous', 'next'].forEach(function (direction) {
+                var previous = direction === 'previous';
+                var button = byId(previous ? 'privateReportPrevious' : 'privateReportNext');
+                var target = displayed.versions[direction];
+                // A new build may finish while an exact or kept preview stays open.
+                if (!target && !previous && latest.preparation && latest.preview_number > entry.number
+                    && latest.preparation !== displayed.preparation && !latest.preview_expired_at) {
+                    target = {preparation: latest.preparation, number: latest.preview_number};
+                }
+                button.hidden = !target;
+                if (!target) { button.onclick = null; return; }
+                ++buttons;
+                button.textContent = previous ? '← Previous v' + target.number : 'Next v' + target.number + ' →';
+                button.onclick = function () {
+                    if (writing || opening || !displayed || selection() !== entry || publication.isOpen()) return;
+                    var isLatest = target.preparation === latest.preparation && target.number === latest.latest_number;
+                    reopen(latest, false, false, isLatest ? null : target.preparation);
+                };
+            });
+            versions.hidden = !buttons;
+        }
         function paintTabs() {
             tabs.replaceChildren();
             open.forEach(function (entry, id) {
@@ -662,8 +708,10 @@
                             finishOpening(); pollTimer = setTimeout(function () { loadStatus(id); }, 2000);
                         }, 15000);
                         // Retain identifiers, never the delivered HTML envelope.
-                        displayed = { preparation: id, revision: payload.revision, id: payload.id };
-                        entry.row.title = payload.title; entry.number = payload.revision_number;
+                        displayed = { preparation: id, revision: payload.revision, id: payload.id, versions: payload.versions || {} };
+                        entry.row = Object.assign({}, entry.row, {title: payload.title});
+                        entry.number = payload.revision_number;
+                        paintVersions();
                         if (!opening) byId('chatViewTitle').textContent = payload.title;
                         byId('privateReportVersion').textContent = revisionLabel(entry);
                         var isKept = isVersionKept(entry.row, displayed);
@@ -823,6 +871,7 @@
                         }
                         if (active === r.id) {
                             byId('privateReportVersion').textContent = revisionLabel(entry);
+                            paintVersions();
                             if (displayed && !writing) {
                                 var keptMatch = isVersionKept(r, displayed);
                                 keep.textContent = keptMatch ? 'Kept this version' : 'Keep this version';

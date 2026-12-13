@@ -171,3 +171,28 @@ def test_installed_package_includes_analysis_document_scripts(tmp_path, monkeypa
     installed = process.installation()
     assert installed.document_scripts == tuple(sorted(set(analysis_hashes))) and len(installed.document_scripts) == 2
 
+
+def test_docker_sibling_fallback_only_for_fixed_prefix_on_namespace_denial(tmp_path, monkeypatch):
+    fixed = process.Installation(process.PREFIX, 'a' * 64, ())
+    temp = process.Installation(tmp_path, 'b' * 64, ())
+    assert not process._docker_sibling_available(temp)
+    assert not process._docker_sibling_available(None)
+
+    def denied(*args, **kwargs):
+        raise process.NamespaceCreationDenied('The trusted preview renderer is unavailable.')
+
+    monkeypatch.setattr(process, '_render_bwrap', denied)
+    monkeypatch.setattr(process, '_docker_sibling_available', lambda inst: inst is fixed)
+    sentinel = {
+        'protocol': 1, 'title': 'Trusted preview readiness',
+        'html': '<meta http-equiv="Content-Security-Policy" content="connect-src &#x27;none&#x27;">',
+        'runtime': readiness.__version__, 'source_url': 'https://example.invalid',
+        'licence': 'AGPL-3.0-only', 'licence_text': 'AGPL',
+    }
+    calls = []
+    monkeypatch.setattr(process, '_render_docker', lambda *args, **kwargs: calls.append(args) or sentinel)
+    assert process.render(b'{}', fixed, alive=lambda: True) == sentinel
+    assert len(calls) == 1
+    with pytest.raises(process.NamespaceCreationDenied):
+        process.render(b'{}', temp, alive=lambda: True)
+

@@ -594,6 +594,54 @@ body.mgmt:has(.assistant-workspace.has-private-analysis) > main {
     position: absolute; top: 0; left: 0; width: 100%; height: auto;
     display: block; visibility: hidden; pointer-events: none;
 }
+.assistant-versions { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.assistant-workspace #assistantPanel .assistant-actions button.assistant-draft-report {
+    display: none;
+    width: auto;
+    padding: 0 8px;
+    color: var(--assistant-accent-ink);
+    font-weight: 600;
+}
+.assistant-workspace.can-draft-report:not(.has-private-report) #assistantPanel .assistant-actions button.assistant-draft-report {
+    display: inline-flex;
+}
+.assistant-workspace.can-draft-report:not(.has-private-report) #assistantPanel .assistant-actions:has(.assistant-draft-report) {
+    opacity: 1;
+}
+.assistant-workspace #privateChatLayout { display: none; }
+@media (min-width: 1200px) {
+    .assistant-workspace #privateChatLayout { display: inline-flex; }
+    .assistant-workspace.has-private-report.authoring-overlay-open.authoring-docked {
+        --authoring-width: clamp(360px, 30vw, 520px);
+    }
+    .assistant-workspace.has-private-report.authoring-overlay-open.authoring-docked .assistant-workspace-body {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) var(--authoring-width);
+        align-items: start;
+        gap: 16px;
+    }
+    .assistant-workspace.authoring-docked.authoring-overlay-open.has-private-report .assistant-private-report {
+        grid-column: 1;
+        grid-row: 1;
+    }
+    .assistant-workspace.authoring-docked.authoring-overlay-open.has-private-report [data-assistant-mount] {
+        position: sticky;
+        grid-column: 2;
+        grid-row: 1;
+        width: 100%;
+        inset: auto;
+        top: calc(var(--tl-console-header-height, 56px) + 12px);
+        height: calc(100dvh - var(--tl-console-header-height, 56px) - 96px);
+        min-height: 0;
+        box-shadow: none;
+        border-radius: var(--r-lg);
+        animation: none;
+    }
+    .assistant-workspace.has-private-report.authoring-docked.authoring-overlay-open #privateReviewBar.assistant-review-bar {
+        transform: none;
+        right: calc(var(--authoring-width) + 56px);
+    }
+}
 .assistant-workspace.has-private-report #privateReportPane > .assistant-report-toolbar {
     position: sticky; top: var(--tl-console-header-height, 56px); z-index: 6; background: var(--bg-card);
     border-radius: var(--r-lg) var(--r-lg) 0 0;

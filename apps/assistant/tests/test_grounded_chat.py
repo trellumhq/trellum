@@ -215,7 +215,8 @@ def test_interpretive_and_multi_source_questions_keep_raw_reads_intermediate():
 
     def requirements(text):
         return grounded_chat.response_requirements({"transcript": [{"role":"user", "content":text}],
-            "_answer_review":{"start":0}}, [("postgres","order_book"), ("file","plan_records")])
+            "_answer_review":{"start":0}}, [("postgres","order_book"), ("file","plan_records"),
+                                           ("vertica", "retail_warehouse")])
 
     for legacy in (None, {}, {"transcript": [], "_answer_review": {"start": 2}},
                    {"transcript": [None], "_answer_review": {"start": "0"}}):
@@ -224,10 +225,19 @@ def test_interpretive_and_multi_source_questions_keep_raw_reads_intermediate():
     assert requirements("What are sales in the spreadsheet?") == (True, False, False)
     assert requirements("Show me revenue by channel.") == (True, False, False)
     assert requirements("Show daily revenue as a table.") == (False, False, False)
+    assert requirements("Show a reviewed table of gross and net revenue by business_date for "
+                        "2026-12-06 through 2026-12-12 from retail_warehouse. Include only dates in that range "
+                        "and currency GBP.") == (False, False, False)
+    assert requirements("Show a compact table and write a briefing.") == (True, False, False)
+    assert requirements("Show a daily table and recommend next steps.") == (True, False, False)
+    assert requirements("Do not show a reviewed table.") == (True, False, False)
+    assert requirements("Show a reviewed table and explain the gap.") == (True, False, True)
     assert requirements("Return the raw query results.") == (False, False, False)
     assert requirements("Return the raw rows.") == (False, False, False)
     assert requirements("Create a saved report showing revenue as a table.") == (True, False, False)
     assert requirements("Compare order_book against plan records.") == (True, True, False)
+    assert requirements("Show a reviewed table from retail_warehouse and plan records.") == (False, True, False)
+    assert requirements("Show a compact table from Vertica and a spreadsheet.") == (False, True, False)
     assert requirements("Compare the warehouse with the target sheet.") == (True, True, False)
     assert requirements("What would sales be if Online were flat? Tell me what it assumes.") == (True, False, True)
     assert requirements("What data would test the cause using our order book and target sheet?") == (True, True, True)

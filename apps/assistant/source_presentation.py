@@ -11,7 +11,7 @@ READS = SQL_READS | {"fetch_api_source", "read_tabular_source", "private_analysi
                     "query_metric", "query_report_data"}
 
 
-def current_entry(state):
+def current_entry(state, *, explicit_entry=None):
     transcript = state["transcript"]
     start = state["_answer_review"]["start"]
     if len(transcript) - start > 200:
@@ -27,7 +27,7 @@ def current_entry(state):
     if not source_id or not call_id or not job_id:
         return None
     binding = state["_answer_review"].get("present_source")
-    selected = binding == {"call": call_id, "job": job_id}
+    selected = latest is explicit_entry or binding == {"call": call_id, "job": job_id}
     seen_calls = {call_id}
     seen_jobs = {job_id}
     for previous in reads[:-1]:
@@ -55,8 +55,8 @@ def current_entry(state):
     return latest
 
 
-def available(state):
-    entry = current_entry(state)
+def available(state, *, explicit_entry=None):
+    entry = current_entry(state, explicit_entry=explicit_entry)
     ref = answer_review.reference(entry or {})
     if not ref:
         return False

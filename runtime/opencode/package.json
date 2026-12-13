@@ -1,0 +1,7 @@
+{
+  "name": "trellum-opencode-workspace",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "dependencies": { "@opencode/ai": "2.5.1", "effect": "4.1.0" }
+}

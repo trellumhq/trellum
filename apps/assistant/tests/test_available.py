@@ -5,6 +5,19 @@ pytestmark = pytest.mark.django_db
 
 
 class TestStudioScoped:
+    def test_workspace_label_and_readiness_follow_worker_changes(self, login, viewer, prefix, assistant_config):
+        client = login(viewer)
+        url = f"{prefix}/available?purpose=workspace"
+        initial = client.get(url).json()
+        assert initial["workspace_runtime"] == "trellum" and initial["available"]
+        # A separate worker updates the config without touching this process's cache.
+        configs = type(assistant_config).objects.filter(pk=assistant_config.pk)
+        configs.update(workspace_runtime="opencode")
+        pending = client.get(url).json()
+        assert pending["workspace_runtime"] == "opencode" and not pending["available"]
+        configs.update(workspace_runtime="trellum")
+        assert client.get(url).json()["available"]
+
     def test_false_when_unconfigured(self, login, viewer, prefix):
         body = login(viewer).get(f"{prefix}/available").json()
         assert body["available"] is False

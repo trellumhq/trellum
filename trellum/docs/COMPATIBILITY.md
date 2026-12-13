@@ -1,5 +1,18 @@
 # Framework Compatibility Policy
 
+## Unreleased: Vertica catalog search
+
+`trellum.data.assistant_sql.executor_for("vertica").describe_source(conn_info,
+relations, search="gross revenue", **bounds)` accepts optional catalog search
+text. The isolated executor applies up to eight whitespace-separated literal
+terms (256 UTF-8 bytes total) to the same fully qualified column name,
+case-insensitively. Matching relation names can yield their supported scalar
+columns. An exact qualified relation name sorts first. Search applies database
+catalog visibility and the requested wildcard or explicit grants before row
+limits. The metadata response keeps the existing shape and reports truncation.
+Omit `search` for the existing unfiltered description. An explicit search term
+is rejected for other SQL engines and for query execution.
+
 ## Unreleased: source-level assistant PostgreSQL wildcard
 
 `trellum.data.assistant_query` (`validate_query`, `execute_query`, and `describe_source`)

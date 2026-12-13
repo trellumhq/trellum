@@ -81,6 +81,13 @@ RUN python -m pip wheel --index-url "${PIP_INDEX_URL}" --no-deps --wheel-dir /wh
 #   web      gunicorn serving the portal (default)
 #   worker   the report runner / scheduler process
 #   migrate  one-shot database migration (compose runs it before web/worker)
+# Only the pinned headless OpenCode engine and its JavaScript runtime enter the portal.
+# The development CLI, plugins, shell tools, and npm stay in the build stage.
+FROM node:24-bookworm-slim AS workspace-opencode
+WORKDIR /build
+COPY runtime/opencode/package*.json ./
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+
 FROM python:3.12-slim AS portal
 
 WORKDIR /app
@@ -126,6 +133,10 @@ RUN pip install --no-cache-dir --index-url "${PIP_INDEX_URL}" pip-licenses==5.5.
         --ignore-packages pip-licenses prettytable wcwidth \
     && pip uninstall -y pip-licenses prettytable wcwidth
 
+COPY --from=workspace-opencode /usr/local/bin/node /opt/trellum-opencode/bin/node
+COPY --from=workspace-opencode /usr/local/LICENSE /opt/trellum-opencode/NODE-LICENSE
+COPY --from=workspace-opencode /build/node_modules /app/runtime/opencode/node_modules
+COPY runtime/opencode/package*.json runtime/opencode/workspace.mjs runtime/opencode/*-LICENSE /app/runtime/opencode/
 COPY --from=preview-package /opt/trellum-preview /opt/trellum-preview
 RUN chmod a-w /opt/trellum-preview
 

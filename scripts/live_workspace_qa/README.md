@@ -7,6 +7,131 @@ guards outgoing writes so it can only send into conversations created by the
 run. It never approves a shared publication. The scenario expectations are
 in [scenarios.tsv](scenarios.tsv).
 
+## Local Vertica chat profile
+
+For the six real-data Vertica chat cases, start the dedicated demo,
+warehouse and local Ollama model using the [fixture setup](../qa/vertica_chat/README.md).
+Then run `scripts/qa/vertica_chat/run.sh "$lab_state"`. This wrapper selects
+`--profile vertica`, compares the browser answers against the workbook
+oracle, and records the reviewed source evidence. Use the existing workspace
+profile below for deployment-equivalent qualification. For a runtime comparison,
+pass `--runtime trellum` and `--runtime opencode` to the wrapper in separate
+runs against the same source and model. Use `--handoff trellum` or
+`--handoff opencode` to change the runtime between clarification and the
+follow-up in one local conversation. The fixture guide includes a combined
+check for the two complete runs and the two switch directions.
+V05 and V06 submit the same explicit-date gross revenue question in fresh
+administrator and developer conversations. Both must match the independent
+workbook and the dated query receipt. Use fresh artifact directories for each
+repeat and retain failed runs.
+The Vertica profile can also exercise
+an explicitly funded provider in the dedicated demo. See the fixture guide
+for the model, usage and runtime assertions.
+
+### Longer investigations and a report edit
+
+Use the same Vertica runner arguments with `--investigations` to select the
+longer scenarios. Inspect the cases offline before authorizing any model calls.
+
+```bash
+python scripts/live_workspace_qa/run.py --profile vertica --investigations --plan
+python scripts/live_workspace_qa/run.py --profile vertica --investigations --collect
+python scripts/live_workspace_qa/test_investigations.py
+```
+
+Use `--cases I01,I02` for a read-only comparison. Run each runtime against
+the same saved model and fixture with a fresh private artifact directory and
+the normal cost, token, message and time bounds. The questions follow the
+fixture dates. The driver checks the visible table and briefing, authorized
+query receipts, amounts, percentages, percentage point changes, transaction
+line counts and missing dates. It also checks the daily figures against
+their date and measure labels and rejects a zero entered for a missing
+observation. Inspect the recorded responses for direction of changes, attribution, conclusions
+and recommendations. Numeric coverage alone cannot establish those judgments.
+
+For private report checks, use a disposable authoring-enabled retail lab with
+actions, the isolated execution worker and the native renderer available.
+`--cases I03 --with-deps` runs the weekly briefing, selects **Draft report**,
+adds a request for a weighted gap KPI and changes a chart title. The driver
+compares the percentage displayed on the KPI in both versions with the ratio
+of totals from the workbook. It also checks the query binding, chart values,
+version navigation and absence of publication. A successful build alone
+cannot pass this case. Supply the demo's Compose web service container via
+`--audit-container`. Before any sends, I03 checks the paired web and worker
+images, rejects privileged or unconfined services and runs the installation
+check on web and the full readiness probe on the worker. If that reports an
+unavailable profile, preserve the failure and see the
+[worker requirements](../../docs/private-report-previews.md).
+No switch, account, budget or execution setting is changed by this scenario.
+The standard read-only lab has actions disabled.
+
+### Native Chat reliability benchmark
+
+The separate `reliability_run.py` driver uses 50 retail scenarios in three
+fresh conversations each. A follow-up stays in its original conversation.
+The cases include dates with no data, a viewer without a grant, changes of
+measure, clarification, weighted metrics, investigations and private report
+edits. The independent input is the UK retail workbook oracle from
+`scripts/qa/vertica_chat/retail_fixture.py`. The two relative date questions
+require a fixture ending today in UTC.
+
+Use the Playwright Python environment. Generate and inspect the plan offline
+before enabling paid execution.
+
+```bash
+python scripts/live_workspace_qa/reliability_run.py --oracle "$oracle" --output "$private_directory" --plan
+python -m pytest scripts/live_workspace_qa/test_reliability_*.py
+```
+
+Use an isolated, protected loopback demo with DEBUG role sign-ins, no
+production access, and a private gateway requiring the `X-Trellum-QA`
+header. Give the runner only the gateway value via
+`TRELLUM_QA_HEADER_VALUE`. The OpenAI key stays in the server's own
+encrypted configuration. The demo needs a verified direct Responses
+connection with prices and a positive organization cap up to USD 35.
+Point the separate read-only retail connection at `catalog-warehouse`,
+database `trellumqa`, with the name `retail_warehouse`. Grant only the
+demo administrator and developer read access. Verify the source matches
+the oracle before running. The pilot setting and the build fingerprint
+are recorded for reproducibility. Use one worker process per concurrent
+source continuation. Private report trials require organization actions.
+Source creation and editing can be checked separately when preparation
+is unavailable. A missing rendered version blocks a report pass.
+
+```bash
+driver=(python scripts/live_workspace_qa/reliability_run.py --oracle "$oracle"
+        --output "$private_directory" --web "$web_container" --origin "$loopback_origin"
+        --model "$model" --parallel 4 --limit 30)
+"${driver[@]}"                                      # No messages
+"${driver[@]}" --live --only R01-1 R03-1 R35-1 R45-1  # Funded initial sample
+"${driver[@]}" --live                               # Remaining attempts
+python scripts/live_workspace_qa/reliability_results.py "$private_directory"
+```
+
+The limit stops new admissions using the application ledger. Concurrent
+work may finish after the threshold. Allow headroom below the organization
+cap. Reuse the same private directory after interruptions. Confirmed and
+uncertain writes are never automatically sent again. Use a new directory
+for an explicitly authorized new campaign. Keep the results private since
+they include SQL, returned values, browser text and draft source.
+
+`attempts.csv` lists all 150 outcomes. `scored.json` retains per-turn
+questions, replies, evidence issues and review digests. When recovering a
+sent turn the browser reads the original session. The `resumed` flag marks
+that attempt and excludes its partial clock from latency statistics. Its
+outcome still counts towards the completion threshold. `summary.json`
+includes completion and the number of cases that passed all three times.
+Check every flagged number against the workbook, the associated query
+and its units. Also check reasoning, missing values and the requested
+business decision. A reviewer can record a decision under its turn key
+in `decisions.json` using the exact `digest` from `scored.json`, a
+`verdict` of `pass`, `incomplete`, `wrong_number` or `review`, and a specific
+`reason`. Recompute the offline results. A decision cannot replace a
+missing read receipt or make an unavailable report pass. The acceptance
+threshold requires at least 143 successful conversations, no unreviewed
+attempts and no silently incorrect figures. These data cover the tested
+warehouse and configuration only.
+
 ## Setup
 
 Use the repository's Python environment with Playwright and Chromium. Provide

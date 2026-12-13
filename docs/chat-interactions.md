@@ -43,9 +43,13 @@ The sidebar scrolls independently only when its list overflows. Report tools
 stay at the top of the viewport, and the overlay stays within the viewport.
 Publication forms use the same page scroll; code and wide tables retain local
 scrolling where needed. Conversation mode keeps its composer visible.
-Chat opens an authoring overlay on demand and uses the same conversation,
-composer and message renderer. Closing the overlay changes presentation; it
-does not cancel an admitted operation.
+Chat opens beside the preview on wide screens. The author can switch between
+docked and floating Chat. Narrow screens retain the floating panel. Both layouts
+use the same conversation, composer and message renderer. Closing the panel
+leaves any admitted operation running. **Draft report** on a workspace table
+stages an editable request with a reference to the selected answer. Only Send
+starts a turn. Previous and Next open authorized prepared outputs of the same
+work. Browsing an older revision never moves the kept pin.
 Activity appears above the composer and is separate from the selected tree row.
 Queued requests have not been submitted. A ready output does not automatically
 replace the view the person is reading.

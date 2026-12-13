@@ -104,7 +104,8 @@ def test_answer_review_and_followup_use_actual_stream_turn(monkeypatch):
     def submit(payload):
         entry = next(e for e in state['transcript'] if e.get('role') == 'tool')
         return events([REASONING, call('submit_answer', submission(entry), 'submit_call', 'fc_submit')])
-    requests, _ = sdk(monkeypatch, [events([REASONING, call(box.entry['name'], {}, 'evidence-call')]), submit, submit])
+    query = {'source_id': 1, 'sql': 'SELECT 42 AS value'}
+    requests, _ = sdk(monkeypatch, [events([REASONING, call(box.entry['name'], query, 'evidence-call')]), submit, submit])
     state = {}
     result, state, _ = run(state=state, toolbox=box)
     assert result[-1]['type'] == 'done' and state['_answer_review']['status'] == 'accepted'

@@ -44,6 +44,22 @@ def fake_fetch(page):
     page.evaluate("() => {window.requests = []; window.fetch = (url, options) => new Promise(resolve => requests.push({url, options, resolve}));}")
 
 
+def test_offline_hints_follow_model_and_endpoint_without_sending_a_probe(page):
+    fake_fetch(page)
+    expect(page.locator("#assistant-initial-runtime")).to_be_hidden()
+    page.fill("#id_model", "gpt-6.2-sol")
+    expect(page.locator("#assistant-model-info")).to_contain_text("Responses recommended")
+    page.select_option("#id_opencode_effort", "high")
+    expect(page.locator("#assistant-test")).to_be_disabled()
+    page.fill("#id_model", "gpt-4o")
+    expect(page.locator("#id_opencode_effort")).to_have_value("")
+    expect(page.locator("#assistant-model-info")).to_contain_text("default effort only")
+    page.locator('#orgAssistantForm details > summary').first.click()
+    page.fill("#id_base_url", "https://gateway.invalid/v1")
+    expect(page.locator("#assistant-model-info")).not_to_contain_text("Catalog estimate")
+    assert page.evaluate("requests.length") == 0
+
+
 def resolve(page, index, payload, status=200):
     page.evaluate("args => requests[args.index].resolve(new Response(JSON.stringify(args.payload), {status: args.status, headers: {'Content-Type':'application/json'}}))", {"index": index, "payload": payload, "status": status})
 
@@ -189,3 +205,39 @@ def test_responses_settings_mobile_visual(page):
         page.locator('[name="openai_api"]').scroll_into_view_if_needed()
         page.screenshot(path=str(Path(artifact) / 'provider-mobile.png'))
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+
+
+def test_runtime_change_saves_independently_and_shows_active_model_check(page):
+    fake_fetch(page)
+    expect(page.locator('#workspaceRuntimeSetup')).to_be_hidden()
+    page.locator('#orgAssistantForm [name="model"]').fill('unsaved draft')
+    runtime = page.locator('#workspaceRuntimeForm [name="workspace_runtime"]')
+    runtime.select_option("opencode")
+    expect(page.locator('#workspaceRuntimeForm')).to_have_attribute('aria-busy', 'true')
+    assert page.evaluate("requests[0].options.body.get('section')") == 'workspace-runtime'
+    assert page.evaluate("requests[0].options.body.has('model')") is False
+    resolve(page, 0, {"ok": True, "active": "opencode", "selected": "opencode", "pending": False,
+                      "runtime_revision": 1, "switch_token": "6f67d1ff-8e95-4470-88d5-1071a368caba",
+                      "message": "Workspace runtime saved."})
+    expect(page.locator('#workspaceRuntimeActive')).to_have_text('Active runtime · OpenCode')
+    assert page.locator('#orgAssistantForm [name="model"]').input_value() == 'unsaved draft'
+    expect(page.locator('#orgAssistantForm [data-settings-dirty-status]')).to_contain_text('Unsaved changes')
+    runtime.select_option("trellum")
+    assert page.evaluate("requests[1].options.body.get('workspace_runtime')") == 'trellum'
+
+
+def test_failed_runtime_qualification_keeps_previous_selection(page):
+    fake_fetch(page)
+    choice = page.locator('#workspaceRuntimeForm [name="workspace_runtime"]')
+    choice.select_option("opencode")
+    state = {"ok": True, "active": "trellum", "runtime_revision": 1,
+             "switch_token": "6f67d1ff-8e95-4470-88d5-1071a368caba"}
+    resolve(page, 0, {**state, "pending": True, "selected": "opencode",
+                      "message": "Checking the saved model with OpenCode…"}, 202)
+    expect(page.locator('#workspaceRuntimeActive')).to_have_text('Active runtime · Trellum')
+    page.wait_for_function('requests.length === 2')
+    assert page.evaluate('requests[1].url') == '?section=workspace-runtime'
+    resolve(page, 1, {**state, "pending": False, "selected": "trellum",
+                      "message": "The model did not call the test tool."})
+    expect(choice).to_have_value('trellum')
+    expect(page.locator('#workspaceRuntimeForm [role=status]')).to_have_text('The model did not call the test tool.')

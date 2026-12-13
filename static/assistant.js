@@ -61,6 +61,7 @@
 
     var workspace = document.querySelector('[data-assistant-workspace]');
     var canAuthorWorkspace = !!(workspace && workspace.dataset.regenerationAuthor === '1');
+    var canDraftReport = false;
     var S = window.TrellumAssistantShared;
     function purpose() { return workspace ? 'workspace' : _contextReport ? 'report_qa' : 'portal'; }
     var workspaceUI = null, sessionLoading = false, decisionPending = false;
@@ -929,6 +930,13 @@
         if (availabilityPoller && document.hidden) { availabilityPoller.pause(); return; }
         if (availabilityPoller) { availabilityPoller.pause(); availabilityPoller.resume(); }
     }
+    function showWorkspaceRuntime(runtime) {
+        var label = workspace && document.getElementById('workspaceChatRuntime');
+        if (label && (runtime === 'trellum' || runtime === 'opencode')) {
+            label.hidden = false;
+            label.textContent = 'Runtime · ' + (runtime === 'opencode' ? 'OpenCode' : 'Trellum');
+        }
+    }
     function startAvailability() {
         var actor = workspace || document.querySelector('[data-console-actor]');
         var identity = actor && (workspace ? actor.dataset.assistantUser : actor.dataset.consoleActor);
@@ -966,7 +974,10 @@
                 if (setupFocused) (link || input()).focus({ preventScroll: true });
             }
             if (workspace) {
+                if (!busy) showWorkspaceRuntime(j.workspace_runtime);
                 if (j.can_author_workspace === false) downgradeWorkspace();
+                canDraftReport = !!(canAuthorWorkspace && j.can_draft_report);
+                workspace.classList.toggle('can-draft-report', canDraftReport);
                 return;
             }
             setStudioLabel(j);
@@ -1284,6 +1295,7 @@
         create_private_source: 'Saving a private draft',
         copy_private_report: 'Copying a private report',
         rename_private_report: 'Renaming a private report',
+        edit_private_report: 'Editing the selected report',
         append_private_source: 'Updating a private draft',
         run_private_source: 'Building private work',
         configure_data_source: 'Proposing a data source change',
@@ -1413,6 +1425,18 @@
         scrollDown(true, historical ? undefined : { smooth: true });
         return d;
     }
+    function draftFromAnswer(msgEl, request) {
+        if (!canAuthorWorkspace || busy || _source || sessionLoading || !sessionId || !available) return;
+        var index = turnIndex(msgEl), field = input();
+        if (index < 0 || !msgEl.dataset.md) return;
+        setReplyTo(index, msgEl.dataset.md);
+        if (field.value.indexOf(request) === -1) {
+            field.value = request + (field.value ? '\n\n' + field.value : '');
+            field.dispatchEvent(new Event('input', { bubbles: true }));
+            autosize();
+        }
+        field.focus({ preventScroll: true });
+    }
     function mountCharts(msgEl, charts, opts) {
         if (!msgEl || !Array.isArray(charts) || !charts.length || !window.TrellumAssistantCharts) return;
         var stick = isNearBottom();
@@ -1427,10 +1451,7 @@
             onBuildReport: function (chart) {
                 if (!canAuthorWorkspace) return;
                 var title = chart && chart.title ? String(chart.title) : 'this chart';
-                input().value = 'Build an interactive report from this chart: ' + title;
-                input().dispatchEvent(new Event('input'));
-                autosize();
-                input().focus({ preventScroll: true });
+                draftFromAnswer(msgEl, 'Build an interactive report from this chart: ' + title);
             },
             onRendered: function () {
                 if (stick) scrollDown(true, scrollOpts);
@@ -1671,6 +1692,15 @@
         e.code = code;
         e.status = status;
         return e;
+    }
+    function chatFailure(response) {
+        return response.json().catch(function (error) {
+            // Django and reverse proxies can reject a POST before it reaches the JSON endpoint.
+            if (response.status === 403) {
+                return {code: 'access_changed', error: 'Chat request refused (403). Check your sign-in and workspace access.'};
+            }
+            throw error;
+        });
     }
 
     // A failed turn hands the question back: composer refilled, a banner
@@ -2203,7 +2233,7 @@
             })
                 .then(function (r) {
                     if (r.status === 401) throw AuthError();
-                    if (!r.ok) return r.json().then(function (j) { throw httpError(r.status, j); });
+                    if (!r.ok) return chatFailure(r).then(function (j) { throw httpError(r.status, j); });
                     return r.json();
                 })
                 .then(function (s) {
@@ -3020,6 +3050,14 @@
             if (_replyTo && _replyTo.index === idx) clearReplyTo();
             else setReplyTo(idx, msgEl.dataset.md || '');
         });
+        if (workspace && canAuthorWorkspace && msgEl.querySelector('table')) {
+            btn('assistant-draft-report', 'Draft report from this answer', 'Draft report').addEventListener('click', function () {
+                if (!canDraftReport || workspace.classList.contains('has-private-report')) return;
+                draftFromAnswer(msgEl, 'Build a new private report from the answer I replied to. ' +
+                    'Use the same data, period, filters and units. Include key metrics, a labeled chart ' +
+                    'and a supporting table. Identify missing data. Build the preview and keep it private.');
+            });
+        }
         msgEl.appendChild(bar);
     }
 
@@ -3121,6 +3159,7 @@
                 renderSourceEvidence(ev.evidence);
                 break;
             case 'turn_start':
+                showWorkspaceRuntime(ev.workspace_runtime);
                 showThinking();
                 break;
             case 'text_delta':
@@ -3565,7 +3604,7 @@
                 if ((serial !== _turnSerial && !isDetached()) || !resp) return;
                 if (resp.status === 401) throw AuthError();
                 if (!resp.ok) {
-                    return resp.json().then(function (j) {
+                    return chatFailure(resp).then(function (j) {
                         if (resp.status === 409 && j && j.code === 'busy' && !retried && _stoppedSid === String(sid)) {
                             _stoppedSid = null;
                             return cancelServerTurn(sid).then(function () {

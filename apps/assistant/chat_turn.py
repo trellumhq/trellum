@@ -85,17 +85,18 @@ def prepare_turn(session, *, studio, user, role, is_admin, message="", resume_id
         # Labels and IDs are quoted data, never caller-authored evidence/instructions.
         page_context = (page_context or '') + '\nAttached context references (metadata only): ' + json.dumps(resolved)
 
-    ok, reason = llm.is_available(org)
+    workspace = session.purpose == "workspace"
+    ok, reason = llm.is_available(org, "workspace" if workspace else "chat")
     if not ok:
         raise TurnRefused({"error": reason}, status=503, availability=True)
-
-    allowed, reason = budget_mod.precheck(org, user)
-    if not allowed:
-        raise TurnRefused({"error": reason}, status=402)
 
     config = llm.LLMConfig.for_org(org)
     if config is None:  # raced with an admin disabling assistant
         raise TurnRefused({"error": "The AI assistant is disabled for this organization."}, status=503, availability=True)
+    runtime = config.workspace_runtime if workspace else "trellum"
+    allowed, reason = budget_mod.precheck(org, user, runtime=runtime)
+    if not allowed:
+        raise TurnRefused({"error": reason}, status=402)
 
     toolbox = AssistantToolbox(
         studio,
@@ -107,6 +108,10 @@ def prepare_turn(session, *, studio, user, role, is_admin, message="", resume_id
     )
 
     from . import table_reports
+    if continuing:
+        reply_to = next((e.get("reply_to") for e in reversed(session.transcript)
+                         if e.get("role") == "user" and not e.get("_internal")), None)
+    toolbox.reply_target = reply_to
     table_reports.pin_turn(toolbox, continuing=continuing)
 
     deadline_s = settings.ASSISTANT_TURN_DEADLINE_S
@@ -116,8 +121,8 @@ def prepare_turn(session, *, studio, user, role, is_admin, message="", resume_id
         return deadline - time.monotonic()
 
     def check_workspace_access():
-        if session.purpose == "workspace" and toolbox._access_error(force=True):
-            raise PermissionDenied("Workspace access changed.")
+        if workspace:
+            authorize_dispatch()
 
     # One reply at a time per conversation. A conditional UPDATE is the
     # whole lock: it succeeds only when no other turn holds the row, and the
@@ -154,7 +159,7 @@ def prepare_turn(session, *, studio, user, role, is_admin, message="", resume_id
     toolbox.context_refs = refs
     if len(resolved) == 1 and resolved[0]["kind"] == "source":
         toolbox.attached_source_id = resolved[0]["source_id"]
-    dispatch_identity = llm._connection_identity(config)
+    dispatch_identity = llm._connection_identity(config, runtime=runtime)
     provider_identity = dispatch_identity if resume_id or (
         server_source and session.purpose == "workspace"
     ) else None
@@ -163,8 +168,11 @@ def prepare_turn(session, *, studio, user, role, is_admin, message="", resume_id
         if toolbox._access_error(force=True):
             raise PermissionDenied("Conversation access changed.")
         current = llm.LLMConfig.for_org(org)
-        if current is None or llm._connection_identity(current) != dispatch_identity:
+        if (current is None or (workspace and current.workspace_runtime != runtime)
+                or llm._connection_identity(current, runtime=runtime) != dispatch_identity):
             raise PermissionDenied("AI settings changed.")
+        if runtime == "opencode" and not llm.opencode_ready(current)[0]:
+            raise PermissionDenied("OpenCode model verification changed.")
 
     def checkpoint(*, release=False):
         turns.checkpoint(session, release=release,
@@ -217,7 +225,7 @@ def prepare_turn(session, *, studio, user, role, is_admin, message="", resume_id
     if resume_id:
         try:
             if not source_continuations.consume(session, actor=user, studio=studio, query_id=resume_id,
-                                                provider_identity=provider_identity):
+                                                provider_identity=provider_identity, runtime=runtime):
                 raise TurnRefused({"error": "The source read is still running."}, status=409)
             toolbox.durable_source_resume = bool(pending.get("server_owned"))
             message = None
@@ -247,6 +255,7 @@ def prepare_turn(session, *, studio, user, role, is_admin, message="", resume_id
         trigger=trigger,
         provider=config.provider,
         model=config.model,
+        runtime=runtime,
         request_id=request_id,
     )
 
@@ -258,7 +267,8 @@ def prepare_turn(session, *, studio, user, role, is_admin, message="", resume_id
         completed = False
         failure = source_continuations.UNCONFIRMED
         try:
-            yield {"type": "turn_start", "session_id": session.pk, "model": config.model}
+            yield {"type": "turn_start", "session_id": session.pk, "model": config.model,
+                   "workspace_runtime": runtime}
             turns.check(session)
             check_workspace_access()
             if private_resume:
@@ -291,6 +301,8 @@ def prepare_turn(session, *, studio, user, role, is_admin, message="", resume_id
                 recorder=recorder,
                 authorize_dispatch=authorize_dispatch,
             ):
+                if event.get("type") == "usage" and event.get("cost_delta_usd") is not None:
+                    budget_mod.record(org, user, event["cost_delta_usd"])
                 # Draft text is buffered, and keepalives disclose no content.
                 # Bound progress checks by time, while checking every delivery
                 # or tool boundary immediately. Tools and saves also fence
@@ -325,9 +337,10 @@ def prepare_turn(session, *, studio, user, role, is_admin, message="", resume_id
                 if event.get("type") == "keepalive":
                     yield event
                     continue
-                if event.get("type") == "usage":
-                    if event.get("cost_delta_usd") is not None:
-                        budget_mod.record(org, user, event["cost_delta_usd"])
+                if event.get("type") == "error":
+                    provider_kind = event.pop("_provider_kind", None)
+                    if session.state.get("_source_continuing"):
+                        failure = source_continuations.reply_failure(event.get("code"), provider_kind)
                 recorder.observe(event)
                 if event.get("type") == "error" and not is_admin:
                     event.pop("detail", None)
@@ -335,7 +348,7 @@ def prepare_turn(session, *, studio, user, role, is_admin, message="", resume_id
                 # Enforce the cap between tool-use iterations too: a single
                 # user message can drive many API calls.
                 if event.get("type") == "usage":
-                    still_ok, why = budget_mod.precheck(org, user)
+                    still_ok, why = budget_mod.precheck(org, user, runtime=runtime)
                     if not still_ok:
                         failure = why
                         recorder.record_error("budget", why)

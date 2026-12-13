@@ -37,6 +37,7 @@ MAX_DESCRIBE_ROWS = 2000
 MAX_RESULT_BYTES = 2 * 1024 * 1024
 PREVIEW_ROWS = 50
 PREVIEW_BYTES = 56 * 1024
+VERTICA_CATALOG_PREVIEW_BYTES = 7 * 1024
 RECOVERY_BATCH = 100
 MSG_EXPIRED = "No worker picked up the source read in time."
 MSG_UNCONFIRMED = "The worker stopped before confirming the source read outcome."
@@ -158,7 +159,8 @@ def recover_expired(now=None):
     return len(completed)
 
 
-def admit(*, studio, actor, session, grant_id, sql="", kind="query", idempotency_key):
+def admit(*, studio, actor, session, grant_id, sql="", kind="query", search=None,
+          day_lookup=None, suggest_day_lookup=False, idempotency_key):
     """Return (job, created), never perform external IO on the request thread."""
     from .purposes import require_workspace
     require_workspace(session)
@@ -182,6 +184,31 @@ def admit(*, studio, actor, session, grant_id, sql="", kind="query", idempotency
             turns.check(session)
         current, user, conversation = eligible_context(studio, actor, session=session)
         grant = resolve_grant(current, user, grant_id, session=conversation)
+        if search is not None:
+            if kind != Job.DESCRIBE or grant.datasource.type != "vertica":
+                raise QueryAdmissionError("Catalog search is available only in describe_source for Vertica sources.")
+            from trellum.data.assistant_query import QueryRejected
+            from trellum.data.assistant_sql import validate_catalog_search
+
+            try:
+                validate_catalog_search(search)
+            except QueryRejected as exc:
+                raise QueryAdmissionError(str(exc)) from None
+        if day_lookup is not None:
+            if kind != Job.QUERY or sql or grant.datasource.type != "vertica":
+                raise QueryAdmissionError("Use day_lookup without sql on an authorized Vertica source.")
+            from .source_day_lookup import lookup_sql
+
+            try:
+                sql = lookup_sql(day_lookup)
+            except ValueError as exc:
+                raise QueryAdmissionError(str(exc)) from None
+        elif suggest_day_lookup and kind == Job.QUERY and grant.datasource.type == "vertica":
+            from .source_day_lookup import correction
+
+            hint = correction(sql, session.state, grant.datasource.name)
+            if hint:
+                raise QueryAdmissionError(hint)
         allowed_targets = effective_relations(grant)
         from apps.assistant.source_models import TABULAR_TYPES
         if grant.datasource.type == "http_api":
@@ -219,7 +246,11 @@ def admit(*, studio, actor, session, grant_id, sql="", kind="query", idempotency
         else:
             if kind in (Job.API, Job.TABULAR):
                 raise QueryAdmissionError("SQL sources require describe_source or query_source.")
-            normalized = sql_executor(grant.datasource.type).validate_query(sql, allowed_targets) if kind == Job.QUERY else ""
+            if kind == Job.QUERY:
+                normalized = sql_executor(grant.datasource.type).validate_query(sql, allowed_targets)
+            else:
+                # The request text stores a literal search term for DESCRIBE jobs.
+                normalized = search or ""
         if len(normalized.encode()) > MAX_SQL_BYTES:
             raise QueryAdmissionError("The source query request is invalid or too large.")
         fingerprint = policy_fingerprint(grant)
@@ -269,16 +300,18 @@ def _authorized_job(job, *, actor, studio, session):
     grant = resolve_grant(current, user, fresh.grant_id, session=conversation)
     if policy_fingerprint(grant) != fresh.policy_fingerprint:
         raise PermissionDenied(MSG_REVOKED)
+    fresh.grant = grant
     return fresh
 
 
-def _preview_result(result, *, kind):
+def _preview_result(result, *, kind, vertica_catalog=False):
     """Build a bounded LLM/UI preview while preserving full snapshots in DB."""
     if not isinstance(result, dict) or not isinstance(result.get("rows"), list):
         return result
     all_rows = result["rows"]
     total_rows = len(all_rows)
-    row_cap = MAX_DESCRIBE_ROWS if kind == Job.DESCRIBE else PREVIEW_ROWS
+    row_cap = MAX_DESCRIBE_ROWS if kind == Job.DESCRIBE and not vertica_catalog else PREVIEW_ROWS
+    byte_cap = VERTICA_CATALOG_PREVIEW_BYTES if vertica_catalog else PREVIEW_BYTES
     base = {
         "columns": result.get("columns", []),
         "rows": [],
@@ -294,7 +327,7 @@ def _preview_result(result, *, kind):
     preview_rows = []
     for row in all_rows[:row_cap]:
         row_size = len(json.dumps(row, allow_nan=False).encode("utf-8")) + (2 if preview_rows else 0)
-        if used + row_size > PREVIEW_BYTES:
+        if used + row_size > byte_cap:
             break
         used += row_size
         preview_rows.append(row)
@@ -323,7 +356,36 @@ def public_result(job, *, actor, studio, session, observe=False):
                            result_digest=fresh.result_digest, result_byte_count=fresh.result_byte_count,
                            message='Generated query data expired. Its recipe is saved where referenced by source.')
         else:
-            payload["result"] = _preview_result(fresh.result, kind=fresh.kind)
+            vertica_catalog = fresh.kind == Job.DESCRIBE and fresh.grant.datasource.type == "vertica"
+            result = _preview_result(fresh.result, kind=fresh.kind, vertica_catalog=vertica_catalog)
+            if vertica_catalog:
+                if result.get("truncated") or result.get("preview_truncated"):
+                    guidance = (
+                        "Catalog metadata is partial. Call describe_source again with a narrower search "
+                        "using a relevant word or qualified relation name."
+                    )
+                elif not result.get("rows"):
+                    guidance = (
+                        "No catalog metadata matched. Retry describe_source with a single meaningful "
+                        "word, such as revenue, or a known qualified relation name."
+                    )
+                else:
+                    from .source_day_lookup import catalog_lookup
+
+                    guidance = (
+                        "A column match may show only matching fields. Search for the selected qualified "
+                        "relation name to inspect its columns when needed fields are missing."
+                    )
+                    lookup = catalog_lookup(result, session.state, fresh.grant.datasource.name) if not observe else None
+                    if lookup is not None:
+                        guidance = (
+                            "For the requested single day and stored measure, call query_source alone with "
+                            "suggested_query_source if this is the intended relation. Omit sql. Trellum "
+                            "checks the date and row count and formats the exact amount."
+                        )
+                        payload["suggested_query_source"] = {"source_id": fresh.grant_id, "day_lookup": lookup}
+                payload["guidance"] = guidance
+            payload["result"] = result
     if not observe and fresh.state in (Job.SUCCEEDED, Job.FAILED, Job.CANCELLED):
         from . import storage
         storage.release(session)
@@ -498,6 +560,8 @@ def process_next(*, worker_id, pools=None):
     try:
         grant = _current_grant(job)
         source_engine = grant.datasource.type
+        if job.kind == Job.DESCRIBE and job.sql and source_engine != "vertica":
+            raise PermissionDenied(DENIED)
         allowed_targets = effective_relations(grant)
         if cancelled():
             if revoked:
@@ -599,6 +663,8 @@ def process_next(*, worker_id, pools=None):
                       "cancelled": cancelled, "on_started": on_started}
             attempted = True
             if job.kind == Job.DESCRIBE:
+                if job.sql:
+                    kwargs["search"] = job.sql
                 result = executor.describe_source(info, allowed_targets, **kwargs)
             else:
                 result = executor.execute_query(info, job.sql, allowed_targets, **kwargs)

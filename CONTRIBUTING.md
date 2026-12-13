@@ -86,6 +86,20 @@ Local runs of those cases also need a working Docker daemon and Compose;
 the materialization cases require `psycopg2-binary` and `pymysql` from the
 framework driver requirements. CI installs those two with `constraints.txt`.
 
+The heavy workspace Chat tests exercise the embedded OpenCode runtime against
+a loopback provider. Install Node.js 24 and run
+`npm ci --prefix runtime/opencode --omit=dev --ignore-scripts` before running
+those tests. They need no API key or external model.
+
+To refresh offline Chat model hints, download the models.dev v2 provider
+shards for `openai`, `anthropic`, `deepseek`, `openrouter`, `amazon-bedrock`
+and `google-vertex` into a temporary directory as `<provider>.json`. Run
+`python scripts/refresh_opencode_catalog.py <directory>` and inspect the
+catalog diff. The generator selects chat models that support tools and
+retains only display hints and reasoning options. Model access and pricing
+for usage limits come from the organization's saved configuration. Keep the
+upstream license in `runtime/opencode/MODELS-DEV-LICENSE`.
+
 The local default is four workers; `portal` defaults to two. Set `--workers`
 from 1 to 16 to match available PostgreSQL connections, memory, and browser
 capacity; 1 runs serially. Parallel scheduling keeps each test class or module

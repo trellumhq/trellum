@@ -501,6 +501,14 @@ class OrgAssistantConfig(models.Model):
 
     PROVIDERS = PROVIDER_CHOICES
 
+    WORKSPACE_RUNTIMES = (("trellum", "Trellum"), ("opencode", "OpenCode"))
+    workspace_runtime = models.CharField(max_length=16, choices=WORKSPACE_RUNTIMES, blank=True, null=True)
+    opencode_effort = models.CharField(max_length=16, blank=True, null=True)
+
+    @property
+    def effective_workspace_runtime(self):
+        return self.workspace_runtime or "trellum"
+
     org = models.OneToOneField(Organization, on_delete=models.CASCADE, related_name="assistant_config")
     enabled = models.BooleanField(default=False)
     provider = models.CharField(max_length=32, choices=PROVIDERS, default="anthropic")
@@ -552,6 +560,18 @@ class OrgAssistantConfig(models.Model):
 
     def __str__(self) -> str:
         return f"assistant({self.org.slug}, enabled={self.enabled})"
+
+
+class WorkspaceRuntimeSwitch(models.Model):
+    """Latest administrator selection for an organization; the token fences worker results."""
+
+    config = models.OneToOneField(OrgAssistantConfig, primary_key=True, on_delete=models.CASCADE)
+    token = models.UUIDField(default=uuid.uuid4)
+    requester = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True)
+    provider_revision = models.PositiveIntegerField()
+    state = models.CharField(max_length=16, db_index=True)
+    changed_at = models.DateTimeField()
+    message = models.CharField(max_length=512, blank=True)
 
 
 class GeneratedRetentionImpact(models.Model):

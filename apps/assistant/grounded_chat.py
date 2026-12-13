@@ -6,8 +6,9 @@ from . import answer_review, source_reconciliation
 QUERIES = {"query_report_data", "query_metric"}
 INSTRUCTION = (
     "Use the selected source or the team's documented source for this question. "
-    "For a PostgreSQL connection, pass its numeric source_id to describe_source for schema or "
-    "query_source for SQL. Call source reads alone and wait for the results. "
+    "For a SQL connection, pass its numeric source_id to describe_source for schema or "
+    "query_source for SQL in the connection's dialect. For Vertica, narrow schema discovery with a "
+    "relation or column keyword in describe_source search. Call source reads alone and wait for the results. "
     "Use direct source presentation only for an explicit table or raw data request. "
     "When compare_source_periods is offered, use it for adjacent equal-day sums. "
     "For a built report or a metric bound to one, use the report catalog slug and dataset with the "
@@ -19,19 +20,23 @@ INSTRUCTION = (
 )
 EXISTING_RESULT = (
     "One current query result is available. To show its observed cells, call submit_answer alone with "
-    '{"mode":"table"}. Trellum supplies the actual columns, rows and recorded execution details. PostgreSQL rows are exploratory. '
+    '{"mode":"table"}. Trellum supplies the actual columns, rows and recorded execution details. SQL rows are exploratory. '
     "Omit text, captions, context, result IDs, columns and chart fields from this observed-table submission. "
     "If this was a probe, inspect its returned cells, then run the remaining calculation with a final query. "
     "Clarify unresolved ambiguity, or use analysis for a supported interpretation."
 )
 # A request for figures alone does not specify how to present them.
 _TABLE_REQUEST = re.compile(
-    r"\b(?:as|in) (?:a |the )?(?:table|tabular form|csv)\b|\b(?:tabulate|table only|just the table)\b|"
+    r"\b(?:as|in) (?:a |the )?(?:(?:reviewed |compact |daily )?table|tabular form|csv)\b|"
+    r"\b(?:tabulate|table only|just the table)\b|"
     r"\b(?:show|give|return|display|list|provide|output) (?:me )?(?:(?:the|a|only|just) )*"
-    r"(?:tables?|raw (?:data|(?:query )?results|rows|output)|(?:query |result )?rows|(?:query )?results|data)\b", re.I)
+    r"(?:(?:reviewed |compact |daily )?tables?|raw (?:data|(?:query )?results|rows|output)|"
+    r"(?:query |result )?rows|(?:query )?results|data)\b", re.I)
 _NARRATIVE_REQUEST = re.compile(
-    r"\b(?:summar(?:y|ize|ise)|overview|narrative|no tables?|without (?:a )?(?:table|csv)|"
-    r"(?:don't|do not) (?:show|use|return|give|include) (?:me )?(?:a |the )?table)\b", re.I)
+    r"\b(?:summar(?:y|ize|ise)|overview|narrative|briefing|recommend(?:ation|ations)?|investigate|"
+    r"interpret(?:ation)?|no (?:reviewed |compact |daily )?tables?|"
+    r"without (?:a )?(?:(?:reviewed |compact |daily )?table|csv)|"
+    r"(?:don't|do not) (?:show|use|return|give|include) (?:me )?(?:a |the )?(?:reviewed |compact |daily )?table)\b", re.I)
 
 # An explicit request for a table can still require an explanation.
 _INTERPRETATION = re.compile(
@@ -39,12 +44,13 @@ _INTERPRETATION = re.compile(
     r"explain(?:s|ed)?|explanation|assum(?:e|es|ing|ption|ptions)|what if|counterfactual|"
     r"what (?:data|evidence) (?:would|is|do)|what can we (?:actually )?verify)\b", re.I)
 _SHEET = re.compile(r"\b(?:spreadsheets?|sheets?|csv|workbooks?)\b", re.I)
-_DATABASE = re.compile(r"\b(?:warehouse|postgres(?:ql)?|database)\b", re.I)
+_DATABASE = re.compile(r"\b(?:warehouse|postgres(?:ql)?|vertica|database)\b", re.I)
 _CONNECTOR = re.compile(r"\b(?:and|with|against|versus|vs|plus|compare)\b", re.I)
 
 
 def response_requirements(state, authorized_sources=()):
     """Return whether the source reply needs prose, both inputs, or interpretation."""
+    from .source_models import SQL_SOURCE_TYPES, TABULAR_TYPES
     from .source_tools import _NEW_REPORT
 
     if not isinstance(state, dict) or not isinstance(state.get("_answer_review"), dict):
@@ -60,12 +66,12 @@ def response_requirements(state, authorized_sources=()):
     sheet = list(_SHEET.finditer(prompt))
     database = list(_DATABASE.finditer(prompt))
     for kind, name in authorized_sources:
-        if kind not in {"postgres", "file", "google_sheets", "onedrive"} or not name:
+        if not name or (kind not in SQL_SOURCE_TYPES and kind not in TABULAR_TYPES):
             continue
         words = re.split(r"[_\s-]+", name)
         pattern = r"(?<!\w)" + r"[_\s-]+".join(re.escape(word) for word in words) + r"(?!\w)"
         matches = re.finditer(pattern, prompt, re.I)
-        (database if kind == "postgres" else sheet).extend(matches)
+        (database if kind in SQL_SOURCE_TYPES else sheet).extend(matches)
     # A statement about a spreadsheet alone must never require a database.
     mixed = False
     if sheet and database:
@@ -187,8 +193,9 @@ def schemas(tools, *, has_evidence, can_present=False, can_bind_compact=False, s
                 )
                 source_present = {"type": "boolean", "description": presentation_help}
                 tool = dict(tool, description=(
-                    "Run one read-only PostgreSQL SELECT or CTE against the authorized source, using schema-qualified "
-                    "relations and scalar columns. Inspect prior schema and probe results before querying again. "
+                    "Run one read-only SELECT or CTE using the authorized source's SQL dialect, qualified relations "
+                    "and scalar columns. Inspect prior schema and probe results before querying again. "
+                    "For a single-day stored Vertica measure, use day_lookup instead of sql. Two matching rows are ambiguous. "
                     "For a comparison, SELECT both date ranges and values as visible output columns, together with "
                     "the change in amount or percent. " + presentation_help + " Wait for the worker result."
                 ))

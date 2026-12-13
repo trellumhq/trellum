@@ -35,7 +35,7 @@ from django.views.decorators.http import require_http_methods, require_POST
 
 from apps.assistant import actions
 from apps.assistant import budget as budget_mod
-from apps.assistant import llm
+from apps.assistant import llm, private_runtime
 from apps.assistant.storage import StorageError
 from apps.assistant.models import AssistantSession, ProposedAction
 from apps.assistant.tools import AssistantToolbox
@@ -237,12 +237,21 @@ def _session_only(view):
 def studio_available(request, org_slug, studio_slug):  # noqa: ARG001
     from django.middleware.csrf import get_token
     from apps.orgs.models import OrgAssistantConfig
+    from .purposes import requested, WORKSPACE
 
     # The widget probes this before anything else, including from a built
     # report page (which renders no form). Minting the token here guarantees
     # the csrftoken cookie exists for the POSTs that follow.
     get_token(request)
-    ok, reason = llm.is_available_cached(request.org)
+    workspace = requested(request) == WORKSPACE
+    if workspace:
+        # A worker can activate a different runtime between page visits.
+        saved = OrgAssistantConfig.objects.filter(org=request.org).first()
+        ok, reason = llm.availability_for_config(saved, WORKSPACE)
+        configured = saved is not None
+    else:
+        ok, reason = llm.is_available_cached(request.org)
+        configured = OrgAssistantConfig.objects.filter(org=request.org).exists()
     restricted = not request.org_roles.has_full_studio_visibility(request.studio)
     report = None
     if ok and restricted:
@@ -264,7 +273,11 @@ def studio_available(request, org_slug, studio_slug):  # noqa: ARG001
         "reason": reason,
         "studio_name": request.studio.name,
         "actor_id": str(request.user.pk),
-        "configured": OrgAssistantConfig.objects.filter(org=request.org).exists(),
+        "configured": configured,
+        **({"workspace_runtime": saved.effective_workspace_runtime if saved else "trellum",
+            "can_draft_report": bool(ok and saved and saved.actions_enabled and not restricted
+                                     and roles.at_least(request.studio_role, roles.DEVELOPER)
+                                     and private_runtime.get_runtime() is not None)} if workspace else {}),
         "can_configure": can_configure,
         "can_author_workspace": bool(not restricted and roles.at_least(request.studio_role, roles.DEVELOPER)),
         "settings_url": f"/orgs/{request.org.slug}/settings/assistant" if can_configure else None,

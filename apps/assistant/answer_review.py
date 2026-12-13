@@ -160,9 +160,12 @@ SCHEMA = {
         "Use greeting/help for ordinary chat and action only after an actual action proposal. For an earlier action, explicitly provide its proposal_id. "
         "For greeting, help, limitation, and clarification modes, omit claims, checks, intended, interpretation, and charts. "
         "These modes cannot deliver numeric results or claim verification. Help may explain the quoted \"Approved calculation\" label. "
-        "Use specific text for limitations, greetings, help and ordinary clarification. For ordinary clarification, "
-        "include questions (1 to 4 concise items with id, short header, question, and 0 to 4 concise options "
-        "with label and optional description). Omit digits and assurance words in labels and questions. "
+        "Use specific text for limitations, greetings and help. For a limitation, state the gap directly, "
+        "for example: I couldn't verify which revenue definition the source uses. "
+        "For ordinary clarification, provide a specific question in text or use questions with up to 4 items. "
+        "Each item needs id and question, with an optional short header and up to 4 options with label "
+        "and optional description. Use clarify=[\"report\"] only when the report chooser is needed. "
+        "Omit digits and assurance claims in labels and questions. "
         + REPORT_CLARIFICATION + " "
         "When mode is analysis, you may also attach 1 or 2 inline charts (bar, line, area, stacked_bar, doughnut) "
         "pointing at verified evidence via (tool_result_id, evidence_hash) and column names so numbers plot directly "
@@ -196,8 +199,11 @@ SCHEMA = {
 INSTRUCTION = (
     "Chat answer delivery requires submit_answer. Tool reads remain autonomous. Never treat a draft as an answer. "
     "After gathering evidence, submit readable text, interpretation, intended context, checks and cell claims. "
+    "For a single-day Vertica measure, project the source date alongside the measure and include its unit in the column label when known. "
     "Use claim placeholders for amounts and dates returned in cells. Use context placeholders for dates and units "
     "recorded in execution context. "
+    "For clarification, ask a specific question in text or questions. "
+    "For a limitation, describe what you could not verify without claiming assurance. "
     "For follow-ups in analysis mode, explicitly reference prior tool results using their current evidence hash and context. "
     "Answer review is question-specific. Unknown business meaning/assumptions must remain visible limitations. "
     "Canonical executor evidence proves the applied definition, not that it matches the user's meaning. "
@@ -328,7 +334,7 @@ def recheck(toolbox, references=()):
             recheck_reconciliation(toolbox)
     for ref in references:
         if (ref["context"].get("kind") == "source_query" and getattr(toolbox, "session", None)
-                and toolbox.session.state.get("_answer_review", {}).get("mode") == "table"):
+                and toolbox.session.state.get("_answer_review", {}).get("mode") in {"table", "observed"}):
             from .source_presentation import recheck as check_source_table
             check_source_table(toolbox, ref)
         report = ref["context"].get("report")
@@ -442,7 +448,8 @@ _NUMBER = re.compile(r"\d|[%$€£¥]|\b(?:zero|one|two|three|four|five|six|seve
                      r"twice|double[ds]?|triple[ds]?|percent)\b", re.I)
 _ASSURANCE = re.compile(r"\b(?:verified|certified|approved|proven|guaranteed)\b", re.I)
 _NEGATED_ASSURANCE = re.compile(
-    r"\b(?:not|never|no|cannot(?:\s+be)?|can['’]t(?:\s+be)?|is\s+not|isn['’]t|are\s+not|aren['’]t|without)"
+    r"\b(?:could\s+not\s+be|couldn['’]t\s+be|not|never|no|cannot(?:\s+be)?|can['’]t(?:\s+be)?|"
+    r"is\s+not|isn['’]t|are\s+not|aren['’]t|without)"
     r"(?:\s+(?:independently|yet|formally|externally|canonically|fully|explicitly|an?|the))*"
     r"\s+(?:verified|certified|approved|proven|guaranteed)\b",
     re.I,
@@ -562,7 +569,10 @@ def prose(text, cells=None, mentioned=None, *, documentation=False, field="text"
             f"Use claim placeholders for numbers and context placeholders for dates or units ({field}: {detail})."
         )
     if issue_kind == "assurance":
-        raise ValueError(f"Model-authored text cannot assert verification or approval ({field}).")
+        message = f"Model-authored text cannot assert verification or approval ({field})."
+        if mode_label == "limitation":
+            message += " State what you could not verify and what evidence was missing."
+        raise ValueError(message)
 
     rendered_bytes = len(literal.encode())
 
@@ -908,15 +918,16 @@ def _check_submission(args, state, evidence=(), *, can_select_report=False):
         if args.get("questions") and mode != "clarification":
             raise ValueError("Clarification questions are only valid in clarification mode.")
         if mode == "clarification":
-            if not clarify:
-                raise ValueError("Select the business fields requiring clarification.")
             questions = _validate_clarify_questions(args.get("questions"), allowed_identifiers=allowed_identifiers)
-            prompt = "Which report should I use?" if select_report else prose(
-                args["text"],
-                allow_placeholders=False,
-                mode_label=mode,
-                allowed_identifiers=allowed_identifiers,
-            )
+            if select_report:
+                prompt = "Which report should I use?"
+            elif "text" in args:
+                prompt = prose(args["text"], allow_placeholders=False, mode_label=mode,
+                               allowed_identifiers=allowed_identifiers)
+            elif questions:
+                prompt = "\n\n".join(question["question"] for question in questions)
+            else:
+                raise ValueError("Provide a specific clarification question in text or questions.")
             return "Clarification (assistant-authored):\n\n" + prompt, [], {
                 "_clarify_questions": questions, "_clarify_fields": list(clarify),
             }
@@ -1397,7 +1408,10 @@ def submit(args, state, toolbox):
     review = state["_answer_review"]
     session_id = getattr(getattr(toolbox, "session", None), "pk", None)
     try:
-        if (isinstance(args, dict) and args.get("mode") == "reconcile" and review.get("grounded_chat")
+        if isinstance(args, dict) and args.get("mode") == "observed":
+            from .source_observation import submission
+            text, refs, checks = submission(args, state, toolbox)
+        elif (isinstance(args, dict) and args.get("mode") == "reconcile" and review.get("grounded_chat")
                 and getattr(toolbox, "workspace_source_first", False)):
             from .source_reconciliation import submission
             text, refs, checks = submission(args, state, toolbox)
@@ -1454,6 +1468,9 @@ def submit(args, state, toolbox):
                   interpretation=args.get("interpretation"), intended=args.get("intended", []),
                   deterministic=["evidence_identity", "execution_context", "cell_values", "available_intended_context"] if refs else [],
                   judgment="model_assessed_not_independently_verified")
+    if args["mode"] == "observed":
+        review["judgment"] = "observed_query_result"
+        review["deterministic"] = ["evidence_identity", "execution_context", "cell_values"]
     if args["mode"] == "table":
         if refs[0]["context"]["kind"] == "source_query":
             from . import source_presentation
@@ -1514,6 +1531,28 @@ def done_event(state):
     if charts:
         ev["charts"] = charts
     return ev
+
+
+def accepted_answer_index(entries, reply=None):
+    """Resolve the same visible assistant text index as Chat, within the evidence window."""
+    start = max(0, len(entries) - 200)
+    if reply is None:
+        return next((i for i in range(len(entries) - 1, start - 1, -1)
+                     if entries[i].get("role") == "assistant" and entries[i].get("_answer_evidence")
+                     and not entries[i].get("_internal")), None)
+    index = reply.get("index")
+    if type(index) is not int or index < 0:
+        return None
+    for i, entry in enumerate(entries):
+        if entry.get("role") != "assistant" or entry.get("_internal"):
+            continue
+        content = entry.get("content")
+        count = (sum(1 for b in content if b.get("name") != NAME and b.get("type") == "text" and b.get("text"))
+                 if isinstance(content, list) else int(bool(content)))
+        if index < count:
+            return i if i >= start and entry.get("_answer_evidence") else None
+        index -= count
+    return None
 
 
 def visible_transcript(transcript):

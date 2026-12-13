@@ -57,7 +57,7 @@ def test_repository_report_options_opens_chat(live_server, login, report_author,
     from apps.assistant import llm
 
     monkeypatch.setitem(connection.settings_dict, 'CONN_MAX_AGE', 0)
-    monkeypatch.setattr(llm, 'is_available_cached', lambda org: (True, ''))
+    monkeypatch.setattr(llm, 'is_available_cached', lambda org, purpose='chat': (True, ''))
     output = studio_tree.output_dir / report_row.slug
     output.mkdir(parents=True, exist_ok=True)
     (output / 'index.html').write_text(

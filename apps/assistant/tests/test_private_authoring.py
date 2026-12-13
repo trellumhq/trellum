@@ -88,6 +88,77 @@ def test_ordinary_create_edit_read_exact_parent_and_no_execution(box):
     assert not AgentRun.objects.exists() and not AnalysisCandidate.objects.exists()
 
 
+def test_targeted_report_edit_is_atomic_pinned_and_replayable(box):
+    saved = create(box)
+    box.call_identity = "change-section"
+    args = dict(work_id=saved["work_id"], expected_revision=saved["revision_id"], edits=[
+        {"path": FILES[0]["path"], "before": "Overview", "after": "Revenue by channel"},
+        {"path": FILES[0]["path"], "before": "A private draft", "after": "Weekly totals"},
+    ])
+    revised = tools.mutate(box, tools.EDIT_REPORT, args)
+    assert revised == tools.mutate(box, tools.EDIT_REPORT, args)
+    assert revised["number"] == 2 and revised["work_id"] == saved["work_id"]
+    assert work.read_revision(saved["work_id"], saved["revision_id"], **ctx(box))["files"] == FILES
+    files = work.read_revision(saved["work_id"], revised["revision_id"], **ctx(box))["files"]
+    assert files[0]["content"] == SOURCE.replace("Overview", "Revenue by channel").replace("A private draft", "Weekly totals")
+    assert files[1] == FILES[1]
+    box.call_identity = "concurrent-edit"
+    with pytest.raises(work.WorkError, match="latest revision"):
+        tools.mutate(box, tools.EDIT_REPORT, args)
+    assert WorkRevision.objects.count() == 2
+    assert not ProposedAction.objects.exists()
+
+
+@pytest.mark.parametrize("before", ["Overview", "verview", "BaseReport", "missing", "", "x" * 8193])
+def test_ambiguous_report_edits_do_not_save_partial_work(box, before):
+    saved = create(box)
+    box.call_identity = "bad-edit"
+    with pytest.raises(work.WorkError):
+        tools.mutate(box, tools.EDIT_REPORT, dict(work_id=saved["work_id"], expected_revision=saved["revision_id"],
+            edits=[{"path": FILES[0]["path"], "before": original, "after": "New title"}
+                   for original in ("Overview", before)]))
+    assert WorkRevision.objects.count() == 1
+
+
+@pytest.mark.parametrize("helper", ["result_input.py", "report_input.py"])
+def test_generated_input_helpers_are_immutable_to_targeted_edits(box, helper):
+    files = FILES + [{"path": "reports/example/" + helper, "content": "# generated"}]
+    with pytest.raises(work.WorkError, match="read-only"):
+        tools._edit_report({"files": files, "source_hash": work.digest(files)},
+                           [{"path": files[-1]["path"], "before": "generated", "after": "changed"}])
+
+
+@pytest.mark.parametrize("denied", ["actions", "different-work", "extra-snapshots", "read-only"])
+def test_targeted_edit_rechecks_action_policy_and_selected_work(box, denied):
+    saved = create(box)
+    box.call_identity = "change-section"
+    args = dict(work_id=saved["work_id"], expected_revision=saved["revision_id"],
+                edits=[{"path": FILES[0]["path"], "before": "Overview", "after": "Revenue"}])
+    if denied == "actions":
+        OrgAssistantConfig.objects.filter(org_id=box.studio.org_id).update(actions_enabled=False)
+    elif denied == "different-work":
+        box.private_edit_work_id = str(uuid.uuid4())
+    elif denied == "extra-snapshots":
+        args["source_query_ids"] = []
+    else:
+        box.may_write = False
+    assert box.execute(tools.EDIT_REPORT, args).startswith("Error")
+    assert WorkRevision.objects.count() == 1
+
+
+def test_reply_target_does_not_substitute_the_latest_table():
+    from apps.assistant import answer_review
+    answer = {"role": "assistant", "content": "Earlier result", "_answer_evidence": [{"tool_result_id": "old"}]}
+    entries = [dict(answer, _internal=True), {"role": "assistant", "content": [
+        {"type": "text", "text": "Question"}, {"type": "text", "text": "Clarification"}]},
+        answer, dict(answer, _answer_evidence=[{"tool_result_id": "new"}])]
+    assert answer_review.accepted_answer_index(entries, {"index": 2}) == 2
+    assert answer_review.accepted_answer_index(entries) == 3
+    assert answer_review.accepted_answer_index(entries, {"index": 0}) is None
+    assert answer_review.accepted_answer_index(entries, {"index": 9}) is None
+    assert answer_review.accepted_answer_index(entries + [{}] * 200, {"index": 2}) is None
+
+
 def test_same_invocation_recovers_committed_write_without_ack(box):
     result = create(box)  # simulated lost SSE acknowledgement after transaction commit
     reconstructed = AssistantSession.objects.get(pk=box.session.pk)
@@ -1357,6 +1428,16 @@ def test_unrepresentable_context_still_checks_its_known_dependencies(box, report
         check_history(box.session, actor=box.actor, studio=box.studio)
 
 
+def test_starter_keeps_snapshot_and_percent_units_inside_tool_reply(box):
+    guidance = json.loads(box.execute("private_source_guidance", {"topic": "report-starter"}))["guidance"]
+    assert len(guidance) <= 32000
+    assert "0.125 displays 12.50%" in guidance
+    assert "divide by 100 once" in guidance
+    assert "WITHOUT dataset_id" in guidance and "WITH dataset_id" in guidance
+    assert "agg='ratio'" in guidance and "snapshots/<query UUID>.json" in guidance
+    assert "DataSource(id=" in guidance and "KpiRow(kpis=" in guidance
+
+
 def test_preview_guidance_is_fixed_package_resource(box):
     result = json.loads(box.execute("private_source_guidance", {"topic": "private-preview"}))
     assert "export_preview(ctx)" in result["guidance"]
@@ -1690,3 +1771,50 @@ def test_explicit_selected_report_copy_clears_edit_guard(box, message):
     copied = json.loads(box.execute(tools.COPY_REPORT, args))
     assert copied["work_id"] != saved["work_id"]
     assert PrivateWork.objects.count() == WorkRevision.objects.count() == 2
+
+
+def test_private_edit_tracks_saved_draft_without_run_and_never_claims_read_only(box):
+    from apps.assistant import source_tools, system_prompt
+
+    saved = create(box)
+    assert box.private_draft == {
+        "work": saved["work_id"],
+        "revision": saved["revision_id"],
+        "kind": "report",
+    }
+
+    # Even with no run_private_source result (e.g. execution unavailable/failed),
+    # a single saved report draft in the session is targeted for follow-up edits.
+    source_tools.workspace_route(box, 'Change only the bar chart title to "Gross sales by trading date".', [])
+    assert box.private_edit_work_id == saved["work_id"]
+    assert not box.private_edit_needs_target
+    offered = {item["name"]: item["input_schema"] for item in box.schemas}
+    assert "edit_private_report" in offered
+    assert offered["edit_private_report"]["properties"]["work_id"]["enum"] == [saved["work_id"]]
+    assert tools.followup_context(box)["most_recent_report_draft"]["work_id"] == saved["work_id"]
+
+    # With two drafts in the session, a recent private_draft entry in the previous
+    # turn uniquely targets the newly saved draft even when run_private_source failed.
+    box.private_edit_work_id = None
+    box.session.state["_private_edit_work_id"] = None
+    box.call_identity = "second-unsent-run"
+    second = create(box)
+    box.session.state["transcript"] = [
+        {"role": "user", "content": "Build a new private report titled Finance close"},
+        {"role": "tool", "name": "create_private_source", "private_draft": {
+            "work": second["work_id"], "revision": second["revision_id"], "kind": "report",
+        }},
+    ]
+    source_tools.workspace_route(box, 'Change only the bar chart title to "Recorded net by date".', [])
+    assert box.private_edit_work_id == second["work_id"]
+    assert not box.private_edit_needs_target
+
+    # When multiple drafts exist and none is uniquely selected, prompt asks the
+    # user to pick a draft and never switches to the read-only header.
+    box.session.state["transcript"] = []
+    box.session.state["_private_edit_work_id"] = None
+    source_tools.workspace_route(box, 'Change only the bar chart title to "Ambiguous title".', [])
+    assert box.private_edit_needs_target and box.private_edit_work_id is None
+    prompt_text = "\n".join(block["text"] for block in system_prompt.build_system_prompt(box))
+    assert "You are STRICTLY read-only" not in prompt_text
+    assert "never claim you are read-only" in prompt_text
