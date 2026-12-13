@@ -84,6 +84,9 @@ def test_stale_author_toolbox_cannot_dispatch_saved_report_writes(author, tool):
     args = {
         "create_private_source": {"files": FILES},
         "append_private_source": {"work_id": work_id, "expected_revision": rev_id, "files": FILES},
+        "edit_private_report": {"work_id": work_id, "expected_revision": rev_id, "edits": [
+            {"path": "reports/example/report.yaml", "before": "Example", "after": "Should not edit"},
+        ]},
         "rename_private_report": {"work_id": work_id, "expected_revision": rev_id, "title": "Should not save"},
         "copy_private_report": {"source_work_id": work_id, "expected_source_revision": rev_id, "title": "Should not copy"},
         "save_private_table_report": {},
