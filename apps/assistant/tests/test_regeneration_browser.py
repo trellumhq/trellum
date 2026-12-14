@@ -79,13 +79,16 @@ def test_edit_active_native_report_in_private_chat(live_server, existing, login,
             assert 'create_private_source' not in {s['name'] for s in schemas}
             name, args = 'rename_private_report', {
                 'work_id': draft['work_id'], 'expected_revision': draft['revision_id'], 'title': 'Private edit'}
+            calls.append(name)
+            yield {'type': 'response', 'blocks': [{'type': 'tool_use', 'id': f'call-{len(calls)}',
+                   'name': name, 'input': args}], 'stop_reason': 'tool_use',
+                   'usage': {'input_tokens': 0, 'output_tokens': 0}}
         else:
             assert messages[-1]['name'] == 'rename_private_report' and not messages[-1].get('is_error')
-            name, args = 'submit_answer', {'mode': 'help', 'text': 'Your renamed revision is saved privately.'}
-        calls.append(name)
-        yield {'type': 'response', 'blocks': [{'type': 'tool_use', 'id': f'call-{len(calls)}',
-               'name': name, 'input': args}], 'stop_reason': 'tool_use',
-               'usage': {'input_tokens': 0, 'output_tokens': 0}}
+            calls.append('reply')
+            yield {'type': 'response', 'blocks': [{'type': 'text',
+                   'text': 'Your renamed revision is saved privately.'}], 'stop_reason': 'end_turn',
+                   'usage': {'input_tokens': 0, 'output_tokens': 0}}
 
     monkeypatch.setattr(llm, '_adapter', lambda _: provider)
     client = login(context['actor'])
@@ -133,7 +136,7 @@ def test_edit_active_native_report_in_private_chat(live_server, existing, login,
         page.locator('#assistantSend').click()
         expect(page.locator('#assistantMessages')).to_contain_text('Your renamed revision is saved privately.')
         browser.close()
-    assert calls == ['rename_private_report', 'submit_answer']
+    assert calls == ['rename_private_report', 'reply']
     imported = NativeSourceImport.objects.get()
     first, edited = imported.work.revisions.order_by('number')
     assert edited.parent_id == first.pk

@@ -7,7 +7,7 @@ from apps.assistant.models import PrivateWork, PublicationOperation, WorkRevisio
 from apps.assistant.tests.private_preview_fixtures import synthetic_candidate
 from apps.assistant.tests.test_answer_review import submission
 from apps.assistant.tests.test_conversation_tree_browser import choose, prepare_reports
-from apps.assistant.tests.test_message_sse import FakeResponse, ToolUseBlock, fake_llm  # noqa: F401
+from apps.assistant.tests.test_message_sse import FakeResponse, TextBlock, ToolUseBlock, fake_llm  # noqa: F401
 from apps.assistant.tests.test_private_authoring import FILES
 from apps.assistant.tests.test_provider_runtime import response, tool
 from apps.assistant.tests.test_tools import built  # noqa: F401
@@ -51,16 +51,14 @@ def test_viewer_report_request_renders_verified_chart_and_role_explanation(works
                 "metrics": [{"column": "revenue", "agg": "sum"}],
             })])
         elif len(calls) == 2:
-            entry = next(row for row in reversed(messages) if row.get("tool_use_id") == "read-report")
-            args = submission(entry)
-            args["text"] = access + " Revenue for the first day was {{result}}. The chart shows both days."
-            args["claims"][0].update(column="revenue", expected=150)
-            ref = answer_review.reference(entry)
-            args["charts"] = [{"type": "bar", "title": "Revenue by date", "x": "date", "y": ["revenue"],
-                               **{k: ref[k] for k in ("tool_result_id", "evidence_hash")}}]
-            yield response([tool(name="submit_answer", args=args)])
+            yield response([tool(name="render_chart", id="chart-1", args={
+                "type": "bar", "title": "Revenue by date", "x": "date", "y": ["revenue"],
+                "tool_result_id": "read-report",
+            })])
+        elif len(calls) == 3:
+            yield response([{"type": "text", "text": access + " Revenue for the first day was 150. The chart shows both days."}])
         else:
-            pytest.fail("The synthetic report query and chart should finish in two calls")
+            pytest.fail("The synthetic report query and chart should finish in three calls")
 
     monkeypatch.setattr(llm, "stream_turn", REAL_STREAM)
     monkeypatch.setattr(llm, "_adapter", lambda provider: adapter)
@@ -79,7 +77,7 @@ def test_viewer_report_request_renders_verified_chart_and_role_explanation(works
     expect(chart.locator("tbody tr").last).to_contain_text("200")
     expect(chart.get_by_role("button", name="Build full report")).to_have_count(0)
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-    assert len(calls) == 2 and not {"create_private_source", "run_private_source"} & set.union(*calls)
+    assert len(calls) == 3 and not {"create_private_source", "run_private_source"} & set.union(*calls)
     assert not PrivateWork.objects.exists() and not PublicationOperation.objects.exists()
     assert errors == []
 
@@ -125,9 +123,7 @@ def test_chart_queue_from_a_sent_while_b_is_open_uses_a_revision(
     old.state["transcript"] = [{"role": "assistant", "content": [{"type": "text", "text": "Earlier private answer"}]}]
     old.save(update_fields=["state"])
     monkeypatch.setattr(llm, "stream_turn", REAL_STREAM)
-    calls = fake_llm(FakeResponse([ToolUseBlock("finish", "submit_answer", {
-        "mode": "help", "text": "Review request received for the first report.",
-    })], "tool_use"))
+    calls = fake_llm(FakeResponse([TextBlock("Review request received for the first report.")]))
     page.goto(base + f"/chat?conversation={old.pk}&work={one[0].pk}")
     native = page.frame_locator("#privateReportFrame iframe")
     expect(native.locator("canvas").first).to_be_visible()
@@ -167,7 +163,7 @@ def test_followup_uses_current_report_revision_with_an_older_composer_chip(
     monkeypatch.setattr(llm, "stream_turn", REAL_STREAM)
 
     def answer(text):
-        return FakeResponse([ToolUseBlock("finish", "submit_answer", {"mode": "help", "text": text})], "tool_use")
+        return FakeResponse([TextBlock(text)])
 
     updated_files = [dict(file, content=file["content"].replace("name: Example", "name: Updated report")) for file in FILES]
     calls = fake_llm(
@@ -311,9 +307,7 @@ def test_clarification_answer_uses_visible_report_and_retains_rejected_draft(
             'options': [{'label': 'Horizontal'}, {'label': 'Vertical'}]}]}}]
     old.save(update_fields=['state'])
     monkeypatch.setattr(llm, 'stream_turn', REAL_STREAM)
-    calls = fake_llm(FakeResponse([ToolUseBlock('finish', 'submit_answer', {
-        'mode': 'help', 'text': 'The second report is selected.',
-    })], 'tool_use'))
+    calls = fake_llm(FakeResponse([TextBlock('The second report is selected.')]))
     page.goto(base + f'/chat?conversation={old.pk}&work={one[0].pk}')
     expect(page.locator('#privateReportFrame iframe[title^="First report"]')).to_be_visible()
     choose(page, two)

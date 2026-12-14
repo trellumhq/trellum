@@ -379,6 +379,44 @@ TOOL_SCHEMAS = [
         "mutates": True,
         "role": roles.DEVELOPER,
     },
+    {
+        "name": "render_chart",
+        "description": (
+            "Attach an interactive chart (bar, line, area, stacked_bar, or doughnut) to your reply, "
+            "plotted directly from a query result already returned in this conversation. "
+            "Omit tool_result_id to use the most recent data query result. "
+            "At most 2 charts per reply."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "type": {"type": "string", "enum": ["bar", "line", "area", "stacked_bar", "doughnut"]},
+                "title": {"type": "string"},
+                "subtitle": {"type": "string"},
+                "tool_result_id": {"type": "string", "description": "Optional tool_use_id of an earlier query result; defaults to the latest data read."},
+                "x": {"type": "string", "description": "Category/x column (bar, line, area, stacked_bar)."},
+                "y": {"type": "array", "items": {"type": "string"}, "description": "Numeric y column(s) (bar, line, area, stacked_bar)."},
+                "y_labels": {"type": "array", "items": {"type": "string"}, "description": "Optional series labels matching y."},
+                "stack_by": {"type": "string", "description": "Grouping column for long-format stacked_bar."},
+                "label": {"type": "string", "description": "Slice label column (doughnut only)."},
+                "value": {"type": "string", "description": "Numeric value column (doughnut or long-format stacked_bar)."},
+                "horizontal": {"type": "boolean"},
+                "stacked": {"type": "boolean"},
+                "sort": {"type": "string", "enum": ["asc", "desc"]},
+                "top_n": {"type": "integer", "minimum": 1, "maximum": 25},
+                "normalize_toggle": {"type": "boolean"},
+                "center_total": {"type": "boolean"},
+                "center_label": {"type": "string"},
+                "show_values": {"type": "boolean"},
+                "currency": {"type": "string"},
+                "y_format": {"type": "string", "enum": ["number", "currency", "percent", "ratio", "plain"]},
+                "value_format": {"type": "string", "enum": ["number", "currency", "percent", "ratio", "plain"]},
+            },
+            "required": ["type", "title"],
+        },
+        "mutates": False,
+        "role": roles.VIEWER,
+    },
 ]
 
 from apps.assistant.source_tools import SOURCE_SCHEMAS
@@ -465,6 +503,7 @@ class AssistantToolbox:
         #: None -- the same side channel as ``provenance``.
         self.proposal: dict | None = None
         self.source_access_card: dict | None = None
+        self.latest_chart: dict | None = None
         #: ``[(schema, handler), ...]`` a caller adds for one turn only, e.g.
         #: the alert evaluator's ``decide``. A handler takes the args dict and
         #: returns the result string; its result is not framed as data.
@@ -606,6 +645,8 @@ class AssistantToolbox:
             return False
         from apps.assistant.source_tools import SOURCE_NAMES, available
         if schema.get("name") in SOURCE_NAMES and not available(self):
+            return False
+        if schema.get("name") == "render_chart" and self.session is None:
             return False
         if rank(self.role) < rank(schema.get("role", roles.VIEWER)):
             return False
@@ -776,6 +817,7 @@ class AssistantToolbox:
             "check_repo_changes": self._check_repo_changes,
             "list_alerts": self._list_alerts,
             "get_alert": self._get_alert,
+            "render_chart": self._render_chart,
         }.get(name)
         if name in _MUTATING:
             fn = lambda a, _n=name: self._propose(_n, a)  # noqa: E731
@@ -786,6 +828,7 @@ class AssistantToolbox:
         self.source_access_card = None
         self.source_pending = None
         self.private_draft = None
+        self.latest_chart = None
         from apps.assistant.source_tools import SOURCE_NAMES, execute as execute_source
         if name in SOURCE_NAMES:
             fn = lambda a: execute_source(self, name, a)
@@ -807,11 +850,6 @@ class AssistantToolbox:
         try:
             from .turns import boundary
             boundary(self)
-            from .source_tools import route_read
-            routing_error = route_read(self, name, args)
-            if routing_error:
-                boundary(self)
-                return routing_error
             result = fn(args)
             if not result.startswith("Error") and name not in AUTHORING_NAMES:
                 from .authoring_access import reports_disclosed, remember
@@ -833,6 +871,47 @@ class AssistantToolbox:
         error = self._access_error((args.get("slug") or "").strip() or None)
         self._access_prechecked = error is None
         return error
+
+    def _render_chart(self, args: dict) -> str:
+        from trellum.preview import PreviewError, build_inline_chart
+        from . import answer_review
+
+        transcript = (self.session.state or {}).get("transcript", []) if self.session is not None else []
+        target_id = (args.get("tool_result_id") or "").strip()
+        entry = None
+        for item in reversed(transcript[-200:]):
+            if item.get("role") != "tool" or not isinstance(item.get("provenance"), dict):
+                continue
+            prov = item["provenance"]
+            if prov.get("status") != "answered" or not prov.get("columns") or prov.get("rows") is None:
+                continue
+            if not target_id or item.get("tool_use_id") == target_id:
+                entry = item
+                break
+        if entry is None:
+            return "Error: No answered query result is available to plot. Run a data query first."
+        prov = entry["provenance"]
+        ref = answer_review.reference(entry)
+        kind = args.get("type")
+        allowed = answer_review._CHART_TYPE_KEYS.get(kind, frozenset())
+        spec = {k: v for k, v in args.items() if k in allowed and v is not None}
+        if isinstance(spec.get("y"), str) and spec["y"].strip():
+            spec["y"] = [spec["y"].strip()]
+        try:
+            compiled = build_inline_chart(
+                spec,
+                prov["columns"],
+                prov["rows"],
+                currency=(ref["context"].get("currency") if ref else prov.get("currency")),
+            )
+        except (PreviewError, ValueError) as exc:
+            return f"Error: Invalid chart specification: {exc}"
+        if ref:
+            compiled["sourceSummary"] = answer_review.source_summary(ref["context"])
+        if len(answer_review.encoded(compiled).encode()) > answer_review.MAX_CHARTS_BYTES:
+            return "Error: Chart exceeds the byte limit; choose fewer rows or series."
+        self.latest_chart = compiled
+        return f"Inline chart attached: {args.get('title', 'Chart')}."
 
     def _propose(self, name: str, args: dict) -> str:
         """The gate: a mutating call becomes a ``ProposedAction`` and the

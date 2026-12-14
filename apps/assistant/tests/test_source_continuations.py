@@ -54,10 +54,7 @@ def test_repeated_reads_finish_without_browser(source_context, executor, setting
         elif len(calls) == 3:
             yield source_call(grant, call_id="comparison")
         else:
-            entry = next(e for e in reversed(messages) if e.get("tool_use_id") == "comparison")
-            args = submission(entry)
-            args["claims"][0]["column"] = "total"
-            yield from submit_response(args)
+            yield response([{"type": "text", "text": "Total sales count is 42."}])
 
     monkeypatch.setattr(llm, "_adapter", lambda name: provider)
     client, base, pending = begin(source_context, login)
@@ -79,8 +76,6 @@ def test_repeated_reads_finish_without_browser(source_context, executor, setting
     assert all(value.startswith("source-resume:") for value in resumed.values_list("request_id", flat=True))
     assert executor.describe_source.call_count == 1
     assert executor.execute_query.call_count == 2
-    assert session.state["_answer_review"]["status"] == "accepted"
-    assert session.state["_answer_review"]["mode"] == "analysis"
     detail = client.get(base).json()
     assert not detail["source_pending"] and not detail["in_flight"]
     assert [entry["content"] for entry in detail["transcript"] if entry["role"] == "user"] == [QUESTION]
@@ -135,7 +130,7 @@ def test_manual_resume_and_cancel_race_worker_claim(source_context, executor, lo
             return
         entered.set()
         assert finish.wait(10)
-        yield from submit_response({"mode": "limitation"})
+        yield response([{"type": "text", "text": "Could not confirm revenue."}])
 
     monkeypatch.setattr(llm, "_adapter", lambda name: provider)
     client, base, pending = begin(source_context, login)
@@ -227,10 +222,7 @@ def test_unconfirmed_describe_recovers_while_unconfirmed_query_still_discards(so
         elif len(calls) == 3:
             yield source_call(grant, name="query_source", call_id="query-1")
         else:
-            entry = next(e for e in reversed(messages) if e.get("tool_use_id") == "query-1")
-            args = submission(entry)
-            args["claims"][0]["column"] = "total"
-            yield from submit_response(args)
+            yield response([{"type": "text", "text": "Total sales count is 42."}])
 
     monkeypatch.setattr(llm, "_adapter", lambda name: provider)
     client, base, pending = begin(source_context, login)
@@ -256,8 +248,8 @@ def test_unconfirmed_describe_recovers_while_unconfirmed_query_still_discards(so
     assert source_queries.process_next(worker_id="test")
     assert source_continuations.process_next()
     session.refresh_from_db()
-    assert session.state["_answer_review"]["status"] == "accepted"
     assert not session.state.get("_source_continuation_error")
+    assert "42" in session.transcript[-1]["content"][0]["text"]
     assert len(calls) == 4
 
     # Contrast: an UNCONFIRMED data query must STILL discard and record _source_continuation_error.
@@ -317,20 +309,7 @@ def test_followup_query_timeout_degrades_promptly_with_derived_claims(source_con
             timeout_entry = next(e for e in reversed(messages) if e.get("tool_use_id") == "cmp-q")
             assert timeout_entry["is_error"] is True
             assert "This follow-up query timed out" in timeout_entry["result"]
-            assert "derived_claims" in timeout_entry["result"]
-            rev_entry = next(e for e in reversed(messages) if e.get("tool_use_id") == "rev-q")
-            args = submission(rev_entry)
-            ref = {k: args["claims"][0][k] for k in ("tool_result_id", "evidence_hash")}
-            args["claims"] = [
-                {**ref, "id": "yday_gross", "row": 0, "column": "gross_revenue", "scope": "cell", "expected": 130019.26},
-                {**ref, "id": "prev_gross", "row": 1, "column": "gross_revenue", "scope": "cell", "expected": 166810.94},
-            ]
-            args["derived_claims"] = [
-                {"id": "delta", "op": "diff", "left": "yday_gross", "right": "prev_gross"},
-                {"id": "pct", "op": "pct_change", "left": "yday_gross", "right": "prev_gross"},
-            ]
-            args["text"] = "Gross revenue was {{yday_gross}} vs {{prev_gross}} ({{delta}}, {{pct}})."
-            yield from submit_response(args)
+            yield response([{"type": "text", "text": "Gross revenue was 130,019.26 vs 166,810.94 (-36,791.68, -22.06%). The follow-up query timed out."}])
 
     monkeypatch.setattr(llm, "_adapter", lambda name: provider)
     client, base, _ = begin(source_context, login)
@@ -338,14 +317,12 @@ def test_followup_query_timeout_degrades_promptly_with_derived_claims(source_con
         assert source_queries.process_next(worker_id="test")
         assert source_continuations.process_next()
     session.refresh_from_db()
-    assert session.state["_answer_review"]["status"] == "accepted"
-    assert session.state["_answer_review"]["attempts"] == 0
     assert not session.state.get("_source_continuation_error")
     detail = client.get(base).json()
     final_text = detail["transcript"][-1]["content"][0]["text"]
-    assert "130,019\\.26" in final_text
-    assert "-36,791\\.68" in final_text
-    assert "-22\\.06%" in final_text
+    assert "130,019.26" in final_text
+    assert "-36,791.68" in final_text
+    assert "-22.06%" in final_text
 
 
 def test_reply_failure_reports_turn_limit_clearly():

@@ -161,7 +161,7 @@ def test_sse_pause_status_resume_and_revocation(source_context, executor, fake_l
     base = f"/s/{studio.org.slug}/{studio.slug}/api/assistant/sessions/{session.pk}"
     calls = fake_llm(
         FakeResponse([ToolUseBlock("read1", "query_source", {"source_id": grant.pk, "sql": "SELECT count(*) FROM analytics.sales"})], "tool_use"),
-        FakeResponse([ToolUseBlock("finish", "submit_answer", {"mode": "limitation"})], "tool_use"),
+        FakeResponse([TextBlock("There are 42 sales rows.")]),
     )
     response = client.post(base + "/message", data=json.dumps({"message": "Count sales"}), content_type="application/json")
     events = frames(response)
@@ -233,7 +233,7 @@ def test_source_read_prompt_and_tool_contract_agree(source_context, may_write):
     box = toolbox(source_context)
     box.may_write = may_write
     schemas = {schema['name']: schema for schema in box.schemas}
-    assert source_tools.SOURCE_NAMES - schemas.keys() == {"compare_source_periods"}
+    assert source_tools.SOURCE_NAMES <= schemas.keys()
     prompt = build_system_prompt(box)[0]['text']
     assert 'taking a pet to the veterinarian' in prompt
     assert 'Read-only source queries do not need portal' in prompt
@@ -541,44 +541,14 @@ def test_source_presentation_refuses_incomplete_or_ambiguous_evidence(source_con
     assert not source_presentation.available(state)
 
 
-def test_report_slug_routes_only_one_authorized_source_for_this_question(source_context):
-    from apps.reports.models import Report
-
-    box = toolbox(source_context)
-    grant = source_context[3]
-    args = {"slug": grant.datasource.name, "dataset_id": "analytics.sales",
-            "metrics": [{"agg": "sum", "column": "net_sales_usd"}]}
-    review = box.session.state["_answer_review"] = {}
-    box.grounded_chat_enabled = True
-    report = Report.objects.create(studio=box.studio, slug=args["slug"], present_in_scan=True)
-    assert source_tools.route_read(box, "query_report_data", args) is None
-    report.delete()
-    result = box.execute("query_report_data", args)
-    assert f"source_id={grant.pk}" in result and "describe_source" in result and "query_source" in result
-    assert box.provenance == {"kind": "source_route", "source_id": grant.pk}
-    assert review["routed_source_id"] == grant.pk
-    for name, params in [("list_reports", {}), ("query_metric", {"slug": "monetization"}),
-                         ("query_report_data", {"slug": "monetization"}), ("query_source", {"source_id": grant.pk + 1})]:
-        assert f"source_id={grant.pk}" in box.execute(name, params)
-    projected = {t["name"]: t for t in source_tools.routed_schemas(box.schemas, review)}
-    assert "list_reports" not in projected and "query_metric" not in projected
-    assert projected["query_source"]["input_schema"]["properties"]["source_id"]["enum"] == [grant.pk]
-    assert source_tools.route_read(box, "describe_source", {"source_id": grant.pk}) is None
-    box.session.state["_answer_review"] = {}
-    grant.users.clear()
-    assert source_tools.route_read(box, "query_report_data", args) is None
-    assert not box.session.state["_answer_review"]
-
-
-def test_signed_single_source_limits_first_provider_call(source_context, fake_llm, login, settings):
+def test_signed_single_source_preserves_workspace_routing(source_context, fake_llm, login, settings):
     from apps.assistant import context_refs
 
     studio, actor, session, grant = source_context
     settings.TRELLUM_GROUNDED_CHAT_ORGS = set()
     item = context_refs.choices(kind="source", query="", studio=studio, actor=actor, session=session)["results"][0]
     ref = {key: item[key] for key in ("kind", "id", "revision")}
-    finish = FakeResponse([ToolUseBlock("help", "submit_answer",
-        {"mode": "help", "text": "Ask a question about this source."})], "tool_use")
+    finish = FakeResponse([TextBlock("Ask a question about this source.")])
     calls = fake_llm(finish, finish, finish)
     endpoint = f"/s/{studio.org.slug}/{studio.slug}/api/assistant/sessions/{session.pk}/message"
     client = login(actor)
@@ -587,11 +557,9 @@ def test_signed_single_source_limits_first_provider_call(source_context, fake_ll
         frames(client.post(endpoint, {"message": message, "context_refs": refs},
                            content_type="application/json"))
     first, following, explicit = [{tool["name"]: tool for tool in call["tools"]} for call in calls]
-    assert first["query_source"]["input_schema"]["properties"]["source_id"]["enum"] == [grant.pk]
-    assert "query_report_data" not in first
+    assert "query_source" in first and "query_report_data" not in first
     assert "query_report_data" in explicit
     assert "query_report_data" not in following
-    assert "enum" not in following["query_source"]["input_schema"]["properties"]["source_id"]
 
 
 def test_edit_just_built_source_first_report_without_selecting_it(source_context):
@@ -660,17 +628,14 @@ def test_workspace_source_tools_with_no_grant_and_no_report_fallback(source_cont
     studio, actor, session, grant = source_context
     settings.TRELLUM_GROUNDED_CHAT_ORGS = {str(studio.org_id)} if pilot else set()
     grant.users.clear()
-    finish = FakeResponse([ToolUseBlock("help", "submit_answer",
-        {"mode": "help", "text": "Ask a studio administrator for data access."})], "tool_use")
+    finish = FakeResponse([TextBlock("Ask a studio administrator for data access.")])
     calls = fake_llm(finish, finish)
     endpoint = f"/s/{studio.org.slug}/{studio.slug}/api/assistant/sessions/{session.pk}/message"
     client = login(actor)
     for message in ("How is the revenue?", "Which reports are available?"):
         frames(client.post(endpoint, {"message": message}, content_type="application/json"))
     offered = [{tool["name"] for tool in call["tools"]} for call in calls]
-    assert {"list_data_sources", "query_source", "read_tabular_source"} <= offered[0]
-    assert ("compare_source_periods" in offered[0]) == pilot
-    assert "compare_source_periods" not in offered[1]
+    assert {"list_data_sources", "query_source", "read_tabular_source", "compare_source_periods"} <= offered[0]
     assert not source_tools._REPORT_READS.intersection(offered[0])
     assert {"list_reports", "query_report_data"} <= offered[1]
 
@@ -756,15 +721,13 @@ def test_comparison_tool_finishes_after_worker_without_provider_followup(source_
     ("What changed in revenue from the previous period?", "compare_source_periods", False),
     ("Create and publish a saved report showing revenue as a table.", "query_source", True),
 ])
-def test_source_resume_delivers_reviewed_narrative(source_context, executor, fake_llm, login, settings,
-                                                  viewer, question, read_tool, as_viewer):
+def test_source_resume_delivers_direct_narrative(source_context, executor, fake_llm, login, settings,
+                                                 viewer, question, read_tool, as_viewer):
     from apps.assistant import authoring_tools
     from apps.assistant.models import AssistantSession, PrivateWork, PublicationOperation
     from apps.assistant.source_periods import COMPARISON_COLUMNS, comparison_sql
-    from apps.assistant.tests.test_answer_review import submission
 
     studio, actor, session, grant = source_context
-    settings.TRELLUM_GROUNDED_CHAT_ORGS = {str(studio.org_id)}
     if as_viewer:
         actor = viewer
         grant.users.add(actor)
@@ -774,133 +737,33 @@ def test_source_resume_delivers_reviewed_narrative(source_context, executor, fak
     columns = list(COMPARISON_COLUMNS)
     row = ["2026-01-01", "2026-01-07", "3100.00", "2026-01-08", "2026-01-14", "3050.00", "-50.00", "-1.61"]
     sql = comparison_sql(compare).strip()
-    args = compare if read_tool == "compare_source_periods" else {"source_id": grant.pk, "sql": sql, "present": True}
+    args = compare if read_tool == "compare_source_periods" else {"source_id": grant.pk, "sql": sql}
     executor.execute_query.return_value.update(columns=columns, rows=[row], query=sql)
-    final = {}
+    reply_text = (
+        "Revenue fell to 3,050.00 EUR from 3,100.00 EUR (-50.00 EUR, -1.61%). "
+        "Current: 2026-01-08 through 2026-01-14; previous: 2026-01-01 through 2026-01-07."
+    )
+    if as_viewer:
+        reply_text += " Saving and publishing this as a report requires developer access."
     calls = fake_llm(FakeResponse([ToolUseBlock("read", read_tool, args)], "tool_use"),
-                     FakeResponse([ToolUseBlock("finish", "submit_answer", final)], "tool_use"))
+                     FakeResponse([TextBlock(reply_text)]))
     client = login(actor)
     url = f"/s/{studio.org.slug}/{studio.slug}/api/assistant/sessions/{session.pk}/message"
     events = frames(client.post(url, {"message": question}, content_type="application/json"))
     pending = next(data for name, data in events if name == "source_wait")
-    assert not pending.get("present")
     assert source_queries.process_next(worker_id="conversational-analysis")
-
-    # Bind the scripted provider submission to the actual durable execution.
-    session.refresh_from_db()
-    if read_tool == "compare_source_periods":
-        # A saved presentation marker from an earlier process still needs the intent check on resume.
-        session.state["_source_pending"]["present"] = True
-        session.save(update_fields=["state"])
-    job = SourceQuery.objects.get(pk=pending["id"])
-    payload = source_queries.public_result(job, actor=actor, studio=studio, session=session)
-    entry = {"role": "tool", "name": read_tool, "tool_use_id": "read", "provenance": source_tools.evidence(job, payload)}
-    final.update(submission(entry))
-    ref = answer_review.reference(entry)
-    final["claims"] = [{**{key: ref[key] for key in ("tool_result_id", "evidence_hash")},
-                        "id": column, "row": 0, "column": column, "scope": "cell", "expected": value}
-                       for column, value in zip(columns, row, strict=True)]
-    final["interpretation"]["question"] = "Compare the returned revenue totals across adjacent reporting periods."
-    final["text"] = ("Revenue fell to {{current_total}} EUR from {{previous_total}} EUR. "
-                     "The change was {{change}} EUR, a percentage change of {{change_pct}}. "
-                     "The current period spans {{current_start}} through {{current_end}}, compared with "
-                     "{{previous_start}} through {{previous_end}}.")
-    if as_viewer:
-        final["text"] += " Saving and publishing this as a report requires developer access."
 
     events = frames(client.post(url, {"resume_source_query": pending["id"]}, content_type="application/json"))
     session.refresh_from_db()
-    review = session.state["_answer_review"]
-    assert review["status"] == "accepted" and review["mode"] == "analysis", events
-    assert review["evidence"][0]["evidence_hash"] == ref["evidence_hash"]
     assert len(calls) == 2 and executor.execute_query.call_count == 1
     assert len([e for e in session.transcript if e["role"] == "user" and not e.get("_internal")]) == 1
     tools = {tool["name"]: tool for tool in calls[-1]["tools"]}
-    assert "table" not in tools["submit_answer"]["input_schema"]["properties"]["mode"]["enum"]
-    assert "present=true" not in tools[read_tool]["description"]
+    assert "submit_answer" not in tools
     reply = "".join(data["text"] for name, data in events if name == "text_delta")
-    assert r"Revenue fell to 3,050\.00 EUR from 3,100\.00 EUR" in reply
-    assert r"\-50\.00 EUR" in reply and r"\-1\.61" in reply
-    assert all(answer_review.escaped(day) in reply for day in (row[0], row[1], row[3], row[4]))
-    assert "| ---" not in reply
+    assert "3,050.00 EUR" in reply and "-50.00 EUR" in reply and "-1.61%" in reply
     if as_viewer:
         assert "requires developer access" in reply
         assert not authoring_tools.PRIVATE_WRITES & tools.keys()
         assert not PrivateWork.objects.exists() and not PublicationOperation.objects.exists()
     grant.users.remove(actor)
     assert client.get(pending["status_url"]).status_code == 403
-
-
-@pytest.mark.parametrize("prompt", ["Return the raw query results.", "Show a reviewed table of sales counts."])
-def test_explicit_raw_rows_deliver_once_after_source_resume(source_context, executor, fake_llm, login, settings, prompt):
-    studio, actor, session, grant = source_context
-    settings.TRELLUM_GROUNDED_CHAT_ORGS = {str(studio.org_id)}
-    args = {"source_id": grant.pk, "sql": "SELECT count(*) FROM analytics.sales", "present": True}
-    calls = fake_llm(FakeResponse([ToolUseBlock("read", "query_source", args)], "tool_use"))
-    client = login(actor)
-    url = f"/s/{studio.org.slug}/{studio.slug}/api/assistant/sessions/{session.pk}/message"
-    events = frames(client.post(url, {"message": prompt}, content_type="application/json"))
-    pending = next(data for name, data in events if name == "source_wait")
-    assert pending["present"] and source_queries.process_next(worker_id="explicit-raw-output")
-    events = frames(client.post(url, {"resume_source_query": pending["id"]}, content_type="application/json"))
-    session.refresh_from_db()
-    assert session.state["_answer_review"]["mode"] == "table", events
-    assert len(calls) == 1 and executor.execute_query.call_count == 1
-    assert any("| 42 |" in data["text"] for name, data in events if name == "text_delta")
-
-
-def test_ineligible_final_read_keeps_full_answer_modes(source_context, executor, fake_llm, login, settings, monkeypatch):
-    from apps.assistant import source_presentation
-
-    studio, user, session, grant = source_context
-    settings.TRELLUM_GROUNDED_CHAT_ORGS = {str(studio.org_id)}
-    monkeypatch.setattr(source_presentation, "available", lambda state: False)
-    calls = fake_llm(
-        FakeResponse([ToolUseBlock("read", "query_source", {
-            "source_id": grant.pk, "sql": "SELECT count(*) FROM analytics.sales", "present": True,
-        })], "tool_use"),
-        FakeResponse([ToolUseBlock("finish", "submit_answer", {
-            "mode": "limitation", "text": "This result cannot be shown as a complete table.",
-        })], "tool_use"),
-    )
-    client = login(user)
-    url = f"/s/{studio.org.slug}/{studio.slug}/api/assistant/sessions/{session.pk}/message"
-    events = frames(client.post(url, {"message": "Show a table of sales totals."},
-                                content_type="application/json"))
-    pending = next(data for name, data in events if name == "source_wait")
-    assert source_queries.process_next(worker_id="mixed-investigation")
-    frames(client.post(url, {"resume_source_query": pending["id"]}, content_type="application/json"))
-    session.refresh_from_db()
-    review = session.state["_answer_review"]
-    assert review["status"] == "accepted" and not review.get("rejections")
-    submit = next(tool for tool in calls[-1]["tools"] if tool["name"] == "submit_answer")
-    assert "analysis" in submit["input_schema"]["properties"]["mode"]["enum"]
-
-
-def test_interpretive_final_sql_returns_for_explanation_and_missing_source(source_context, executor, fake_llm, login, settings):
-    studio, user, session, grant = source_context
-    settings.TRELLUM_GROUNDED_CHAT_ORGS = {str(studio.org_id)}
-    calls = fake_llm(
-        FakeResponse([ToolUseBlock("count", "query_source", {
-            "source_id": grant.pk, "sql": "SELECT count(*) FROM analytics.sales", "present": True,
-        })], "tool_use"),
-        FakeResponse([ToolUseBlock("table", "submit_answer", {"mode": "table"})], "tool_use"),
-        FakeResponse([ToolUseBlock("early", "submit_answer", {"mode": "analysis"})], "tool_use"),
-        FakeResponse([ToolUseBlock("finish", "submit_answer", {
-            "mode": "limitation", "text": "The target sheet is unavailable. Sales counts alone cannot establish the cause.",
-        })], "tool_use"),
-    )
-    client = login(user)
-    url = f"/s/{studio.org.slug}/{studio.slug}/api/assistant/sessions/{session.pk}/message"
-    events = frames(client.post(url, {"message": "Using the warehouse and target sheet, what caused the decline?"},
-                                content_type="application/json"))
-    pending = next(data for name, data in events if name == "source_wait")
-    assert not pending.get("present")
-    assert source_queries.process_next(worker_id="interpretative-source-read")
-    events = frames(client.post(url, {"resume_source_query": pending["id"]}, content_type="application/json"))
-    session.refresh_from_db()
-    review = session.state["_answer_review"]
-    assert review["mode"] == "limitation" and len(calls) == 4, events
-    assert "interpretation" in review["rejections"][0]
-    assert "both a database and a sheet" in review["rejections"][1]
-    assert any("target sheet is unavailable" in data.get("text", "") for name, data in events if name == "text_delta")

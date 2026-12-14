@@ -4,7 +4,7 @@ import pytest
 from apps.assistant import context_refs, llm
 from apps.assistant.chat_turn import prepare_turn
 from apps.assistant.models import AssistantSession
-from apps.assistant.tests.test_answer_review import submit_response
+from apps.assistant.tests.test_provider_runtime import response
 from apps.assistant.transport import TransportError
 from apps.core import roles
 from apps.core.report_access import can_view_report
@@ -20,7 +20,7 @@ def _rate_limited_turn(monkeypatch, session, actor, during_backoff, *, context=N
         calls.append((messages, system))
         if len(calls) == 1:
             raise TransportError("rate_limit", "Synthetic rate limit")
-        yield from submit_response({"mode": "limitation"})
+        yield response([{"type": "text", "text": "Here is what this report shows."}])
 
     monkeypatch.setattr(llm, "_adapter", lambda name: adapter)
     monkeypatch.setattr(llm.time, "sleep", during_backoff)

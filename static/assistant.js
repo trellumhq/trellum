@@ -1285,6 +1285,7 @@
         list_metrics: 'Checking approved metrics',
         get_metric_definition: 'Reading metric definition',
         query_metric: 'Running an approved calculation',
+        render_chart: 'Building an inline chart',
         list_alerts: 'Checking alerts',
         get_alert: 'Inspecting an alert',
         check_repo_changes: 'Checking repository changes',

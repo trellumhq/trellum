@@ -5,7 +5,7 @@ from playwright.sync_api import expect
 from apps.assistant import context_refs, llm
 from apps.assistant.models import WorkRevision
 from apps.assistant.tests.test_conversation_tree_browser import choose
-from apps.assistant.tests.test_message_sse import FakeResponse, ToolUseBlock, fake_llm  # noqa: F401
+from apps.assistant.tests.test_message_sse import FakeResponse, TextBlock, ToolUseBlock, fake_llm  # noqa: F401
 from apps.assistant.tests.test_private_authoring import FILES
 from apps.assistant.tests.test_workspace_browser import (  # noqa: F401
     REAL_STREAM, author_workspace_browser, fast_renderer, installed_package, trusted_install, workspace_browser,
@@ -43,9 +43,7 @@ def test_queued_retry_retains_report_revision_and_new_draft(
         FakeResponse([ToolUseBlock("edit", "append_private_source", {
             "work_id": str(one[0].pk), "expected_revision": str(one[1].pk), "files": updated_files,
         })], "tool_use"),
-        FakeResponse([ToolUseBlock("finish", "submit_answer", {
-            "mode": "help", "text": "The revenue report was updated.",
-        })], "tool_use"),
+        FakeResponse([TextBlock("The revenue report was updated.")]),
     )
 
     page.goto(base + f"/chat?conversation={chat.pk}&work={one[0].pk}")

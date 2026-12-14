@@ -179,7 +179,7 @@ def recover_expired(now=None):
 
 
 def admit(*, studio, actor, session, grant_id, sql="", kind="query", search=None,
-          day_lookup=None, suggest_day_lookup=False, idempotency_key):
+          day_lookup=None, idempotency_key):
     """Return (job, created), never perform external IO on the request thread."""
     from .purposes import require_workspace
     require_workspace(session)
@@ -222,12 +222,6 @@ def admit(*, studio, actor, session, grant_id, sql="", kind="query", search=None
                 sql = lookup_sql(day_lookup)
             except ValueError as exc:
                 raise QueryAdmissionError(str(exc)) from None
-        elif suggest_day_lookup and kind == Job.QUERY and grant.datasource.type == "vertica":
-            from .source_day_lookup import correction
-
-            hint = correction(sql, session.state, grant.datasource.name)
-            if hint:
-                raise QueryAdmissionError(hint)
         allowed_targets = effective_relations(grant)
         from apps.assistant.source_models import TABULAR_TYPES
         if grant.datasource.type == "http_api":
@@ -389,20 +383,10 @@ def public_result(job, *, actor, studio, session, observe=False):
                         "word, such as revenue, or a known qualified relation name."
                     )
                 else:
-                    from .source_day_lookup import catalog_lookup
-
                     guidance = (
                         "A column match may show only matching fields. Search for the selected qualified "
                         "relation name to inspect its columns when needed fields are missing."
                     )
-                    lookup = catalog_lookup(result, session.state, fresh.grant.datasource.name) if not observe else None
-                    if lookup is not None:
-                        guidance = (
-                            "For the requested single day and stored measure, call query_source alone with "
-                            "suggested_query_source if this is the intended relation. Omit sql. Trellum "
-                            "checks the date and row count and formats the exact amount."
-                        )
-                        payload["suggested_query_source"] = {"source_id": fresh.grant_id, "day_lookup": lookup}
                 payload["guidance"] = guidance
             payload["result"] = result
     if not observe and (

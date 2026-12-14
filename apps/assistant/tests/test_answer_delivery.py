@@ -40,12 +40,8 @@ def test_real_report_executor_reconciles_before_answer(kind, canonical, built, s
         name, args, expected, column = "query_report_data", {
             "slug": "player-overview", "dataset_id": "revenue_daily", "metrics": [{"column": "revenue"}]}, 350, "revenue"
     def final(state):
-        entry = state["transcript"][-1]
-        if not entry.get("provenance"):
-            return submit_response({"mode": "limitation"})
-        args = submission(entry)
-        args["claims"][0].update(expected=expected, column=column, scope="complete_total")
-        return submit_response(args)
+        return [{"type": "text_delta", "text": f"{column}: {expected}"},
+                response([{"type": "text", "text": f"{column}: {expected}"}])]
     assert turns.claim(session, 60)
     box.checkpoint = lambda: turns.checkpoint(session)
     try:
@@ -54,10 +50,9 @@ def test_real_report_executor_reconciles_before_answer(kind, canonical, built, s
         turns.checkpoint(session, release=True)
     finally:
         turns.release(session)
-    assert f'{column}: {expected}' in rendered(events), state["transcript"]
-    assert state["_answer_review"]["status"] == "accepted"
+    assert f"{column}: {expected}" in rendered(events), state["transcript"]
     assert state["_metric_reports"] == ["player-overview"]
-    assert ("Canonical executor calculation" in rendered(events)) == (kind == "canonical")
+    assert state["transcript"][-1]["_answer_evidence"][0]["tool_result_id"] == "real-read"
 
 
 def test_report_all_null_sum_is_missing_and_empty_filter_has_no_cells(built, studio_tree, viewer):  # noqa: F811
@@ -102,30 +97,21 @@ def test_empty_report_evidence_still_obeys_byte_bound(built, studio_tree, viewer
     assert box.provenance is None
 
 
-def test_source_pause_resume_reconnect_and_history_exclude_drafts(source_context, executor, login, monkeypatch):  # noqa: F811
+def test_source_pause_resume_reconnect_and_history(source_context, executor, login, monkeypatch):  # noqa: F811
     studio, user, session, grant = source_context
-    draft = "__REJECTED_SOURCE_DRAFT__ 654321"
     calls = []
     phase = "pending"
     def adapter(config, messages, system, schemas, **kwargs):
         calls.append(copy.deepcopy(messages))
         if phase == "pending":
-            if len(calls) <= 2:
-                yield {"type": "text_delta", "text": draft}
-                yield response([{"type": "text", "text": draft}])
-            else:
-                yield {"type": "text_delta", "text": draft}
-                yield response([{"type": "text", "text": draft},
-                                tool({"source_id": grant.pk, "sql": "SELECT count(*) FROM analytics.sales"},
-                                     name="query_source", id="durable-source"),
-                                tool({"mode": "analysis", "rejected_draft": draft}, name=review.NAME, id="deferred-submit")])
+            yield response([tool({"source_id": grant.pk, "sql": "SELECT count(*) FROM analytics.sales"},
+                                 name="query_source", id="durable-source")])
         elif phase == "resume":
-            source = next(e for e in reversed(messages) if e.get("name") == "query_source")
-            args = submission(source)
-            args["claims"][0]["column"] = "total"
-            yield from submit_response(args)
+            yield {"type": "text_delta", "text": "total: 42"}
+            yield response([{"type": "text", "text": "total: 42"}])
         else:
-            yield from submit_response({"mode": "clarification", "clarify": ["period"], "text": "Which reporting period should I use?"})
+            yield {"type": "text_delta", "text": "Which reporting period should I use?"}
+            yield response([{"type": "text", "text": "Which reporting period should I use?"}])
     monkeypatch.setattr(llm, "_adapter", lambda provider: adapter)
     base = f"/s/{studio.org.slug}/{studio.slug}/api/assistant/sessions/{session.pk}"
     client = login(user)
@@ -133,32 +119,19 @@ def test_source_pause_resume_reconnect_and_history_exclude_drafts(source_context
     assert not any(name == "text_delta" for name, _ in pending_events)
     pending = next(data for name, data in pending_events if name == "source_wait")
     session.refresh_from_db()
-    question = session.state["_answer_review"]["question"]
-    assert session.state["_answer_review"]["attempts"] == 2
-    assert draft not in json.dumps(session.state["transcript"]) + json.dumps(pending_events)
     assert not session.state.get("_continuation_error")
     detail = client.get(base).json()
     assert detail["source_pending"]["id"] == pending["id"]
-    assert draft not in json.dumps(detail)
-    assert review.NAME not in json.dumps(detail["transcript"])
     assert source_queries.process_next(worker_id="answer-review-synthetic")
     phase = "resume"
     events = frames(client.post(base + "/message", data=json.dumps({"resume_source_query": pending["id"]}), content_type="application/json"))
     text = "".join(data["text"] for name, data in events if name == "text_delta")
-    assert 'total: 42' in text
+    assert "total: 42" in text
     assert any(name == "source_evidence" for name, _ in events)
-    session.refresh_from_db()
-    assert session.state["_answer_review"]["question"] == question
-    assert session.state["_answer_review"]["attempts"] == 2
-    assert session.state["_answer_review"]["status"] == "accepted"
     detail = client.get(base).json()
-    assert draft not in json.dumps(detail)
     assert detail["transcript"][-1]["content"][0]["text"] == text
     phase = "new"
     frames(client.post(base + "/message", data=json.dumps({"message": "What about later?"}), content_type="application/json"))
-    session.refresh_from_db()
-    assert session.state["_answer_review"]["question"] != question
-    assert session.state["_answer_review"]["attempts"] == 0
     grant.users.clear()
     assert client.get(base).status_code == 403
 
@@ -216,31 +189,9 @@ def test_system_prompt_requires_written_chat_reply_for_private_work(studio_tree,
 
     monkeypatch.setattr("apps.assistant.private_runtime.get_runtime", lambda: object())
     active_prompt = build_system_prompt(box)[0]["text"]
-    assert "Always finish every turn with a direct written reply in chat via submit_answer" in active_prompt
+    assert "Always finish every turn with a direct written reply in chat" in active_prompt
     assert "creating or updating an analysis or report never replaces replying in chat" in active_prompt
 
     monkeypatch.setattr("apps.assistant.private_runtime.get_runtime", lambda: None)
     inactive_prompt = build_system_prompt(box)[0]["text"]
-    assert "Always finish the turn with a direct written reply in chat via submit_answer" in inactive_prompt
-
-
-def test_stream_turn_clears_stale_accepted_review_without_visible_reply(monkeypatch):
-    from apps.assistant.tests.test_answer_review import Box
-
-    state = {
-        "transcript": [
-            {"role": "user", "content": "Check refunds"},
-            {"role": "tool", "tool_use_id": "run-1", "name": "run_private_source", "result": "ok", "is_error": False},
-        ],
-        "_answer_review": {"start": 0, "attempts": 0, "question": "q", "status": "accepted"},
-    }
-    events, final_state, calls, _ = run(
-        monkeypatch,
-        [lambda s: submit_response({"mode": "help", "text": "Refunds check summary posted in chat."})],
-        state=state,
-        message=None,
-        box=Box(),
-    )
-    assert len(calls) == 1
-    assert "Refunds check summary posted in chat." in rendered(events)
-    assert final_state["_answer_review"]["status"] == "accepted"
+    assert "Always finish the turn with a direct written reply in chat" in inactive_prompt

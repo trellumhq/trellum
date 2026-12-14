@@ -67,7 +67,7 @@ def test_missing_source_id_repairs_before_one_durable_read(
             yield response([tool({"source_id": grant.pk, "sql": SQL}, name="query_source", id="corrected")])
         else:
             assert len(calls) == 3
-            yield response([tool({"mode": "observed"}, name="submit_answer", id="final")])
+            yield response([{"type": "text", "text": "Net sales on 2026-11-01 were CAD 7,618.26."}])
 
     monkeypatch.setattr(llm, "_adapter", lambda _name: provider)
     events = post(source_context, login)
@@ -77,10 +77,7 @@ def test_missing_source_id_repairs_before_one_durable_read(
     assert source_queries.process_next(worker_id="test")
     assert source_continuations.process_next()
     session.refresh_from_db()
-    review = session.state["_answer_review"]
-    assert review["read_argument_repairs"] == 1
-    assert review["status"] == "accepted"
-    assert [ref["tool_result_id"] for ref in review["evidence"]] == ["corrected"]
+    assert session.state["_read_argument_repairs"] == 1
     assert "CAD 7,618" in session.transcript[-1]["content"][0]["text"]
     assert session.state["usage"]["input_tokens"] == 3 * USAGE["input_tokens"]
     assert SourceQuery.objects.filter(session=session).count() == 1
@@ -114,7 +111,7 @@ def test_incomplete_read_repairs_are_capped_before_dispatch(
     dispatch.assert_not_called()
     session = source_context[2]
     session.refresh_from_db()
-    assert session.state["_answer_review"]["read_argument_repairs"] == 2
+    assert session.state["_read_argument_repairs"] == 2
     assert session.state["usage"]["input_tokens"] == 3 * USAGE["input_tokens"]
 
 
@@ -163,4 +160,4 @@ def test_other_invalid_responses_are_never_retried(source_context, assistant_con
     dispatch.assert_not_called()
     session = source_context[2]
     session.refresh_from_db()
-    assert not session.state["_answer_review"].get("read_argument_repairs")
+    assert not session.state.get("_read_argument_repairs")

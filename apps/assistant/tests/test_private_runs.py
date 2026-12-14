@@ -254,7 +254,7 @@ def test_pending_source_excludes_run(prepared):
         admit(prepared)
     assert not AgentRun.objects.exists()
 
-from apps.assistant.tests.test_message_sse import fake_llm, FakeResponse, ToolUseBlock, frames  # noqa: E402,F401
+from apps.assistant.tests.test_message_sse import fake_llm, FakeResponse, TextBlock, ToolUseBlock, frames  # noqa: E402,F401
 
 
 def endpoint(box):
@@ -271,7 +271,7 @@ def test_sse_real_admission_batch_pause_and_resume(prepared, fake_llm, login, mo
     calls = fake_llm(
         FakeResponse([ToolUseBlock('run1', 'run_private_source', args),
             ToolUseBlock('deferred', 'create_private_source', {'files': FILES})], 'tool_use'),
-        FakeResponse([ToolUseBlock('finish', 'submit_answer', {'mode': 'limitation'})], 'tool_use'))
+        FakeResponse([TextBlock('The private run was cancelled.')]))
     client = login(box.actor)
     url = endpoint(box)
     events = frames(client.post(url+'/message', data=json.dumps({'message': 'Run this exact source'}), content_type='application/json'))

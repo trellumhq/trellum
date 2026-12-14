@@ -21,6 +21,7 @@ from trellum.data._assistant_sql_policy import (
 from trellum.data._tls import (
     build_ssl_context,
     classify_pre_exec_error,
+    classify_sql_error,
     resolve_tls_mode,
     validate_ca_cert,
 )
@@ -301,7 +302,9 @@ def run(request, ready):
             raise QueryExecutionError(classify_pre_exec_error(exc, 'vertica'), confirmed=True) from None
         # Only server SQL errors prove terminal execution; network/driver failures
         # do not establish that the remote operation has stopped.
-        raise QueryExecutionError('Vertica query failed.', confirmed=isinstance(exc, errors.QueryError)) from None
+        is_query_error = isinstance(exc, errors.QueryError)
+        msg = classify_sql_error(exc, 'vertica') if is_query_error else 'Vertica query failed.'
+        raise QueryExecutionError(msg, confirmed=is_query_error) from None
     finally:
         done.set()
         if conn is not None:

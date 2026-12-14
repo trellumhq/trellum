@@ -134,7 +134,10 @@ def build_confirmation(toolbox, *, terminal=False):
     if not getattr(toolbox, 'private_resume', False) or not delivery or delivery.get('kind') != 'report':
         return None
     state = session.state
-    review = state['_answer_review']
+    review = state.get('_answer_review')
+    start = state.get('_turn_start')
+    if not isinstance(start, int):
+        start = review['start'] if isinstance(review, dict) and 'start' in review else 0
     entries = state['transcript']
     question = next((e.get('content') for e in reversed(entries)
                      if e.get('role') == 'user' and not e.get('_internal')), '')
@@ -152,7 +155,7 @@ def build_confirmation(toolbox, *, terminal=False):
             r"|[?].+|\b(?:why|how much|how many|what (?:is|was|are|were))\b", question, re.I)
         if not terminal or not action or further_request:
             return None
-    tool = next((e for e in reversed(entries[review['start']:]) if e.get('role') == 'tool' and not e.get('_internal')), {})
+    tool = next((e for e in reversed(entries[start:]) if e.get('role') == 'tool' and not e.get('_internal')), {})
     if tool.get('name') != 'run_private_source' or tool.get('is_error') or tool.get('private_result') != delivery:
         return None
     args = tool.get('input') or {}
@@ -184,7 +187,8 @@ def build_confirmation(toolbox, *, terminal=False):
         text += ' Its preview is unavailable.'
     else:
         return None
-    review.update(status='accepted', mode='action', evidence=[], clarification=None, charts=None)
+    if isinstance(review, dict):
+        review.update(status='accepted', mode='action', evidence=[], clarification=None, charts=None)
     state.pop('_private_run_continuing', None)
     return text
 

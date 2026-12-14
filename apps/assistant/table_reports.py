@@ -416,7 +416,10 @@ def prepare(toolbox, args, context):
     if columns is None:
         if not edit:
             raise work.WorkError("Select the latest accepted table answer.")
-        start = max(start, toolbox.session.state.get("_answer_review", {}).get("start", len(entries)))
+        turn_start = toolbox.session.state.get("_turn_start")
+        if not isinstance(turn_start, int):
+            turn_start = toolbox.session.state.get("_answer_review", {}).get("start", len(entries))
+        start = max(start, turn_start)
         latest_read = next((e for e in reversed(entries[start:]) if e.get("role") == "tool"
                             and e.get("name") == "query_report_data"), {})
         latest_ref = answer_review.reference(latest_read)

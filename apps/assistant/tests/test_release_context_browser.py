@@ -9,7 +9,7 @@ from playwright.sync_api import expect, sync_playwright
 
 from apps.assistant import llm, source_continuations, source_queries
 from apps.assistant.models import AssistantSession
-from apps.assistant.tests.test_answer_review import submission, submit_response
+from apps.assistant.tests.test_provider_runtime import response
 from apps.assistant.tests.test_source_access import source_context  # noqa: F401
 from apps.assistant.tests.test_source_continuations import QUESTION, source_call
 from apps.assistant.tests.test_source_queries import executor  # noqa: F401
@@ -39,11 +39,7 @@ def test_worker_owned_poll_loads_transcript_once_when_selected(
         else:
             preparing.set()
             assert release.wait(15)
-            entry = next(row for row in reversed(messages) if row.get("tool_use_id") == "read")
-            args = submission(entry)
-            args["claims"][0]["column"] = "total"
-            args["text"] = "The scheduled answer is ready. " + args["text"]
-            yield from submit_response(args)
+            yield response([{"type": "text", "text": "The scheduled answer is ready. Total is 42."}])
 
     def worker():
         try:

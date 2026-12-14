@@ -143,9 +143,7 @@ def test_selected_workspace_runtime_owns_message_and_resume(
         if len(dispatches) == 1:
             yield source_call(grant)
         else:
-            from apps.assistant.tests.test_answer_review import submission
-            result = next(m for m in reversed(args[1]) if m.get("tool_use_id") == "read")
-            yield from submit_response(submission(result))
+            yield response([{"type": "text", "text": "Total sales: 42."}])
     monkeypatch.setattr(opencode_runtime, "OpenCodeTurn", lambda: nullcontext(selected))
     begin(source_context, login)
     if change_runtime:
@@ -191,7 +189,7 @@ def test_switch_keeps_visible_chat_and_excludes_previous_private_tool_history(
     calls = []
     def adapter(config, messages, *args, **kwargs):
         calls.append(messages)
-        yield from submit_response({"mode": "help"})
+        yield response([{"type": "text", "text": "Here is more detail on sales."}])
     def wrong(*a):
         pytest.fail("The original runtime received a request after switching")
     monkeypatch.setattr(opencode_runtime, "support_error", lambda c: "")

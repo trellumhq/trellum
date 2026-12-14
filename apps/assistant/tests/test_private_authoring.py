@@ -206,7 +206,7 @@ def test_followup_prefers_selected_draft_and_detects_stale_revision(box):
 
 def test_chart_prefixed_message_edits_selected_older_report(box, login, fake_llm):
     from apps.assistant import context_refs
-    from apps.assistant.tests.test_message_sse import FakeResponse, ToolUseBlock
+    from apps.assistant.tests.test_message_sse import FakeResponse, TextBlock, ToolUseBlock
 
     first = create(box)
     box.call_identity = "another-draft"
@@ -219,9 +219,7 @@ def test_chart_prefixed_message_edits_selected_older_report(box, login, fake_llm
         FakeResponse([ToolUseBlock("edit", "append_private_source", {
             "work_id": first["work_id"], "expected_revision": first["revision_id"], "files": FILES,
         })], "tool_use"),
-        FakeResponse([ToolUseBlock("finish", "submit_answer", {
-            "mode": "help", "text": "The private source revision was saved. It has not been run.",
-        })], "tool_use"),
+        FakeResponse([TextBlock("The private source revision was saved. It has not been run.")]),
     )
     client = login(box.actor)
     endpoint = f"/s/{studio.org.slug}/{studio.slug}/api/assistant/sessions/{session.pk}/message"
@@ -242,7 +240,7 @@ def test_open_report_edit_uses_reference_inputs_and_rejects_stale_or_revoked_pin
     source_context, assistant_config, login, fake_llm,
 ):
     from apps.assistant import context_refs, source_tools
-    from apps.assistant.tests.test_message_sse import FakeResponse, ToolUseBlock
+    from apps.assistant.tests.test_message_sse import FakeResponse, TextBlock, ToolUseBlock
     from apps.assistant.tests.test_private_work import succeeded_query
 
     studio, actor, session, grant = source_context
@@ -282,9 +280,7 @@ def test_open_report_edit_uses_reference_inputs_and_rejects_stale_or_revoked_pin
 
     merged = [{**FILES[0], "content": imports + a_section + b_section},
               {**FILES[1], "content": "name: Retail Sales Overview\nslug: example\n"}]
-    finish = FakeResponse([ToolUseBlock("finish", "submit_answer", {
-        "mode": "help", "text": "The requested section was added to Retail Sales Overview.",
-    })], "tool_use")
+    finish = FakeResponse([TextBlock("The requested section was added to Retail Sales Overview.")])
     calls = fake_llm(
         FakeResponse([ToolUseBlock("read-a", "read_private_revision", {
             "work_id": a, "revision_id": str(a1.pk),
@@ -839,7 +835,7 @@ def test_rename_only_changes_manifest_name_and_preserves_edit_target(box):
 
 
 def test_copy_private_report_and_repair_existing_copy(source_context, assistant_config, report_row, settings):
-    from apps.assistant import context_refs, grounded_chat, query_recipes, source_tools, system_prompt, table_reports
+    from apps.assistant import context_refs, query_recipes, source_tools, system_prompt, table_reports
     from apps.assistant.tests.test_private_work import succeeded_query
 
     studio, actor, session, grant = source_context
@@ -871,7 +867,7 @@ def test_copy_private_report_and_repair_existing_copy(source_context, assistant_
                                 "'Workspace QA Separate Snapshot' of this report.", [refs[saved["work_id"]]],
                                 active_report=refs[saved["work_id"]])
     assert box.private_edit_work_id is None and not box.workspace_source_first
-    schemas = grounded_chat.schemas(box.schemas, has_evidence=False, explicit_report=True)
+    schemas = box.schemas
     offered = next(schema["input_schema"] for schema in schemas if schema["name"] == tools.COPY_REPORT)
     assert set(offered["required"]) == set(args)
     assert set(offered["properties"]) == set(args) | {"destination_work_id", "expected_destination_revision"}
