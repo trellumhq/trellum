@@ -86,7 +86,8 @@ def response_requirements(state, authorized_sources=()):
 NARRATIVE = (
     "Use each source read as evidence. Answer the main question first in concise plain language, then give "
     "the key evidence, including the periods, values and change for a comparison. For a written data answer, "
-    "use submit_answer mode analysis with cell claims for figures and dates returned by SQL. "
+    "use submit_answer mode analysis with cell claims for figures and dates returned by SQL, and derived_claims "
+    "(op: diff, pct_change, ratio) for changes between claimed numeric cells rather than running an extra query. "
     "For a numeric percentage cell, use phrasing such as 'a percentage change of {{claim_id}}'. "
     "Include only a compact supporting table if helpful. Keep detailed check notes in the structured review fields."
 )
@@ -130,7 +131,7 @@ def repair_schema(*, can_present=False, can_bind_compact=False, can_analyze=Fals
         description = answer_review.TABLE_SCHEMA["description"]
     elif can_analyze:
         modes.append("analysis")
-        fields.update({key: ordinary[key] for key in ("interpretation", "intended", "checks", "claims", "charts")})
+        fields.update({key: ordinary[key] for key in ("interpretation", "intended", "checks", "claims", "derived_claims", "charts")})
         description = (
             "Table mode requires a query from this question. In this correction use analysis if earlier evidence "
             "answers the follow-up. Cite the exact tool_result_id and evidence_hash in intended, checks and claims. "

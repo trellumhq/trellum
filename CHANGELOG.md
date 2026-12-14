@@ -7,6 +7,18 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Chat `submit_answer` analysis mode supports `derived_claims` (`diff`, `pct_change`, `ratio`) so the server computes exact `Decimal` comparisons between already-claimed numeric cells without issuing an extra database query.
+
+### Fixed
+
+- Chat answer review now identifies unexpected top-level submission fields, missing required `analysis` fields, missing individual check keys, and non-scalar cell claims without echoing untrusted values, avoiding repeated blind schema rejections.
+- Vertica catalog search pushes schema, grant, and search-term filters directly into both table and view catalog branches and filters scalar types in Python instead of running an in-database `REGEXP_LIKE` scan across the full catalog.
+- Vertica `RUNTIMECAP` cancellations are classified as confirmed timeout failures rather than user cancellations so durable Chat continuations can degrade gracefully instead of aborting the turn.
+- Read-only `describe_source` reads whose worker lease expires (`unconfirmed`) now return recoverable error guidance to Chat and no longer block an immediate session retry, while unconfirmed data queries continue to stop safely.
+- Timed-out follow-up queries in turns that already have query evidence return guidance to deliver the available figures promptly using `derived_claims`; `source_query failed` logs now include a safe fixed `reason` category; continuation handoff polling intervals were tightened, and `turn_limit` continuation failures report a specific message.
+
 ## [0.16.0] — 2026-12-13
 
 ### Added

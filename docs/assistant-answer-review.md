@@ -23,8 +23,10 @@ a value placeholder. Unknown or malformed placeholders are rejected. Values,
 labels and metadata are escaped as literal Markdown text, including table pipes,
 links, HTML and line breaks. Evidence identities, SQL and full execution-context
 JSON stay in the existing technical evidence UI rather than answer prose.
-Derived differences or percentages also require tool-calculated cells rather
-than model-authored arithmetic.
+Derived differences, percentage changes, or ratios can either come from
+tool-calculated cells or from optional `derived_claims` (`op`: `diff`,
+`pct_change`, or `ratio` over two numeric base claim IDs), which the server
+computes with exact `Decimal` arithmetic rather than model-authored arithmetic.
 
 For example, synthetic model text:
 

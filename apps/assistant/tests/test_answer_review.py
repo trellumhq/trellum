@@ -871,3 +871,98 @@ def test_repeated_invalid_clarification_submissions_get_a_safe_question(monkeypa
     assert state["_answer_review"]["mode"] == "clarification"
     assert state["_answer_review"]["attempts"] == 2
     assert rendered(events).endswith(question) and "123" not in rendered(events)
+
+
+def test_schema_rejection_names_unexpected_fields_and_missing_analysis_fields():
+    entry = evidence("source_query")
+    box = Box(entry)
+
+    # Extra undeclared top-level key must identify the schema problem without echoing untrusted key names.
+    extra_args = submission(entry)
+    extra_args["secret_extra_key_xyz"] = "should never echo"
+    text, feedback = review.submit(extra_args, state_for(entry), box)
+    assert text is None
+    assert "unexpected top-level field(s)" in feedback
+    assert "allowed fields:" in feedback
+    assert "secret_extra_key_xyz" not in feedback
+    assert "should never echo" not in feedback
+
+    # Missing required analysis-mode keys must name the missing declared fields, not collapse to bare schema error.
+    for missing_key in ("text", "interpretation", "intended"):
+        incomplete = submission(entry)
+        incomplete.pop(missing_key)
+        text, feedback = review.submit(incomplete, state_for(entry), box)
+        assert text is None
+        assert "Analysis mode requires declared fields:" in feedback
+        assert missing_key in feedback
+
+    # Missing individual checks must name which checks are absent.
+    missing_check = submission(entry)
+    missing_check["checks"].pop("data_quality")
+    text, feedback = review.submit(missing_check, state_for(entry), box)
+    assert text is None
+    assert "missing checks: data_quality" in feedback
+
+
+def test_derived_claims_compute_exact_diff_pct_change_and_ratio():
+    entry = evidence(
+        "source_query",
+        columns=["report_date", "gross_revenue", "net_revenue"],
+        rows=[
+            ["2026-12-13", 130019.26, 95558.27],
+            ["2026-12-12", 166810.94, 123826.75],
+        ],
+    )
+    box = Box(entry)
+    args = submission(entry)
+    ref = review.reference(entry)
+    args["claims"] = [
+        {**ref, "id": "yday_date", "row": 0, "column": "report_date", "scope": "cell"},
+        {**ref, "id": "yday_gross", "row": 0, "column": "gross_revenue", "scope": "cell", "expected": 130019.26},
+        {**ref, "id": "prev_date", "row": 1, "column": "report_date", "scope": "cell"},
+        {**ref, "id": "prev_gross", "row": 1, "column": "gross_revenue", "scope": "cell", "expected": 166810.94},
+    ]
+    args["derived_claims"] = [
+        {"id": "gross_diff", "op": "diff", "left": "yday_gross", "right": "prev_gross"},
+        {"id": "gross_pct", "op": "pct_change", "left": "yday_gross", "right": "prev_gross"},
+        {"id": "gross_ratio", "op": "ratio", "left": "yday_gross", "right": "prev_gross"},
+    ]
+    args["text"] = (
+        "On {{yday_date}}, gross revenue was {{yday_gross}} versus {{prev_gross}} on {{prev_date}} "
+        "(a change of {{gross_diff}}, or {{gross_pct}}; ratio {{gross_ratio}})."
+    )
+    state = state_for(entry)
+    text, feedback = review.submit(args, state, box)
+    assert feedback is None and text is not None
+    assert state["_answer_review"]["status"] == "accepted"
+    assert "130,019\\.26" in text and "166,810\\.94" in text
+    assert "-36,791\\.68" in text
+    assert "-22\\.06%" in text
+    assert "0\\.7794" in text
+
+    # Division by zero in pct_change or ratio is rejected cleanly.
+    zero_entry = evidence("source_query", columns=["a", "b"], rows=[[10, 0]])
+    zero_args = submission(zero_entry)
+    zref = review.reference(zero_entry)
+    zero_args["claims"] = [
+        {**zref, "id": "left_v", "row": 0, "column": "a", "scope": "cell"},
+        {**zref, "id": "right_v", "row": 0, "column": "b", "scope": "cell"},
+    ]
+    zero_args["derived_claims"] = [{"id": "pct", "op": "pct_change", "left": "left_v", "right": "right_v"}]
+    zero_args["text"] = "{{left_v}} vs {{right_v}} ({{pct}})."
+    ztext, zfeedback = review.submit(zero_args, state_for(zero_entry), Box(zero_entry))
+    assert ztext is None and "cannot divide by zero" in zfeedback
+
+    # Derived claims referencing non-numeric cells or unknown IDs are rejected clearly.
+    bad_ref = copy.deepcopy(args)
+    bad_ref["derived_claims"] = [{"id": "bad", "op": "diff", "left": "yday_date", "right": "prev_date"}]
+    bad_ref["text"] = "{{yday_date}} {{yday_gross}} {{prev_date}} {{prev_gross}} {{bad}}."
+    btext, bfeedback = review.submit(bad_ref, state_for(entry), box)
+    assert btext is None and "numeric base claims" in bfeedback
+
+    # Derived claims are disallowed in non-analysis modes.
+    lim_text, lim_feedback = review.submit(
+        {"mode": "limitation", "text": "Could not compute change.", "derived_claims": [{"id": "d", "op": "diff", "left": "a", "right": "b"}]},
+        state_for(entry), box,
+    )
+    assert lim_text is None and "derived_claims" in lim_feedback

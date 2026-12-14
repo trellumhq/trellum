@@ -204,3 +204,151 @@ def test_unknown_provider_outcome_does_not_replay(source_context, executor, logi
     late = client.post(base + "/message", {"resume_source_query": pending["id"]}, content_type="application/json")
     assert late.status_code == 409
     assert len(calls) == (1 if failure == "crash" else 2)
+
+
+def test_unconfirmed_describe_recovers_while_unconfirmed_query_still_discards(source_context, executor, settings, login, monkeypatch):
+    """Worker lease expiry on read-only describe_source resumes with guidance instead of aborting chat."""
+    studio, _, session, grant = source_context
+    settings.TRELLUM_GROUNDED_CHAT_ORGS = [str(studio.org_id)]
+    calls = []
+
+    def provider(config, messages, system, schemas, **kwargs):
+        calls.append(messages)
+        if len(calls) == 1:
+            yield source_call(grant, name="describe_source", call_id="desc-1")
+        elif len(calls) == 2:
+            # Verify the UNCONFIRMED describe error and recovery guidance reached the assistant.
+            err_entry = next(e for e in reversed(messages) if e.get("tool_use_id") == "desc-1")
+            assert err_entry["is_error"] is True
+            assert source_queries.MSG_UNCONFIRMED in err_entry["result"]
+            assert "Schema discovery did not complete" in err_entry["result"]
+            # Immediately retry describe_source (must not be blocked by the 30s session UNCERTAINTY_HOLD).
+            yield source_call(grant, name="describe_source", call_id="desc-2")
+        elif len(calls) == 3:
+            yield source_call(grant, name="query_source", call_id="query-1")
+        else:
+            entry = next(e for e in reversed(messages) if e.get("tool_use_id") == "query-1")
+            args = submission(entry)
+            args["claims"][0]["column"] = "total"
+            yield from submit_response(args)
+
+    monkeypatch.setattr(llm, "_adapter", lambda name: provider)
+    client, base, pending = begin(source_context, login)
+    # Simulate the worker dying mid-describe so recover_expired() marks it UNCONFIRMED with MSG_UNCONFIRMED.
+    SourceQuery.objects.filter(pk=pending["id"]).update(
+        state=SourceQuery.RUNNING,
+        started_at=timezone.now() - timedelta(seconds=60),
+        lease_expires_at=timezone.now() - timedelta(seconds=1),
+    )
+    assert source_queries.recover_expired() == 1
+    job = SourceQuery.objects.get(pk=pending["id"])
+    assert job.state == SourceQuery.UNCONFIRMED and job.message == source_queries.MSG_UNCONFIRMED
+
+    # Continuation must resume (not Discard) so the assistant retries describe_source and finishes.
+    assert source_continuations.process_next()
+    session.refresh_from_db()
+    assert not session.state.get("_source_continuation_error")
+    assert session.state["_source_pending"]["tool_use_id"] == "desc-2"
+
+    # Run retry describe + query + final answer to completion.
+    assert source_queries.process_next(worker_id="test")
+    assert source_continuations.process_next()
+    assert source_queries.process_next(worker_id="test")
+    assert source_continuations.process_next()
+    session.refresh_from_db()
+    assert session.state["_answer_review"]["status"] == "accepted"
+    assert not session.state.get("_source_continuation_error")
+    assert len(calls) == 4
+
+    # Contrast: an UNCONFIRMED data query must STILL discard and record _source_continuation_error.
+    session2 = AssistantSession.objects.create(
+        org=studio.org, studio=studio, user=source_context[1], purpose="workspace", title="query-unconfirmed",
+    )
+    qcalls = []
+
+    def qprovider(*args, **kwargs):
+        qcalls.append(1)
+        assert len(qcalls) == 1
+        yield source_call(grant, name="query_source", call_id="q-unc")
+
+    monkeypatch.setattr(llm, "_adapter", lambda name: qprovider)
+    base2 = f"/s/{studio.org.slug}/{studio.slug}/api/assistant/sessions/{session2.pk}"
+    ev2 = frames(client.post(base2 + "/message", {"message": QUESTION}, content_type="application/json"))
+    p2 = next(e for k, e in ev2 if k == "source_wait")
+    SourceQuery.objects.filter(pk=p2["id"]).update(
+        state=SourceQuery.RUNNING,
+        started_at=timezone.now() - timedelta(seconds=60),
+        lease_expires_at=timezone.now() - timedelta(seconds=1),
+    )
+    assert source_queries.recover_expired() == 1
+    assert source_continuations.process_next()
+    session2.refresh_from_db()
+    assert session2.state["_source_continuation_error"] == source_queries.MSG_UNCONFIRMED
+    assert qcalls == [1]
+
+
+def test_followup_query_timeout_degrades_promptly_with_derived_claims(source_context, executor, settings, login, monkeypatch):
+    """When a follow-up query times out after revenue rows are already fetched, deliver figures + derived change promptly."""
+    from trellum.data.assistant_query import QueryExecutionError
+
+    studio, _, session, grant = source_context
+    settings.TRELLUM_GROUNDED_CHAT_ORGS = [str(studio.org_id)]
+    first_result = {
+        "columns": ["report_date", "gross_revenue"],
+        "rows": [["2026-12-13", 130019.26], ["2026-12-12", 166810.94]],
+        "truncated": False,
+        "elapsed_ms": 120,
+        "query": "SELECT report_date, gross_revenue FROM analytics.sales",
+        "executed_at": "2026-12-14T09:33:00+00:00",
+    }
+    executor.execute_query.side_effect = [
+        first_result,
+        QueryExecutionError("Vertica query exceeded its deadline.", confirmed=True, cancelled=False),
+    ]
+    calls = []
+
+    def provider(config, messages, system, schemas, **kwargs):
+        calls.append(messages)
+        if len(calls) == 1:
+            yield source_call(grant, name="query_source", call_id="rev-q")
+        elif len(calls) == 2:
+            yield source_call(grant, name="query_source", call_id="cmp-q")
+        else:
+            timeout_entry = next(e for e in reversed(messages) if e.get("tool_use_id") == "cmp-q")
+            assert timeout_entry["is_error"] is True
+            assert "This follow-up query timed out" in timeout_entry["result"]
+            assert "derived_claims" in timeout_entry["result"]
+            rev_entry = next(e for e in reversed(messages) if e.get("tool_use_id") == "rev-q")
+            args = submission(rev_entry)
+            ref = {k: args["claims"][0][k] for k in ("tool_result_id", "evidence_hash")}
+            args["claims"] = [
+                {**ref, "id": "yday_gross", "row": 0, "column": "gross_revenue", "scope": "cell", "expected": 130019.26},
+                {**ref, "id": "prev_gross", "row": 1, "column": "gross_revenue", "scope": "cell", "expected": 166810.94},
+            ]
+            args["derived_claims"] = [
+                {"id": "delta", "op": "diff", "left": "yday_gross", "right": "prev_gross"},
+                {"id": "pct", "op": "pct_change", "left": "yday_gross", "right": "prev_gross"},
+            ]
+            args["text"] = "Gross revenue was {{yday_gross}} vs {{prev_gross}} ({{delta}}, {{pct}})."
+            yield from submit_response(args)
+
+    monkeypatch.setattr(llm, "_adapter", lambda name: provider)
+    client, base, _ = begin(source_context, login)
+    for _ in range(2):
+        assert source_queries.process_next(worker_id="test")
+        assert source_continuations.process_next()
+    session.refresh_from_db()
+    assert session.state["_answer_review"]["status"] == "accepted"
+    assert session.state["_answer_review"]["attempts"] == 0
+    assert not session.state.get("_source_continuation_error")
+    detail = client.get(base).json()
+    final_text = detail["transcript"][-1]["content"][0]["text"]
+    assert "130,019\\.26" in final_text
+    assert "-36,791\\.68" in final_text
+    assert "-22\\.06%" in final_text
+
+
+def test_reply_failure_reports_turn_limit_clearly():
+    msg = source_continuations.reply_failure("turn_limit", None)
+    assert "step limit" in msg
+    assert msg.endswith(source_continuations.UNCONFIRMED)

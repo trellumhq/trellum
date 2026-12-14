@@ -97,48 +97,55 @@ def _read_boundary(cursor, seconds):
 def _search_metadata(cursor, grants, search, max_rows):
     reserved_schemas = sorted(SYSTEM_SCHEMAS | {'v_temp_schema'})
     schema_markers = ', '.join('?' for _ in reserved_schemas)
-    params = list(reserved_schemas)
+    base_params = list(reserved_schemas)
     grant_filter = ''
     if grants is not None:
         pairs = sorted(grants)
         # Exact grant comparisons use the same catalog identifiers as query authorization.
         grant_filter = 'AND (' + ' OR '.join(
-            '(table_schema = ? AND table_name = ?)' for _ in pairs
+            '(c.table_schema = ? AND c.table_name = ?)' for _ in pairs
         ) + ') '
-        params.extend(part for pair in pairs for part in pair)
+        base_params.extend(part for pair in pairs for part in pair)
 
     terms = search.split()
     term_filter = (
-        "AND INSTR(LOWER(table_schema || '.' || table_name || '.' || column_name), "
+        "AND INSTR(LOWER(c.table_schema || '.' || c.table_name || '.' || c.column_name), "
         "LOWER(CAST(? AS VARCHAR(256)))) > 0 "
     )
-    params.extend(terms)
-    params.extend(('^' + _SCALAR_TYPE_RE.pattern + '$', search.strip()))
-    limit = min(2000, max_rows) + 1
-    rows = _rows(
+    base_params.extend(terms)
+    branch_where = (
+        f'LOWER(c.table_schema) NOT IN ({schema_markers}) '
+        "AND SUBSTR(LOWER(c.table_schema), 1, 3) <> 'pg_' "
+        "AND SUBSTR(LOWER(c.table_schema), 1, 7) <> 'sqlite_' "
+        f'{grant_filter}'
+        f'{term_filter * len(terms)}'
+    )
+    # Filter inside each catalog branch before UNION ALL and evaluate scalar type
+    # matching in Python (matching _metadata) to avoid full-catalog REGEXP_LIKE scans.
+    target = min(2000, max_rows)
+    sql_limit = min(2001, max(target + 1, 51))
+    params = [*base_params, *base_params, search.strip()]
+    raw_rows = _rows(
         cursor,
-        'WITH catalog_columns AS ('
+        'SELECT table_schema, table_name, column_name, data_type, ordinal_position FROM ('
         'SELECT c.table_schema, c.table_name, c.column_name, c.data_type, c.ordinal_position '
         'FROM v_catalog.columns c JOIN v_catalog.tables t ON c.table_id = t.table_id '
         'WHERE NOT c.is_system_table AND NOT t.is_system_table AND NOT t.is_temp_table '
+        f'AND {branch_where}'
         'UNION ALL '
         'SELECT c.table_schema, c.table_name, c.column_name, c.data_type, c.ordinal_position '
         'FROM v_catalog.view_columns c JOIN v_catalog.views v ON c.table_id = v.table_id '
-        'WHERE NOT v.is_system_view AND NOT v.is_local_temp_view'
-        ') SELECT table_schema, table_name, column_name, data_type, ordinal_position '
-        'FROM catalog_columns WHERE '
-        f'LOWER(table_schema) NOT IN ({schema_markers}) '
-        "AND SUBSTR(LOWER(table_schema), 1, 3) <> 'pg_' "
-        "AND SUBSTR(LOWER(table_schema), 1, 7) <> 'sqlite_' "
-        f'{grant_filter}'
-        f'{term_filter * len(terms)}'
-        'AND REGEXP_LIKE(LOWER(data_type), CAST(? AS VARCHAR(1024))) '
+        'WHERE NOT v.is_system_view AND NOT v.is_local_temp_view '
+        f'AND {branch_where}'
+        ') catalog_columns '
         "ORDER BY CASE WHEN LOWER(table_schema || '.' || table_name) = LOWER(CAST(? AS VARCHAR(256))) "
-        f'THEN 0 ELSE 1 END, table_schema, table_name, ordinal_position, column_name LIMIT {limit}',
+        f'THEN 0 ELSE 1 END, table_schema, table_name, ordinal_position, column_name LIMIT {sql_limit}',
         params,
-        limit=limit,
+        limit=sql_limit,
     )
-    return rows[:limit - 1], len(rows) == limit
+    scalar_rows = [row for row in raw_rows if _SCALAR_TYPE_RE.fullmatch(str(row[3]).lower())]
+    more = len(scalar_rows) > target or len(raw_rows) == sql_limit
+    return scalar_rows[:target], more
 
 
 def _metadata(cursor, grants, *, describe=False):
@@ -273,7 +280,21 @@ def run(request, ready):
         return result
     except (QueryRejected, QueryExecutionError):
         raise
-    except errors.QueryCanceled:
+    except errors.QueryCanceled as exc:
+        if cancel_requested.is_set():
+            raise QueryExecutionError('Vertica returned a terminal cancellation response.', confirmed=True, cancelled=True) from None
+        # Vertica raises QueryCanceled for both operator cancel and SET SESSION RUNTIMECAP.
+        # Classify RUNTIMECAP / elapsed-timeout cancellations as timeout failures so the
+        # assistant can recover instead of aborting the turn as user-cancelled.
+        detail = str(exc).lower()
+        timed_out = (
+            'runtimecap' in detail
+            or 'run time cap' in detail
+            or 'exceeded' in detail
+            or (time.monotonic() - started) >= max(0.0, float(request['timeout_seconds']) - 0.5)
+        )
+        if timed_out:
+            raise QueryExecutionError('Vertica query exceeded its deadline.', confirmed=True, cancelled=False) from None
         raise QueryExecutionError('Vertica returned a terminal cancellation response.', confirmed=True, cancelled=True) from None
     except Exception as exc:
         if not ready_reached:

@@ -621,6 +621,36 @@ def resume(session, *, actor, studio, query_id):
     payload = source_queries.public_result(job, actor=actor, studio=studio, session=session)
     if payload["state"] in SourceQuery.ACTIVE_STATES:
         return False
+    if payload["state"] in (SourceQuery.FAILED, SourceQuery.UNCONFIRMED) and "guidance" not in payload:
+        msg_lower = str(payload.get("message") or "").lower()
+        timed_out = "deadline" in msg_lower or "timed out" in msg_lower or "timeout" in msg_lower
+        if job.kind == SourceQuery.DESCRIBE:
+            payload["guidance"] = (
+                "Schema discovery did not complete. Retry describe_source with a narrower single keyword "
+                "or specific qualified relation name, or inspect workspace documentation before querying."
+            )
+        elif job.kind == SourceQuery.QUERY and timed_out:
+            review = (session.state or {}).get("_answer_review") or {}
+            start = review.get("start") if isinstance(review.get("start"), int) else 0
+            has_prior_data = any(
+                e.get("role") == "tool"
+                and e.get("name") in {"query_source", "compare_source_periods", "fetch_api_source", "read_tabular_source"}
+                and isinstance(e.get("provenance"), dict)
+                and e["provenance"].get("status") == "answered"
+                for e in (session.transcript or [])[max(0, start):]
+            )
+            if has_prior_data:
+                payload["guidance"] = (
+                    "This follow-up query timed out. Earlier query results in this turn already contain data; "
+                    "deliver the available figures promptly via submit_answer (using derived_claims for differences, "
+                    "percentage changes, or ratios between claimed cells) and clearly note that this additional "
+                    "calculation timed out. Do not repeat the timed-out query."
+                )
+            else:
+                payload["guidance"] = (
+                    "The query timed out. Narrow the date range, filters, or grouping before retrying once, "
+                    "or explain the limitation via submit_answer."
+                )
     prov = evidence(job, payload)
     if payload.get("result"):
         from .authoring_access import remember

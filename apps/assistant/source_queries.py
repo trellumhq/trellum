@@ -97,6 +97,25 @@ def _tabular_executor():
     return assistant_tabular
 
 
+def _failure_reason(exc, *, outcome_state, revoked):
+    """Classify a failed source read into a safe fixed category for logging."""
+    if revoked or isinstance(exc, PermissionDenied):
+        return "revoked"
+    if outcome_state == Job.CANCELLED:
+        return "cancelled"
+    if outcome_state == Job.UNCONFIRMED:
+        return "unconfirmed"
+    name = type(exc).__name__
+    if name in ("ApiRequestRejected", "TabularRequestRejected", "QueryRejected"):
+        return "rejected"
+    if name in ("ApiExecutionError", "TabularExecutionError", "QueryExecutionError"):
+        msg = str(exc).lower()
+        if "deadline" in msg or "timed out" in msg or "timeout" in msg:
+            return "timeout"
+        return "execution_error"
+    return "unexpected_error"
+
+
 def _audit(job, event):
     from apps.core.audit import audit_system
 
@@ -266,7 +285,7 @@ def admit(*, studio, actor, session, grant_id, sql="", kind="query", search=None
                     raise QueryAdmissionError("This request key was already used for another source read.")
                 return existing, False
         occupied = _occupied(now)
-        if occupied.filter(session=conversation).exists():
+        if occupied.filter(session=conversation).exclude(state=Job.UNCONFIRMED, kind=Job.DESCRIBE).exists():
             raise PendingLimitReached("session")
         reservations = _orphan_reservations(now)
         if occupied.filter(org_id=current.org_id).count() + reservations.filter(organization_id=current.org_id).count() >= _limit("TRELLUM_SOURCE_QUERY_ORG_PENDING_LIMIT", 4):
@@ -386,7 +405,10 @@ def public_result(job, *, actor, studio, session, observe=False):
                         payload["suggested_query_source"] = {"source_id": fresh.grant_id, "day_lookup": lookup}
                 payload["guidance"] = guidance
             payload["result"] = result
-    if not observe and fresh.state in (Job.SUCCEEDED, Job.FAILED, Job.CANCELLED):
+    if not observe and (
+        fresh.state in (Job.SUCCEEDED, Job.FAILED, Job.CANCELLED)
+        or (fresh.state == Job.UNCONFIRMED and fresh.kind == Job.DESCRIBE)
+    ):
         from . import storage
         storage.release(session)
     return payload
@@ -702,8 +724,9 @@ def process_next(*, worker_id, pools=None):
                 _finish(job, outcome_state, MSG_FAILED)
         # Log only safe metadata (never exception text, SQL, data, or credentials).
         logger.warning(
-            "source_query failed query_id=%s session=%s engine=%s kind=%s state=%s error_class=%s confirmed=%s",
+            "source_query failed query_id=%s session=%s engine=%s kind=%s state=%s reason=%s error_class=%s confirmed=%s",
             job.pk, job.session_id, source_engine, job.kind, outcome_state,
+            _failure_reason(exc, outcome_state=outcome_state, revoked=revoked),
             type(exc).__name__, bool(getattr(exc, "confirmed", False)),
         )
     return True
@@ -745,7 +768,7 @@ class SourceQueryThread:
                 finally:
                     connections.close_all()
                 if not worked:
-                    self.shutdown.wait(1)
+                    self.shutdown.wait(0.25)
         finally:
             connections.close_all()
 
