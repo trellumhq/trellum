@@ -1473,7 +1473,8 @@ def test_unavailable_conversation_delete_sidebar_delete_and_kept_work_link(works
 def test_open_report_chat_captures_visible_revision_after_a_b_a(
     workspace_browser, fast_renderer, monkeypatch, assistant_config, fake_llm,
 ):
-    from apps.assistant import context_refs, private_preview as previews, work
+    from apps.assistant import context_refs, private_preview as previews, private_runtime, work
+    monkeypatch.setattr(private_runtime, 'get_runtime', lambda: object())
     from apps.assistant.tests.private_preview_fixtures import synthetic_candidate
     from apps.assistant.tests.test_message_sse import FakeResponse, TextBlock, ToolUseBlock
     from apps.assistant.tests.test_private_authoring import FILES

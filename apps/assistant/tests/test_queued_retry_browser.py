@@ -34,6 +34,8 @@ def test_queued_retry_retains_report_revision_and_new_draft(
     chat.authoring_context = {"version": 1, "pins": []}
     chat.save(update_fields=["authoring_context", "state"])
 
+    from apps.assistant import private_runtime
+    monkeypatch.setattr(private_runtime, "get_runtime", lambda: object())
     monkeypatch.setattr(llm, "stream_turn", REAL_STREAM)
     updated_files = [
         dict(file, content=file["content"].replace("name: Example", "name: Updated revenue"))

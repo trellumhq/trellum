@@ -60,6 +60,8 @@ def test_viewer_report_request_renders_verified_chart_and_role_explanation(works
         else:
             pytest.fail("The synthetic report query and chart should finish in three calls")
 
+    from apps.assistant import private_runtime
+    monkeypatch.setattr(private_runtime, "get_runtime", lambda: object())
     monkeypatch.setattr(llm, "stream_turn", REAL_STREAM)
     monkeypatch.setattr(llm, "_adapter", lambda provider: adapter)
     page.set_viewport_size(viewport)
@@ -122,6 +124,8 @@ def test_chart_queue_from_a_sent_while_b_is_open_uses_a_revision(
     _, (one, two) = prepare_source_reports(old, "Synthetic revenue preview", "Synthetic audience preview")
     old.state["transcript"] = [{"role": "assistant", "content": [{"type": "text", "text": "Earlier private answer"}]}]
     old.save(update_fields=["state"])
+    from apps.assistant import private_runtime
+    monkeypatch.setattr(private_runtime, "get_runtime", lambda: object())
     monkeypatch.setattr(llm, "stream_turn", REAL_STREAM)
     calls = fake_llm(FakeResponse([TextBlock("Review request received for the first report.")]))
     page.goto(base + f"/chat?conversation={old.pk}&work={one[0].pk}")
@@ -160,6 +164,8 @@ def test_followup_uses_current_report_revision_with_an_older_composer_chip(
     old.state["transcript"] = [{"role": "assistant", "content": [{"type": "text", "text": "Earlier private answer"}]}]
     old.authoring_context = {"version": 1, "pins": []}
     old.save(update_fields=["authoring_context", "state"])
+    from apps.assistant import private_runtime
+    monkeypatch.setattr(private_runtime, "get_runtime", lambda: object())
     monkeypatch.setattr(llm, "stream_turn", REAL_STREAM)
 
     def answer(text):
