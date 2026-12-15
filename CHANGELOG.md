@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.16.1] — 2026-12-15
+
 ### Changed
 
 - Simplified Portal Chat into a direct agent harness: the model now streams Markdown replies naturally and calls authorized read/authoring tools without an intermediate `submit_answer` review loop, lexical prose bans, or rigid pre-query SQL rewriting, while preserving all multi-tenant access controls, explicit source read grants, read-only SQL enforcement, timeouts, row/byte caps, audit logging, metering, mid-stream revocation safety, and durable worker execution.
