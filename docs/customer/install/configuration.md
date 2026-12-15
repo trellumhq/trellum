@@ -418,6 +418,9 @@ See [Logs & monitoring](/docs/latest/operations/logs-and-monitoring/).
 | Setting | Default | Effect |
 |---|---|---|
 | `TRELLUM_SANDBOX_EGRESS` | `deny` | Whether report code can reach the internet. `open` also lets stored credentials leave — `doctor` says so on every check |
+| `TRELLUM_ANALYSIS_ENABLED` | `true` (Docker) | Deployment-level toggle for sandboxed private AI workspace reports and `analysis.py` runs (separate from the published-report runner pool). Can also be toggled live without a restart in Operator → **Instance settings** (`/instance/settings`) |
+| `TRELLUM_ANALYSIS_BACKEND` | `docker` | Backend for private AI workspace execution; must be `docker` when `TRELLUM_ANALYSIS_ENABLED=true` |
+| `TRELLUM_PRIVATE_ANALYSIS_IMAGE` | `TRELLUM_IMAGE` (in Compose) | Image used for throwaway `network=none` private AI workspace builds. Must be the portal image (containing `/opt/trellum-preview/bin/python`), not `trellum-runner` |
 | `SESSION_COOKIE_AGE` | `43200` | Idle session lifetime in seconds, refreshed on activity |
 | `LOGIN_MAX_ATTEMPTS` | `10` | Failed logins per email and per address before further attempts are ignored. `0` disables |
 | `LOGIN_ATTEMPT_WINDOW_SECONDS` | `900` | How long that window lasts |

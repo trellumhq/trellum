@@ -21,6 +21,7 @@
         var open = new Map(), active = null, displayed = null, disposed = false, writing = false, flushingQueue = false;
         var mobile = window.matchMedia('(max-width: 1023px)');
         var workQueued = false, reconcileUntil = 0, failureUntil = 0, postDiscardCheck = false;
+        var privateExecution = { available: true, reason: 'ok', message: '' };
         var restored = false, selectionTarget = null, queue = [], overlayPreferredWork = null, overlayDismissedForTurn = false;
         var selectButton = byId('privateReportSelect');
         var versions = byId('privateReportVersions'), layout = byId('privateChatLayout');
@@ -548,6 +549,57 @@
                 + (r.kept_number ? ' · Kept v' + r.kept_number + ' stays pinned' : ' · Not kept')
                 + (r.latest_number ? ' · Source v' + r.latest_number : '');
         }
+        function renderUnbuiltDraftState(entry) {
+            var r = entry.row;
+            var v = r.latest_number || 1;
+            var runState = r.latest_run_state || '';
+            var card = node('div', '');
+            card.className = 'assistant-draft-state';
+            card.setAttribute('role', 'status');
+            var heading, detailText, statusLine, actionLabel;
+            if (runState === 'accepted' || runState === 'running') {
+                heading = runState === 'accepted' ? 'Queued for report build…' : 'Building report preview…';
+                detailText = 'Source v' + v + ' is ' + (runState === 'accepted' ? 'queued for' : 'running in') + ' the isolated sandbox. This view updates automatically when the preview is ready.';
+                statusLine = heading;
+                actionLabel = 'Back to chat';
+            } else if (runState === 'failed' || runState === 'cancelled' || runState === 'unconfirmed') {
+                heading = runState === 'unconfirmed' ? 'Report build outcome unconfirmed' : 'Report draft was not built';
+                detailText = 'Source v' + v + ' is saved in this chat, but the latest build ' + (
+                    runState === 'cancelled' ? 'was cancelled.' :
+                    runState === 'unconfirmed' ? 'stopped with an unconfirmed outcome before producing output.' :
+                    'failed before producing output.'
+                );
+                if (r.latest_run_diagnostic) detailText += ' Diagnostic: ' + r.latest_run_diagnostic;
+                statusLine = heading + '.';
+                actionLabel = 'Open chat';
+            } else if (!privateExecution.available) {
+                heading = 'Saved source draft — no rendered preview';
+                detailText = 'Source v' + v + ' is saved in this chat, but it has not been built into a rendered report. ' + (privateExecution.message || 'Private report execution is not active on this deployment.');
+                statusLine = 'Source v' + v + ' saved without a build.';
+                actionLabel = 'Back to chat';
+            } else {
+                heading = 'Saved source draft — not built yet';
+                detailText = 'Source v' + v + ' is saved in this chat, but no build has been run yet. Ask the assistant in chat to build this draft to generate an interactive preview.';
+                statusLine = 'Source v' + v + ' has not been built yet.';
+                actionLabel = 'Open chat';
+            }
+            var titleEl = node('h2', heading);
+            var bodyEl = node('p', detailText);
+            var actions = node('div', '');
+            actions.className = 'assistant-draft-state-actions';
+            var btn = node('button', actionLabel);
+            btn.type = 'button';
+            btn.className = 'ui-btn ghost';
+            btn.addEventListener('click', function () {
+                showReport(false);
+                var inp = byId('assistantInput');
+                if (inp && !inp.disabled) inp.focus({ preventScroll: true });
+            });
+            actions.appendChild(btn);
+            card.append(titleEl, bodyEl, actions);
+            frame.replaceChildren(card);
+            reportStatus.textContent = statusLine;
+        }
         function activate(id, restoring) {
             var previousHeight = body.getBoundingClientRect().height;
             if (id !== overlayPreferredWork) overlayPreferredWork = null;
@@ -575,6 +627,7 @@
             if (closeBtn) closeBtn.textContent = doc ? 'Close analysis' : 'Close report';
             if (entry.preparation) { beginOpening(previousHeight); loadStatus(entry.preparation); }
             else if (doc) { showReport(true); paintTabs(); window.scrollTo(0, 0); reportStatus.textContent = !canAuthor() ? 'Preparing a preview requires developer access.' : entry.row.capture_expired ? 'Attached evidence capture expired; source remains saved.' : 'Prepare a validated preview of this analysis.'; prepare.hidden = !canAuthor() || !!entry.row.capture_expired || !entry.row.latest_revision; regenerate.hidden = true; }
+            else if (!entry.row.candidate) { showReport(true); paintTabs(); window.scrollTo(0, 0); prepare.hidden = true; regenerate.hidden = true; renderUnbuiltDraftState(entry); }
             else { showReport(true); paintTabs(); window.scrollTo(0, 0); reportStatus.textContent = !canAuthor() ? 'Preparing a preview requires developer access.' : entry.row.candidate_expired_at ? 'Generated data expired. Your source is saved.' : 'Prepare a validated native preview of this private report.'; prepare.hidden = !canAuthor() || !!entry.row.candidate_expired_at || !entry.row.candidate; regenerate.hidden = !entry.row.candidate_expired_at || root.dataset.regenerationAuthor !== '1'; }
         }
         function reopen(row, kept, fresh, exactPreparation, restoring) {
@@ -811,7 +864,12 @@
                 if (serial !== generation || readPage !== page || listSerial !== workGeneration || controller.signal.aborted) return;
                 failureUntil = 0;
                 postDiscardCheck = false;
-                var pending = j.work.some(function (row) { return !!row.pending_preparation; });
+                if (j.private_execution && typeof j.private_execution === 'object') {
+                    privateExecution = j.private_execution;
+                }
+                var pending = j.work.some(function (row) {
+                    return !!row.pending_preparation || row.latest_run_state === 'accepted' || row.latest_run_state === 'running';
+                });
                 if (pending && !reconcileUntil) reconcileUntil = Date.now() + 300000;
                 if (!pending) reconcileUntil = 0;
                 if (pending && Date.now() < reconcileUntil) workTimer = setTimeout(refresh, 1000);
@@ -855,9 +913,10 @@
                             ? (r.pending_preparation || (r.preview_revision === r.latest_revision && r.preparation))
                             : (r.pending_preparation || (r.preview_candidate === r.candidate && r.preview_revision === r.latest_revision && r.preparation));
                         if (!isPinned && admitted && entry.preparation !== admitted) {
-                            if (sameSource && !entry.preparation && !displayed) {
+                            if ((sameSource || !prevCandidate) && !entry.preparation && !displayed) {
                                 entry.preparation = admitted;
                                 entry.freshPrepare = true;
+                                entry.number = r.preview_number || r.latest_number;
                                 if (active === r.id && !pane.hidden && !publication.isOpen()) loadStatus(entry.preparation);
                             } else if (!sameSource && (doc ? prevRevision : prevCandidate)) {
                                 entry.preparation = admitted;
@@ -868,6 +927,8 @@
                                     loadStatus(entry.preparation);
                                 }
                             }
+                        } else if (active === r.id && !pane.hidden && !publication.isOpen() && !doc && !entry.preparation && !displayed && !r.candidate) {
+                            renderUnbuiltDraftState(entry);
                         }
                         if (active === r.id) {
                             byId('privateReportVersion').textContent = revisionLabel(entry);
@@ -891,6 +952,7 @@
                         r.preparation || '', r.pending_preparation || '',
                         r.preview_number || 0, r.kept_preparation || '', r.kept_number || 0,
                         r.candidate || '', r.preview_candidate || '',
+                        r.latest_run_state || '', r.latest_run_diagnostic || '',
                         r.candidate_expired_at || '', r.preview_expired_at || '', r.kept_expired_at || ''
                     ]);
                     var reused = existingWork.get(r.id);

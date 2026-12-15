@@ -409,11 +409,14 @@ def _cancel_job(job):
 
 def overview(*, studio, actor, session, page=1):
     current, user, conversation = work.context(studio=studio, actor=actor, session=session)
+    from .analysis_models import AnalysisExecutionReceipt
     from .document_models import DocumentPreviewPreparation, PreparedDocumentPreview, RevisionCapture
     from .review_models import SourceReview
+    from .run_models import AgentRun
     review = SourceReview.objects.filter(work_id=OuterRef('pk')).order_by('-created_at', '-pk')
     output = Output.objects.filter(candidate__run__work_id=OuterRef('pk')).order_by('-created_at', '-pk')
     candidate = AnalysisCandidate.objects.filter(run__work_id=OuterRef('pk'), run__state='succeeded').order_by('-created_at', '-pk')
+    latest_run = AgentRun.objects.filter(work_id=OuterRef('pk')).order_by('-accepted_at', '-pk')
     # Only admitted, unexpired work sustains read-only metadata reconciliation.
     pending = Job.objects.filter(candidate_id=OuterRef('candidate'), state__in=ACTIVE,
                                 accepted_at__gt=timezone.now() - PENDING_TTL).order_by('-accepted_at', '-pk')
@@ -436,7 +439,10 @@ def overview(*, studio, actor, session, page=1):
         preview_candidate=Subquery(output.values('candidate_id')[:1]),
         preview_expired_at=Subquery(output.values('data_expired_at')[:1]),
         latest_revision=Subquery(latest.values('pk')[:1]),
-        latest_number=Subquery(latest.values('number')[:1]), kept_number=Subquery(
+        latest_number=Subquery(latest.values('number')[:1]),
+        _latest_run_id=Subquery(latest_run.values('pk')[:1]),
+        latest_run_state=Subquery(latest_run.values('state')[:1]),
+        kept_number=Subquery(
             WorkRevision.objects.filter(pk=OuterRef('kept_revision_id')).values('number')[:1]),
         kept_preparation=Subquery(Output.objects.filter(pk=OuterRef('kept_preview_id')).values('preparation_id')[:1]),
         kept_expired_at=Subquery(Output.objects.filter(pk=OuterRef('kept_preview_id')).values('data_expired_at')[:1]),
@@ -458,7 +464,7 @@ def overview(*, studio, actor, session, page=1):
         _doc_pins=Subquery(doc_output.values('revision__provenance')[:1]),
         _kept_doc_pins=Subquery(PreparedDocumentPreview.objects.filter(pk=OuterRef('kept_document_preview_id')).values('revision__provenance')[:1]),
     ).order_by('-created_at', '-pk').values('id', 'title', 'candidate', 'preparation', 'pending_preparation', 'kept_preparation', '_source_kind', '_candidate_kind',
-        'latest_revision', 'latest_number', 'latest_review', 'kept_revision_id', 'kept_preview_id', 'kept_document_preview_id', 'kept_number',
+        'latest_revision', 'latest_number', '_latest_run_id', 'latest_run_state', 'latest_review', 'kept_revision_id', 'kept_preview_id', 'kept_document_preview_id', 'kept_number',
         'preview_revision', 'preview_number', 'preview_candidate', 'candidate_expired_at', 'preview_expired_at', 'kept_expired_at', 'generated_at',
         'doc_title', 'doc_format', 'doc_preparation', 'doc_preview_id', 'doc_preview_revision', 'doc_preview_number',
         'doc_preview_expired_at', 'doc_generated_at', 'doc_pending_preparation', 'doc_kept_preparation', 'doc_kept_expired_at',
@@ -492,7 +498,19 @@ def overview(*, studio, actor, session, page=1):
         set(RevisionCapture.objects.filter(revision_id__in=doc_rev_ids, capture__data_expired_at__isnull=False).values_list('revision_id', flat=True))
         if doc_rev_ids else set()
     )
+    failed_run_ids = [
+        r['_latest_run_id'] for r in records
+        if r.get('_latest_run_id') and r.get('latest_run_state') == AgentRun.FAILED
+    ]
+    failed_diagnostics = {}
+    if failed_run_ids:
+        for pk, rec in AnalysisExecutionReceipt.objects.filter(pk__in=failed_run_ids).values_list('pk', 'receipt'):
+            diag = str((rec or {}).get('diagnostic') or '').strip()[:240]
+            if diag:
+                failed_diagnostics[pk] = diag
     for row in records:
+        latest_run_id = row.pop('_latest_run_id')
+        row['latest_run_diagnostic'] = failed_diagnostics.get(latest_run_id, '') if latest_run_id else ''
         source_kind, candidate_kind = row.pop('_source_kind'), row.pop('_candidate_kind')
         row['output_kind'] = source_kind or candidate_kind or 'source'
         doc_fields = {

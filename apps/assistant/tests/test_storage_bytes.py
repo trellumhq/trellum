@@ -225,10 +225,12 @@ from apps.assistant.tests.test_private_authoring import box  # noqa: E402,F401
 
 
 @pytest.mark.parametrize('second_committed', [True, False])
-def test_reconcile_preserves_committed_siblings_and_fences_unknown_ones(box, second_committed):
+def test_reconcile_preserves_committed_siblings_and_fences_unknown_ones(box, second_committed, monkeypatch):
+    from apps.assistant import private_runtime
     from apps.assistant.authoring_tools import mutate
     from apps.assistant.tests.test_private_authoring import FILES
     from apps.assistant.models import WorkRevision
+    monkeypatch.setattr(private_runtime, 'get_runtime', lambda: object())
 
     row = box.session
     ids = [box.call_identity, 'second-call']

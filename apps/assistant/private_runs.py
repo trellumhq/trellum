@@ -71,8 +71,9 @@ def admit(toolbox, args, *, runtime=None):
             raise work.WorkError('This invocation identity was already used with different arguments.')
         tool_admission(toolbox, 'run_private_source', args)
     if runtime is None or not runtime.prepare_revision(source, revision, args['kind'], **context):
-        return {'status': 'analysis_unavailable', 'accepted': False, 'executed': False,
-                'message': 'Private execution is unavailable: no qualified deployment runtime is active.'}
+        reason, message = private_runtime.unavailable_reason(runtime)
+        return {'status': 'analysis_unavailable', 'reason': reason, 'accepted': False, 'executed': False,
+                'message': message}
     # Cleanup is committed independently of any rejected admission savepoint.
     runs.recover_expired()
     result = _admit(toolbox, args)

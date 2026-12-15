@@ -29,6 +29,8 @@ DATA_DIR = BASE_DIR / ".data-test"  # noqa: F405
 # in-process spawn path. Docker-mode behaviour is covered with a fake client in
 # test_sandbox.py and by the docker_sandbox-marked integration smoke in CI.
 TRELLUM_SANDBOX = "off"
+TRELLUM_ANALYSIS_ENABLED = False
+TRELLUM_ANALYSIS_BACKEND = ""
 
 # Concurrent test runs against one PostgreSQL server (several worktrees, or
 # agents, sharing a container) all create test_<name>_gw0..N, then drop and

@@ -202,13 +202,19 @@ class Command(BaseCommand):
         # and that must not depend on how long the current tick takes.
         # (A truly wedged tick keeps beating; the per-run timeout is what
         # covers runaway builds.)
+        from apps.runner.analysis_docker import (
+            start_for_worker as start_private_analysis,
+            worker_runtime as private_analysis_worker_runtime,
+        )
+        private_runtime_obj, private_analysis_mode = private_analysis_worker_runtime(is_runner=is_runner)
+
         # Register before claiming work so another worker cannot reap our runs.
-        self._beat(worker_id, executor, role=effective_role)
+        self._beat(worker_id, executor, role=effective_role, private_analysis_mode=private_analysis_mode)
         beat_thread = None
         if not opts["once"]:
             beat_thread = threading.Thread(
                 target=self._beat_loop,
-                args=(worker_id, executor, effective_role, shutdown),
+                args=(worker_id, executor, effective_role, shutdown, private_analysis_mode),
                 name="heartbeat",
                 daemon=True,
             )
@@ -239,8 +245,11 @@ class Command(BaseCommand):
 
         from apps.assistant.private_preview import start_for_worker as start_previews
         preview_thread = start_previews(is_runner=is_runner) if not opts['once'] else None
-        from apps.runner.analysis_docker import start_for_worker as start_private_analysis
-        private_analysis_thread = start_private_analysis(is_runner=is_runner) if not opts['once'] else None
+        private_analysis_thread = (
+            start_private_analysis(is_runner=is_runner, runtime=private_runtime_obj)
+            if not opts['once'] and private_analysis_mode == "docker"
+            else None
+        )
 
         publication_thread = None
         if not opts['once']:
@@ -618,6 +627,7 @@ class Command(BaseCommand):
         executor: Executor | None,
         role: str,
         shutdown: threading.Event,
+        private_analysis_mode: str | None = None,
     ) -> None:
         """Beat until shutdown. Runs on its own thread with its own DB
         connection (Django connections are thread-local); a failed beat is
@@ -627,14 +637,25 @@ class Command(BaseCommand):
             while not shutdown.is_set():
                 try:
                     close_old_connections()
-                    self._beat(worker_id, executor, role=role)
+                    self._beat(
+                        worker_id,
+                        executor,
+                        role=role,
+                        private_analysis_mode=private_analysis_mode,
+                    )
                 except Exception as exc:  # noqa: BLE001 - keep beating
                     logger.warning(f"heartbeat: {type(exc).__name__}: {exc}")
                 shutdown.wait(settings.WORKER_HEARTBEAT_SECONDS)
         finally:
             connections.close_all()
 
-    def _beat(self, worker_id: str, executor: Executor | None, role: str = ROLE_ALL) -> None:
+    def _beat(
+        self,
+        worker_id: str,
+        executor: Executor | None,
+        role: str = ROLE_ALL,
+        private_analysis_mode: str | None = None,
+    ) -> None:
         from apps.runner.sandbox import sandbox_mode
 
         WorkerHeartbeat.objects.update_or_create(
@@ -650,6 +671,7 @@ class Command(BaseCommand):
                 "reserved_memory_mb": executor.reserved_memory_mb if executor else 0,
                 # Only a runner isolates builds; a pure coordinator reports "".
                 "sandbox_mode": sandbox_mode() if executor else "",
+                "private_analysis_mode": private_analysis_mode if executor else None,
             },
         )
         # Prune heartbeats of long-gone workers.

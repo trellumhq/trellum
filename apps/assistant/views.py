@@ -277,7 +277,7 @@ def studio_available(request, org_slug, studio_slug):  # noqa: ARG001
         **({"workspace_runtime": saved.effective_workspace_runtime if saved else "trellum",
             "can_draft_report": bool(ok and saved and saved.actions_enabled and not restricted
                                      and roles.at_least(request.studio_role, roles.DEVELOPER)
-                                     and private_runtime.get_runtime() is not None)} if workspace else {}),
+                                     and private_runtime.availability()["available"])} if workspace else {}),
         "can_configure": can_configure,
         "can_author_workspace": bool(not restricted and roles.at_least(request.studio_role, roles.DEVELOPER)),
         "settings_url": f"/orgs/{request.org.slug}/settings/assistant" if can_configure else None,

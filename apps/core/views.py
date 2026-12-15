@@ -193,6 +193,7 @@ def instance_settings(request):
         settings_success,
     )
     from apps.core.forms import (
+        AiWorkspaceSettingsForm,
         EmailSettingsForm,
         IdentitySettingsForm,
         InstanceSettingsForm,
@@ -229,6 +230,7 @@ def instance_settings(request):
         "networking_settings": ("Networking settings saved.", NetworkingSettingsForm),
         "email_settings": ("Email settings saved.", EmailSettingsForm),
         "limits_settings": ("Limits settings saved.", LimitsSettingsForm),
+        "ai_workspace_settings": ("AI workspace settings saved.", AiWorkspaceSettingsForm),
     }
     section = section_forms.get(action)
     form_type = section[1] if section else InstanceSettingsForm
@@ -305,6 +307,13 @@ def instance_settings(request):
             "limits_form": form if action == "limits_settings" else LimitsSettingsForm(
                 request.POST if request.method == "POST" and action == "instance_settings" else None,
                 instance=instance,
+            ),
+            "ai_workspace_form": form if action == "ai_workspace_settings" else AiWorkspaceSettingsForm(
+                instance=instance,
+            ),
+            "private_analysis_deployment_enabled": bool(
+                getattr(settings, "TRELLUM_ANALYSIS_ENABLED", False)
+                and str(getattr(settings, "TRELLUM_ANALYSIS_BACKEND", "") or "").strip().lower() == "docker"
             ),
             "email_connections": EmailApiConnection.objects.defer("credentials").order_by("name"),
             "active_email_connection_id": instance.active_email_api_connection_id,

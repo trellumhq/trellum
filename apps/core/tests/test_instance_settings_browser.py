@@ -150,3 +150,74 @@ def test_moved_forms_keep_drafts_focus_scroll_and_newer_edits(engine, width, log
         assert response.json() == expected.json()
     assert InstanceConfig.load().instance_name == "Browser saved"
     assert InstanceConfig.load().session_idle_minutes == 82
+
+
+def test_ai_workspace_settings_toggle_saves_without_reload(login, superuser, tmp_path):
+    import os
+
+    output = Path(os.environ.get("TRELLUM_SCREENSHOT_DIR", tmp_path))
+    output.mkdir(parents=True, exist_ok=True)
+    client = login(superuser)
+    settings_page = client.get("/instance/settings")
+    assert settings_page.status_code == 200
+    html = _rendered_page(settings_page.content.decode())
+    headers = {"HTTP_X_TRELLUM_FORM": "1", "HTTP_ACCEPT": "application/json"}
+    replies = [
+        client.post("/instance/settings", {"action": "ai_workspace_settings"}, **headers),
+        client.post(
+            "/instance/settings",
+            {"action": "ai_workspace_settings", "private_report_builds_enabled": "on"},
+            **headers,
+        ),
+    ]
+    requests = []
+
+    def serve(route):
+        request = route.request
+        if request.method == "POST":
+            requests.append((request.post_data_buffer, request.headers.get("content-type", "")))
+            reply = replies[len(requests) - 1]
+            route.fulfill(status=reply.status_code, content_type="application/json", body=reply.content)
+        elif request.resource_type == "document" or request.headers.get("accept") == "text/html":
+            route.fulfill(body=html, content_type="text/html")
+        else:
+            route.fulfill(status=204)
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        page = browser.new_page(viewport={"width": 1440, "height": 900})
+        page.route("http://settings.test/**", serve)
+        page.goto("http://settings.test/instance/settings", wait_until="domcontentloaded")
+        expect(page.locator("#ai-workspace-settings-form")).to_have_attribute("data-settings-initialized", "1")
+        page.evaluate("window.documentIdentity = document")
+
+        section = page.locator("#ai-workspace")
+        checkbox = page.locator("#id_private_report_builds_enabled")
+        expect(section).to_be_visible()
+        expect(checkbox).to_be_checked()
+        section.scroll_into_view_if_needed()
+        page.screenshot(path=output / "instance-ai-workspace-1440.png")
+
+        checkbox.uncheck()
+        page.locator("#ai-workspace-settings-form button[type=submit]").click()
+        expect(page.locator("#ai-workspace-settings-form")).to_have_attribute("data-settings-state", "saved")
+        expect(page.locator("#ai-workspace-settings-form [role=status]")).to_contain_text("AI workspace settings saved.")
+        expect(checkbox).not_to_be_checked()
+        assert page.evaluate("document === window.documentIdentity")
+
+        checkbox.check()
+        page.locator("#ai-workspace-settings-form button[type=submit]").click()
+        expect(page.locator("#ai-workspace-settings-form")).to_have_attribute("data-settings-state", "saved")
+        expect(checkbox).to_be_checked()
+
+        page.set_viewport_size({"width": 390, "height": 844})
+        section.scroll_into_view_if_needed()
+        assert page.locator("body").evaluate("e => e.scrollWidth <= innerWidth + 1")
+        page.screenshot(path=output / "instance-ai-workspace-390.png")
+        browser.close()
+
+    for (body, content_type), expected in zip(requests, replies, strict=True):
+        response = client.generic("POST", "/instance/settings", body, content_type=content_type, **headers)
+        assert response.status_code == expected.status_code
+        assert response.json() == expected.json()
+    assert InstanceConfig.load().private_report_builds_enabled is True

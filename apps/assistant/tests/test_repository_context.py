@@ -224,9 +224,11 @@ def test_import_command_materializes_notes(source, studio_tree, org_admin, assis
     assert result(AssistantToolbox(studio_tree, actor=org_admin))['files'][0]['path'] == 'context/warehouse.md'
 
 
-def test_context_read_keeps_private_creation_usable(source, studio_tree, org_admin, assistant_config):
+def test_context_read_keeps_private_creation_usable(source, studio_tree, org_admin, assistant_config, monkeypatch):
+    from apps.assistant import private_runtime
     from apps.assistant.tests.test_private_authoring import make_box, FILES
     from apps.assistant.models import WorkRevision
+    monkeypatch.setattr(private_runtime, 'get_runtime', lambda: object())
     assistant_config.actions_enabled = True
     assistant_config.save()
     box = make_box(studio_tree, org_admin)

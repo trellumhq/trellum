@@ -50,6 +50,12 @@ def make_box(studio, user, session=None):
     return box
 
 
+@pytest.fixture(autouse=True)
+def _private_runtime_active(monkeypatch):
+    from apps.assistant import private_runtime
+    monkeypatch.setattr(private_runtime, "get_runtime", lambda: object())
+
+
 @pytest.fixture
 def box(studio_tree, org_admin, assistant_config, client):
     client.defaults['HTTP_X_TRELLUM_CHAT_PURPOSE'] = 'workspace'
@@ -1612,14 +1618,18 @@ def test_selected_queries_resolve_authority_and_cumulative_bounds(source_context
 
 
 def test_execution_tool_is_default_unavailable_without_admission(box, monkeypatch, settings):
-    from apps.assistant import agent_runs, analysis_controller
+    from apps.assistant import agent_runs, analysis_controller, private_runtime
     from apps.assistant.models import AgentRun, AgentExecutionReservation
     saved = create(box, ANALYSIS_FILES)
     def forbidden(*args, **kwargs):
         pytest.fail('Unavailable execution must not admit, reserve or dispatch')
     monkeypatch.setattr(agent_runs, 'admit_run', forbidden)
     monkeypatch.setattr(analysis_controller.AnalysisController, 'run_once', forbidden)
+    monkeypatch.undo()
+    monkeypatch.setattr(agent_runs, 'admit_run', forbidden)
+    monkeypatch.setattr(analysis_controller.AnalysisController, 'run_once', forbidden)
     settings.TRELLUM_ANALYSIS_ENABLED = True
+    assert private_runtime.get_runtime() is None
     args = {'work_id': saved['work_id'], 'revision_id': saved['revision_id'], 'kind': 'analysis'}
     first = json.loads(box.execute('run_private_source', args))
     assert first == json.loads(box.execute('run_private_source', args))
@@ -1628,9 +1638,42 @@ def test_execution_tool_is_default_unavailable_without_admission(box, monkeypatc
     assert PrivateInvocation.objects.count() == 1  # only the source save
     assert box.execute('run_private_source', {**args, 'enabled': True}).startswith('Error')
     assert box.execute('run_private_source', {**args, 'kind': 'report'}).startswith('Error')
+    monkeypatch.setattr(private_runtime, 'get_runtime', lambda: object())
     revised = edit(box, saved, ANALYSIS_FILES)
     assert revised['revision_id'] != saved['revision_id']
+    monkeypatch.setattr(private_runtime, 'get_runtime', lambda: None)
     assert box.execute('run_private_source', args).startswith('Error')
+
+
+def test_disabled_private_runtime_refuses_python_drafts_hides_tools_but_allows_analysis_documents(
+    box, monkeypatch, settings,
+):
+    from apps.assistant import private_runtime
+
+    settings.TRELLUM_ANALYSIS_ENABLED = False
+    monkeypatch.setattr(private_runtime, 'get_runtime', lambda: None)
+
+    offered = {s['name']: s for s in box.schemas}
+    assert tools.PYTHON_EXECUTION_TOOLS.isdisjoint(offered)
+    assert 'create_private_source' in offered
+    assert 'kind: analysis' in offered['create_private_source']['description']
+
+    # Attempting to save a Python report or analysis.py is refused and creates no draft.
+    err_report = box.execute('create_private_source', {'files': FILES})
+    assert err_report.startswith('Error:') and 'TRELLUM_ANALYSIS_ENABLED' in err_report
+    err_analysis = box.execute('create_private_source', {'files': ANALYSIS_FILES})
+    assert err_analysis.startswith('Error:') and 'TRELLUM_ANALYSIS_ENABLED' in err_analysis
+    assert not PrivateWork.objects.exists() and not WorkRevision.objects.exists()
+
+    # Analysis documents (kind: analysis) do not need Python execution and still succeed.
+    doc_files = [
+        {'path': 'reports/q4-notes/report.yaml', 'content': 'kind: analysis\nslug: q4-notes\nname: Q4 Notes\nformat: article\n'},
+        {'path': 'reports/q4-notes/content.md', 'content': '# Q4 Summary\n\nRevenue grew steadily.\n'},
+    ]
+    saved_doc = json.loads(box.execute('create_private_source', {'files': doc_files}))
+    assert saved_doc['status'] == 'saved_privately'
+    assert saved_doc['source_kind'] == 'analysis_document'
+    assert PrivateWork.objects.count() == 1
 
 
 def test_analysis_source_refuses_report_preparation_even_with_report_kind(box):

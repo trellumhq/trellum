@@ -57,3 +57,77 @@ class TestWorkerCheck:
         result = _worker_check()
         assert result["ok"] is True
         assert "3 runner(s), 1 coordinator(s), 3/12 builds running" in result["detail"]
+
+
+def _private_runtime_check():
+    return next(c for c in run_checks() if c["label"] == "private report runtime")
+
+
+class TestPrivateReportRuntimeCheck:
+    def test_disabled_by_default_is_ok_and_explicit(self, settings):
+        settings.TRELLUM_ANALYSIS_ENABLED = False
+        WorkerHeartbeat.objects.create(
+            worker_id="r1", role=WorkerHeartbeat.ROLE_RUNNER, max_concurrent=5, private_analysis_mode="off"
+        )
+        result = _private_runtime_check()
+        assert result["ok"] is True
+        assert "TRELLUM_ANALYSIS_ENABLED=false" in result["detail"]
+
+    def test_enabled_on_runner_but_disabled_on_web_fails(self, settings):
+        settings.TRELLUM_ANALYSIS_ENABLED = False
+        WorkerHeartbeat.objects.create(
+            worker_id="r1", role=WorkerHeartbeat.ROLE_RUNNER, max_concurrent=5, private_analysis_mode="docker"
+        )
+        result = _private_runtime_check()
+        assert result["ok"] is False
+        assert "TRELLUM_ANALYSIS_ENABLED=true on web" in result["detail"]
+
+    def test_enabled_on_web_but_disabled_on_runner_fails(self, settings):
+        settings.TRELLUM_ANALYSIS_ENABLED = True
+        settings.TRELLUM_ANALYSIS_BACKEND = "docker"
+        settings.TRELLUM_PRIVATE_ANALYSIS_IMAGE = "trellum:dev"
+        WorkerHeartbeat.objects.create(
+            worker_id="r1", role=WorkerHeartbeat.ROLE_RUNNER, max_concurrent=5, private_analysis_mode="off"
+        )
+        result = _private_runtime_check()
+        assert result["ok"] is False
+        assert "worker/runner" in result["detail"]
+
+    def test_runner_preflight_error_fails(self, settings):
+        settings.TRELLUM_ANALYSIS_ENABLED = True
+        settings.TRELLUM_ANALYSIS_BACKEND = "docker"
+        settings.TRELLUM_PRIVATE_ANALYSIS_IMAGE = "trellum:dev"
+        WorkerHeartbeat.objects.create(
+            worker_id="r1", role=WorkerHeartbeat.ROLE_RUNNER, max_concurrent=5, private_analysis_mode="error"
+        )
+        result = _private_runtime_check()
+        assert result["ok"] is False
+        assert "preflight" in result["detail"]
+
+    def test_enabled_and_ready_runner_is_healthy(self, settings):
+        settings.TRELLUM_ANALYSIS_ENABLED = True
+        settings.TRELLUM_ANALYSIS_BACKEND = "docker"
+        settings.TRELLUM_PRIVATE_ANALYSIS_IMAGE = "trellum:dev"
+        WorkerHeartbeat.objects.create(
+            worker_id="r1", role=WorkerHeartbeat.ROLE_RUNNER, max_concurrent=5, private_analysis_mode="docker"
+        )
+        result = _private_runtime_check()
+        assert result["ok"] is True
+        assert "docker on 1/1 runner(s)" in result["detail"]
+
+    def test_disabled_in_instance_settings_is_ok_and_explicit(self, settings):
+        from apps.core.models import InstanceConfig
+
+        settings.TRELLUM_ANALYSIS_ENABLED = True
+        settings.TRELLUM_ANALYSIS_BACKEND = "docker"
+        settings.TRELLUM_PRIVATE_ANALYSIS_IMAGE = "trellum:dev"
+        cfg = InstanceConfig.load()
+        cfg.private_report_builds_enabled = False
+        cfg.save(update_fields=["private_report_builds_enabled"])
+        WorkerHeartbeat.objects.create(
+            worker_id="r1", role=WorkerHeartbeat.ROLE_RUNNER, max_concurrent=5, private_analysis_mode="docker"
+        )
+        result = _private_runtime_check()
+        assert result["ok"] is True
+        assert "disabled in Instance settings" in result["detail"]
+        assert "1/1 runner(s)" in result["detail"]
