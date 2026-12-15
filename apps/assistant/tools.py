@@ -620,7 +620,8 @@ class AssistantToolbox:
     @property
     def schemas(self) -> list[dict]:
         from . import authoring_tools, private_runtime, table_reports
-        runtime_active = private_runtime.get_runtime() is not None
+        runtime_state = private_runtime.availability()
+        runtime_active = bool(runtime_state.get("available"))
         target = getattr(self, "private_edit_work_id", None)
         needs_target = getattr(self, "private_edit_needs_target", False)
         out = []
@@ -628,6 +629,14 @@ class AssistantToolbox:
             if not self.allowed(s):
                 continue
             item = {k: s[k] for k in _SCHEMA_KEYS}
+            if not runtime_active and item["name"] in authoring_tools.PYTHON_EXECUTION_TOOLS:
+                continue
+            if not runtime_active and item["name"] in ("create_private_source", "append_private_source"):
+                item["description"] = (
+                    f"Save or revise a private Analysis document (kind: analysis article or presentation), "
+                    f"which previews automatically. Private Python reports and analysis.py are unavailable "
+                    f"({runtime_state['message']})."
+                )
             if item["name"] in ("create_private_source", "append_private_source") and not table_reports.dataset_available(self):
                 schema = item["input_schema"]
                 item["input_schema"] = {**schema, "properties": {

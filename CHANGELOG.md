@@ -7,6 +7,16 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Changed
+
+- Private AI workspace report execution (`TRELLUM_ANALYSIS_ENABLED`) is now enabled by default in Docker deployments and can be toggled live without a restart in Operator → **Instance settings** (`/instance/settings`), while keeping `TRELLUM_ANALYSIS_ENABLED=false` as a deployment-level override.
+
+### Fixed
+
+- Private AI workspace execution now distinguishes disabled deployment configuration (`TRELLUM_ANALYSIS_ENABLED=false`), Instance settings being off, split `web`/`worker` mismatches, and missing sandbox images from runner capacity exhaustion; logs image preflight errors; reports runner private-execution readiness via `WorkerHeartbeat` and the new `private report runtime` check in `/system` and `manage.py doctor`; and documents the settings in `.env.example` and configuration docs.
+- When private execution is disabled or unavailable, Chat now hides Python-report authoring tools (`run_private_source`, `edit_private_report`, `copy_private_report`, `save_private_table_report`), refuses unbuildable Python report/analysis saves at the server boundary (while keeping `kind: analysis` documents working), and guides source-first turns to deliver rendered inline charts/tables instead.
+- Any pre-existing unbuilt private report draft now shows `Not built` / `View status` in Chat instead of `Open report`, and opens an explicit build-status panel (queued, building with auto-refresh, failed with diagnostic, or disabled deployment setting) instead of a blank frame.
+
 ## [0.16.0] — 2026-12-13
 
 ### Added

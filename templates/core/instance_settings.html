@@ -62,6 +62,24 @@
 </div>
 </section>
 
+<section id="ai-workspace" class="ui-form-rail" aria-labelledby="ai-workspace-title">
+<h2 id="ai-workspace-title">AI workspace</h2>
+<p class="muted">Changeable without a restart. Applies across all organizations on this instance.</p>
+<div class="ui-form-section">
+<form method="post" action="{% url 'instance-settings' %}" id="ai-workspace-settings-form" data-settings-form data-settings-save>
+  {% csrf_token %}<input type="hidden" name="action" value="ai_workspace_settings">
+  {{ ai_workspace_form.non_field_errors }}
+  <label class="ui-check-row">{{ ai_workspace_form.private_report_builds_enabled }} {{ ai_workspace_form.private_report_builds_enabled.label }}</label>
+  {{ ai_workspace_form.private_report_builds_enabled.errors }}
+  <span class="ui-help">{{ ai_workspace_form.private_report_builds_enabled.help_text }}</span>
+  {% if not private_analysis_deployment_enabled %}
+  <p class="muted" style="margin-top:8px">Private report execution is currently turned off in the deployment environment (<code>TRELLUM_ANALYSIS_ENABLED=false</code>). Enable it in <code>.env</code> and restart <code>web</code> and <code>worker</code> to run interactive private report builds.</p>
+  {% endif %}
+  <div class="ui-form-actions" style="margin-top:12px"><button class="ui-btn primary" type="submit">Save AI workspace settings</button></div>
+</form>
+</div>
+</section>
+
 <section id="email-settings" class="ui-form-rail" aria-labelledby="email-settings-title">
 <h2 id="email-settings-title">Email</h2>
 <p class="muted">Database SMTP settings are changeable without a restart. Blank SMTP password keeps the stored password.</p>

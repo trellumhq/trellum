@@ -20,6 +20,12 @@ from apps.assistant.tests.private_preview_fixtures import installed_package, tru
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
+@pytest.fixture(autouse=True)
+def _private_runtime_active(monkeypatch):
+    from apps.assistant import private_runtime
+    monkeypatch.setattr(private_runtime, 'get_runtime', lambda: object())
+
+
 def ready(box, backend):
     accepted = _start(box, backend, kind='report')
     assert turns.claim(box.session, 300)

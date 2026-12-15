@@ -11750,9 +11750,9 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "14f5fbee9adce926bf237b6412e5b1b3947ff4fe8e8e4c002de5bfe0e9ace35f",
+      "source_sha256": "4574033183db15d3fc61961a3a9c923919e6c45be43cebbd93c79646055f88bd",
       "request_conditions": [],
-      "adapter_sha256": "f30e667d55e388a7899442997dd7a8ceaa35a72bec76a446e77216c7e8b1e228",
+      "adapter_sha256": "747867e72098b832c79f077a4b85d116ab8e529e11b088a3872356f31dbbc145",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -17308,6 +17308,12 @@
         },
         {
           "method": "POST",
+          "action": "action=ai_workspace_settings",
+          "planned_node_id": "apps/core/tests/portal_e2e/test_l4_routes.py::test_action[267-action-ai_workspace_settings]",
+          "verification": "pending"
+        },
+        {
+          "method": "POST",
           "action": "action=delivery_policy",
           "planned_node_id": "apps/core/tests/portal_e2e/test_l4_routes.py::test_action[267-action-delivery_policy]",
           "verification": "pending"
@@ -17363,9 +17369,9 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "6c9297879d9ea3150cfce0a1c54782d1bfd8393a30bc902b36d34a6968673d3c",
+      "source_sha256": "21d1c5ec2eedb66f844ac8000466f81a904b0779a7bf9b5e92732ea7f7da1f58",
       "request_conditions": [],
-      "adapter_sha256": "6b24c28d7fd99253674355a6b2bd896613cfbfbfe9a9517249143d85c142a50d",
+      "adapter_sha256": "aa76d55e980e99971c83bd46ee981e956e36cf4e97391d01792afcfcf41a3e0e",
       "conditional_roles": {
         "revoked": {
           "condition": "Active authenticated alpha-revoked identity has no organization membership; own-account/global entry differs from tenant-target access. Policy context: current-nonimpersonated-operator",
@@ -23731,13 +23737,13 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "6ee92386db0d38262bb68570098d85e00e6b869cedc30da0028ffaad67533a39",
+      "source_sha256": "d4a2bffb0836e63ca3779485ee8486e2f97734ab7b14634dfc18de82f1625f6b",
       "request_conditions": [
         "Session only, current full studio visibility and same-user full private chat; deny API keys and MCP.",
         "Mutations require CSRF. Candidate bytes have no route. Output is authenticated JSON only, private/no-store/nosniff.",
         "Current source-policy and exact persisted lineage checks at preparation, completion and every prepared-content delivery."
       ],
-      "adapter_sha256": "be2d432aebe1aab6617a60d2bc055931178aa8d8627f6df7713de7d2f4372a59",
+      "adapter_sha256": "0884695bb14a2aa5b92f3c1c1576109a165ea2507a25e4b119c04968f86cdab4",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"

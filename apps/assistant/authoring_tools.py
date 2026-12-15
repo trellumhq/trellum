@@ -125,6 +125,12 @@ AUTHORING_SCHEMAS = [
 ]
 AUTHORING_NAMES = frozenset(s["name"] for s in AUTHORING_SCHEMAS)
 PRIVATE_WRITES = frozenset(s["name"] for s in AUTHORING_SCHEMAS if s["mutates"])
+PYTHON_EXECUTION_TOOLS = frozenset({
+    "run_private_source",
+    EDIT_REPORT,
+    COPY_REPORT,
+    "save_private_table_report",
+})
 
 
 def available(toolbox):
@@ -494,6 +500,12 @@ def mutate(toolbox, name, args):
             raise work.WorkError("The work changed; use its latest revision as the parent.")
         table_reports.mount_dataset(files, pins, **context)
 
+    if kind != "analysis_document":
+        from . import private_runtime
+        runtime_state = private_runtime.availability()
+        if not runtime_state["available"]:
+            raise work.WorkError(runtime_state["message"])
+
     capture_bindings = ()
     doc_meta = None
     if kind == "analysis_document":
@@ -641,7 +653,8 @@ def execute(toolbox, name, args):
             from trellum import __version__
             from trellum.validation.private_preview import VERSION
             from . import private_runtime
-            runtime_active = private_runtime.get_runtime() is not None
+            runtime_state = private_runtime.availability()
+            runtime_active = bool(runtime_state.get("available"))
             snapshots_guidance = (
                 "Select succeeded same-chat source_query_ids when saving source. The server resolves "
                 "current policies and retains all inherited dependencies. Inputs use "
@@ -660,7 +673,7 @@ def execute(toolbox, name, args):
                     "Saving does not execute code; call run_private_source on the saved revision to execute it "
                     "in the isolated sandbox and render a private report preview."
                     if runtime_active
-                    else "Saving does not execute code. Ordinary deployment execution remains unavailable."
+                    else f"Saving does not execute code. {runtime_state['message']}"
                 )
             )
             if args["topic"] == "report-starter":

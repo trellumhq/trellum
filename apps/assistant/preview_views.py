@@ -56,10 +56,12 @@ def _context(request, session_id):
 @require_GET
 @_session_only
 def overview(request, org_slug, studio_slug, session_id):
+    from . import private_runtime
     context = _context(request, session_id)
     rows = previews.overview(**context, page=request.GET.get('page', '1'))
     return JsonResponse({'work': list(rows.object_list), 'page': rows.number,
-                         'has_next': rows.has_next(), 'has_previous': rows.has_previous()})
+                         'has_next': rows.has_next(), 'has_previous': rows.has_previous(),
+                         'private_execution': private_runtime.availability()})
 
 
 @_private

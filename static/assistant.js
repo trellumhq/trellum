@@ -4355,12 +4355,22 @@
             var card = el('section', 'assistant-source-evidence'); card.dataset.work = row.id;
             var isDoc = kind === 'analysis_document';
             var isAnalysis = kind === 'analysis' || isDoc;
+            var unbuiltReport = kind === 'report' && !row.candidate && !row.preparation;
+            var buildingReport = unbuiltReport && (row.latest_run_state === 'accepted' || row.latest_run_state === 'running');
             var kindWord = isDoc ? 'Analysis document' : isAnalysis ? 'Analysis' : kind === 'report' ? 'Report' : 'Source work';
-            var actionWord = isDoc ? 'Open analysis' : kind === 'analysis' ? (row.result_url === null ? 'Inspect analysis source' : 'Open analysis') : kind === 'report' ? 'Open report' : 'Inspect work';
+            var actionWord = isDoc ? 'Open analysis'
+                : kind === 'analysis' ? (row.result_url === null ? 'Inspect analysis source' : 'Open analysis')
+                : unbuiltReport ? 'View status'
+                : kind === 'report' ? 'Open report'
+                : 'Inspect work';
+            var statusSuffix = row.kept_number ? ' · Kept v' + row.kept_number
+                : buildingReport ? ' · Building…'
+                : unbuiltReport ? (row.latest_run_state === 'failed' ? ' · Build failed' : ' · Not built')
+                : ' · Draft';
             buildOutputCard(card, {
                 kind: kind,
                 title: row.title || row.label || kindWord + ' · ' + String(row.id).slice(0, 8),
-                subtitle: kindWord + ' · v' + row.latest_number + (row.kept_number ? ' · Kept v' + row.kept_number : ' · Draft'),
+                subtitle: kindWord + ' · v' + row.latest_number + statusSuffix,
                 buttonLabel: actionWord,
                 onOpen: function () { if (workspaceUI) workspaceUI.openWork(row); },
             });

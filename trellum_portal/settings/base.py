@@ -377,11 +377,11 @@ TRELLUM_SANDBOX_PROJECT_RW = env.bool("TRELLUM_SANDBOX_PROJECT_RW", default=Fals
 # CPU allowance per sandboxed build (fractional cores).
 TRELLUM_SANDBOX_CPUS = env.float("TRELLUM_SANDBOX_CPUS", default=1.0)
 
-# Private Chat report and analysis execution (opt-in; disabled by default).
-# When enabled with backend="docker", the worker runs private revisions in
-# throwaway network=none sibling containers from TRELLUM_PRIVATE_ANALYSIS_IMAGE.
-TRELLUM_ANALYSIS_ENABLED = env.bool("TRELLUM_ANALYSIS_ENABLED", default=False)
-TRELLUM_ANALYSIS_BACKEND = env("TRELLUM_ANALYSIS_BACKEND", default="")
+# Private Chat report and analysis execution (enabled by default in Docker
+# deployments and toggleable at runtime in Operator -> Instance settings).
+# Set TRELLUM_ANALYSIS_ENABLED=false to hard-disable at the deployment layer.
+TRELLUM_ANALYSIS_ENABLED = env.bool("TRELLUM_ANALYSIS_ENABLED", default=True)
+TRELLUM_ANALYSIS_BACKEND = env("TRELLUM_ANALYSIS_BACKEND", default="docker")
 TRELLUM_PRIVATE_ANALYSIS_IMAGE = env("TRELLUM_PRIVATE_ANALYSIS_IMAGE", default="")
 TRELLUM_PRIVATE_ANALYSIS_MEMORY_MB = env.int("TRELLUM_PRIVATE_ANALYSIS_MEMORY_MB", default=512)
 TRELLUM_PRIVATE_ANALYSIS_CPUS = env.float("TRELLUM_PRIVATE_ANALYSIS_CPUS", default=1.0)

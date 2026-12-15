@@ -413,3 +413,68 @@ def test_docker_recovery_sweeps_prepared_receipt_and_orphan_containers(studio, d
     assert orphan.removed is True
     assert not foreign.removed and not legacy_orphan.removed
     assert not AgentExecutionReservation.objects.filter(pk=run.pk).exists()
+
+
+@pytest.mark.django_db
+def test_private_runtime_availability_diagnostics_and_runner_mismatch(settings, monkeypatch, caplog):
+    from apps.runner.analysis_docker import worker_runtime
+    from apps.runner.models import WorkerHeartbeat
+
+    settings.TRELLUM_ANALYSIS_ENABLED = False
+    avail = private_runtime.availability()
+    assert avail["available"] is False
+    assert avail["reason"] == "disabled"
+    assert "TRELLUM_ANALYSIS_ENABLED" in avail["message"]
+    assert worker_runtime(is_runner=True) == (None, "off")
+    assert worker_runtime(is_runner=False) == (None, None)
+
+    settings.TRELLUM_ANALYSIS_ENABLED = True
+    settings.TRELLUM_ANALYSIS_BACKEND = ""
+    avail = private_runtime.availability()
+    assert avail["available"] is False
+    assert avail["reason"] == "backend_unconfigured"
+
+    settings.TRELLUM_ANALYSIS_BACKEND = "docker"
+    settings.TRELLUM_PRIVATE_ANALYSIS_IMAGE = "trellum:test"
+    # Live runner explicitly reporting "off" surfaces a split-config mismatch.
+    beat = WorkerHeartbeat.objects.create(
+        worker_id="runner-1",
+        role=WorkerHeartbeat.ROLE_RUNNER,
+        max_concurrent=5,
+        running_count=1,
+        private_analysis_mode="off",
+    )
+    avail = private_runtime.availability()
+    assert avail["available"] is False
+    assert avail["reason"] == "runner_disabled"
+    assert "worker/runner" in avail["message"]
+
+    # On a web node without a Docker socket, prepare_revision catches the mismatch.
+    rt = private_runtime.get_runtime()
+    monkeypatch.setattr("apps.runner.analysis_docker.Path.exists", lambda self: False)
+    monkeypatch.delenv("DOCKER_HOST", raising=False)
+    assert rt.prepare_revision(None, None, "report") is False
+    assert rt.last_prepare_reason == "runner_disabled"
+
+    # Runner reporting preflight error surfaces runner_error.
+    beat.private_analysis_mode = "error"
+    beat.save(update_fields=["private_analysis_mode"])
+    avail = private_runtime.availability()
+    assert avail["available"] is False
+    assert avail["reason"] == "runner_error"
+
+    # Runner reporting "docker" marks availability healthy.
+    beat.private_analysis_mode = "docker"
+    beat.save(update_fields=["private_analysis_mode"])
+    assert private_runtime.availability() == {"available": True, "reason": "ok", "message": ""}
+    assert rt.prepare_revision(None, None, "report") is True
+
+    # Missing Docker image logs a warning and sets image_unavailable instead of silently failing.
+    bad_docker = _FakeDockerClient()
+    bad_docker.images.get.side_effect = docker.errors.ImageNotFound("missing")
+    bad_rt = DockerAnalysisRuntime(image="trellum:missing", client=bad_docker)
+    with caplog.at_level("WARNING"):
+        assert bad_rt.prepare_revision(None, None, "report") is False
+    assert bad_rt.last_prepare_reason == "image_unavailable"
+    assert "trellum:missing" in bad_rt.last_prepare_error
+    assert "Private analysis image preflight failed" in caplog.text

@@ -207,7 +207,7 @@ def test_instance_settings_render_distinct_sections_and_write_only_smtp(login, s
     response = login(superuser).get("/instance/settings")
     html = response.content
     for form_id in (b"instance-settings-form", b"networking-settings-form", b"email-settings-form",
-                    b"limits-settings-form", b"security-settings-form"):
+                    b"limits-settings-form", b"ai-workspace-settings-form", b"security-settings-form"):
         assert form_id in html
     assert b"synthetic-secret" not in html
 
@@ -228,3 +228,59 @@ def test_invalid_smtp_section_never_returns_secret(login, superuser, enhanced):
     assert b"submitted-secret" not in response.content
     config.refresh_from_db()
     assert config.email_host_password == "stored-secret"
+
+
+@pytest.mark.parametrize("enhanced", [False, True])
+def test_ai_workspace_private_report_builds_toggle_persists_and_gates_runtime(
+    login, superuser, settings, enhanced,
+):
+    from apps.assistant import private_runtime
+
+    settings.TRELLUM_ANALYSIS_ENABLED = True
+    settings.TRELLUM_ANALYSIS_BACKEND = "docker"
+    settings.TRELLUM_PRIVATE_ANALYSIS_IMAGE = "trellum:dev"
+    config = InstanceConfig.load()
+    config.instance_name = "Keep me"
+    config.email_host_password = "stored-secret"
+    config.save()
+
+    assert private_runtime.availability()["available"] is True
+    client = login(superuser)
+    page = client.get("/instance/settings").content.decode()
+    assert 'id="id_private_report_builds_enabled"' in page
+    assert "checked" in page.split('id="id_private_report_builds_enabled"', 1)[0].rsplit("<input", 1)[-1] or 'id="id_private_report_builds_enabled" checked' in page
+
+    off = client.post(
+        "/instance/settings",
+        {"action": "ai_workspace_settings"},
+        **(ENHANCED if enhanced else {}),
+    )
+    config.refresh_from_db()
+    assert config.private_report_builds_enabled is False
+    assert config.instance_name == "Keep me"
+    assert config.email_host_password == "stored-secret"
+    if enhanced:
+        assert off.status_code == 200
+        assert off.json()["ok"] is True
+        assert off.json()["values"]["private_report_builds_enabled"] is False
+    else:
+        assert off.status_code == 302
+    assert private_runtime.deployment_runtime() is not None
+    avail = private_runtime.availability()
+    assert avail["available"] is False
+    assert avail["reason"] == "instance_disabled"
+
+    on = client.post(
+        "/instance/settings",
+        {"action": "ai_workspace_settings", "private_report_builds_enabled": "on"},
+        **(ENHANCED if enhanced else {}),
+    )
+    config.refresh_from_db()
+    assert config.private_report_builds_enabled is True
+    if enhanced:
+        assert on.status_code == 200
+        assert on.json()["values"]["private_report_builds_enabled"] is True
+    else:
+        assert on.status_code == 302
+    assert private_runtime.availability()["available"] is True
+    assert AuditLog.objects.filter(action="instance.settings_update").count() == 2

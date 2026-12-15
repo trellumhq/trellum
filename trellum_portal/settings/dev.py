@@ -13,3 +13,4 @@ STORAGES["staticfiles"] = {"BACKEND": "whitenoise.storage.CompressedStaticFilesS
 # Local dev has no Docker-in-Docker: run report builds as an in-process
 # subprocess. Override with TRELLUM_SANDBOX=docker to exercise the real sandbox.
 TRELLUM_SANDBOX = env("TRELLUM_SANDBOX", default="off")  # noqa: F405
+TRELLUM_ANALYSIS_ENABLED = env.bool("TRELLUM_ANALYSIS_ENABLED", default=False)  # noqa: F405

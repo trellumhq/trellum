@@ -24,7 +24,9 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 
 @pytest.fixture
-def author(viewer, studio_tree, assistant_config, settings):
+def author(viewer, studio_tree, assistant_config, settings, monkeypatch):
+    from apps.assistant import private_runtime
+    monkeypatch.setattr(private_runtime, "get_runtime", lambda: object())
     settings.TRELLUM_GROUNDED_CHAT_ORGS = [str(studio_tree.org_id)]
     OrgAssistantConfig.objects.filter(pk=assistant_config.pk).update(actions_enabled=True)
     StudioMembership.objects.filter(user=viewer, studio=studio_tree).update(role=roles.DEVELOPER)

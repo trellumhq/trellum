@@ -156,6 +156,8 @@ class DockerAnalysisRuntime:
         self.pids_limit = max(16, min(int(pids_limit), 256))
         self.deployment_id = deployment_id
         self._client = client
+        self.last_prepare_reason = None
+        self.last_prepare_error = None
 
     def _docker(self):
         if self._client is not None:
@@ -244,17 +246,51 @@ class DockerAnalysisRuntime:
             limits=Limits(file_bytes=8 * 1024 * 1024, total_bytes=16 * 1024 * 1024, total_seconds=float(self.timeout_s)),
         )
 
+    def preflight(self) -> tuple[bool, str]:
+        """Verify the configured sandbox image is reachable on the local Docker daemon."""
+        if not self.image:
+            return False, "TRELLUM_PRIVATE_ANALYSIS_IMAGE is empty."
+        try:
+            self._resolve_image()
+            return True, ""
+        except Exception as exc:
+            detail = f"{type(exc).__name__}: {exc}"
+            logger.warning(
+                "Private analysis image preflight failed for %r: %s",
+                self.image,
+                detail,
+            )
+            return False, detail[:240]
+
     def prepare_revision(self, source, revision, kind, **context) -> bool:
+        self.last_prepare_reason = None
+        self.last_prepare_error = None
         if kind not in ("analysis", "report"):
+            self.last_prepare_reason = "unsupported_kind"
+            self.last_prepare_error = f"Unsupported private execution kind: {kind!r}."
             return False
         if not self.image:
+            self.last_prepare_reason = "image_unconfigured"
+            self.last_prepare_error = (
+                "Private report execution is unavailable because TRELLUM_PRIVATE_ANALYSIS_IMAGE is not configured."
+            )
             return False
         # Web admission may run without Docker socket access; verify image/daemon
-        # when a Docker client is reachable, otherwise trust explicit deployment config.
+        # when a Docker client is reachable, otherwise check live runner heartbeats.
         if self._client is not None or Path("/var/run/docker.sock").exists() or os.environ.get("DOCKER_HOST"):
-            try:
-                self._resolve_image()
-            except Exception:
+            ok, detail = self.preflight()
+            if not ok:
+                self.last_prepare_reason = "image_unavailable"
+                self.last_prepare_error = (
+                    f"Private report execution image {self.image!r} could not be resolved on Docker ({detail[:120]})."
+                )
+                return False
+        else:
+            from apps.assistant import private_runtime
+
+            mismatch = private_runtime.runner_mismatch()
+            if mismatch is not None:
+                self.last_prepare_reason, self.last_prepare_error = mismatch
                 return False
         return True
 
@@ -649,12 +685,26 @@ class PrivateAnalysisThread:
             connections.close_all()
 
 
-def start_for_worker(*, is_runner: bool):
+def worker_runtime(*, is_runner: bool):
+    """Resolve private-analysis runtime and heartbeat mode for a worker process."""
     if not is_runner:
-        return None
+        return None, None
     from apps.assistant import private_runtime
 
-    runtime = private_runtime.get_runtime()
+    runtime = private_runtime.deployment_runtime()
+    if runtime is None:
+        return None, "off"
+    ok, _ = runtime.preflight()
+    return runtime, ("docker" if ok else "error")
+
+
+def start_for_worker(*, is_runner: bool, runtime=None):
+    if not is_runner:
+        return None
+    if runtime is None:
+        from apps.assistant import private_runtime
+
+        runtime = private_runtime.deployment_runtime()
     if runtime is None:
         return None
     thread = PrivateAnalysisThread(runtime)
