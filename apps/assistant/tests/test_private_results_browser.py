@@ -53,6 +53,8 @@ def journey(workspace_browser, org_admin, login, assistant_config, monkeypatch, 
             text = 'The private report preparation is available below.'
         yield response([{'type': 'text', 'text': text}])
     monkeypatch.setattr(llm, '_adapter', lambda provider: adapter)
+    from apps.assistant import private_runtime
+    monkeypatch.setattr(private_runtime, 'get_runtime', lambda: backend[0])
     box = make_box(old.studio, org_admin)
     yield page, base, box, backend, calls, errors
 
@@ -597,3 +599,48 @@ def test_successful_resume_preserves_focused_table_during_reconciliation(journey
     assert page.evaluate('window.__focusedTable.isConnected && document.activeElement === window.__focusedTable')
     expect(page.locator('#assistantInput')).to_have_value('Keep my draft')
     assert len(calls) == 1 and errors == []
+
+
+@pytest.mark.django_db(transaction=True)
+def test_unbuilt_report_draft_shows_clear_explanation_instead_of_blank_pane(journey, settings, monkeypatch):
+    from apps.assistant import private_runtime
+    settings.TRELLUM_ANALYSIS_ENABLED = False
+    monkeypatch.setattr(private_runtime, 'get_runtime', lambda: None)
+    page, base, box, _backend, _calls, errors = journey
+    work.create_work(
+        files=FILES,
+        dependencies=[],
+        source_query_ids=[],
+        studio=box.studio,
+        actor=box.actor,
+        session=box.session,
+    )
+    page.goto(base + f'/chat?conversation={box.session.pk}')
+    output_card = page.locator('#assistantWorkOutputs .assistant-output-card').first
+    expect(output_card).to_be_visible()
+    expect(output_card).to_contain_text('Not built')
+    expect(output_card.locator('.assistant-output-btn')).to_have_text('View status')
+    open_btn = page.locator('#privateWorkList .assistant-work-open').first
+    expect(open_btn).to_be_visible()
+    open_btn.click()
+    expect(page.locator('#privateReportPane')).to_be_visible()
+    expect(page.locator('#privateReportPrepare')).to_be_hidden()
+    state_card = page.locator('#privateReportFrame .assistant-draft-state')
+    expect(state_card).to_be_visible()
+    expect(state_card).to_contain_text('Saved source draft — no rendered preview')
+    expect(state_card).to_contain_text('TRELLUM_ANALYSIS_ENABLED')
+    expect(page.locator('#privateReportStatus')).to_contain_text('saved without a build')
+    capture(page, 'unbuilt-draft-desktop-1600x900.png')
+    state_card.locator('button', has_text='Back to chat').click()
+    expect(page.locator('#privateReportPane')).to_be_hidden()
+    expect(page.locator('#assistantInput')).to_be_visible()
+    page.set_viewport_size({'width': 390, 'height': 844})
+    page.goto(base + f'/chat?conversation={box.session.pk}')
+    toggle = page.locator('[data-console-toggle]')
+    if toggle.is_visible() and toggle.get_attribute('aria-expanded') != 'true':
+        toggle.click()
+    page.locator('#privateWorkList .assistant-work-open').first.click()
+    expect(page.locator('#privateReportFrame .assistant-draft-state')).to_be_visible()
+    capture(page, 'unbuilt-draft-mobile-390x844.png')
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    assert errors == []

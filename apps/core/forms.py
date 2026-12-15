@@ -126,6 +126,44 @@ class LimitsSettingsForm(InstanceSettingsSectionForm):
         fields = ("max_upload_mb",)
 
 
+class AiWorkspaceSettingsForm(forms.ModelForm):
+    """Instance-wide AI workspace private report build policy."""
+
+    private_report_builds_enabled = forms.BooleanField(
+        required=False,
+        label="Allow AI workspace to build interactive private reports",
+        help_text=(
+            "Runs private AI-authored reports and analyses in throwaway network-isolated "
+            "Docker containers. When off, Chat delivers inline charts and tables instead "
+            "of creating private report drafts."
+        ),
+    )
+
+    class Meta:
+        model = InstanceConfig
+        fields = ("private_report_builds_enabled",)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not self.is_bound and self.instance is not None:
+            self.initial["private_report_builds_enabled"] = (
+                self.instance.private_report_builds_enabled is not False
+            )
+
+    def clean_private_report_builds_enabled(self):
+        return bool(self.cleaned_data.get("private_report_builds_enabled"))
+
+    def save(self, commit=True):
+        row = super().save(commit=False)
+        row.private_report_builds_enabled = bool(self.cleaned_data.get("private_report_builds_enabled"))
+        if commit:
+            if row._state.adding:
+                row.save()
+            else:
+                row.save(update_fields=["private_report_builds_enabled"])
+        return row
+
+
 class SecuritySettingsForm(forms.ModelForm):
     """Instance-scoped session policy, lockout thresholds and the operator
     MFA requirement. Rendered as its own card on ``/system`` next to

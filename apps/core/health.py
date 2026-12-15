@@ -35,6 +35,9 @@ def worker_facts():
         running=Sum("running_count", filter=runners, default=0),
         capacity=Sum("max_concurrent", filter=runners, default=0),
         sandbox_mismatches=Count("pk", filter=mismatch),
+        private_analysis_ready=Count("pk", filter=runners & Q(private_analysis_mode="docker")),
+        private_analysis_off=Count("pk", filter=runners & Q(private_analysis_mode="off")),
+        private_analysis_errors=Count("pk", filter=runners & Q(private_analysis_mode="error")),
     )
     result["mismatched_ids"] = list(alive.filter(mismatch).order_by("worker_id", "pk")
                                     .values_list("worker_id", flat=True)[:5]) if result["sandbox_mismatches"] else []
@@ -455,6 +458,58 @@ def run_checks(*, quick: bool = False) -> list[dict]:
 
     if not quick:
         check("report sandbox", sandbox)
+
+    def private_report_runtime():
+        """Status of private AI workspace report/analysis execution."""
+        from apps.assistant import private_runtime
+
+        enabled = bool(getattr(settings, "TRELLUM_ANALYSIS_ENABLED", False))
+        facts = worker_facts()
+        if not enabled:
+            if facts["private_analysis_ready"]:
+                raise RuntimeError(
+                    "TRELLUM_ANALYSIS_ENABLED=false on web, but live runner(s) have private "
+                    "execution enabled — set TRELLUM_ANALYSIS_ENABLED=true on web too."
+                )
+            return "disabled (TRELLUM_ANALYSIS_ENABLED=false — interactive private report builds off)"
+
+        backend = str(getattr(settings, "TRELLUM_ANALYSIS_BACKEND", "") or "").strip().lower()
+        if backend != "docker":
+            raise RuntimeError(
+                f"TRELLUM_ANALYSIS_ENABLED=true requires TRELLUM_ANALYSIS_BACKEND=docker (got {backend!r})."
+            )
+        image = (
+            getattr(settings, "TRELLUM_PRIVATE_ANALYSIS_IMAGE", "")
+            or getattr(settings, "TRELLUM_SANDBOX_IMAGE", "")
+        )
+        if not image:
+            raise RuntimeError(
+                "TRELLUM_ANALYSIS_ENABLED=true requires TRELLUM_PRIVATE_ANALYSIS_IMAGE to be set."
+            )
+        if not facts["runners"]:
+            suffix = "; disabled in Instance settings" if not private_runtime.instance_enabled() else ""
+            return f"configured 'docker' ({image}; no live runner to confirm{suffix})"
+        if facts["private_analysis_errors"]:
+            raise RuntimeError(
+                f"{facts['private_analysis_errors']} runner(s) failed private report runtime preflight — "
+                f"verify TRELLUM_PRIVATE_ANALYSIS_IMAGE ({image}) and Docker socket access."
+            )
+        if not facts["private_analysis_ready"] and facts["private_analysis_off"]:
+            raise RuntimeError(
+                "TRELLUM_ANALYSIS_ENABLED=true on web, but no live runner has it enabled — "
+                "set TRELLUM_ANALYSIS_ENABLED=true on worker/runner."
+            )
+        if not private_runtime.instance_enabled():
+            return (
+                f"disabled in Instance settings "
+                f"(docker ready on {facts['private_analysis_ready']}/{facts['runners']} runner(s))"
+            )
+        if not facts["private_analysis_ready"]:
+            return f"configured 'docker' ({image}; awaiting runner heartbeat)"
+        return f"docker on {facts['private_analysis_ready']}/{facts['runners']} runner(s) ({image})"
+
+    if not quick:
+        check("private report runtime", private_report_runtime)
 
     def production_readiness():
         """Configuration that is fine to evaluate with and wrong to run on.

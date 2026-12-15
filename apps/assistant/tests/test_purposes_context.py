@@ -213,9 +213,10 @@ def test_work_this_chat_only_and_analysis_metadata(login, viewer, prefix, studio
 
 
 def test_append_private_source_advances_attached_work_ref_in_same_turn(
-    login, org_admin, prefix, studio_tree, assistant_config,
+    login, org_admin, prefix, studio_tree, assistant_config, monkeypatch,
 ):
-    from apps.assistant import authoring_access, turns
+    from apps.assistant import authoring_access, private_runtime, turns
+    monkeypatch.setattr(private_runtime, 'get_runtime', lambda: object())
     type(assistant_config).objects.filter(pk=assistant_config.pk).update(actions_enabled=True)
     session = create(login(org_admin), prefix, 'workspace')
     ctx = dict(studio=studio_tree, actor=org_admin, session=session)
@@ -274,8 +275,9 @@ def test_picker_bounds_and_no_paged_dropdown(login, viewer, prefix, studio_tree,
     assert client.get(url.replace('kind=report', 'kind=file')).status_code == 400
 
 
-def test_workspace_private_dispatch_remains_operational(login, org_admin, prefix, studio_tree, assistant_config):
-    from apps.assistant import authoring_access, turns
+def test_workspace_private_dispatch_remains_operational(login, org_admin, prefix, studio_tree, assistant_config, monkeypatch):
+    from apps.assistant import authoring_access, private_runtime, turns
+    monkeypatch.setattr(private_runtime, 'get_runtime', lambda: object())
     session = create(login(org_admin), prefix, 'workspace')
     type(assistant_config).objects.filter(pk=assistant_config.pk).update(actions_enabled=True)
     assert turns.claim(session, 60)

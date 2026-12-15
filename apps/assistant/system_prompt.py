@@ -419,19 +419,34 @@ def build_system_prompt(toolbox, now=None) -> list:
             "Use append_private_source for extensive rewrites, new files or changed bindings. "
             "For a requested build, run_private_source on the new revision. Never publish or Keep on the user's behalf.\n"
         )
+    runtime_state = private_runtime.availability() if private_writes else {"available": False, "reason": "disabled", "message": ""}
+    runtime_active = bool(runtime_state.get("available"))
     if source_first and private_writes:
-        header += (
-            "\nFor a requested visual report read private_source_guidance(topic='report-starter'). "
-            "Use create_private_source with a report.yaml and generator.py under reports/<slug>/. "
-            "Use the authorized query snapshot IDs matching the user's requested answer in source_query_ids. "
-            "Keep a read needed for the report intermediate (present=false). Never copy displayed values into source. "
-            "Lead with decision-relevant KPIs, use named axes and units, identify coverage gaps and provide "
-            "a supporting table. Use run_private_source(kind='report') on the saved revision when available. "
-            "Only report success when the build confirms it. If a build definitively failed, read the diagnostic, "
-            "make one targeted repair and build its new revision. Never repeat an unconfirmed operation.\n"
-        )
+        if runtime_active:
+            header += (
+                "\nFor a requested visual report read private_source_guidance(topic='report-starter'). "
+                "Use create_private_source with a report.yaml and generator.py under reports/<slug>/. "
+                "Use the authorized query snapshot IDs matching the user's requested answer in source_query_ids. "
+                "Keep a read needed for the report intermediate (present=false). Never copy displayed values into source. "
+                "Lead with decision-relevant KPIs, use named axes and units, identify coverage gaps and provide "
+                "a supporting table. Use run_private_source(kind='report') on the saved revision when available. "
+                "Only report success when the build confirms it. If a build definitively failed, read the diagnostic, "
+                "make one targeted repair and build its new revision. Never repeat an unconfirmed operation.\n"
+            )
+        else:
+            header += (
+                "\nInteractive private Python report execution is currently disabled on this deployment "
+                f"({runtime_state['message']}). Do NOT try to create a Python report draft or run private "
+                "Python code — the server refuses unbuildable Python report drafts when execution is off. "
+                "Instead, answer in chat using inline `render_chart` charts and Markdown tables "
+                "(or save a `kind: analysis` document when the user asks for a narrative or slide document "
+                "from captured charts, which previews automatically without Python execution), and clearly "
+                "explain that interactive private report building is disabled by server configuration "
+                "(not because report runner slots are busy). "
+                "Always finish the turn with a direct written reply in chat.\n"
+            )
     elif private_writes:
-        if private_runtime.get_runtime() is not None:
+        if runtime_active:
             header += (
                 "\nPrivate report authoring and sandboxed execution ARE enabled in this workspace. "
                 "Private source saves and run_private_source work in this conversation without an approval card. "
@@ -483,7 +498,17 @@ def build_system_prompt(toolbox, now=None) -> list:
                 "not tool calls.\n"
             )
         else:
-            header += "\nPrivate source tools can create or revise your temporary ordinary Trellum Python source or Analysis documents when requested. Read package guidance first. These private writes do not need a shared-action card. Say a revision is saved privately and has NOT run. Use run_private_source only for requested execution of an exact saved Python revision (never for analysis_document). The server may return unavailable or pause for a durable run. A candidate reference is unvalidated metadata, never analysis evidence or a ready report. Never repeat an uncertain run. Always finish the turn with a direct written reply in chat explaining what was saved and what to do next. Keep, preview, sharing and publication are unavailable through these tools. Shared portal actions still require their existing approval cards.\n"
+            header += (
+                "\nPrivate Python report execution is currently disabled on this deployment "
+                f"({runtime_state['message']}). Do NOT try to create a Python report draft — the server "
+                "refuses unbuildable Python report drafts when execution is off; instead deliver rendered "
+                "inline charts via `render_chart` and Markdown tables, or a kind: analysis document "
+                "(which previews automatically on save), and explain clearly that interactive private report "
+                "building is disabled by deployment configuration (not because report runner slots are busy). "
+                "Read package guidance first when saving a kind: analysis document. "
+                "Always finish the turn with a direct written reply in chat explaining what was "
+                "delivered and what to do next. Shared portal actions still require their existing approval cards.\n"
+            )
     from trellum.agent import agentdoc
     analyst_skill = agentdoc.guide("analyst")
     sections = [

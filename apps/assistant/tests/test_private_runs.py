@@ -24,8 +24,11 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 
 @pytest.fixture
-def prepared(box):
-    saved = create(box, [{'path': 'analysis.py', 'content': 'print("synthetic")'}])
+def prepared(box, monkeypatch):
+    from apps.assistant import private_runtime
+    with monkeypatch.context() as mp:
+        mp.setattr(private_runtime, 'get_runtime', lambda: object())
+        saved = create(box, [{'path': 'analysis.py', 'content': 'print("synthetic")'}])
     args = {k: saved[k] for k in ('work_id', 'revision_id')}
     args['kind'] = 'analysis'
     box.response_identity, box.call_identity = work.digest(['response']), 'run-call'
@@ -145,11 +148,14 @@ def test_stale_finally_cannot_erase_ack(prepared):
     assert box.session.transcript[-1]['tool_use_id'] == 'later-write'
 
 
-def test_stale_revision_and_kind_rejected(prepared):
+def test_stale_revision_and_kind_rejected(prepared, monkeypatch):
+    from apps.assistant import private_runtime
     box, args = prepared
     with pytest.raises(work.WorkError, match='kind'):
         service.admit(box, {**args, 'kind': 'report'})
-    edit(box, args, [{'path': 'analysis.py', 'content': 'print(2)'}])
+    with monkeypatch.context() as mp:
+        mp.setattr(private_runtime, 'get_runtime', lambda: object())
+        edit(box, args, [{'path': 'analysis.py', 'content': 'print(2)'}])
     with pytest.raises(work.WorkError, match='latest'):
         service.admit(box, args)
     assert not AgentRun.objects.exists()
@@ -633,3 +639,60 @@ def test_origin_generation_is_not_outward_metadata(prepared):
     box, _ = prepared
     admit(prepared)
     assert '_generation' not in json.dumps(box.session.to_full())
+
+
+def test_source_first_prompt_and_schema_gate_on_runtime_availability(box, monkeypatch):
+    from apps.assistant import authoring_tools, private_runtime, system_prompt
+
+    box.workspace_source_first = True
+    monkeypatch.setattr(private_runtime, 'get_runtime', lambda: None)
+    inactive_prompt = system_prompt.build_system_prompt(box)[0]['text']
+    assert 'Do NOT try to create a Python report draft' in inactive_prompt
+    assert 'render_chart' in inactive_prompt
+    assert 'not because report runner slots are busy' in inactive_prompt
+    inactive_names = {s['name'] for s in box.schemas}
+    assert authoring_tools.PYTHON_EXECUTION_TOOLS.isdisjoint(inactive_names)
+    create_schema = next(s for s in box.schemas if s['name'] == 'create_private_source')
+    assert 'kind: analysis' in create_schema['description']
+
+    monkeypatch.setattr(private_runtime, 'get_runtime', lambda: object())
+    active_prompt = system_prompt.build_system_prompt(box)[0]['text']
+    assert 'Do NOT try to create a Python report draft' not in active_prompt
+    assert "Use run_private_source(kind='report') on the saved revision when available." in active_prompt
+    active_schema = next(s for s in box.schemas if s['name'] == 'run_private_source')
+    assert 'isolated sandbox' in active_schema['description']
+
+
+def test_overview_includes_private_execution_and_latest_run_diagnostic(box, login, settings):
+    from apps.assistant.analysis_models import AnalysisExecutionReceipt
+
+    settings.TRELLUM_ANALYSIS_ENABLED = False
+    source, revision = work.create_work(files=FILES, dependencies=[], source_query_ids=[], **ctx(box))
+    failed = AgentRun.objects.create(
+        work=source,
+        input_revision=revision,
+        input_hash=revision.source_hash,
+        session=box.session,
+        studio=box.studio,
+        org=box.studio.org,
+        user=box.actor,
+        kind='report',
+        idempotency_key='failed-build-1',
+        fingerprint=work.digest(['failed-build-1']),
+        state=AgentRun.FAILED,
+    )
+    AnalysisExecutionReceipt.objects.create(
+        id=failed.pk,
+        lease_token=uuid.uuid4(),
+        owner=uuid.uuid4(),
+        input_hash=revision.source_hash,
+        receipt={'diagnostic': 'KeyError: missing column revenue'},
+    )
+    client = login(box.actor)
+    url = f'/s/{box.studio.org.slug}/{box.studio.slug}/api/assistant/sessions/{box.session.pk}/work'
+    data = client.get(url).json()
+    assert data['private_execution']['available'] is False
+    assert data['private_execution']['reason'] == 'disabled'
+    row = data['work'][0]
+    assert row['latest_run_state'] == 'failed'
+    assert row['latest_run_diagnostic'] == 'KeyError: missing column revenue'

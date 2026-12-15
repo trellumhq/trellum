@@ -161,6 +161,9 @@ class WorkerHeartbeat(models.Model):
     #: How this runner isolates builds ("docker" | "off" | ""). Surfaced in the
     #: fleet view so an operator can see at a glance that prod is sandboxing.
     sandbox_mode = models.CharField(max_length=16, blank=True, default="")
+    #: Whether this runner can execute private AI workspace builds
+    #: ("docker" | "off" | "error" | None for coordinators or pre-upgrade workers).
+    private_analysis_mode = models.CharField(max_length=16, null=True, blank=True)
 
     @classmethod
     def alive(cls, stale_seconds: int = 60):

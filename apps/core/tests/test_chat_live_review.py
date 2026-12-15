@@ -121,7 +121,8 @@ def test_seed_refuses_existing_unmarked_tenant(org, settings, monkeypatch, tmp_p
 @pytest.mark.django_db
 @pytest.mark.parametrize('purpose', ['workspace', 'report_qa', 'portal'])
 def test_real_tools_enforce_scope_and_current_authorization(seeded, monkeypatch, purpose):
-    from apps.assistant import tools, llm
+    from apps.assistant import tools, llm, private_runtime
+    monkeypatch.setattr(private_runtime, 'get_runtime', lambda: object())
     from apps.assistant.authoring_tools import AUTHORING_NAMES
     from apps.assistant.source_tools import SOURCE_NAMES
     from apps.assistant.models import AssistantSession
