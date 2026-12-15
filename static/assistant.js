@@ -1285,6 +1285,7 @@
         list_metrics: 'Checking approved metrics',
         get_metric_definition: 'Reading metric definition',
         query_metric: 'Running an approved calculation',
+        render_chart: 'Building an inline chart',
         list_alerts: 'Checking alerts',
         get_alert: 'Inspecting an alert',
         check_repo_changes: 'Checking repository changes',
@@ -3972,7 +3973,7 @@
         }).then(function (j) {
             if (!current()) return;
             if (j.id !== pending.id) throw new Error('Source status did not match this read.');
-            _sourceDelay = Math.min(5000, Math.round(_sourceDelay * 1.25));
+            _sourceDelay = Math.min(2000, Math.round(_sourceDelay * 1.25));
             if (j.state === 'accepted' || j.state === 'running') {
                 sourceStatus(j.cancel_requested ? 'Cancellation requested. Waiting for confirmation…' : pending.kind === 'private' ? (j.state === 'accepted' ? 'Private work queued…' : 'Building private work…') : j.state === 'accepted' ? 'Source read queued…' : 'Reading source data…');
             } else if (['succeeded', 'failed', 'cancelled', 'unconfirmed'].indexOf(j.state) >= 0) {
@@ -4103,8 +4104,8 @@
                 _sourceAbort = null;
                 if (!current()) return;
                 if (pending.reconcile) {
-                    var reconcileDelay = pending.continuing && !pending.error ? _sourceDelay : 5000;
-                    if (pending.continuing && !pending.error) _sourceDelay = Math.min(5000, Math.round(_sourceDelay * 1.25));
+                    var reconcileDelay = pending.error ? 5000 : pending.continuing ? _sourceDelay : 1000;
+                    if (pending.continuing && !pending.error) _sourceDelay = Math.min(2000, Math.round(_sourceDelay * 1.25));
                     _sourceTimer = setTimeout(function () { _sourceTimer = null; reconcileSource(pending); }, reconcileDelay);
                 } else pollSourceSoon();
             });

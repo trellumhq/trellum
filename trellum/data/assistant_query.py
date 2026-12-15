@@ -30,6 +30,7 @@ from sqlglot.optimizer.scope import Scope, traverse_scope
 from trellum.data._tls import (
     ca_cert_temp_file,
     classify_pre_exec_error,
+    classify_sql_error,
     resolve_tls_mode,
     validate_ca_cert,
 )
@@ -455,7 +456,8 @@ def _dispatch(conn_info, query, allowed, *, timeout_seconds=10, max_rows=200,
             raise QueryExecutionError(GROUPING_CORRECTION, confirmed=True) from None
         if state == "57014":
             raise QueryExecutionError("Query timed out or was cancelled by PostgreSQL.", confirmed=True) from None
-        raise QueryExecutionError("PostgreSQL query failed.", confirmed=bool(state)) from None
+        msg = classify_sql_error(exc, "postgres") if state else "PostgreSQL query failed."
+        raise QueryExecutionError(msg, confirmed=bool(state)) from None
 
 
 def execute_query(conn_info: dict, sql: str, relations: list[str], *, timeout_seconds=10,

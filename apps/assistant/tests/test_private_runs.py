@@ -260,7 +260,7 @@ def test_pending_source_excludes_run(prepared):
         admit(prepared)
     assert not AgentRun.objects.exists()
 
-from apps.assistant.tests.test_message_sse import fake_llm, FakeResponse, ToolUseBlock, frames  # noqa: E402,F401
+from apps.assistant.tests.test_message_sse import fake_llm, FakeResponse, TextBlock, ToolUseBlock, frames  # noqa: E402,F401
 
 
 def endpoint(box):
@@ -277,7 +277,7 @@ def test_sse_real_admission_batch_pause_and_resume(prepared, fake_llm, login, mo
     calls = fake_llm(
         FakeResponse([ToolUseBlock('run1', 'run_private_source', args),
             ToolUseBlock('deferred', 'create_private_source', {'files': FILES})], 'tool_use'),
-        FakeResponse([ToolUseBlock('finish', 'submit_answer', {'mode': 'limitation'})], 'tool_use'))
+        FakeResponse([TextBlock('The private run was cancelled.')]))
     client = login(box.actor)
     url = endpoint(box)
     events = frames(client.post(url+'/message', data=json.dumps({'message': 'Run this exact source'}), content_type='application/json'))
@@ -648,7 +648,7 @@ def test_source_first_prompt_and_schema_gate_on_runtime_availability(box, monkey
     monkeypatch.setattr(private_runtime, 'get_runtime', lambda: None)
     inactive_prompt = system_prompt.build_system_prompt(box)[0]['text']
     assert 'Do NOT try to create a Python report draft' in inactive_prompt
-    assert 'submit_answer(..., charts=[...])' in inactive_prompt
+    assert 'render_chart' in inactive_prompt
     assert 'not because report runner slots are busy' in inactive_prompt
     inactive_names = {s['name'] for s in box.schemas}
     assert authoring_tools.PYTHON_EXECUTION_TOOLS.isdisjoint(inactive_names)

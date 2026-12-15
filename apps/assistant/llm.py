@@ -479,9 +479,9 @@ def _stream_turn(
         # the user saw. Tool receipts and signed model state stay in their
         # originating run; they cannot authorize work in the other runtime.
         other = "trellum" if runtime == "opencode" else "opencode"
-        settled = (state.get("_answer_review") or {}).get("status") in {"accepted", "limited"}
         pending = any(state.get(key) for key in ("_source_pending", "_source_continuing",
                                                   "_private_run_pending", "_private_run_continuing"))
+        settled = not state.get("_continuation_error")
         if (purpose == "chat" and getattr(session, "purpose", None) == "workspace" and user_message and settled
                 and not pending and private.get("identity") == _connection_identity(config, runtime=other)):
             state["_workspace_visible_history_end"] = len(transcript_of(state))
@@ -490,10 +490,9 @@ def _stream_turn(
             yield {"type": "error", "code": "new_conversation",
                    "message": "This model cannot continue the private provider state. Start a new conversation."}
             return
-    from django.conf import settings
-    from . import answer_review, grounded_chat, source_reconciliation
+    from . import answer_review
     from .tools import AssistantToolbox
-    review_required = purpose == "chat" and force_tool is None and isinstance(toolbox, AssistantToolbox)
+    is_chat_toolbox = purpose == "chat" and force_tool is None and isinstance(toolbox, AssistantToolbox)
     if user_message is not None:
         entry = {"role": "user", "content": user_message, "ts": time.time()}
         if page_context:
@@ -501,29 +500,13 @@ def _stream_turn(
         if reply_to:
             entry["reply_to"] = reply_to
         transcript_of(state).append(entry)
-        if review_required:
-            answer_review.start(state)
-            if config.org_id and str(config.org_id) in settings.TRELLUM_GROUNDED_CHAT_ORGS:
-                state["_answer_review"]["grounded_chat"] = True
-    if review_required and "_answer_review" not in state:
-        # Old pending reads have no approval to carry forward.
-        answer_review.start(state)
-    from . import clarification
-    clarify_first = review_required and clarification.requested(state)
-    grounded = review_required and state["_answer_review"].get("grounded_chat") is True
-    if review_required:
-        toolbox.grounded_chat_enabled = grounded
-        from .source_tools import route_attached_source, routed_schemas
-        route_attached_source(toolbox, state["_answer_review"])
-    source_workspace = grounded and getattr(toolbox, "workspace_source_first", False)
-    narrative, mixed, interpret = grounded_chat.response_requirements(
-        state, getattr(toolbox, "discovered_source_names", ())
-    ) if grounded and hasattr(toolbox, "workspace_source_first") else (False, False, False)
-    source_table = not (narrative or mixed)
-    available_tools = toolbox.schemas
-    schemas = available_tools
-    if review_required:
-        schemas = [*routed_schemas(available_tools, state["_answer_review"]), answer_review.SCHEMA]
+        state["_turn_start"] = len(transcript_of(state)) - 1
+        state.pop("_turn_charts", None)
+        state.pop("_read_argument_repairs", None)
+    if is_chat_toolbox:
+        from .source_tools import route_attached_source
+        route_attached_source(toolbox, {"start": state.get("_turn_start", 0)})
+    schemas = toolbox.schemas
     checkpoint()
     clock = _Clock(remaining, deadline_s)
     from .transport import TransportError, normalize_error, event_size
@@ -539,8 +522,6 @@ def _stream_turn(
             adapter = _adapter(config.provider)
         else:
             raise TransportError("unsupported", "The selected workspace Chat runtime is unavailable.")
-        if grounded and recorder is not None:
-            adapter = recorder.trace_provider(adapter)
     except TransportError as error:
         yield _provider_error(error)
         return
@@ -549,14 +530,6 @@ def _stream_turn(
         boundary(toolbox)
         if session is not None:
             check_history(session, actor=toolbox.actor, studio=toolbox.studio)
-        from .private_results import build_confirmation
-        if review_required and not clarify_first and turn == 0:
-            confirmation = build_confirmation(toolbox)
-            if confirmation:
-                answer_review.recheck(toolbox)
-                yield answer_review.deliver(state, confirmation)
-                yield answer_review.done_event(state)
-                return
         if config.budgeted and config.org_id and getattr(toolbox, "actor", None) is not None:
             from . import budget
             allowed, reason = budget.precheck(config.org_id, toolbox.actor, runtime=runtime)
@@ -566,123 +539,12 @@ def _stream_turn(
         if clock.remaining() <= 0 or (turn and clock.remaining() < MIN_REMAINING_S):
             yield clock.expired_event()
             return
-        if review_required and state["_answer_review"].get("status") in {"accepted", "limited"}:
-            start_idx = state["_answer_review"].get("start", 0) or 0
-            has_reply = any(
-                entry.get("role") == "assistant" and not entry.get("_internal") and any(
-                    isinstance(block, dict) and block.get("type") == "text" and (block.get("text") or "").strip()
-                    for block in (entry.get("content") if isinstance(entry.get("content"), list)
-                                  else [{"type": "text", "text": str(entry.get("content") or "")}])
-                )
-                for entry in transcript[start_idx:]
-            )
-            if has_reply:
-                yield {"type": "done", "stop_reason": "stop"}
-                return
-            state["_answer_review"].pop("status", None)
-        resumed_source = state.pop("_present_resumed_source", None)
-        resumed_lookup = state.pop("_observed_resumed_source", None)
-        from . import source_observation, source_presentation
-        if clarify_first and state["_answer_review"].get("attempts", 0) >= 2:
-            question = clarification.fallback_question(state)
-            text, _ = answer_review.submit(question, state, toolbox)
-            if text is not None and state["_answer_review"]["status"] == "accepted":
-                yield answer_review.deliver(state, text)
-                yield answer_review.done_event(state)
-                return
-        if review_required and not clarify_first and resumed_lookup:
-            observed = source_observation.resumed_candidate(toolbox, state, resumed_lookup)
-            if observed:
-                text, feedback = answer_review.submit({"mode": source_observation.MODE}, state, toolbox)
-                if text is not None:
-                    boundary(toolbox)
-                    answer_review.recheck(toolbox, [observed[0]])
-                    if clock.remaining() <= 0:
-                        yield clock.expired_event()
-                        return
-                    yield answer_review.deliver(state, text)
-                    yield answer_review.done_event(state)
-                    return
-                transcript.append({"role": "user", "content": feedback, "_internal": True})
-        source_turn = source_workspace or (grounded and bool(state["_answer_review"].get("routed_source_id")))
-        direct_answer = not source_turn or source_table
-        # A requested final read can be part of a larger investigation. Only
-        # submit a direct table when the complete turn is eligible for one.
-        if grounded and not clarify_first and source_table and resumed_source and source_presentation.available(state):
-            selection = {"mode": "table", "tool_result_id": resumed_source}
-            direct_text, feedback = answer_review.submit(selection, state, toolbox)
-            if direct_text is not None:
-                boundary(toolbox)
-                if state["_answer_review"]["status"] == "accepted":
-                    answer_review.recheck(toolbox, [answer_review.reference(source_presentation.current_entry(state))])
-                yield answer_review.deliver(state, direct_text)
-                yield answer_review.done_event(state)
-                return
-            transcript.append({"role": "user", "content": feedback, "_internal": True})
-        from .private_results import evidence as private_evidence
         turn_system = system_blocks
-        can_present = grounded and not clarify_first and (
-            (direct_answer and answer_review.current_report_table(state) is not None)
-            or (source_table and source_presentation.available(state))
-        )
-        reads = answer_review.question_reads(state) if grounded else []
-        can_bind_compact = direct_answer and bool(reads and reads[-1]["name"] in grounded_chat.QUERIES)
-        repairing_table = grounded and bool(state["_answer_review"].get("table_rejections"))
-        if repairing_table:
-            can_analyze = not reads and any(answer_review.reference(entry) for entry in transcript[-200:])
-            repair = grounded_chat.repair_schema(can_present=can_present, can_bind_compact=can_bind_compact,
-                                                 can_analyze=can_analyze)
-            schemas = [repair]
-            if can_analyze:
-                turn_system = [*system_blocks, answer_review.prompt(state)]
-        elif review_required:
-            extra_evidence = private_evidence(toolbox)
-            has_evidence = grounded and (bool(extra_evidence) or any(
-                e.get("role") == "tool" and isinstance(e.get("provenance"), dict)
-                and e["provenance"].get("status") == "answered"
-                for e in transcript[-200:]
-            ))
-            if grounded:
-                schemas = grounded_chat.schemas(routed_schemas(available_tools, state["_answer_review"]),
-                                                has_evidence=has_evidence, can_present=can_present,
-                                                can_bind_compact=can_bind_compact,
-                                                reconcile=source_workspace and not narrative and source_reconciliation.pair(state) is not None,
-                                                direct_answer=direct_answer, source_table=source_table,
-                                                explicit_report=getattr(toolbox, "workspace_source_first", None) is False,
-                                                source_first=source_turn)
-            if grounded and not has_evidence:
-                turn_system = [*system_blocks, {"type": "text", "text": grounded_chat.INSTRUCTION}]
-            else:
-                turn_system = [*system_blocks, answer_review.prompt(state, extra_evidence)]
-                if grounded:
-                    turn_system.append({"type": "text", "text": grounded_chat.EXISTING_RESULT if can_present else grounded_chat.INSTRUCTION})
-        if source_turn and not repairing_table:
-            if source_workspace:
-                turn_system = [*turn_system, {"type": "text", "text": source_reconciliation.INSTRUCTION}]
-            if narrative:
-                turn_system = [*turn_system, {"type": "text", "text": grounded_chat.NARRATIVE}]
-            if mixed:
-                turn_system.append({"type": "text", "text": grounded_chat.BOTH_SOURCES})
-            if interpret:
-                turn_system.append({"type": "text", "text": grounded_chat.INTERPRETATION})
-        can_observe = (review_required and not clarify_first and not repairing_table
-                       and source_observation.candidate(toolbox, state) is not None)
-        if can_observe:
-            schemas = [source_observation.offer(tool) if tool["name"] == answer_review.NAME else tool
-                       for tool in schemas]
-            turn_system = [*turn_system, {"type": "text", "text": source_observation.INSTRUCTION}]
         messages = _with_page_context(transcript)
         for index, metadata in (state.get("_provider", {}).get("messages", {})).items():
             if int(index) < len(messages):
                 messages[int(index)]["_provider"] = metadata
-        if clarify_first:
-            schemas = [clarification.schema()]
-            turn_system = [*system_blocks, {"type": "text", "text": clarification.INSTRUCTION}]
-            start = state["_answer_review"]["start"]
-            # The clarification needs the user's prompt, not prior cells,
-            # reply-to data, or model-private historical response frames.
-            messages = [{"role": "user", "content": transcript[start]["content"]}, *messages[start + 1:]]
-        elif split := state.get("_workspace_visible_history_end"):
+        if split := state.get("_workspace_visible_history_end"):
             messages = _visible_model_history(transcript[:split]) + messages[split:]
         storage.serialized({'messages': messages, 'system': turn_system, 'tools': schemas}, maximum=storage.INPUT_BYTES)
         if getattr(session, 'pk', None):
@@ -727,9 +589,8 @@ def _stream_turn(
                             raise TransportError("protocol", "The provider response exceeds its byte limit.")
                         if event["text"]:
                             heartbeat = time.monotonic()
-                            if not review_required:
-                                emitted = True
-                                yield event
+                            emitted = True
+                            yield event
                     elif event.get("type") == "response":
                         if response is not None:
                             raise TransportError("protocol", "The provider returned multiple final responses.")
@@ -789,24 +650,12 @@ def _stream_turn(
         add_usage(state, usage, cost)
         validation_error = None
         try:
-            validation_schemas = [dict(schema, input_schema={"type": "object"})
-                                  if review_required and schema["name"] == answer_review.NAME else schema
-                                  for schema in schemas]
-            validation_response = response
-            if grounded:
-                validation_response = grounded_chat.validation_response(response, schemas)
-                validation_schemas = [grounded_chat.validation_schema(s) for s in validation_schemas]
-            _validate_response(validation_response, validation_schemas, force_tool)
+            _validate_response(response, schemas, force_tool)
         except TransportError as error:
             validation_error = error
         if validation_error is None:
             state.pop('_private_run_continuing', None)
             blocks = [_block_to_dict(b) for b in response["blocks"]]
-            if review_required:
-                # Draft prose and unapproved submission arguments never enter
-                # outward history. Native signed blocks stay provider-private.
-                blocks = [dict(b, input={}) if b.get("name") == answer_review.NAME else b
-                          for b in blocks if b["type"] == "tool_use"]
             if response.get('provider_data') and (config.openai_api == 'responses' or runtime == "opencode"):
                 import copy
                 projected = copy.deepcopy(state.get('_provider') or {'identity': identity, 'messages': {}})
@@ -818,11 +667,12 @@ def _stream_turn(
                     return
             retain_native = bool((response.get("provider_data") or {}).get("responses_items"))
             if blocks or retain_native:
-                transcript.append({"role": "assistant", "content": blocks,
-                                   **({"_internal": True} if not blocks or review_required and all(b.get("name") == answer_review.NAME for b in blocks) else {}),
-                                   "ts": time.time(), "stop_reason": response["stop_reason"],
-                                   "_response_identity": response_identity,
-                                   "_generation": str(getattr(getattr(toolbox, "session", None), "_turn_token", ""))})
+                entry = {"role": "assistant", "content": blocks,
+                         **({"_internal": True} if not blocks else {}),
+                         "ts": time.time(), "stop_reason": response["stop_reason"],
+                         "_response_identity": response_identity,
+                         "_generation": str(getattr(getattr(toolbox, "session", None), "_turn_token", ""))}
+                transcript.append(entry)
             if any(block["type"] == "tool_use" for block in response["blocks"]):
                 state["_continuation_error"] = True
             if blocks and any(b.get('name') == 'run_private_source' for b in blocks):
@@ -838,168 +688,65 @@ def _stream_turn(
                "cache_write": (usage or {}).get("cache_creation_input_tokens", 0),
                "cost_delta_usd": cost, "session_cost_usd": state["usage"]["cost_usd"]}
         if validation_error is not None:
-            if repairing_table and (usage is not None or not config.budgeted):
-                text, _ = answer_review.reject(state, "The table repair did not use an available answer tool.",
-                                               session_id=getattr(session, "pk", None), mode="table")
-                answer_review.recheck(toolbox)
-                if clock.remaining() <= 0:
-                    yield clock.expired_event()
-                    return
-                yield answer_review.deliver(state, text)
-                yield answer_review.done_event(state)
-                return
-            if (review_required and getattr(toolbox, "workspace_source_first", False)
-                    and validation_error.kind == "tool_arguments"
+            if (is_chat_toolbox and validation_error.kind == "tool_arguments"
                     and (usage is not None or not config.budgeted) and _one_incomplete_read(response)):
-                review = state["_answer_review"]
-                repairs = review.get("read_argument_repairs", 0)
+                repairs = state.get("_read_argument_repairs", 0)
                 if repairs < 2:
-                    # The whole response failed validation before dispatch. Only
-                    # declared schema fields enter this feedback, never supplied arguments.
                     detail = str(validation_error)[:512]
-                    review["read_argument_repairs"] = repairs + 1
+                    state["_read_argument_repairs"] = repairs + 1
                     logger.warning("Incomplete read arguments session=%s correction=%s: %s",
                                    getattr(session, "pk", None), repairs + 1, detail)
                     transcript.append({"role": "user", "_internal": True, "content":
-                        f"The read did not run. {detail} Call one tool with all required fields. "
+                        f"The read did not run. {detail} Call the tool with all required fields. "
                         "If you need a source ID, use list_data_sources."})
                     checkpoint()
                     continue
             yield _provider_error(validation_error, config.base_url)
             return
         tools = [block for block in response["blocks"] if block["type"] == "tool_use"]
-        if not tools and not review_required:
-            yield {"type": "done", "stop_reason": response["stop_reason"]}
+        if not tools:
+            if usage is None and config.budgeted:
+                yield {"type": "error", "code": "metering",
+                       "message": "The provider omitted usage. Test the connection before another budgeted request."}
+                return
+            turn_charts = state.pop("_turn_charts", None) or []
+            if is_chat_toolbox and transcript and transcript[-1].get("role") == "assistant":
+                start_idx = state.get("_turn_start", 0) or 0
+                refs = []
+                for item in transcript[max(0, start_idx):]:
+                    ref = answer_review.reference(item)
+                    if ref:
+                        refs.append({"tool_result_id": ref["tool_result_id"], "evidence_hash": ref["evidence_hash"]})
+                if refs:
+                    transcript[-1]["_answer_evidence"] = refs[-16:]
+                if turn_charts:
+                    transcript[-1]["charts"] = turn_charts
+                if refs or turn_charts:
+                    checkpoint()
+            if not emitted:
+                reply_text = "\n".join(
+                    b["text"] for b in response["blocks"]
+                    if b.get("type") == "text" and b.get("text")
+                )
+                if reply_text:
+                    yield {"type": "text_delta", "text": reply_text}
+            done_ev = {"type": "done", "stop_reason": response["stop_reason"]}
+            if turn_charts:
+                done_ev["charts"] = turn_charts
+            yield done_ev
             return
         if usage is None and config.budgeted:
             yield {"type": "error", "code": "metering",
                    "message": "The provider omitted usage. Test the connection before another budgeted request."}
             return
-        if review_required and not tools:
-            draft_blocks = response["blocks"]
-            draft_question = any(
-                block["type"] == "text" and any(mark in block["text"] for mark in ("?", "？"))
-                for block in draft_blocks
-            )
-            terminal_prose = (
-                response["stop_reason"] in {"stop", "end_turn"} and not draft_question and bool(draft_blocks)
-                and all(block["type"] == "text" and block["text"].strip() for block in draft_blocks)
-            )
-            scalar = answer_review.current_report_table(state, scalar_only=True) if can_present and not repairing_table else None
-            previous = state["_answer_review"].pop("prose_result", None)
-            confirmation = None if clarify_first else build_confirmation(toolbox, terminal=True)
-            if confirmation:
-                text, feedback = confirmation, None
-            elif clarify_first and (draft := clarification.question_draft(response["blocks"])):
-                text, feedback = answer_review.submit(draft, state, toolbox)
-            elif can_observe and terminal_prose:
-                text, feedback = answer_review.submit({"mode": source_observation.MODE}, state, toolbox)
-            elif scalar and previous == scalar["tool_result_id"]:
-                # Prose cannot be replayed as a grounded answer. For one observed
-                # aggregate render the cell, with its executed scope, instead.
-                text, feedback = answer_review.submit({"mode": "table"}, state, toolbox)
-            else:
-                if scalar:
-                    state["_answer_review"]["prose_result"] = scalar["tool_result_id"]
-                text, feedback = answer_review.reject(
-                    state, clarification.INSTRUCTION if clarify_first else
-                    source_observation.INSTRUCTION if can_observe and not draft_question else
-                    grounded_chat.EXISTING_RESULT if can_present else
-                    "The prose draft needs review. Call submit_answer. Use clarification to ask for a missing detail or limitation "
-                    "to explain why the available access or evidence is insufficient. Use analysis for data claims.",
-                    session_id=getattr(session, "pk", None), mode="prose_draft",
-                )
-            if text:
-                answer_review.recheck(toolbox)
-                if clock.remaining() <= 0:
-                    yield clock.expired_event()
-                    return
-                yield answer_review.deliver(state, text)
-                yield answer_review.done_event(state)
-                return
-            transcript.append({"role": "user", "content": feedback, "_internal": True})
-            continue
-        if review_required:
-            state["_answer_review"].pop("prose_result", None)
         for tool_index, block in enumerate(tools):
             name, args = block["name"], block["input"]
-            if review_required and name == answer_review.NAME:
-                if len(tools) != 1:
-                    text, feedback = answer_review.reject(
-                        state, "Submit the assessment alone, after tool results are available.",
-                        session_id=getattr(session, "pk", None), mode="batched",
-                    )
-                elif clarify_first:
-                    question = clarification.arguments(args)
-                    if question is None:
-                        text, feedback = answer_review.reject(state, clarification.INSTRUCTION, mode="clarification")
-                    else:
-                        text, feedback = answer_review.submit(question, state, toolbox)
-                elif args.get("mode") == source_observation.MODE and not can_observe:
-                    text, feedback = answer_review.reject(
-                        state, "Observed mode requires one eligible current dated Vertica result.",
-                        mode="unavailable",
-                    )
-                elif (source_turn or (not source_table and source_presentation.current_entry(state))) and (
-                    issue := grounded_chat.submission_issue(state, args.get("mode"), narrative, mixed, interpret)
-                ):
-                    text, feedback = answer_review.reject(state, issue, mode="source_scope")
-                elif args.get("mode") == "table" and not grounded:
-                    text, feedback = answer_review.reject(state, "Use an available answer mode.", mode="unavailable")
-                elif repairing_table and args.get("mode") not in repair["input_schema"]["properties"]["mode"]["enum"]:
-                    text, feedback = answer_review.reject(state, "Use a mode offered in the answer repair schema.",
-                                                          session_id=getattr(session, "pk", None), mode="table")
-                else:
-                    text, feedback = answer_review.submit(args, state, toolbox)
-                    if state["_answer_review"].get("status") != "accepted" and args.get("mode") in (None, "action", "table"):
-                        confirmation = build_confirmation(toolbox, terminal=True)
-                        if confirmation:
-                            text, feedback = confirmation, None
-                if (can_observe and len(tools) == 1
-                        and response["stop_reason"] in {"stop", "end_turn", "tool_use", "tool_calls"}
-                        and args.get("mode") not in ("clarification", "limitation", "action", "reconcile", "help", "greeting")
-                        and state["_answer_review"].get("status") in {"correction_required", "limited"}):
-                    # The model can also misspell or omit mode on a final answer.
-                    # The independently eligible receipt supplies every fact.
-                    observed_text, _ = answer_review.submit({"mode": source_observation.MODE}, state, toolbox)
-                    if state["_answer_review"].get("status") == "accepted":
-                        text, feedback = observed_text, None
-                if feedback and can_observe and args.get("mode") != source_observation.MODE:
-                    feedback += " " + source_observation.INSTRUCTION
-                transcript.append({"role": "tool", "tool_use_id": block["id"], "name": name,
-                                   "input": {}, "result": feedback or "Submission handled by server.", "_internal": True})
-                if tool_index == len(tools) - 1:
-                    state.pop("_continuation_error", None)
-                if text:
-                    # Complete any other calls in this batch without executing
-                    # writes or leaving unmatched provider tool-use blocks.
-                    for deferred in tools[tool_index + 1:]:
-                        transcript.append({"role": "tool", "tool_use_id": deferred["id"],
-                                           "name": deferred["name"], "input": {},
-                                           "result": "Not executed: answer review limit reached.", "is_error": True})
-                    state.pop("_continuation_error", None)
-                    answer_review.recheck(toolbox)
-                    if clock.remaining() <= 0:
-                        yield clock.expired_event()
-                        return
-                    yield answer_review.deliver(state, text)
-                    yield answer_review.done_event(state)
-                    return
-                continue
             boundary(toolbox)
             toolbox.response_identity, toolbox.call_identity = response_identity, block["id"]
             toolbox.source_call_id = hashlib.sha256(json.dumps([
                 str(getattr(getattr(toolbox, "session", None), "_turn_token", "")),
                 response_identity, block["id"]
             ]).encode()).hexdigest()
-            presentation = {} if grounded and source_table and name == "compare_source_periods" else None
-            if grounded and (name in grounded_chat.QUERIES or name == "query_source") and "present" in args:
-                args = dict(args)
-                presentation = args.pop("present")
-                if name == "query_source":
-                    presentation = {} if source_table and (presentation is True or presentation == {}) else None
-                elif presentation is False:
-                    presentation = None
             yield {"type": "tool_use", "id": block["id"], "name": name, "input": args}
             storage.tool_admission(toolbox, name, args)
             result = yield from _run_tool(toolbox, name, args, clock)
@@ -1018,6 +765,12 @@ def _stream_turn(
             proposal = getattr(toolbox, "proposal", None)
             source_access_card = getattr(toolbox, "source_access_card", None)
             private_draft = getattr(toolbox, "private_draft", None)
+            latest_chart = getattr(toolbox, "latest_chart", None)
+            if latest_chart is not None:
+                toolbox.latest_chart = None
+                charts_list = state.setdefault("_turn_charts", [])
+                if len(charts_list) < 2:
+                    charts_list.append(latest_chart)
             entry = {"role": "tool", "tool_use_id": block["id"], "name": name,
                      "input": args, "result": framed, "is_error": is_error,
                      "provenance": provenance, "ts": time.time()}
@@ -1051,7 +804,6 @@ def _stream_turn(
                         "role": "tool", "tool_use_id": deferred["id"],
                         "name": deferred["name"],
                         "input": {},
-                        **({"_internal": True} if review_required and deferred["name"] == answer_review.NAME else {}),
                         "result": DEFERRED_RESULT,
                         "is_error": False, "ts": time.time(),
                     })
@@ -1059,58 +811,17 @@ def _stream_turn(
                 from apps.assistant.source_tools import status_url
                 state["_source_pending"] = {
                     "id": toolbox.source_pending, "tool_use_id": block["id"],
-                    **({"present": True} if direct_answer and name in {"query_source", "compare_source_periods"} and presentation == {} and len(tools) == 1 else {}),
                     "status_url": status_url(toolbox.studio, toolbox.session, toolbox.source_pending),
                 }
                 if getattr(session, "purpose", None) == "workspace":
                     state["_source_provider_identity"] = identity
-            direct_text = None
-            if direct_answer and presentation is not None and len(tools) == 1 and not is_error and provenance:
-                # The intent comes from the query request, independently of executor metadata.
-                selection = dict(presentation) if isinstance(presentation, dict) else {}
-                selection.update(mode="table", tool_result_id=block["id"])
-                if name in {"query_source", "compare_source_periods"} and presentation == {}:
-                    state["_answer_review"]["present_source"] = {"call": block["id"], "job": provenance.get("query_id")}
-                if name in grounded_chat.QUERIES:
-                    if presentation is True:
-                        selection["columns"] = provenance.get("columns")
-                    selection["context"] = answer_review.query_context(name, args)
-                if name in grounded_chat.QUERIES or source_presentation.available(state):
-                    direct_text, feedback = answer_review.submit(selection, state, toolbox)
-                    if feedback:
-                        transcript.append({"role": "user", "content": feedback, "_internal": True})
             checkpoint()
             yield {"type": "tool_result", "id": block["id"], "name": name,
                    "excerpt": _excerpt(result, 400), "is_error": is_error, "provenance": provenance}
-            if direct_text is not None:
-                boundary(toolbox)
-                refs = [answer_review.reference(entry)] if state["_answer_review"]["status"] == "accepted" else ()
-                answer_review.recheck(toolbox, refs)
-                if clock.remaining() <= 0:
-                    yield clock.expired_event()
-                    return
-                yield answer_review.deliver(state, direct_text)
-                yield answer_review.done_event(state)
-                return
             if proposal:
                 yield {"type": "proposal", **proposal}
             if source_access_card:
                 yield {"type": "source_access_card", **source_access_card}
-                if review_required and tool_index == len(tools) - 1:
-                    from .source_tools import restricted_lookup_reply
-
-                    limitation = restricted_lookup_reply(state, entry, result)
-                    if limitation:
-                        boundary(toolbox)
-                        if clock.remaining() <= 0:
-                            yield clock.expired_event()
-                            return
-                        reviewed, _ = answer_review.submit({"mode": "limitation", "text": limitation}, state, toolbox)
-                        if reviewed:
-                            answer_review.recheck(toolbox)
-                            yield answer_review.deliver(state, reviewed)
-                            yield answer_review.done_event(state)
-                            return
             if getattr(toolbox, "source_pending", None):
                 yield {"type": "source_wait", **state["_source_pending"]}
                 return

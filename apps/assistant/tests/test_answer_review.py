@@ -151,65 +151,10 @@ def rendered(events):
     return "".join(event["text"] for event in events if event["type"] == "text_delta")
 
 
-def test_direct_numerical_draft_is_never_streamed_or_stored_and_corrections_are_bounded(monkeypatch):
-    draft = "__REJECTED_DRAFT__ sales were 999999"
-    replies = [[{"type": "text_delta", "text": draft}, response([{"type": "text", "text": draft}])]] * review.MAX_ATTEMPTS
-    events, state, calls, _ = run(monkeypatch, replies)
-    assert len(calls) == review.MAX_ATTEMPTS
-    assert draft not in json.dumps(events) + json.dumps(state["transcript"])
-    assert rendered(events) == review.LIMITATION
-    assert len([e for e in events if e["type"] == "usage"]) == review.MAX_ATTEMPTS
-    assert state["_answer_review"]["status"] == "limited"
-    assert state["_answer_review"]["attempts"] == review.MAX_ATTEMPTS
-    assert review.NAME in [schema["name"] for schema in calls[0][2]]
 
 
-@pytest.mark.parametrize("ending", ["error", "usage", "tool", "pending"])
-def test_draft_does_not_escape_progress_boundaries(monkeypatch, ending):
-    draft = "__DO_NOT_PUBLISH__ 123456"
-    def interrupted(state):
-        yield {"type": "text_delta", "text": draft}
-        if ending == "error":
-            raise RuntimeError("synthetic failure")
-        if ending == "usage":
-            yield response([{"type": "text", "text": draft}])
-        else:
-            yield response([{"type": "text", "text": draft}, read_tool(box.entry)])
-    box = Box(pending=ending == "pending")
-    if ending == "pending":
-        box.session = SimpleNamespace(pk=1, state={}, _turn_token=None)
-        box.studio = SimpleNamespace(org=SimpleNamespace(slug="demo"), slug="demo")
-        monkeypatch.setattr("apps.assistant.source_tools.check_history", lambda *a, **k: None)
-        # This unit test replaces the source executor and persistence boundary;
-        # the real claimed-session pause/resume path is in test_answer_delivery.
-        monkeypatch.setattr("apps.assistant.storage.reserve", lambda *a, **k: None)
-        monkeypatch.setattr("apps.assistant.storage.tool_admission", lambda *a, **k: None)
-    events, state, _, _ = run(monkeypatch, [interrupted], box=box, max_turns=1)
-    assert draft not in json.dumps(events) + json.dumps(state["transcript"])
-    if ending == "pending":
-        assert events[-1]["type"] == "source_wait"
-        assert state["_source_pending"]["tool_use_id"] == "tool-1"
 
 
-@pytest.mark.parametrize("kind", ["source_query", "metric_query", "report_query"])
-def test_valid_cells_only_render_from_actual_tool_results(monkeypatch, kind):
-    entry = evidence(kind)
-    def final(state):
-        args = submission(state["transcript"][-1])
-        args["checks"]["reconciliation"] = {"state": "assessed", "note": "Direct cell observation, no further arithmetic.",
-                                               "evidence": [{k: args["claims"][0][k] for k in ("tool_result_id", "evidence_hash")}]}
-        return submit_response(args)
-    events, state, calls, box = run(monkeypatch, [[response([read_tool(entry, call_id="evidence-call")])], final], box=Box(entry))
-    text = rendered(events)
-    assert 'value: 42' in text
-    assert "not independently proven" in text
-    assert "business meaning (unknown)" in text
-    assert ("Canonical executor calculation" in text) == (kind == "metric_query")
-    assert state["_answer_review"]["status"] == "accepted"
-    assert state["_answer_review"]["checks"]["reconciliation"]["note"]
-    assert box.rechecks >= 2
-    assert len(calls) == 2
-    assert review.NAME not in json.dumps(review.visible_transcript(state["transcript"]))
 
 
 @pytest.mark.parametrize("mutation", ["invented_id", "hash", "value", "date", "filters", "unit", "source", "column", "row", "prose", "oversize", "unsupported_check"])
@@ -329,100 +274,16 @@ def test_missing_definition_is_explicit_and_prose_cannot_bypass_claims():
     assert review.submit(args, state_for(entry), Box())[0] is None
 
 
-def test_old_evidence_followup_is_explicit_and_new_question_resets_approval(monkeypatch):
-    entry = evidence()
-    state = state_for(entry)
-    first_question = state["_answer_review"]["question"]
-    events, state, _, _ = run(monkeypatch, [submit_response(submission(entry))], state=state, message="Explain that count")
-    assert 'value: 42' in rendered(events)
-    assert state["_answer_review"]["question"] != first_question
-    previous = state["_answer_review"]["question"]
-    events, state, _, _ = run(monkeypatch, [submit_response({"mode": "clarification", "clarify": ["period"], "text": "Which reporting period should I use?"})], state=state, message="Explain that count")
-    assert "Which reporting period should I use?" in rendered(events)
-    assert state["_answer_review"]["question"] != previous
-    assert not state["_answer_review"]["evidence"]
-    assert state["_answer_review"]["attempts"] == 0
 
 
-def test_correction_can_succeed_without_leaking_failed_submission(monkeypatch):
-    entry = evidence()
-    state = state_for(entry)
-    bad = submission(entry)
-    bad["claims"][0]["expected"] = "__REJECTED_VALUE__"
-    events, state, _, _ = run(monkeypatch, [submit_response(bad), submit_response(submission(entry), id="corrected")], state=state)
-    assert state["_answer_review"]["attempts"] == 1
-    assert 'value: 42' in rendered(events)
-    assert "__REJECTED_VALUE__" not in json.dumps(events) + json.dumps(state["transcript"])
 
 
-@pytest.mark.parametrize("joined", [
-    "{{label:de_sign}}{{de_sign}}",
-    "**{{label:de_sign}}**`{{de_sign}}`",
-], ids=["direct", "markdown"])
-def test_joined_label_and_value_requests_correction_before_delivery(monkeypatch, joined):
-    entry = evidence(columns=["change_eur"], rows=[[6673.75], [-1234.56]], source_name="Sales Warehouse")
-    corrected = submission(entry)
-    de = corrected["claims"][0]
-    de.update(id="de", column="change_eur", expected=6673.75)
-    corrected["claims"].append({**de, "id": "fr", "row": 1, "expected": -1234.56})
-    corrected["text"] = (
-        "| Country | Change EUR |\n| --- | ---: |\n"
-        "| Germany | {{de}} |\n| France | {{fr}} |"
-    )
-    note = corrected["checks"]["reconciliation"]
-    note["note"] = "Read {{label:de}}: {{de}} from {{context:de:source_name}}."
-
-    bad = copy.deepcopy(corrected)
-    bad["claims"].append({**de, "id": "de_sign"})
-    bad["text"] = bad["text"].replace("| Germany | {{de}} |", f"| Germany | {joined} |")
-    bad["checks"]["reconciliation"]["note"] += f" A joined value is {joined}."
-    # Keep both positive-value claim IDs used, as in the rejected shape.
-    bad["text"] += "\nGermany changed by {{de}}."
-    events, state, calls, _ = run(
-        monkeypatch, [submit_response(bad), submit_response(corrected, id="corrected")],
-        state=state_for(entry), box=Box(entry),
-    )
-
-    assert len(calls) == 2
-    gate = state["_answer_review"]
-    assert gate["attempts"] == 1 and gate["status"] == "accepted"
-    assert "Separate column label and value placeholders (text, checks.reconciliation.note)" in gate["rejections"][0]
-    assert "Use {{claim_id}} alone in numeric table cells" in gate["rejections"][0]
-    text = rendered(events)
-    assert r"| Germany | 6,673\.75 |" in text
-    assert r"| France | \-1,234\.56 |" in text
-    assert r"Read change\_eur: 6,673\.75 from Sales Warehouse." in text
-    assert "Germany changed by" not in text
 
 
-def test_resume_preserves_attempts_and_evidence_identity(monkeypatch):
-    entry = evidence()
-    state = state_for(entry)
-    state["_answer_review"]["attempts"] = review.MAX_ATTEMPTS - 1
-    question = state["_answer_review"]["question"]
-    state = json.loads(json.dumps(state))  # persisted/reloaded continuation
-    events, state, calls, _ = run(monkeypatch, [submit_response({"mode": "analysis"})], state=state, message=None)
-    assert rendered(events) == review.LIMITATION and len(calls) == 1
-    assert state["_answer_review"]["attempts"] == review.MAX_ATTEMPTS
-    assert state["_answer_review"]["question"] == question
 
 
-def test_permission_is_rechecked_before_accepted_answer(monkeypatch):
-    entry = evidence()
-    state = state_for(entry)
-    box = Box()
-    box.authorize = lambda args: "Access revoked"
-    with pytest.raises(PermissionDenied):
-        run(monkeypatch, [submit_response(submission(entry))], state=state, box=box)
-    assert not any(e.get("role") == "assistant" and any(b.get("type") == "text" for b in e["content"])
-                   for e in state["transcript"])
 
 
-@pytest.mark.parametrize("args", [{"mode": "greeting"}, {"mode": "help"}, {"mode": "limitation"},
-                                 {"mode": "clarification", "clarify": ["business_meaning", "period"], "text": "Should revenue mean booked sales or collected payments, and for which period?"}])
-def test_non_data_workflows_need_no_fabricated_evidence(monkeypatch, args):
-    events, state, _, _ = run(monkeypatch, [submit_response(args)])
-    assert rendered(events) and state["_answer_review"]["evidence"] == []
 
 
 def test_action_reply_requires_current_question_proposal():
@@ -471,40 +332,8 @@ def test_explicit_action_followup_uses_real_recorded_status():
     assert not state["_answer_review"]["evidence"]
 
 
-def test_deadline_at_final_permission_check_cannot_deliver_answer(monkeypatch):
-    entry = evidence()
-    box = Box()
-    expired = False
-    def authorize(args):
-        nonlocal expired
-        expired = True
-    box.authorize = authorize
-    state = state_for(entry)
-    events, state, _, _ = run(monkeypatch, [submit_response(submission(entry))], state=state, box=box,
-                              remaining=lambda: 0 if expired else 30)
-    assert not rendered(events)
-    assert events[-1]["code"] == "deadline"
-    assert not any(e.get("role") == "assistant" and any(b.get("type") == "text" for b in e["content"])
-                   for e in state["transcript"])
 
 
-@pytest.mark.parametrize("metadata", [
-    {"reasoning_content": "__PRIVATE_NATIVE_DRAFT__"},
-    {"blocks": [{"type": "thinking", "thinking": "__PRIVATE_NATIVE_DRAFT__", "signature": "signed"}]},
-    {"provider": "bedrock", "content": [{"reasoningContent": {"reasoningText": {"text": "__PRIVATE_NATIVE_DRAFT__", "signature": "signed"}}}]},
-    {"provider": "vertex", "content": [{"text": "__PRIVATE_NATIVE_DRAFT__", "thought": True, "thoughtSignature": "signed"}]},
-])
-def test_review_gate_preserves_private_native_continuation(monkeypatch, metadata):
-    entry = evidence()
-    replies = [[response([{"type": "text", "text": "__DRAFT_PROSE__"},
-                          read_tool(entry, call_id="evidence-call")], private=metadata)],
-               lambda state: submit_response(submission(state["transcript"][-1]))]
-    events, state, calls, _ = run(monkeypatch, replies)
-    assistant = next(e for e in calls[1][0] if e["role"] == "assistant")
-    assert assistant["_provider"] == metadata
-    assert "__DRAFT_PROSE__" not in json.dumps(events) + json.dumps(state["transcript"])
-    assert "__PRIVATE_NATIVE_DRAFT__" not in json.dumps(events) + json.dumps(review.visible_transcript(state["transcript"]))
-    assert rendered(events)
 
 
 @pytest.mark.parametrize("check", ["business_meaning", "period_bounds_timezone", "filters", "grain_units"])
@@ -572,12 +401,6 @@ def test_unrelated_canonical_result_cannot_certify_source_business_meaning():
     assert review.submit(args, state, Box())[0] is None
 
 
-def test_followup_can_reference_evidence_when_submission_call_id_is_reused(monkeypatch):
-    entry = evidence()
-    state = state_for(entry)
-    _, state, _, _ = run(monkeypatch, [submit_response(submission(entry))], state=state)
-    events, state, _, _ = run(monkeypatch, [submit_response(submission(entry))], state=state, message="Explain that value again")
-    assert rendered(events) and state["_answer_review"]["status"] == "accepted"
 
 
 def test_evidence_catalog_keeps_single_oversized_entry():
@@ -588,65 +411,6 @@ def test_evidence_catalog_keeps_single_oversized_entry():
     assert catalog[0]["tool_result_id"] == oversized["tool_use_id"]
 
 
-def test_submit_answer_compiles_inline_charts_and_followup_reuse(monkeypatch):
-    entry = evidence(
-        columns=["region", "channel", "orders", "returns"],
-        rows=[["East", "Direct", 900, 12], ["North", "Organic", 750, 8], ["South", "Direct", 420, 5]],
-    )
-    args = submission(entry)
-    ref = {k: args["claims"][0][k] for k in ("tool_result_id", "evidence_hash")}
-    args["claims"][0].update(column="orders", expected=900)
-    args["charts"] = [
-        {
-            "type": "bar",
-            "title": "Orders by region",
-            "x": "region",
-            "y": ["orders", "returns"],
-            "y_labels": ["Orders", "Returns"],
-            "horizontal": True,
-            "sort": "desc",
-            **ref,
-        },
-        {
-            "type": "doughnut",
-            "title": "Orders share",
-            "label": "region",
-            "value": "orders",
-            "center_label": "Orders",
-            **ref,
-        },
-    ]
-    state = state_for(entry)
-    events, state, _, _ = run(monkeypatch, [submit_response(args)], state=state)
-    done = next(ev for ev in events if ev.get("type") == "done")
-    assert len(done["charts"]) == 2
-    assert done["charts"][0]["kind"] == "bar"
-    assert done["charts"][0]["horizontal"] is True
-    assert done["charts"][0]["labels"] == ["East", "North", "South"]
-    assert done["charts"][0]["datasets"][0]["data"] == [900, 750, 420]
-    assert done["charts"][1]["kind"] == "doughnut"
-    assert sum(done["charts"][1]["data"]) == 2070
-
-    # Follow-up turn reuses earlier turn's evidence without re-querying DB.
-    follow_args = submission(entry)
-    follow_args["claims"][0].update(column="orders", expected=900)
-    follow_args["charts"] = [
-        {
-            "type": "stacked_bar",
-            "title": "Channel mix by region",
-            "x": "region",
-            "stack_by": "channel",
-            "value": "orders",
-            **ref,
-        }
-    ]
-    follow_events, state, _, _ = run(
-        monkeypatch, [submit_response(follow_args)], state=state, message="Show that as a stacked bar"
-    )
-    follow_done = next(ev for ev in follow_events if ev.get("type") == "done")
-    assert len(follow_done["charts"]) == 1
-    assert follow_done["charts"][0]["kind"] == "stacked_bar"
-    assert follow_done["charts"][0]["normalizeToggle"] is True
 
 
 def test_inline_chart_validation_and_server_reply_to_resolution():
@@ -740,134 +504,111 @@ def test_chart_reply_context_is_bounded_and_untrusted():
     assert transcript[-2]["content"] == "Why this point?"
 
 
-def test_report_clarification_uses_server_picker_and_keeps_chart_questions():
-    from apps.assistant import grounded_chat
-    from apps.assistant.models import AssistantSession
-
-    chart_question = {
-        "id": "chart", "header": "Chart",
-        "question": "What would you like to chart?",
-        "options": [{"label": "Return rate"}],
-    }
-    args = {"mode": "clarification", "clarify": ["report"], "questions": [chart_question]}
-    schemas = [
-        review.SCHEMA, grounded_chat.repair_schema(can_present=True),
-        grounded_chat.schemas([], has_evidence=False)[-1],
-        grounded_chat.schemas([], has_evidence=True)[-1],
-    ]
-    for schema in schemas:
-        assert "report" in schema["input_schema"]["properties"]["clarify"]["items"]["enum"]
-        assert 'clarify=["report"]' in schema["description"]
-
-    box = Box()
-    box.session = AssistantSession(pk=1, purpose="workspace")
-    state = state_for()
-    text, feedback = review.submit({**args, "text": "Try [Hidden report](/s/demo/demo/r/hidden/)."}, state, box)
-    assert feedback is None and text.endswith("Which report should I use?")
-    review.deliver(state, text)
-    expected = {"fields": ["report"], "questions": [chart_question]}
-    assert state["transcript"][-1]["clarification"] == expected
-    assert review.done_event(state)["clarification"] == expected
-
-    box.session.purpose = "report_qa"
-    text, feedback = review.submit(args, state_for(), box)
-    assert text is None and "requires clarification in a studio conversation" in feedback
-
-
-def test_explicit_clarification_first_validates_plain_question_before_any_read(monkeypatch):
-    draft = "Which revenue measure should I use, and what reporting period should it cover?"
-    earlier = evidence(source_name="private earlier source")
-    state = state_for(earlier)
-    events, state, calls, _ = run(
-        monkeypatch, [[response([{"type": "text", "text": "To clarify: " + draft}])]], state=state,
-        message="I want to check revenue. Ask me which measure and period I mean first.",
-        reply_to={"excerpt": "the private earlier result"},
-    )
-    assert len(calls) == 1
-    messages, _, offered, _ = calls[0]
-    assert len(offered) == 1 and offered[0]["name"] == review.NAME
-    assert offered[0]["input_schema"]["properties"]["mode"]["enum"] == ["clarification"]
-    assert set(offered[0]["input_schema"]["properties"]) == set(offered[0]["input_schema"]["required"]) == {"mode", "text"}
-    assert messages == [{"role": "user", "content": "I want to check revenue. Ask me which measure and period I mean first."}]
-    assert rendered(events) == "Clarification (assistant-authored):\n\n" + draft
-    assert events[-1]["clarification"] == {"fields": [], "questions": []}
-    assert state["_answer_review"]["status"] == "accepted"
-    assert state["_answer_review"]["evidence"] == []
-
-
-@pytest.mark.parametrize("draft", [
-    "Revenue was 123. Which period do you mean?",
-    "Which period includes the verified sales?",
-    "Which period showed 123 in sales?",
-])
-def test_clarification_first_rejects_mixed_or_unsafe_draft(monkeypatch, draft):
-    events, state, calls, _ = run(
-        monkeypatch,
-        [[response([{"type": "text", "text": draft}])],
-         submit_response({"mode": "clarification", "text": "Which reporting period should I use?"})],
-        message="Ask me which period to use before querying.",
-    )
-    assert len(calls) == 2 and state["_answer_review"]["attempts"] == 1
-    assert draft not in rendered(events) + json.dumps(state["transcript"])
-    assert "Which reporting period should I use?" in rendered(events)
-
-
-@pytest.mark.parametrize("message", [
-    "Don't ask me which period. Use the latest available day.",
-    "Ask me which published report I should use.",
-])
-def test_other_requests_keep_ordinary_review_and_report_chooser(monkeypatch, message):
-    _, _, calls, box = run(
-        monkeypatch, [submit_response({"mode": "limitation"})],
-        message=message,
-    )
-    schemas = {schema["name"]: schema for schema in calls[0][2]}
-    assert box.entry["name"] in schemas
-    assert "report" in schemas[review.NAME]["input_schema"]["properties"]["clarify"]["items"]["enum"]
 
 
 
-def test_clarification_first_recovers_valid_native_text_with_malformed_options(monkeypatch):
-    question = "Which measure and reporting period should I use?"
-    events, state, _, _ = run(
-        monkeypatch, [submit_response({
-            "mode": "clarification", "text": question,
-            "questions": [{"options": "not a valid structured question"}],
-        })],
-        message="Ask me which measure and period I mean first.",
-    )
-    assert state["_answer_review"]["status"] == "accepted"
-    assert state["_answer_review"]["attempts"] == 0
-    assert rendered(events).endswith(question)
-    assert events[-1]["clarification"] == {"fields": [], "questions": []}
 
 
-def test_clarification_first_recovery_still_rejects_unsafe_native_text(monkeypatch):
-    events, state, _, _ = run(
-        monkeypatch, [
-            submit_response({"mode": "clarification", "text": "Which period included 123 sales?", "questions": 4}),
-            submit_response({"mode": "clarification", "text": "Which period should I use?"}, id="retry"),
+
+
+
+
+
+
+
+
+
+
+def test_schema_rejection_names_unexpected_fields_and_missing_analysis_fields():
+    entry = evidence("source_query")
+    box = Box(entry)
+
+    # Extra undeclared top-level key must identify the schema problem without echoing untrusted key names.
+    extra_args = submission(entry)
+    extra_args["secret_extra_key_xyz"] = "should never echo"
+    text, feedback = review.submit(extra_args, state_for(entry), box)
+    assert text is None
+    assert "unexpected top-level field(s)" in feedback
+    assert "allowed fields:" in feedback
+    assert "secret_extra_key_xyz" not in feedback
+    assert "should never echo" not in feedback
+
+    # Missing required analysis-mode keys must name the missing declared fields, not collapse to bare schema error.
+    for missing_key in ("text", "interpretation", "intended"):
+        incomplete = submission(entry)
+        incomplete.pop(missing_key)
+        text, feedback = review.submit(incomplete, state_for(entry), box)
+        assert text is None
+        assert "Analysis mode requires declared fields:" in feedback
+        assert missing_key in feedback
+
+    # Missing individual checks must name which checks are absent.
+    missing_check = submission(entry)
+    missing_check["checks"].pop("data_quality")
+    text, feedback = review.submit(missing_check, state_for(entry), box)
+    assert text is None
+    assert "missing checks: data_quality" in feedback
+
+
+def test_derived_claims_compute_exact_diff_pct_change_and_ratio():
+    entry = evidence(
+        "source_query",
+        columns=["report_date", "gross_revenue", "net_revenue"],
+        rows=[
+            ["2026-12-13", 130019.26, 95558.27],
+            ["2026-12-12", 166810.94, 123826.75],
         ],
-        message="Ask me which period I mean first.",
     )
-    assert state["_answer_review"]["attempts"] == 1
-    assert "123" not in rendered(events)
-    assert rendered(events).endswith("Which period should I use?")
-
-
-@pytest.mark.parametrize("request_text,question", [
-    ("I want to check revenue. Ask me which metric and date range I mean first.",
-     "Which measure and reporting period should I use?"),
-    ("Ask for clarification first.", "Which details should I use?"),
-])
-def test_repeated_invalid_clarification_submissions_get_a_safe_question(monkeypatch, request_text, question):
-    invalid = {"mode": "clarification", "questions": [{"label": "123"}]}
-    events, state, calls, _ = run(
-        monkeypatch, [submit_response(invalid), submit_response(invalid, id="retry")], message=request_text,
+    box = Box(entry)
+    args = submission(entry)
+    ref = review.reference(entry)
+    args["claims"] = [
+        {**ref, "id": "yday_date", "row": 0, "column": "report_date", "scope": "cell"},
+        {**ref, "id": "yday_gross", "row": 0, "column": "gross_revenue", "scope": "cell", "expected": 130019.26},
+        {**ref, "id": "prev_date", "row": 1, "column": "report_date", "scope": "cell"},
+        {**ref, "id": "prev_gross", "row": 1, "column": "gross_revenue", "scope": "cell", "expected": 166810.94},
+    ]
+    args["derived_claims"] = [
+        {"id": "gross_diff", "op": "diff", "left": "yday_gross", "right": "prev_gross"},
+        {"id": "gross_pct", "op": "pct_change", "left": "yday_gross", "right": "prev_gross"},
+        {"id": "gross_ratio", "op": "ratio", "left": "yday_gross", "right": "prev_gross"},
+    ]
+    args["text"] = (
+        "On {{yday_date}}, gross revenue was {{yday_gross}} versus {{prev_gross}} on {{prev_date}} "
+        "(a change of {{gross_diff}}, or {{gross_pct}}; ratio {{gross_ratio}})."
     )
-    assert len(calls) == 2
-    assert all([tool["name"] for tool in call[2]] == [review.NAME] for call in calls)
+    state = state_for(entry)
+    text, feedback = review.submit(args, state, box)
+    assert feedback is None and text is not None
     assert state["_answer_review"]["status"] == "accepted"
-    assert state["_answer_review"]["mode"] == "clarification"
-    assert state["_answer_review"]["attempts"] == 2
-    assert rendered(events).endswith(question) and "123" not in rendered(events)
+    assert "130,019\\.26" in text and "166,810\\.94" in text
+    assert "-36,791\\.68" in text
+    assert "-22\\.06%" in text
+    assert "0\\.7794" in text
+
+    # Division by zero in pct_change or ratio is rejected cleanly.
+    zero_entry = evidence("source_query", columns=["a", "b"], rows=[[10, 0]])
+    zero_args = submission(zero_entry)
+    zref = review.reference(zero_entry)
+    zero_args["claims"] = [
+        {**zref, "id": "left_v", "row": 0, "column": "a", "scope": "cell"},
+        {**zref, "id": "right_v", "row": 0, "column": "b", "scope": "cell"},
+    ]
+    zero_args["derived_claims"] = [{"id": "pct", "op": "pct_change", "left": "left_v", "right": "right_v"}]
+    zero_args["text"] = "{{left_v}} vs {{right_v}} ({{pct}})."
+    ztext, zfeedback = review.submit(zero_args, state_for(zero_entry), Box(zero_entry))
+    assert ztext is None and "cannot divide by zero" in zfeedback
+
+    # Derived claims referencing non-numeric cells or unknown IDs are rejected clearly.
+    bad_ref = copy.deepcopy(args)
+    bad_ref["derived_claims"] = [{"id": "bad", "op": "diff", "left": "yday_date", "right": "prev_date"}]
+    bad_ref["text"] = "{{yday_date}} {{yday_gross}} {{prev_date}} {{prev_gross}} {{bad}}."
+    btext, bfeedback = review.submit(bad_ref, state_for(entry), box)
+    assert btext is None and "numeric base claims" in bfeedback
+
+    # Derived claims are disallowed in non-analysis modes.
+    lim_text, lim_feedback = review.submit(
+        {"mode": "limitation", "text": "Could not compute change.", "derived_claims": [{"id": "d", "op": "diff", "left": "a", "right": "b"}]},
+        state_for(entry), box,
+    )
+    assert lim_text is None and "derived_claims" in lim_feedback

@@ -7,12 +7,24 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.16.1] — 2026-12-15
+
 ### Changed
 
+- Simplified Portal Chat into a direct agent harness: the model now streams Markdown replies naturally and calls authorized read/authoring tools without an intermediate `submit_answer` review loop, lexical prose bans, or rigid pre-query SQL rewriting, while preserving all multi-tenant access controls, explicit source read grants, read-only SQL enforcement, timeouts, row/byte caps, audit logging, metering, mid-stream revocation safety, and durable worker execution.
 - Private AI workspace report execution (`TRELLUM_ANALYSIS_ENABLED`) is now enabled by default in Docker deployments and can be toggled live without a restart in Operator → **Instance settings** (`/instance/settings`), while keeping `TRELLUM_ANALYSIS_ENABLED=false` as a deployment-level override.
+
+### Added
+
+- Optional `render_chart` Chat tool so the model can attach interactive inline charts (`line`, `bar`, `area`, `pie`, `donut`) grounded in authorized tool results from the current turn.
+- Safe, fixed-vocabulary actionable SQL error hints across Vertica, PostgreSQL, and remote SQL engines (identifying missing columns/tables, syntax errors, `GROUP BY` errors, ambiguous columns, division by zero, type/function mismatches, permission errors, and timeouts without exposing raw database text, row values, or credentials).
 
 ### Fixed
 
+- Vertica catalog search pushes schema, grant, and search-term filters directly into both table and view catalog branches and filters scalar types in Python instead of running an in-database `REGEXP_LIKE` scan across the full catalog.
+- Vertica `RUNTIMECAP` cancellations are classified as confirmed timeout failures rather than user cancellations so durable Chat continuations can degrade gracefully instead of aborting the turn.
+- Read-only `describe_source` reads whose worker lease expires (`unconfirmed`) now return recoverable error guidance to Chat and no longer block an immediate session retry, while unconfirmed data queries continue to stop safely.
+- Timed-out follow-up queries in turns that already have query evidence return guidance to deliver the available figures promptly; `source_query failed` logs now include a safe fixed `reason` category; continuation handoff polling intervals were tightened, and `turn_limit` continuation failures report a specific message.
 - Private AI workspace execution now distinguishes disabled deployment configuration (`TRELLUM_ANALYSIS_ENABLED=false`), Instance settings being off, split `web`/`worker` mismatches, and missing sandbox images from runner capacity exhaustion; logs image preflight errors; reports runner private-execution readiness via `WorkerHeartbeat` and the new `private report runtime` check in `/system` and `manage.py doctor`; and documents the settings in `.env.example` and configuration docs.
 - When private execution is disabled or unavailable, Chat now hides Python-report authoring tools (`run_private_source`, `edit_private_report`, `copy_private_report`, `save_private_table_report`), refuses unbuildable Python report/analysis saves at the server boundary (while keeping `kind: analysis` documents working), and guides source-first turns to deliver rendered inline charts/tables instead.
 - Any pre-existing unbuilt private report draft now shows `Not built` / `View status` in Chat instead of `Open report`, and opens an explicit build-status panel (queued, building with auto-refresh, failed with diagnostic, or disabled deployment setting) instead of a blank frame.

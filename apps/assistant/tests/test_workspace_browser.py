@@ -213,7 +213,7 @@ def test_browser_navigation_preserves_pending_source_and_draft(workspace_browser
         elif connection_failure:
             raise ConnectionError('private synthetic detail')
         else:
-            yield response([tool(name='submit_answer', args={'mode': 'limitation'})])
+            yield response([{'type': 'text', 'text': 'Count completed with limited data.'}])
     monkeypatch.setattr(llm, '_adapter', lambda provider: adapter)
     monkeypatch.setattr(llm, 'stream_turn', REAL_STREAM)
     dialogs, posts = [], []
@@ -1473,9 +1473,10 @@ def test_unavailable_conversation_delete_sidebar_delete_and_kept_work_link(works
 def test_open_report_chat_captures_visible_revision_after_a_b_a(
     workspace_browser, fast_renderer, monkeypatch, assistant_config, fake_llm,
 ):
-    from apps.assistant import context_refs, private_preview as previews, work
+    from apps.assistant import context_refs, private_preview as previews, private_runtime, work
+    monkeypatch.setattr(private_runtime, 'get_runtime', lambda: object())
     from apps.assistant.tests.private_preview_fixtures import synthetic_candidate
-    from apps.assistant.tests.test_message_sse import FakeResponse, ToolUseBlock
+    from apps.assistant.tests.test_message_sse import FakeResponse, TextBlock, ToolUseBlock
     from apps.assistant.tests.test_private_authoring import FILES
     from apps.assistant.work_models import PrivateWork, WorkRevision
     from apps.orgs.models import OrgAssistantConfig
@@ -1503,9 +1504,7 @@ def test_open_report_chat_captures_visible_revision_after_a_b_a(
 
     current, = context_refs.choices(kind="work", query=str(a.pk), **ctx)["results"]
     expected = {key: current[key] for key in ("kind", "id", "revision")}
-    finish = FakeResponse([ToolUseBlock("finish", "submit_answer", {
-        "mode": "help", "text": "Synthetic answer from the model boundary.",
-    })], "tool_use")
+    finish = FakeResponse([TextBlock("Synthetic answer from the model boundary.")])
     monkeypatch.setattr(llm, 'stream_turn', REAL_STREAM)
     calls = fake_llm(
         FakeResponse([ToolUseBlock("edit", "append_private_source", {

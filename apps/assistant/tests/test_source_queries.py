@@ -438,6 +438,29 @@ def test_source_query_failure_logs_safe_warning_without_secrets(source_context, 
     assert len(warnings) == 1
     assert f"query_id={job.pk}" in warnings[0]
     assert "engine=postgres" in warnings[0]
+    assert "reason=unconfirmed" in warnings[0]
     assert "error_class=RuntimeError" in warnings[0]
     assert "top-secret-value" not in warnings[0]
     assert "SELECT *" not in warnings[0]
+
+
+@pytest.mark.parametrize("confirmed,cancelled,message,expected_reason", [
+    (True, False, "Vertica query exceeded its deadline.", "timeout"),
+    (True, False, "Vertica query failed.", "execution_error"),
+    (True, True, "Vertica returned a terminal cancellation response.", "cancelled"),
+    (False, False, "Remote completion is unconfirmed.", "unconfirmed"),
+])
+def test_source_query_failure_logs_safe_reason_categories(
+    source_context, executor, caplog, confirmed, cancelled, message, expected_reason,
+):
+    import logging
+    from trellum.data.assistant_query import QueryExecutionError
+
+    job, _ = admit(source_context, key=f"reason-{expected_reason}")
+    executor.execute_query.side_effect = QueryExecutionError(message, confirmed=confirmed, cancelled=cancelled)
+    with caplog.at_level(logging.WARNING, logger="apps.assistant.source_queries"):
+        assert service.process_next(worker_id="worker") is True
+    warnings = [r.getMessage() for r in caplog.records if "source_query failed" in r.getMessage()]
+    assert len(warnings) == 1
+    assert f"reason={expected_reason}" in warnings[0]
+    assert message not in warnings[0]

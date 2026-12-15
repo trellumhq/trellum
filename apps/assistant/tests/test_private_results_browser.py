@@ -46,28 +46,12 @@ def journey(workspace_browser, org_admin, login, assistant_config, monkeypatch, 
         marker = '<data source="exploratory-code-cells">'
         prompt = next((block['text'] for block in system if marker in block.get('text', '')), '')
         if prompt:
-            from apps.assistant.tests.test_answer_review import submission
             observations = json.loads(prompt.split(marker, 1)[1].split('</data>', 1)[0])
-            entries = [dict(role='tool', name='private_analysis_table', tool_use_id=o['tool_result_id'],
-                provenance={**o['context'], 'columns': o['columns'], 'rows': o['rows']}) for o in observations]
-            args = submission(entries[0])
-            args['interpretation']['question'] = 'Read the requested regional and channel values as exploratory observations.'
-            args['text'] = 'Returned observations: {{result}} and {{second}}.'
-            from apps.assistant.answer_review import reference
-            refs = [reference(entry) for entry in entries[:2]]
-            args['intended'] = [{k: r[k] for k in ('tool_result_id', 'evidence_hash')} | {'context': {}} for r in refs]
-            args['claims'] = []
-            for index, (entry, ref) in enumerate(zip(entries[:2], refs)):
-                prov = entry['provenance']
-                column = next(i for i, v in enumerate(prov['rows'][0]) if type(v) in (int, float))
-                args['claims'].append({**ref, 'id': 'result' if index == 0 else 'second', 'row': 0,
-                    'column': prov['columns'][column], 'scope': 'cell', 'expected': prov['rows'][0][column]})
-            for check in args['checks'].values():
-                if check['state'] == 'assessed':
-                    check['evidence'] = [{k: r[k] for k in ('tool_result_id', 'evidence_hash')} for r in refs]
+            vals = [next(v for v in o['rows'][0] if type(v) in (int, float)) for o in observations[:2]]
+            text = f'Returned observations: {vals[0]} and {vals[1]}.'
         else:
-            args = {'mode': 'help', 'text': 'The private report preparation is available below.'}
-        yield response([tool(name='submit_answer', args=args)])
+            text = 'The private report preparation is available below.'
+        yield response([{'type': 'text', 'text': text}])
     monkeypatch.setattr(llm, '_adapter', lambda provider: adapter)
     from apps.assistant import private_runtime
     monkeypatch.setattr(private_runtime, 'get_runtime', lambda: backend[0])
@@ -135,8 +119,8 @@ def test_inline_two_tables_notes_restore_and_real_resume(journey):
     assert page.locator('#assistantMessages script').count() == 0
     assert len(calls) == 1 and 'exploratory-code-cells' in str(calls[0][1])
     box.session.refresh_from_db()
-    assert box.session.state['_answer_review']['mode'] == 'analysis'
-    assert len(box.session.state['_answer_review']['evidence']) == 2
+    assert box.session.transcript[-1]['role'] == 'assistant'
+    assert 'Returned observations:' in box.session.transcript[-1]['content'][0]['text']
     page.locator('#assistantInput').fill('A retained draft')
     page.locator('[data-private-result]').evaluate("node => node.parentElement.scrollTop = node.offsetTop - node.parentElement.offsetTop")
     capture(page, 'analysis-desktop-1600x900.png')
@@ -361,8 +345,7 @@ def test_workspace_departure_during_private_wait_and_provider_continuation(journ
         entered.set()
         assert finish.wait(20)
         yield {'type': 'keepalive'}
-        yield response([tool(name='submit_answer', args={
-            'mode': 'help', 'text': 'Saved after leaving the workspace.'})])
+        yield response([{'type': 'text', 'text': 'Saved after leaving the workspace.'}])
     monkeypatch.setattr(llm, '_adapter', lambda provider: adapter)
     accepted = start(box, backend, finish=False)
     dialogs, posts = [], []
@@ -445,7 +428,7 @@ def test_two_tabs_observe_one_inflight_continuation(journey, monkeypatch):
     def adapter(*args, **kwargs):
         calls.append(True); entered.set()
         assert release.wait(10)
-        yield response([tool(name='submit_answer', args={'mode':'help','text':'The observations are available for exploration.'})])
+        yield response([{'type': 'text', 'text': 'The observations are available for exploration.'}])
     monkeypatch.setattr(llm, '_adapter', lambda provider: adapter)
     start(box, backend)
     with page.expect_request('**/sessions/*/message'):

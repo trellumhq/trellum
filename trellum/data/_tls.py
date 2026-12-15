@@ -139,3 +139,38 @@ def classify_pre_exec_error(exc: Exception, engine: str) -> str:
         if any(tok in text for tok in ("authentication failed", "invalid password", "access denied", "login failed", "password authentication")):
             return f"{label} authentication failed. Check the data source credentials."
     return f"Could not connect to {label}. Check host, port, credentials, and TLS mode."
+
+
+def classify_sql_error(exc: Exception, engine: str) -> str:
+    """Return a safe, fixed-vocabulary SQL error hint for confirmed query errors.
+
+    Never echoes raw database messages, row values, SQL text, or credentials.
+    """
+    label = {
+        "sqlserver": "SQL Server",
+        "clickhouse": "ClickHouse",
+        "postgres": "PostgreSQL",
+        "mysql": "MySQL",
+        "bigquery": "BigQuery",
+    }.get(engine, engine.capitalize())
+    state = str(getattr(exc, "sqlstate", None) or getattr(exc, "pgcode", None) or "").upper()
+    text = str(exc).lower()
+    if state == "57014" or any(tok in text for tok in ("runtimecap", "run time cap", "statement timeout", "max_execution_time", "exceeded its deadline")):
+        return f"{label} query exceeded its deadline."
+    if state == "42501" or any(tok in text for tok in ("permission denied", "insufficient privilege", "access denied for")):
+        return f"{label} SQL error: the database identity lacks SELECT or USAGE permission on a referenced object."
+    if state == "42703" or any(tok in text for tok in ("unknown column", "invalid column", "unrecognized name")) or ("column" in text and "does not exist" in text):
+        return f"{label} SQL error: a referenced column does not exist. Check column names with describe_source."
+    if state in {"42P01", "3F000"} or any(tok in text for tok in ("table or view does not exist", "doesn't exist", "unknown table")) or (("relation" in text or "table" in text or "schema" in text) and "does not exist" in text):
+        return f"{label} SQL error: a referenced table, view, or schema does not exist. Check qualified names with describe_source."
+    if state == "42803" or "must appear in the group by" in text or "not a group by" in text:
+        return f"{label} SQL error: ungrouped column in SELECT or aggregate error. Add non-aggregated columns to GROUP BY."
+    if state == "42702" or "ambiguous" in text:
+        return f"{label} SQL error: ambiguous column reference. Qualify columns with their table alias."
+    if state == "22012" or "division by zero" in text or "divide by zero" in text:
+        return f"{label} SQL error: division by zero. Guard denominators with NULLIF(denom, 0)."
+    if state in {"42883", "42804", "22P02"} or any(tok in text for tok in ("no function matches", "cannot cast", "type mismatch", "invalid input syntax", "does not match any function")) or ("function" in text and "does not exist" in text):
+        return f"{label} SQL error: data type mismatch or unsupported function signature. Check column types with describe_source and cast explicitly."
+    if state == "42601" or "syntax error" in text:
+        return f"{label} SQL error: syntax error in query. Check {label} SQL syntax and retry."
+    return f"{label} query failed."

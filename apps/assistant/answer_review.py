@@ -150,7 +150,9 @@ SCHEMA = {
         "(zero, one, two, half, twice, double, percent), dates, or currency/percent symbols (€, $, %) anywhere in "
         "text, interpretation.question, or check notes: use context placeholders when available, or plain codes "
         "like EUR/USD and non-numeric phrasing for exploratory SQL. All qualitative prose is model assessed. "
-        "Derived differences and percentages must also come from tool result cells. "
+        "Derived differences, percentage changes, and ratios can either come from tool result cells or from "
+        "derived_claims (op: diff, pct_change, ratio; left and right referencing numeric claim ids) so the "
+        "server computes the exact value without running another database query. "
         "Interpret the question substantively; choose exploratory or defined approach. Supply intended context per "
         "execution separately from actual context; omit unknown fields. Supplied fields must match available metadata. "
         "Assess every BA check, with notes and explicit evidence references; unknown semantics must remain unknown. "
@@ -190,6 +192,12 @@ SCHEMA = {
             "column": {"type": "string"}, "scope": {"type": "string", "enum": ["cell", "complete_total"]},
             "context": {"type": "object"}, "expected": {},
         }, ["id", "tool_result_id", "evidence_hash", "row", "column", "scope"])},
+        "derived_claims": {"type": "array", "items": _object({
+            "id": {"type": "string"},
+            "op": {"type": "string", "enum": ["diff", "pct_change", "ratio"]},
+            "left": {"type": "string"},
+            "right": {"type": "string"},
+        }, ["id", "op", "left", "right"])},
         "charts": {"type": "array", "items": _CHART_SPEC},
         "clarify": {"type": "array", "items": {"type": "string", "enum": list(FIELDS)}},
         "questions": {"type": "array", "items": _CLARIFY_QUESTION},
@@ -329,9 +337,6 @@ def recheck(toolbox, references=()):
     if getattr(toolbox, "session", None) is not None:
         from .source_tools import check_history
         check_history(toolbox.session, actor=toolbox.actor, studio=toolbox.studio)
-        if toolbox.session.state.get("_answer_review", {}).get("mode") == "reconcile":
-            from .source_reconciliation import recheck as recheck_reconciliation
-            recheck_reconciliation(toolbox)
     for ref in references:
         if (ref["context"].get("kind") == "source_query" and getattr(toolbox, "session", None)
                 and toolbox.session.state.get("_answer_review", {}).get("mode") in {"table", "observed"}):
@@ -386,6 +391,22 @@ def _format_cell(value, column=""):
     elif len(s.split(".", 1)[1]) < 2 and frac_len >= 2:
         s += "0"
     return s
+
+
+def _format_percent(value: Decimal) -> str:
+    """Format a server-computed percentage value cleanly with a trailing %."""
+    if value == 0:
+        return "0.00%"
+    q = value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    if q != 0:
+        return f"{q:,.2f}%"
+    q4 = value.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+    s = f"{q4:.4f}".rstrip("0")
+    if s.endswith("."):
+        s += "00"
+    elif len(s.split(".", 1)[1]) < 2:
+        s += "0"
+    return s + "%"
 
 
 def escaped(value):
@@ -763,7 +784,7 @@ def _normalize_submission_args(raw_args):
     if not isinstance(raw_args, dict):
         return raw_args
     args = dict(raw_args)
-    for key in ("proposal_id", "text", "interpretation", "intended", "checks", "claims", "charts", "clarify", "questions"):
+    for key in ("proposal_id", "text", "interpretation", "intended", "checks", "claims", "derived_claims", "charts", "clarify", "questions"):
         if key in args and args[key] is None:
             args.pop(key)
     if args.get("mode") != "analysis" and args.get("checks") == {}:
@@ -845,9 +866,9 @@ def _normalize_submission_args(raw_args):
     return args
 
 
-def _schema_error_fields(args, root_schema, validate_fn, error_cls) -> list[str]:
+def _schema_error_fields(args, root_schema, validate_fn, error_cls) -> tuple[list[str], bool]:
     if not isinstance(args, dict):
-        return []
+        return [], False
     props = root_schema.get("properties") or {}
     bad = []
     if "mode" not in args:
@@ -858,8 +879,14 @@ def _schema_error_fields(args, root_schema, validate_fn, error_cls) -> list[str]
         try:
             validate_fn(args[key], props[key])
         except (error_cls, TypeError, RecursionError):
+            if key == "checks" and isinstance(args[key], dict):
+                missing_checks = [k for k in CHECKS if k not in args[key]]
+                if missing_checks:
+                    bad.append(f"checks (missing checks: {', '.join(missing_checks)})")
+                    continue
             bad.append(key)
-    return bad
+    has_extra = any(key not in props for key in args)
+    return bad, has_extra
 
 
 def _decimal_value(val) -> Decimal | None:
@@ -893,24 +920,31 @@ def _check_submission(args, state, evidence=(), *, can_select_report=False):
             raise ValueError("Submission exceeds the byte limit.")
         _validate_arguments(args, root_schema)
     except (TransportError, TypeError, RecursionError):
-        bad_fields = _schema_error_fields(args, root_schema, _validate_arguments, TransportError)
+        bad_fields, has_extra = _schema_error_fields(args, root_schema, _validate_arguments, TransportError)
+        details = []
         if bad_fields:
-            raise ValueError(f"Use the declared submission schema (check fields: {', '.join(bad_fields)}).") from None
+            details.append(f"check fields: {', '.join(bad_fields)}")
+        if has_extra:
+            details.append(f"unexpected top-level field(s); allowed fields: {', '.join(sorted(root_schema['properties']))}")
+        if details:
+            raise ValueError(f"Use the declared submission schema ({'; '.join(details)}).") from None
         raise ValueError("Use the declared submission schema.") from None
     mode = args["mode"]
     if "text" in args and (not args["text"].strip() or len(args["text"]) > 12000):
         raise ValueError("Provide specific bounded text.")
     if args.get("interpretation") and len(args["interpretation"]["question"]) > 1000:
         raise ValueError("Question interpretation exceeds its limit.")
-    claims, checks, clarify = args.get("claims", []), args.get("checks", {}), args.get("clarify", [])
-    if len(claims) > MAX_CLAIMS or len(clarify) > len(FIELDS) or len(args.get("intended", [])) > 32:
+    claims, derived_claims, checks, clarify = (
+        args.get("claims", []), args.get("derived_claims", []), args.get("checks", {}), args.get("clarify", [])
+    )
+    if len(claims) + len(derived_claims) > MAX_CLAIMS or len(clarify) > len(FIELDS) or len(args.get("intended", [])) > 32:
         raise ValueError("Too many claims or clarification fields.")
     select_report = "report" in clarify
     if select_report and (mode != "clarification" or not can_select_report):
         raise ValueError("Report selection requires clarification in a studio conversation.")
     allowed_identifiers = _verified_identifiers(transcript)
     if mode != "analysis":
-        disallowed = [k for k in ("claims", "checks", "intended", "interpretation", "charts") if args.get(k)]
+        disallowed = [k for k in ("claims", "derived_claims", "checks", "intended", "interpretation", "charts") if args.get(k)]
         if disallowed:
             raise ValueError(
                 f"Only analysis can submit claims, charts, or assessments; remove these fields for mode '{mode}': {', '.join(disallowed)}."
@@ -957,7 +991,12 @@ def _check_submission(args, state, evidence=(), *, can_select_report=False):
     if args.get("questions"):
         raise ValueError("Clarification questions are only valid in clarification mode.")
     if not claims or set(checks) != set(CHECKS):
-        raise ValueError("Analysis requires cell claims and all business-analysis checks.")
+        missing_checks = [k for k in CHECKS if k not in checks]
+        detail = f" (missing checks: {', '.join(missing_checks)})" if claims and missing_checks else ""
+        raise ValueError(f"Analysis requires cell claims and all business-analysis checks{detail}.")
+    missing_analysis = [k for k in ("text", "interpretation", "intended") if k not in args]
+    if missing_analysis:
+        raise ValueError(f"Analysis mode requires declared fields: {', '.join(missing_analysis)}.")
     catalog = {(r["tool_result_id"], r["evidence_hash"]): r for r in evidence_catalog(transcript)}
     entries = {(e["tool_use_id"], digest(e["provenance"])): e for e in transcript[-200:] if reference(e)}
     used = {}
@@ -1077,6 +1116,8 @@ def _check_submission(args, state, evidence=(), *, can_select_report=False):
                                               for intended, actual in contexts for key in semantic_fields[name]):
                 raise ValueError(f"Assessed semantic checks require explicit intended fields and supporting executor metadata (checks.{name}).")
     cells = {}
+    raw_claim_values = {}
+    claim_contexts = {}
     for idx, claim in enumerate(claims):
         ref, prov = resolve(claim, f"claims[{idx}]")
         if "context" in claim and encoded(claim["context"]) != encoded(ref["context"]):
@@ -1094,7 +1135,7 @@ def _check_submission(args, state, evidence=(), *, can_select_report=False):
                 raise ValueError(f"Complete totals require untruncated single-row structured aggregation evidence; source SQL supports cell observations only (claims[{idx}]).")
         value = prov["rows"][row][prov["columns"].index(column)]
         if isinstance(value, (list, dict)):
-            raise TypeError("Claims require scalar cells.")
+            raise ValueError(f"Claims require scalar cells (claims[{idx}]).")
         if "expected" in claim:
             expected = claim["expected"]
             d_exp = _decimal_value(expected)
@@ -1106,6 +1147,47 @@ def _check_submission(args, state, evidence=(), *, can_select_report=False):
         if not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_]{0,39}", claim_id) or claim_id in cells:
             raise ValueError(f"Claim identities must be unique bounded identifiers (claims[{idx}]).")
         cells[claim_id] = (column, value, ref["context"])
+        raw_claim_values[claim_id] = value
+        claim_contexts[claim_id] = ref["context"]
+    for didx, dclaim in enumerate(derived_claims):
+        did = dclaim["id"]
+        if not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_]{0,39}", did) or did in cells:
+            raise ValueError(f"Derived claim identities must be unique bounded identifiers (derived_claims[{didx}]).")
+        left_id, right_id = dclaim["left"], dclaim["right"]
+        if left_id not in raw_claim_values or right_id not in raw_claim_values:
+            raise ValueError(f"Derived claims must reference declared base claim ids (derived_claims[{didx}]).")
+        d_left = _decimal_value(raw_claim_values[left_id])
+        d_right = _decimal_value(raw_claim_values[right_id])
+        if d_left is None or d_right is None:
+            raise ValueError(f"Derived claims require numeric base claims (derived_claims[{didx}]).")
+        op = dclaim["op"]
+        if op == "diff":
+            computed = d_left - d_right
+            both_int = (
+                type(raw_claim_values[left_id]) is int
+                and type(raw_claim_values[right_id]) is int
+                and computed == computed.to_integral_value()
+            )
+            rendered_val = int(computed) if both_int else str(computed)
+            label = "difference"
+        elif op == "pct_change":
+            if d_right == 0:
+                raise ValueError(f"Derived percentage change cannot divide by zero (derived_claims[{didx}]).")
+            rendered_val = _format_percent(((d_left - d_right) / d_right) * Decimal(100))
+            label = "percentage change"
+        elif op == "ratio":
+            if d_right == 0:
+                raise ValueError(f"Derived ratio cannot divide by zero (derived_claims[{didx}]).")
+            rendered_val = str(d_left / d_right)
+            label = "ratio"
+        else:
+            raise ValueError(f"Unsupported derived claim operation (derived_claims[{didx}]).")
+        shared_ctx = (
+            claim_contexts[left_id]
+            if encoded(claim_contexts[left_id]) == encoded(claim_contexts[right_id])
+            else {}
+        )
+        cells[did] = (label, rendered_val, shared_ctx)
     # Validate all visible model prose fields together so one retry can fix every field.
     numeric_issues, assurance_fields, joined_label_fields = [], [], []
     prose_fields = [("text", args["text"]), ("interpretation.question", question)] + [
@@ -1140,7 +1222,13 @@ def _check_submission(args, state, evidence=(), *, can_select_report=False):
     body = prose(args["text"], cells, mentioned, field="text", allowed_identifiers=allowed_identifiers)
     if mentioned != set(cells):
         unused = sorted(str(i) for i, c in enumerate(claims) if c["id"] not in mentioned)[:8]
-        raise ValueError(f"Every claim must be used as a value placeholder in answer text (unused claim indices: {', '.join(unused)}).")
+        unused_derived = sorted(str(i) for i, c in enumerate(derived_claims) if c["id"] not in mentioned)[:8]
+        parts = []
+        if unused:
+            parts.append(f"unused claim indices: {', '.join(unused)}")
+        if unused_derived:
+            parts.append(f"unused derived_claim indices: {', '.join(unused_derived)}")
+        raise ValueError(f"Every claim must be used as a value placeholder in answer text ({'; '.join(parts)}).")
     lines = ["Assistant analysis (model assessment; referenced values rendered from evidence):", "", body,
              "\nInterpretation (model assessment): " + prose(question, cells, field="interpretation.question",
                                                               allowed_identifiers=allowed_identifiers),
@@ -1408,14 +1496,7 @@ def submit(args, state, toolbox):
     review = state["_answer_review"]
     session_id = getattr(getattr(toolbox, "session", None), "pk", None)
     try:
-        if isinstance(args, dict) and args.get("mode") == "observed":
-            from .source_observation import submission
-            text, refs, checks = submission(args, state, toolbox)
-        elif (isinstance(args, dict) and args.get("mode") == "reconcile" and review.get("grounded_chat")
-                and getattr(toolbox, "workspace_source_first", False)):
-            from .source_reconciliation import submission
-            text, refs, checks = submission(args, state, toolbox)
-        elif isinstance(args, dict) and args.get("mode") == "table":
+        if isinstance(args, dict) and args.get("mode") == "table":
             if review.get("grounded_chat"):
                 selected = current_report_table(state)
                 if selected:

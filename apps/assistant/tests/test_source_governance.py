@@ -22,7 +22,7 @@ from apps.assistant.source_access import (
 )
 from apps.assistant.source_grant_forms import OrgSourcePolicyForm, SourceGrantForm
 from apps.assistant.tools import AssistantToolbox
-from apps.assistant.tests.test_message_sse import FakeResponse, ToolUseBlock, fake_llm, frames  # noqa: F401
+from apps.assistant.tests.test_message_sse import FakeResponse, TextBlock, ToolUseBlock, fake_llm, frames  # noqa: F401
 from apps.core import roles
 from apps.core.models import AuditLog
 from apps.datasources.models import DataSource
@@ -361,6 +361,7 @@ def test_simple_lookup_stops_after_real_restricted_source_offer(
         FakeResponse([ToolUseBlock("card", "suggest_source_access_request", {
             "datasource_name": "store_warehouse",
         })], "tool_use"),
+        FakeResponse([TextBlock("Use the card to request access from a studio administrator.")]),
     )
     url = f"/s/{org.slug}/{studio.slug}/api/assistant/sessions/{session.pk}/message?purpose=workspace"
     events = frames(login(viewer).post(url, data=json.dumps({
@@ -369,14 +370,11 @@ def test_simple_lookup_stops_after_real_restricted_source_offer(
     assert [payload["datasource_name"] for kind, payload in events if kind == "source_access_card"] == ["store_warehouse"]
     failed = next(payload for kind, payload in events if kind == "tool_result" and payload["id"] == "missing")
     assert failed["is_error"] and failed["provenance"] is None
-    assert sum(kind == "usage" for kind, _ in events) == 2
+    assert sum(kind == "usage" for kind, _ in events) == 3
     assert "Use the card to request access from a studio administrator." in "".join(
         payload["text"] for kind, payload in events if kind == "text_delta"
     )
     assert SourceAccessRequest.objects.count() == 0
-    session.refresh_from_db()
-    review = session.state["_answer_review"]
-    assert (review["mode"], review["status"], review["evidence"]) == ("limitation", "accepted", [])
 
 
 @pytest.mark.parametrize("prompt, offered, status, expected", [

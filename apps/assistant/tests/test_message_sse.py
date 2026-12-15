@@ -145,7 +145,7 @@ def frames(response) -> list[tuple[str, dict]]:
 
 class TestEventProtocol:
     def test_plain_answer_stream(self, login, viewer, prefix, session, assistant_config, fake_llm):
-        fake_llm(FakeResponse([TextBlock("Unapproved revenue was $5.00."), ToolUseBlock("finish", "submit_answer", {"mode": "limitation"})], "tool_use"))
+        fake_llm(FakeResponse([TextBlock("Revenue was $5.00.")]))
         resp = post_message(login(viewer), prefix, session)
 
         assert resp.status_code == 200
@@ -155,19 +155,17 @@ class TestEventProtocol:
 
         events = frames(resp)
         names = [name for name, _ in events]
-        # Provider prose is draft; only the server-rendered submission is
-        # delivered, after usage has been booked.
         assert names[0] == "turn_start"
-        assert names[-4:] == ["usage", "text_delta", "done", "turn_end"]
-        assert names.count("text_delta") == 1
+        assert "usage" in names
+        assert names[-2:] == ["done", "turn_end"]
         assert set(names) == {"turn_start", "text_delta", "usage", "done", "turn_end"}
 
         by_type = dict(events)
         assert by_type["turn_start"]["session_id"] == session.pk
         assert by_type["turn_start"]["model"] == "claude-sonnet-4-6"
         streamed = "".join(d["text"] for n, d in events if n == "text_delta")
-        assert streamed == answer_review.MESSAGES["limitation"]
-        assert by_type["done"]["stop_reason"] == "stop"
+        assert streamed == "Revenue was $5.00."
+        assert by_type["done"]["stop_reason"] == "end_turn"
         assert by_type["turn_end"]["session_id"] == session.pk
 
     def test_frames_are_well_formed_sse(self, login, viewer, prefix, session, assistant_config, fake_llm):
@@ -188,14 +186,13 @@ class TestEventProtocol:
             FakeResponse(
                 [ToolUseBlock("tu_1", "list_reports", {})], stop_reason="tool_use"
             ),
-            FakeResponse([ToolUseBlock("finish", "submit_answer", {"mode": "help"})], "tool_use"),
+            FakeResponse([TextBlock("Here are the available reports.")]),
         )
         events = frames(post_message(login(viewer), prefix, session))
         names = [name for name, _ in events]
-        # Data tools retain their events. Submission bookkeeping stays
-        # internal, with usage preceding the server-rendered answer.
         assert names[:4] == ["turn_start", "usage", "tool_use", "tool_result"]
-        assert names[-4:] == ["usage", "text_delta", "done", "turn_end"]
+        assert "text_delta" in names
+        assert names[-2:] == ["done", "turn_end"]
         tool_result = [d for n, d in events if n == "tool_result"][0]
         assert tool_result["is_error"] is False
         assert report_row.slug in tool_result["excerpt"]
@@ -403,7 +400,7 @@ class TestPersistenceAndSpend:
     def test_transcript_and_title_persisted(
         self, login, viewer, prefix, session, assistant_config, fake_llm
     ):
-        fake_llm(FakeResponse([TextBlock("Unapproved revenue was $5.00."), ToolUseBlock("finish", "submit_answer", {"mode": "limitation"})], "tool_use"))
+        fake_llm(FakeResponse([TextBlock("Revenue was $5.00.")]))
         drain(post_message(login(viewer), prefix, session, text="how was revenue?"))
         session.refresh_from_db()
         assert session.title == "how was revenue?"
@@ -604,7 +601,7 @@ class TestGuards:
             "_continuation_error": True,
         })
         session.save(update_fields=["state"])
-        fake_llm(FakeResponse([TextBlock("Recovered answer."), ToolUseBlock("finish", "submit_answer", {"mode": "limitation"})], "tool_use"))
+        fake_llm(FakeResponse([TextBlock("Recovered answer.")]))
         resp = post_message(login(viewer), prefix, session, text="try again")
         assert resp.status_code == 200
         events = frames(resp)
@@ -617,8 +614,8 @@ class TestGuards:
         self, login, viewer, prefix, session, assistant_config, fake_llm
     ):
         calls = fake_llm(
-            FakeResponse([TextBlock("DE refund rates spiked in August."), ToolUseBlock("f1", "submit_answer", {"mode": "limitation"})], "tool_use"),
-            FakeResponse([TextBlock("Checked by tier."), ToolUseBlock("f2", "submit_answer", {"mode": "limitation"})], "tool_use"),
+            FakeResponse([TextBlock("DE refund rates spiked in August.")]),
+            FakeResponse([TextBlock("Checked by tier.")]),
         )
         client = login(viewer)
         r1 = post_message(client, prefix, session, text="What happened in August?")
@@ -666,7 +663,7 @@ class TestGuards:
         ]
         session.save(update_fields=["state"])
 
-        calls = fake_llm(FakeResponse([ToolUseBlock("finish", "submit_answer", {"mode": "limitation"})], "tool_use"))
+        calls = fake_llm(FakeResponse([TextBlock("I can refine the chart.")]))
         message = "can we make this a bit more informational?"
         resp = post_message(login(viewer), prefix, session, text=message, reply_to={
             "index": 1, "chart_index": 0, "excerpt": "Forged excerpt", "chart": {"title": "Forged chart"},
@@ -682,7 +679,7 @@ class TestGuards:
         assert data["excerpt"] == f'Chart "{title}" (bar)'
         assert data["chart"] == {k: v for k, v in selected.items() if k not in {"paletteDark", "paletteLight"}}
         prompt = "\n".join(block["text"] for block in calls[0]["system"])
-        assert "return a revised inline chart via submit_answer" in prompt
+        assert "attach a revised inline chart with `render_chart`" in prompt
         assert "revise the visual only if requested" in prompt
 
         session.refresh_from_db()
@@ -730,7 +727,7 @@ class TestAuditRegressions:
         monkeypatch.setattr(tools.AssistantToolbox, "execute", slow_first_call)
         fake_llm(
             FakeResponse([ToolUseBlock("tu_ro", "list_reports", {})], stop_reason="tool_use"),
-            FakeResponse([TextBlock("Draft"), ToolUseBlock("fin", "submit_answer", {"mode": "help"})], "tool_use"),
+            FakeResponse([TextBlock("Recovered after deadline.")]),
         )
         client = login(viewer)
         try:
@@ -780,7 +777,7 @@ class TestAuditRegressions:
                 ToolUseBlock("tu_1", "list_reports", {}),
                 ToolUseBlock("tu_2", "list_reports", {}),
             ], stop_reason="tool_use"),
-            FakeResponse([ToolUseBlock("fin", "submit_answer", {"mode": "help"})], "tool_use"),
+            FakeResponse([TextBlock("Recovered after batch interruption.")]),
         )
         client = login(viewer)
         try:
@@ -864,13 +861,12 @@ class TestAuditRegressions:
         events = frames(post_message(login(viewer), prefix, session))
         assert dict(events)["error"]["code"] == "turn_cancelled"
 
-    def test_suppressed_review_text_does_not_mask_quota_error(self, monkeypatch, studio_tree):
-        from dataclasses import replace
+    def test_streamed_text_before_quota_error_reports_cut_off_or_quota(self, monkeypatch, studio_tree):
         from apps.assistant.tools import AssistantToolbox
         from apps.assistant.tests.test_provider_errors import CONFIG, sdk_error
 
         def adapter(*args, **kwargs):
-            yield {"type": "text_delta", "text": "Unapproved draft prose"}
+            yield {"type": "text_delta", "text": "Partial streamed prose"}
             raise sdk_error({"code": "insufficient_quota", "type": "insufficient_quota"})
 
         monkeypatch.setattr(llm, "_adapter", lambda provider: adapter)
@@ -880,8 +876,8 @@ class TestAuditRegressions:
             CONFIG, state, "What were sales?",
             toolbox=AssistantToolbox(studio_tree), system_blocks=[],
         ))
-        assert events[-1]["code"] == "provider"
-        assert events[-1]["detail"].startswith("quota:")
+        assert events[-1]["type"] == "error"
+        assert events[-1]["code"] in {"cut_off", "provider"}
 
     def test_unadmitted_protected_tool_before_admission_recovers_on_next_turn(
         self, login, make_user, grant_studio, org, studio_tree, prefix, assistant_config, fake_llm
@@ -921,7 +917,7 @@ class TestAuditRegressions:
                 "_continuation_error": True,
             },
         )
-        fake_llm(FakeResponse([ToolUseBlock("finish", "submit_answer", {"mode": "limitation"})], "tool_use"))
+        fake_llm(FakeResponse([TextBlock("Recovered after unadmitted tool.")]))
         c = login(dev)
         resp = c.post(
             f"{prefix}/sessions/{ws_session.pk}/message?purpose=workspace",
@@ -971,7 +967,7 @@ class TestAuditRegressions:
         proposal.refresh_from_db()
         assert proposal.status == ProposedAction.FAILED
 
-        fake_llm(FakeResponse([ToolUseBlock("finish", "submit_answer", {"mode": "limitation"})], "tool_use"))
+        fake_llm(FakeResponse([TextBlock("Continued after failed proposal.")]))
         msg_resp = c.post(
             f"{prefix}/sessions/{dev_session.pk}/message?purpose=portal",
             data=json.dumps({"message": "continue after failure"}),

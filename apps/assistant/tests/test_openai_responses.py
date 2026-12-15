@@ -99,21 +99,22 @@ def test_sdk_multi_tool_roundtrip_usage_private_reasoning_and_followup(monkeypat
     assert len(closed) == 3
 
 
-def test_answer_review_and_followup_use_actual_stream_turn(monkeypatch):
+def test_direct_harness_and_followup_use_actual_stream_turn(monkeypatch):
     box = Box()
-    def submit(payload):
-        entry = next(e for e in state['transcript'] if e.get('role') == 'tool')
-        return events([REASONING, call('submit_answer', submission(entry), 'submit_call', 'fc_submit')])
     query = {'source_id': 1, 'sql': 'SELECT 42 AS value'}
-    requests, _ = sdk(monkeypatch, [events([REASONING, call(box.entry['name'], query, 'evidence-call')]), submit, submit])
+    requests, _ = sdk(monkeypatch, [
+        events([REASONING, call(box.entry['name'], query, 'evidence-call')]),
+        events([REASONING, message('Sales count is 42.')]),
+        events([REASONING, message('That observation came from the 42-row query.')]),
+    ])
     state = {}
     result, state, _ = run(state=state, toolbox=box)
-    assert result[-1]['type'] == 'done' and state['_answer_review']['status'] == 'accepted'
+    assert result[-1]['type'] == 'done'
     assert '42' in ''.join(e.get('text', '') for e in result)
     result2, _, _ = run(state=state, toolbox=box, text='Explain that observation again')
-    assert result2[-1]['type'] == 'done' and state['_answer_review']['status'] == 'accepted'
+    assert result2[-1]['type'] == 'done'
     replay = requests[2]['input']
-    assert any(i.get('type') == 'function_call_output' and i['call_id'] == 'submit_call' for i in replay)
+    assert any(i.get('type') == 'function_call_output' and i['call_id'] == 'evidence-call' for i in replay)
     assert any(i.get('type') == 'function_call' and '42' in i['arguments'] for i in replay)
     assert '__ENCRYPTED_PRIVATE__' not in json.dumps(result + result2) + json.dumps(answer_review.visible_transcript(state['transcript']))
 
@@ -196,13 +197,16 @@ def test_catalog_does_not_infer_support_from_model_prefix(monkeypatch):
     assert 'o3-pro' not in [e['id'] for e in llm.list_models(replace(CONFIG, openai_api='chat_completions'))]
 
 
-def test_rejected_prose_retains_native_reasoning_for_review_retry(monkeypatch):
-    requests, _ = sdk(monkeypatch, [events([REASONING, message('__PRIVATE_DRAFT__')]),
-        events([call('submit_answer', {'mode': 'help', 'text': 'Ask about your synthetic reports.'})])])
-    result, state, _ = run(toolbox=Box())
+def test_tool_turn_retains_native_reasoning_across_rounds(monkeypatch):
+    box = Box()
+    query = {'source_id': 1, 'sql': 'SELECT 42 AS value'}
+    requests, _ = sdk(monkeypatch, [
+        events([REASONING, call(box.entry['name'], query, 'call-1')]),
+        events([message('Ask about your synthetic reports.')]),
+    ])
+    result, state, _ = run(toolbox=box)
     assert result[-1]['type'] == 'done' and REASONING in requests[1]['input']
-    assert any(i.get('type') == 'message' and i['content'][0]['text'] == '__PRIVATE_DRAFT__' for i in requests[1]['input'])
-    assert '__PRIVATE_DRAFT__' not in json.dumps(result) + json.dumps(answer_review.visible_transcript(state['transcript']))
+    assert '__ENCRYPTED_PRIVATE__' not in json.dumps(result) + json.dumps(answer_review.visible_transcript(state['transcript']))
 
 
 def test_reasoning_keepalive_deadline_closes_stream_and_client(monkeypatch):

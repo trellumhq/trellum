@@ -163,34 +163,16 @@ def test_concurrent_report_resumes_admit_one_preparation(box, backend, fast_rend
     assert PreviewPreparation.objects.count() == PreviewReservation.objects.count() == 1
 
 
-@pytest.mark.parametrize('ending', ['prose', 'malformed_table', 'direct'])
-def test_report_build_confirmation_from_http_resume(box, backend, fast_renderer, login, fake_llm, ending):
-    from apps.assistant.tests.test_message_sse import FakeResponse, ToolUseBlock, TextBlock, frames
-    title = 'this report' if ending == 'direct' else 'a private revenue report'
-    accepted = _start(box, backend, kind='report', title=title)
-    # Pin the pilot on this already admitted turn, as a normal new message does.
-    box.session.refresh_from_db()
-    box.session.state['_answer_review']['grounded_chat'] = True
-    box.session.save(update_fields=['state'])
-    terminal = FakeResponse([TextBlock('Published it for everyone!')], 'end_turn')
-    if ending == 'malformed_table':
-        # The source-scope gate rejects table mode for a build request before
-        # the provider ends the reply and the server confirms the exact build.
-        malformed = FakeResponse([ToolUseBlock('answer', 'submit_answer',
-                    {'mode': 'table', 'columns': {'fabricated': True}})], 'tool_use')
-        calls = fake_llm(malformed, terminal)
-    else:
-        calls = fake_llm(terminal)
+def test_report_build_resume_streams_reply_and_clears_continuation(box, backend, fast_renderer, login, fake_llm):
+    from apps.assistant.tests.test_message_sse import FakeResponse, TextBlock, frames
+    accepted = _start(box, backend, kind='report', title='a private revenue report')
+    calls = fake_llm(FakeResponse([TextBlock('Built the private report. Its preview is preparing.')], 'end_turn'))
     url = f'/s/{box.studio.org.slug}/{box.studio.slug}/api/assistant/sessions/{box.session.pk}/message'
     events = frames(login(box.actor).post(url, {'resume_private_run': accepted['run_id']}, content_type='application/json'))
     box.session.refresh_from_db()
-    review = box.session.state['_answer_review']
-    assert review.get('mode') == 'action', events
+    assert any(event == 'done' for event, _ in events)
     assert box.session.transcript[-1]['content'][0]['text'] == 'Built the private report. Its preview is preparing.'
-    assert len(calls) == {'direct': 0, 'prose': 1, 'malformed_table': 2}[ending]
-    assert review['attempts'] == (1 if ending == 'malformed_table' else 0)
-    assert 'Published it for everyone!' not in json.dumps(events)
-    assert 'fabricated' not in json.dumps(events)
+    assert len(calls) == 1
     assert '_private_run_continuing' not in box.session.state
 
 

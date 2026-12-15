@@ -106,51 +106,6 @@ def workspace_user(make_user, org, studio_tree, grant_studio):
 
 
 class TestTurnRecording:
-    def test_pilot_logs_calls_and_first_table_without_content(
-        self, login, workspace_user, org, studio_tree, prefix, assistant_config, built, settings, monkeypatch, caplog
-    ):
-        settings.TRELLUM_GROUNDED_CHAT_ORGS = [str(org.pk)]
-        caplog.set_level("INFO", logger="apps.assistant.insights")
-        session = AssistantSession.objects.create(user=workspace_user, org=org, studio=studio_tree, purpose="workspace")
-        _install_fake_llm(monkeypatch, _Resp([_ToolBlock("query", "query_report_data", {
-            "slug": "player-overview", "dataset_id": "revenue_daily", "group_by": ["platform"],
-            "metrics": [{"column": "revenue"}], "present": {"columns": ["platform", "revenue"]},
-        })], "tool_use"))
-        resp = _post_and_drain(login(workspace_user), prefix, session)
-        records = [r for r in caplog.records if r.getMessage().startswith("grounded_chat.")]
-        assert len(records) == 2
-        call, ready = records
-        assert re.fullmatch(r"grounded_chat\.provider_call call=1 duration_ms=\d+ outcome=response "
-                            r"input_tokens=1200 output_tokens=400 cache_read_tokens=50 cache_write_tokens=10",
-                            call.getMessage())
-        assert re.fullmatch(r"grounded_chat\.table_ready duration_ms=\d+ provider_calls=1", ready.getMessage())
-        assert ready.request_id == call.request_id == resp["X-Request-ID"]
-        row = AssistantTurnLog.objects.get(session=session)
-        assert row.request_id == call.request_id and row.response_mode == "table"
-        for record in records:
-            assert all(secret not in repr(record.__dict__) for secret in
-                       ("SECRET_PROMPT", "revenue", "player-overview", "android", "sk-test"))
-
-    def test_pilot_records_failed_provider_attempt_without_raw_error_or_unknown_tokens_as_zero(self, caplog):
-        from apps.assistant.insights import TurnRecorder
-
-        recorder = TurnRecorder(org=None, studio=None, user=None, session=None, purpose="workspace",
-                                trigger="message", provider="synthetic", model="test", request_id="retry-probe")
-        caplog.set_level("INFO", logger="apps.assistant.insights")
-
-        def failed():
-            raise RuntimeError("SECRET_PROVIDER_BODY")
-
-        with pytest.raises(RuntimeError, match="SECRET_PROVIDER_BODY"):
-            list(recorder.trace_provider(failed)())
-        list(recorder.trace_provider(lambda: iter([{"type": "response", "usage": None}]))())
-        logs = [r for r in caplog.records if r.name == "apps.assistant.insights"]
-        assert len(logs) == 2 and all(r.request_id == "retry-probe" for r in logs)
-        for index, (record, outcome) in enumerate(zip(logs, ("no_final_response", "response")), start=1):
-            assert f"call={index}" in record.getMessage() and f"outcome={outcome}" in record.getMessage()
-            assert "input_tokens=unknown" in record.getMessage()
-            assert "SECRET_PROVIDER_BODY" not in repr(record.__dict__)
-
     def test_records_success_turn_without_storing_prompt_or_reply(
         self, login, workspace_user, org, studio_tree, prefix, make_assistant_config, monkeypatch, caplog
     ):
@@ -166,7 +121,7 @@ class TestTurnRecording:
         _install_fake_llm(
             monkeypatch,
             _Resp([_ToolBlock("tu_1", "list_reports", {"q": "revenue"})], "tool_use"),
-            _Resp([_TextBlock("SECRET_DRAFT_PROSE"), _ToolBlock("fin", "submit_answer", {"mode": "limitation"})], "tool_use"),
+            _Resp([_TextBlock("SECRET_DRAFT_PROSE")]),
         )
         _post_and_drain(login(workspace_user), prefix, session, message="List the published reports. SECRET_USER_PROMPT_TEXT")
 
@@ -180,7 +135,6 @@ class TestTurnRecording:
         assert row.provider == "anthropic"
         assert row.model == "claude-sonnet-4-6"
         assert row.outcome == AssistantTurnLog.SUCCEEDED
-        assert row.response_mode == "limitation"
         assert row.input_tokens == 2400
         assert row.output_tokens == 800
         assert row.cache_read_tokens == 100
@@ -199,27 +153,6 @@ class TestTurnRecording:
         assert "SECRET_USER_PROMPT_TEXT" not in blob
         assert "SECRET_DRAFT_PROSE" not in blob
         assert "sk-test-not-a-real-key" not in blob
-
-    def test_records_answer_review_limit_and_rejections(
-        self, login, workspace_user, org, studio_tree, prefix, assistant_config, monkeypatch
-    ):
-        session = AssistantSession.objects.create(
-            user=workspace_user, org=org, studio=studio_tree, scope="full", purpose="workspace"
-        )
-        _install_fake_llm(
-            monkeypatch,
-            *[_Resp([_TextBlock("SECRET_UNSTRUCTURED_DRAFT")]) for _ in range(answer_review.MAX_ATTEMPTS + 1)],
-        )
-        _post_and_drain(login(workspace_user), prefix, session, message="SECRET_PROMPT_LIMITED")
-
-        row = AssistantTurnLog.objects.get(session=session)
-        assert row.outcome == AssistantTurnLog.SUCCEEDED
-        assert row.review_limited is True
-        assert row.review_rejections == answer_review.MAX_ATTEMPTS
-        assert row.response_mode == "limited"
-        assert "prose draft" in row.error_summary.lower()
-        assert "SECRET_UNSTRUCTURED_DRAFT" not in row.error_summary
-        assert "SECRET_PROMPT_LIMITED" not in row.error_summary
 
     def test_records_provider_error_without_exposing_detail(
         self, login, workspace_user, org, studio_tree, prefix, assistant_config, monkeypatch

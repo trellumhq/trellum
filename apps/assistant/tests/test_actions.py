@@ -131,7 +131,7 @@ class TestCatalogue:
         private_reads = [s["name"] for s in AUTHORING_SCHEMAS if not s["mutates"]]
         source_reads = ["list_data_sources", "describe_source", "compare_source_periods", "query_source",
                         "fetch_api_source", "read_tabular_source", "suggest_source_access_request"]
-        expected_reads = DEVELOPER_READ_TOOLS + source_reads + METRIC_READ_TOOLS + private_reads + ["find_context", "read_context"]
+        expected_reads = DEVELOPER_READ_TOOLS + ["render_chart"] + source_reads + METRIC_READ_TOOLS + private_reads + ["find_context", "read_context"]
         assert [s["name"] for s in TOOL_SCHEMAS if not s["mutates"]] == expected_reads
         from apps.assistant.authoring_tools import PRIVATE_WRITES
         assert {s["name"] for s in TOOL_SCHEMAS if s["mutates"]} == PRIVATE_WRITES | {
@@ -402,7 +402,7 @@ class TestApprove:
         proposal = ProposedAction.objects.get()
         approve(client, prefix, proposal, user="u", password="p")
 
-        calls = fake_llm(FakeResponse([ToolUseBlock("finish", "submit_answer", {"mode": "action", "proposal_id": proposal.pk})], "tool_use"))
+        calls = fake_llm(FakeResponse([TextBlock("The warehouse connection is now active.")]))
         events = frames(post_message(client, prefix, session, text=f"Action #{proposal.pk} approved: connected."))
         assert [n for n, _ in events][-2:] == ["done", "turn_end"]
         # Exactly one tool_result reaches the model -- the proposal's own,

@@ -367,7 +367,7 @@ def test_new_fields_and_placeholder_expansion_are_bounded(bound):
     assert review.submit(args, state_for(entry), Box(entry))[0] is None
 
 
-def test_signed_native_batches_submission_redaction_and_followup_roundtrip(monkeypatch):
+def test_signed_native_batches_keep_thinking_private_across_followup_roundtrip(monkeypatch):
     from dataclasses import replace
     from apps.assistant import llm
     from apps.assistant.tests.test_message_sse import FakeClient, FakeResponse, TextBlock, ToolUseBlock
@@ -377,20 +377,12 @@ def test_signed_native_batches_submission_redaction_and_followup_roundtrip(monke
         def model_dump(self):
             return {"type": "thinking", "thinking": "__PRIVATE_SIGNED_REASONING__", "signature": "unaltered-signature"}
 
-    entry = evidence()
-    entry["tool_use_id"] = "batch-last"
-    args = submission(entry)
-    bad = copy.deepcopy(args)
-    bad["claims"][0]["expected"] = "__PRIVATE_REJECTED_ARGUMENT__"
     query = {"source_id": 1, "sql": "SELECT 42 AS value"}
     native = [
-        FakeResponse([Thinking(), TextBlock("__PRIVATE_DRAFT__"), ToolUseBlock("batch-first", "query_source", query),
+        FakeResponse([Thinking(), ToolUseBlock("batch-first", "query_source", query),
                       ToolUseBlock("batch-second", "query_source", query)], "tool_use"),
-        FakeResponse([Thinking(), ToolUseBlock("batch-third", "query_source", query),
-                      ToolUseBlock("batch-last", "query_source", query)], "tool_use"),
-        FakeResponse([Thinking(), ToolUseBlock("reject-submit", review.NAME, bad)], "tool_use"),
-        FakeResponse([Thinking(), ToolUseBlock("accept-submit", review.NAME, args)], "tool_use"),
-        FakeResponse([Thinking(), ToolUseBlock("followup-submit", review.NAME, args)], "tool_use"),
+        FakeResponse([Thinking(), TextBlock("value: 42")], "end_turn"),
+        FakeResponse([Thinking(), TextBlock("Explained again: value: 42")], "end_turn"),
     ]
     calls = []
     client = FakeClient(native, calls)
@@ -399,27 +391,18 @@ def test_signed_native_batches_submission_redaction_and_followup_roundtrip(monke
     state = {}
     first = list(llm.stream_turn(config, state, "Count sales", toolbox=Box(), system_blocks=[], max_turns=6))
     assert "value: 42" in rendered(first)
-    assert state["_answer_review"]["attempts"] == 1
     assert not state.get("_continuation_error")
     # Reconnect reloads only JSON state, including original native signed blocks.
     state = json.loads(json.dumps(state))
     second = list(llm.stream_turn(config, state, "Explain that count again", toolbox=Box(), system_blocks=[]))
     assert "value: 42" in rendered(second)
-    assert state["_answer_review"]["attempts"] == 0
     assert not state.get("_continuation_error")
     replay = calls[-1]["messages"]
     native_assistants = [m for m in replay if m["role"] == "assistant" and m["content"][0].get("type") == "thinking"]
-    assert len(native_assistants) == 4
+    assert len(native_assistants) == 2
     assert all(m["content"][0]["signature"] == "unaltered-signature" for m in native_assistants)
-    rejected_call = next(b for m in native_assistants for b in m["content"] if b.get("id") == "reject-submit")
-    assert rejected_call["input"] == bad  # Original signed provider continuation remains exact.
     assert any(len(m["content"]) == 2 and all(b.get("type") == "tool_result" for b in m["content"])
                for m in replay if isinstance(m["content"], list))
     outward = json.dumps(first + second + review.visible_transcript(state["transcript"]))
     stored_transcript = json.dumps(state["transcript"])
-    for secret in ("__PRIVATE_DRAFT__", "__PRIVATE_SIGNED_REASONING__", "__PRIVATE_REJECTED_ARGUMENT__"):
-        assert secret not in outward + stored_transcript
-    assert review.NAME not in outward
-    assert "__PRIVATE_REJECTED_ARGUMENT__" in json.dumps(state["_provider"])
-    assert all(b["input"] == {} for e in state["transcript"] if e["role"] == "assistant"
-               for b in e["content"] if b.get("name") == review.NAME)
+    assert "__PRIVATE_SIGNED_REASONING__" not in outward + stored_transcript

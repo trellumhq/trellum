@@ -356,3 +356,73 @@ def test_vertica_rejects_nulls_first_last_and_accepts_explicit_null_sort_key():
         ['analytics.daily'],
     )
     assert 'NULLS LAST' in redshift.upper()
+
+
+def test_vertica_runtimecap_query_canceled_is_timeout_not_user_cancel(monkeypatch):
+    class TimeoutCursor(Cursor):
+        def execute(self, sql, params=None):
+            super().execute(sql, params)
+            if 'FROM "main"."sales"' in sql:
+                raise FakeCancelled('Execution time exceeded run time cap 00:00:25')
+
+    cursor = TimeoutCursor()
+    conn = types.SimpleNamespace(cursor=lambda: cursor, close=lambda: None, cancel=lambda: None)
+    monkeypatch.setitem(sys.modules, 'vertica_python', types.SimpleNamespace(
+        connect=lambda **kw: conn,
+        errors=types.SimpleNamespace(QueryCanceled=FakeCancelled, QueryError=FakeQueryError),
+    ))
+    req = dict(
+        engine='vertica',
+        conn_info=dict(host='warehouse.example', database='reports', user='reader', password='hidden'),
+        query='SELECT id FROM main.sales',
+        relations=['*'],
+        timeout_seconds=25,
+        max_rows=10,
+        max_bytes=4096,
+        _cancelled=lambda: False,
+    )
+    with pytest.raises(QueryExecutionError) as exc:
+        adapter.run(req, lambda: None)
+    assert exc.value.confirmed is True
+    assert exc.value.cancelled is False
+    assert 'deadline' in str(exc.value).lower()
+
+
+def test_catalog_search_pushes_filters_into_branches_without_regexp_like():
+    import sqlite3
+
+    with sqlite3.connect(':memory:') as db:
+        # Deliberately do NOT register REGEXP_LIKE so any in-DB regex fails immediately.
+        db.executescript("""
+            ATTACH DATABASE ':memory:' AS v_catalog;
+            CREATE TABLE v_catalog.tables (table_id, is_system_table, is_temp_table);
+            CREATE TABLE v_catalog.views (table_id, is_system_view, is_local_temp_view);
+            CREATE TABLE v_catalog.columns (
+                table_id, table_schema, table_name, column_name, data_type, ordinal_position, is_system_table
+            );
+            CREATE TABLE v_catalog.view_columns AS
+                SELECT table_id, table_schema, table_name, column_name, data_type, ordinal_position
+                FROM v_catalog.columns;
+            INSERT INTO v_catalog.tables VALUES (1, 0, 0);
+            INSERT INTO v_catalog.views VALUES (2, 0, 0);
+            INSERT INTO v_catalog.columns VALUES
+                (1, 'analytics', 'daily_rev', 'gross_revenue', 'NUMERIC(14,2)', 1, 0),
+                (1, 'analytics', 'daily_rev', 'raw_payload', 'VARBINARY', 2, 0);
+            INSERT INTO v_catalog.view_columns VALUES
+                (2, 'analytics', 'daily_rev_v', 'net_revenue', 'NUMERIC(14,2)', 1);
+        """)
+        cursor = Cursor()
+
+        def execute(sql, params):
+            cursor.sql.append(sql)
+            cursor.rows = iter(db.execute(sql, params))
+
+        cursor.execute = execute
+        hits, more = adapter._search_metadata(cursor, None, 'revenue', 50)
+        assert not more
+        assert [row[2] for row in hits] == ['gross_revenue', 'net_revenue']
+        assert len(cursor.sql) == 1
+        sql = cursor.sql[0].upper()
+        assert 'REGEXP_LIKE' not in sql
+        # Filter predicates must be pushed into both the table and view branches.
+        assert sql.count('INSTR(') == 2

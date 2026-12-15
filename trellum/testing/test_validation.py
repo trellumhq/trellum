@@ -619,8 +619,11 @@ def test_hidden_native_bars_are_supported_but_unknown_renderers_still_warn():
 
 def test_filterable_types_auto_discovered():
     """Verify dynamic discovery matches expected filterable components."""
+    import gc
+
     from trellum.validation import _get_filterable_types
 
+    gc.collect()
     expected = {
         "LineChart", "AreaChart", "BarChart", "StackedBar", "ComboChart",
         "DoughnutChart", "HeatmapChart", "ScatterChart", "FunnelChart",

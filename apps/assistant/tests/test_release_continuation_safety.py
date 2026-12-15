@@ -4,7 +4,7 @@ import pytest
 from apps.assistant import llm, source_continuations, source_queries, source_tools, turns
 from apps.assistant.chat_turn import prepare_turn
 from apps.assistant.models import AssistantSession, SourceQuery
-from apps.assistant.tests.test_answer_review import submit_response
+from apps.assistant.tests.test_provider_runtime import response
 from apps.assistant.tests.test_source_access import source_context  # noqa: F401
 from apps.assistant.tests.test_source_continuations import begin, source_call
 from apps.assistant.tests.test_source_queries import executor  # noqa: F401
@@ -34,7 +34,7 @@ def test_stale_oldest_mark_does_not_block_next_chat(source_context, executor, lo
         if len(calls) <= 2:
             yield source_call(grant)
         else:
-            yield from submit_response({"mode": "limitation"})
+            yield response([{"type": "text", "text": "Could not verify the requested data."}])
 
     monkeypatch.setattr(llm, "_adapter", lambda name: provider)
     stale = _finish_on_previous_web_version(source_context, login)
@@ -62,7 +62,7 @@ def test_stale_mark_repair_respects_manual_resume_claim(source_context, executor
     stale = _finish_on_previous_web_version(source_context, login)
     _, _, pending = begin(source_context, login)
     assert source_queries.process_next(worker_id="test")
-    monkeypatch.setattr(llm, "_adapter", lambda name: lambda *a, **kw: submit_response({"mode": "limitation"}))
+    monkeypatch.setattr(llm, "_adapter", lambda name: lambda *a, **kw: iter([response([{"type": "text", "text": "Could not verify the requested data."}])]))
 
     stop = source_continuations.stop
     manual = None
@@ -102,7 +102,7 @@ def test_source_retry_reauthorizes_before_dispatch(source_context, executor, log
         calls.append(messages)
         if len(calls) == 1:
             raise TransportError("rate_limit", "Synthetic rate limit")
-        yield from submit_response({"mode": "limitation"})
+        yield response([{"type": "text", "text": "Could not verify the requested data."}])
 
     def during_backoff(seconds):
         backoffs.append(seconds)

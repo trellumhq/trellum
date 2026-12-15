@@ -102,7 +102,7 @@ def test_dispatch_boundaries_and_stale_session(login, org_admin, prefix, studio_
         assert b.execute('run_report', {'slug': report_row.slug}).startswith('Error:')
     b = box('report_qa')
     assert {s['name'] for s in b.schemas} == {'list_reports', 'get_report_details', 'query_report_data',
-        'list_metrics', 'get_metric_definition', 'query_metric'}
+        'list_metrics', 'get_metric_definition', 'query_metric', 'render_chart'}
     other = Report.objects.create(studio=studio_tree, slug='other-purpose', name='Other')
     assert b.execute('get_report_details', {'slug': other.slug}).startswith('Error:')
     stale = box('workspace')

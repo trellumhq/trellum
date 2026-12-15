@@ -97,6 +97,25 @@ def _tabular_executor():
     return assistant_tabular
 
 
+def _failure_reason(exc, *, outcome_state, revoked):
+    """Classify a failed source read into a safe fixed category for logging."""
+    if revoked or isinstance(exc, PermissionDenied):
+        return "revoked"
+    if outcome_state == Job.CANCELLED:
+        return "cancelled"
+    if outcome_state == Job.UNCONFIRMED:
+        return "unconfirmed"
+    name = type(exc).__name__
+    if name in ("ApiRequestRejected", "TabularRequestRejected", "QueryRejected"):
+        return "rejected"
+    if name in ("ApiExecutionError", "TabularExecutionError", "QueryExecutionError"):
+        msg = str(exc).lower()
+        if "deadline" in msg or "timed out" in msg or "timeout" in msg:
+            return "timeout"
+        return "execution_error"
+    return "unexpected_error"
+
+
 def _audit(job, event):
     from apps.core.audit import audit_system
 
@@ -160,7 +179,7 @@ def recover_expired(now=None):
 
 
 def admit(*, studio, actor, session, grant_id, sql="", kind="query", search=None,
-          day_lookup=None, suggest_day_lookup=False, idempotency_key):
+          day_lookup=None, idempotency_key):
     """Return (job, created), never perform external IO on the request thread."""
     from .purposes import require_workspace
     require_workspace(session)
@@ -203,12 +222,6 @@ def admit(*, studio, actor, session, grant_id, sql="", kind="query", search=None
                 sql = lookup_sql(day_lookup)
             except ValueError as exc:
                 raise QueryAdmissionError(str(exc)) from None
-        elif suggest_day_lookup and kind == Job.QUERY and grant.datasource.type == "vertica":
-            from .source_day_lookup import correction
-
-            hint = correction(sql, session.state, grant.datasource.name)
-            if hint:
-                raise QueryAdmissionError(hint)
         allowed_targets = effective_relations(grant)
         from apps.assistant.source_models import TABULAR_TYPES
         if grant.datasource.type == "http_api":
@@ -266,7 +279,7 @@ def admit(*, studio, actor, session, grant_id, sql="", kind="query", search=None
                     raise QueryAdmissionError("This request key was already used for another source read.")
                 return existing, False
         occupied = _occupied(now)
-        if occupied.filter(session=conversation).exists():
+        if occupied.filter(session=conversation).exclude(state=Job.UNCONFIRMED, kind=Job.DESCRIBE).exists():
             raise PendingLimitReached("session")
         reservations = _orphan_reservations(now)
         if occupied.filter(org_id=current.org_id).count() + reservations.filter(organization_id=current.org_id).count() >= _limit("TRELLUM_SOURCE_QUERY_ORG_PENDING_LIMIT", 4):
@@ -370,23 +383,16 @@ def public_result(job, *, actor, studio, session, observe=False):
                         "word, such as revenue, or a known qualified relation name."
                     )
                 else:
-                    from .source_day_lookup import catalog_lookup
-
                     guidance = (
                         "A column match may show only matching fields. Search for the selected qualified "
                         "relation name to inspect its columns when needed fields are missing."
                     )
-                    lookup = catalog_lookup(result, session.state, fresh.grant.datasource.name) if not observe else None
-                    if lookup is not None:
-                        guidance = (
-                            "For the requested single day and stored measure, call query_source alone with "
-                            "suggested_query_source if this is the intended relation. Omit sql. Trellum "
-                            "checks the date and row count and formats the exact amount."
-                        )
-                        payload["suggested_query_source"] = {"source_id": fresh.grant_id, "day_lookup": lookup}
                 payload["guidance"] = guidance
             payload["result"] = result
-    if not observe and fresh.state in (Job.SUCCEEDED, Job.FAILED, Job.CANCELLED):
+    if not observe and (
+        fresh.state in (Job.SUCCEEDED, Job.FAILED, Job.CANCELLED)
+        or (fresh.state == Job.UNCONFIRMED and fresh.kind == Job.DESCRIBE)
+    ):
         from . import storage
         storage.release(session)
     return payload
@@ -702,8 +708,9 @@ def process_next(*, worker_id, pools=None):
                 _finish(job, outcome_state, MSG_FAILED)
         # Log only safe metadata (never exception text, SQL, data, or credentials).
         logger.warning(
-            "source_query failed query_id=%s session=%s engine=%s kind=%s state=%s error_class=%s confirmed=%s",
+            "source_query failed query_id=%s session=%s engine=%s kind=%s state=%s reason=%s error_class=%s confirmed=%s",
             job.pk, job.session_id, source_engine, job.kind, outcome_state,
+            _failure_reason(exc, outcome_state=outcome_state, revoked=revoked),
             type(exc).__name__, bool(getattr(exc, "confirmed", False)),
         )
     return True
@@ -745,7 +752,7 @@ class SourceQueryThread:
                 finally:
                     connections.close_all()
                 if not worked:
-                    self.shutdown.wait(1)
+                    self.shutdown.wait(0.25)
         finally:
             connections.close_all()
 

@@ -31,6 +31,7 @@ def reply_failure(code, provider_kind):
         cause = {
             "cut_off": "The model reply was cut off after the data source step.",
             "deadline": "The time limit expired after the data source step.",
+            "turn_limit": "The assistant reached its step limit after the data source step.",
             "metering": "The model provider did not report the usage required for this request.",
         }.get(code)
     return f"{cause} {UNCONFIRMED}" if cause else UNCONFIRMED
@@ -65,7 +66,7 @@ def consume(session, *, actor, studio, query_id, provider_identity, runtime="tre
         if ready:
             session.state.pop("_source_provider_identity", None)
         return ready
-    job = SourceQuery.objects.only("state", "message", "finished_at", "cancel_requested", "chat_resume_at").get(
+    job = SourceQuery.objects.only("kind", "state", "message", "finished_at", "cancel_requested", "chat_resume_at").get(
         pk=query_id, session=session, user=actor, studio=studio, org_id=studio.org_id,
     )
     if not job.chat_resume_at or session.state.get("_source_provider_identity") != provider_identity:
@@ -74,7 +75,7 @@ def consume(session, *, actor, studio, query_id, provider_identity, runtime="tre
         return False
     if job.cancel_requested or job.state == SourceQuery.CANCELLED:
         raise Discard(CANCELLED)
-    if job.state == SourceQuery.UNCONFIRMED:
+    if job.state == SourceQuery.UNCONFIRMED and job.kind != SourceQuery.DESCRIBE:
         raise Discard(job.message or source_queries.MSG_UNCONFIRMED)
     if not job.finished_at or job.finished_at <= timezone.now() - source_queries.ACCEPTED_TTL:
         raise Discard(EXPIRED)

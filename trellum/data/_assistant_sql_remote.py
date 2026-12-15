@@ -24,7 +24,7 @@ from trellum.data._assistant_sql_policy import (
     relation_key,
     validate,
 )
-from trellum.data._tls import ca_cert_temp_file, classify_pre_exec_error
+from trellum.data._tls import ca_cert_temp_file, classify_pre_exec_error, classify_sql_error
 from trellum.data.assistant_query import QueryExecutionError, QueryRejected
 
 _SAFE_TYPES = frozenset('''boolean|bool|tinyint|smallint|mediumint|int|integer|bigint|
@@ -282,7 +282,8 @@ def run(request: dict, ready: callable) -> dict:
                 raise QueryRejected(str(exc)) from None
             raise QueryExecutionError(classify_pre_exec_error(exc, engine), confirmed=True) from None
         confirmed = terminal or (getattr(exc, 'sqlstate', None) == '57014' and engine in {'redshift', 'snowflake'})
-        raise QueryExecutionError('Remote SQL execution failed; completion may be unconfirmed.', confirmed=confirmed,
+        msg = classify_sql_error(exc, engine) if confirmed else 'Remote SQL execution failed; completion may be unconfirmed.'
+        raise QueryExecutionError(msg, confirmed=confirmed,
                                   cancelled=cancelled.is_set()) from None
     finally:
         stop.set()

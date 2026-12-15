@@ -40,9 +40,9 @@ SOURCE_SCHEMAS = [
              "date_column": {"type": "string"}, "value_column": {"type": "string"},
              "days": {"type": "integer", "minimum": 1, "maximum": 366}, "end_date": {"type": "string"}},
             ["source_id", "relation", "date_column", "value_column", "days"]),
-    _schema("query_source", "Run ONE read-only analytical SELECT or CTE per turn against an authorized SQL database source, using that source's dialect and qualification rules (never call multiple query_source, describe_source, fetch_api_source, or read_tabular_source tools in parallel — wait for the result first). For one stored measure on an exact date in Vertica, use day_lookup alone instead of sql. If it returns no rows or two rows, do not report a single total. For general SQL, use the exact qualified table names discovered via describe_source (including catalog/project when applicable), and return scalar columns only: JSON/array aggregators such as jsonb_agg, json_agg, array_agg, string_agg, and jsonb_build_array are not allowed. Use canonical metric definitions where available; otherwise explain the calculation. Each query fetches up to 5,000 rows (2 MiB) into the full sandbox snapshot (snapshots/<query UUID>.json) while returning a compact preview of the first 50 rows (plus total_rows and preview_truncated) in chat, so multi-dimensional breakdowns run cleanly in a single query without chunking or packing rows. The application handles waiting; do not repeatedly submit the same query.",
+    _schema("query_source", "Run ONE read-only analytical SELECT or CTE per turn against an authorized SQL database source, using that source's dialect and exact qualified table names discovered via describe_source (never call multiple source read tools in parallel — wait for the result first). Return scalar columns only: JSON/array aggregators such as jsonb_agg, json_agg, array_agg, string_agg, and jsonb_build_array are not allowed. Each query fetches up to 5,000 rows (2 MiB) into the full sandbox snapshot (snapshots/<query UUID>.json) while returning a compact 50-row preview in chat. The application handles waiting; do not repeatedly submit the same query.",
             {"source_id": {"type": "integer"},
-             "sql": {"type": "string", "description": "Read-only SQL for general queries. Omit for a day_lookup. For a single day, return the native date and exact measure. Avoid rounding, formatted strings and LIMIT 1. Trellum formats the returned value."},
+             "sql": {"type": "string", "description": "Read-only SQL SELECT or CTE query in the source's dialect."},
              "day_lookup": DAY_LOOKUP_SCHEMA}, ["source_id"]),
     _schema("fetch_api_source", "Run ONE read-only HTTPS request per turn against an authorized HTTP API data source (never call multiple source read tools in parallel — wait for the result first). Credentials are injected securely by the worker and never exposed to the model or sandbox. Specify a path starting with '/', optional scalar query params, optional json_path (dot-separated path such as 'rates', 'daily', 'data.results', or '1' to select a nested array/object), and optional method='POST' + JSON body only when allow_post is true. Results are normalized into up to 5,000 scalar rows (2 MiB) saved as a full sandbox snapshot (snapshots/<query UUID>.json) with a 50-row chat preview.",
             {"source_id": {"type": "integer"}, "path": {"type": "string"},
@@ -65,9 +65,7 @@ def available(toolbox):
 
 
 def period_comparison_available(toolbox):
-    return bool(available(toolbox) and getattr(toolbox, "grounded_chat_enabled", False)
-                and (getattr(toolbox, "workspace_source_first", False)
-                     or (toolbox.session.state.get("_answer_review") or {}).get("routed_source_id")))
+    return available(toolbox)
 
 
 def remember_grants(toolbox, grants):
@@ -131,8 +129,10 @@ def _private_edit_route(toolbox, text, refs, active_report):
         return None, False
 
     transcript = state.get("transcript", [])
-    review_start = (state.get("_answer_review") or {}).get("start", 0)
-    entries = transcript[max(review_start, len(transcript) - 200):]
+    turn_start = state.get("_turn_start")
+    if not isinstance(turn_start, int):
+        turn_start = (state.get("_answer_review") or {}).get("start", 0)
+    entries = transcript[max(turn_start, len(transcript) - 200):]
     start = next((i for i in range(len(entries) - 1, -1, -1) if entries[i].get("role") == "user"), len(entries))
     recent = set()
     for entry in entries[start:]:
@@ -355,7 +355,10 @@ def restricted_lookup_reply(state, entry, result):
     name = card.get("datasource_name")
     if not name or entry["input"].get("datasource_name", "").strip() != name:
         return None
-    history = state["transcript"][state["_answer_review"]["start"]:]
+    start = state.get("_turn_start")
+    if not isinstance(start, int):
+        start = (state.get("_answer_review") or {}).get("start", 0)
+    history = state["transcript"][start:]
     user = history[0] if history else {}
     question = user.get("content")
     if user.get("role") != "user" or not isinstance(question, str):
@@ -561,7 +564,6 @@ def execute(toolbox, name, args):
             grant_id=args.get("source_id"), kind=admit_kind,
             sql=admit_sql, search=args.get("search") if name == "describe_source" else None,
             day_lookup=day_lookup,
-            suggest_day_lookup=name == "query_source" and getattr(toolbox, "workspace_source_first", False),
             idempotency_key=key)
         if created:
             toolbox.session.state["_source_steps"] = toolbox.session.state.get("_source_steps", 0) + 1
@@ -621,6 +623,38 @@ def resume(session, *, actor, studio, query_id):
     payload = source_queries.public_result(job, actor=actor, studio=studio, session=session)
     if payload["state"] in SourceQuery.ACTIVE_STATES:
         return False
+    if payload["state"] in (SourceQuery.FAILED, SourceQuery.UNCONFIRMED) and "guidance" not in payload:
+        msg_lower = str(payload.get("message") or "").lower()
+        timed_out = "deadline" in msg_lower or "timed out" in msg_lower or "timeout" in msg_lower
+        if job.kind == SourceQuery.DESCRIBE:
+            payload["guidance"] = (
+                "Schema discovery did not complete. Retry describe_source with a narrower single keyword "
+                "or specific qualified relation name, or inspect workspace documentation before querying."
+            )
+        elif job.kind == SourceQuery.QUERY and timed_out:
+            state = session.state or {}
+            start = state.get("_turn_start")
+            if not isinstance(start, int):
+                review = state.get("_answer_review") or {}
+                start = review.get("start") if isinstance(review.get("start"), int) else 0
+            has_prior_data = any(
+                e.get("role") == "tool"
+                and e.get("name") in {"query_source", "compare_source_periods", "fetch_api_source", "read_tabular_source"}
+                and isinstance(e.get("provenance"), dict)
+                and e["provenance"].get("status") == "answered"
+                for e in (session.transcript or [])[max(0, start):]
+            )
+            if has_prior_data:
+                payload["guidance"] = (
+                    "This follow-up query timed out. Earlier query results in this turn already contain data; "
+                    "deliver the available figures promptly in your reply and clearly note that this additional "
+                    "calculation timed out. Do not repeat the timed-out query."
+                )
+            else:
+                payload["guidance"] = (
+                    "The query timed out. Narrow the date range, filters, or grouping before retrying once, "
+                    "or explain the timeout clearly to the user."
+                )
     prov = evidence(job, payload)
     if payload.get("result"):
         from .authoring_access import remember
@@ -639,7 +673,8 @@ def resume(session, *, actor, studio, query_id):
     else:
         raise ValueError("The pending source response is unavailable.")
     if pending.get("present") is True and job.kind == SourceQuery.QUERY and prov:
-        session.state["_answer_review"]["present_source"] = {"job": str(job.pk), "call": pending["tool_use_id"]}
+        if isinstance(session.state.get("_answer_review"), dict):
+            session.state["_answer_review"]["present_source"] = {"job": str(job.pk), "call": pending["tool_use_id"]}
         session.state["_present_resumed_source"] = pending["tool_use_id"]
     session.state.pop("_source_pending", None)
     return True

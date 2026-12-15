@@ -166,14 +166,25 @@ def _accepted_result(toolbox, context):
     reply = getattr(toolbox, "reply_target", None)
     selected = answer_review.accepted_answer_index(transcript, reply)
     accepted = transcript[selected]["_answer_evidence"] if selected is not None else []
-    # Retained answers predating the per-message marker can use the completed
-    # review only when its answer was actually delivered.
-    review = state.get("_answer_review") or {}
-    if not accepted and reply is None and review.get("status") == "accepted" and entries:
-        last = entries[-1]
-        if (last.get("role") == "assistant" and last.get("stop_reason") == "stop"
-                and not last.get("_internal") and len(state["transcript"]) > review.get("start", 0)):
-            accepted = review.get("evidence") or []
+    # Also resolve answered reads from the current turn (or legacy accepted reviews)
+    # when authoring runs directly in the harness loop before a final text reply.
+    if not accepted and reply is None and entries:
+        review = state.get("_answer_review") or {}
+        if review.get("status") == "accepted":
+            last = entries[-1]
+            if (last.get("role") == "assistant" and last.get("stop_reason") == "stop"
+                    and not last.get("_internal") and len(state["transcript"]) > review.get("start", 0)):
+                accepted = review.get("evidence") or []
+        if not accepted:
+            turn_start = state.get("_turn_start", 0)
+            if not isinstance(turn_start, int):
+                turn_start = 0
+            recent_refs = []
+            for item in transcript[max(0, turn_start):]:
+                ref = answer_review.reference(item)
+                if ref:
+                    recent_refs.append({"tool_result_id": ref["tool_result_id"], "evidence_hash": ref["evidence_hash"]})
+            accepted = recent_refs[-16:]
     if not 0 < len(accepted) <= 16 or any(len(r.get("tool_result_id", "")) > 200 for r in accepted):
         return []
     catalog = {(r["tool_result_id"], r["evidence_hash"]): r for r in answer_review.evidence_catalog(entries)}

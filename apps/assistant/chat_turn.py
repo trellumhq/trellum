@@ -312,8 +312,8 @@ def prepare_turn(session, *, studio, user, role, is_admin, message="", resume_id
                     turns.check(session)
                     context_refs.resolve(refs, studio=studio, actor=user, session=session)
                     next_turn_check = now + 1.0
-                # Publish a complete server-rendered answer only at done.
-                # Usage, source pauses and errors cannot flush partial text.
+                # Buffer text deltas until done so mid-stream permission
+                # revocation can withhold an unconfirmed reply.
                 if event.get("type") == "text_delta":
                     answer_bytes += len(event.get("text", "").encode())
                     if answer_bytes > 65536:
@@ -325,8 +325,6 @@ def prepare_turn(session, *, studio, user, role, is_admin, message="", resume_id
                     check_history(session, actor=user, studio=studio)
                 if event.get("type") == "done":
                     completed = True
-                    if answer_text:
-                        recorder.first_table_ready(session.state.get("_answer_review") or {}, request_started)
                     for buffered in answer_text:
                         yield buffered
                     answer_text.clear()
