@@ -23,7 +23,7 @@ People should start with [CONTRIBUTING.md](CONTRIBUTING.md).
 
 | Changing | Read first |
 |---|---|
-| Any portal page, API, list, action or background job | [docs/performance-patterns.md](docs/performance-patterns.md) |
+| Any portal page, API, list, action or background job (deep examples beyond summary below) | [docs/performance-patterns.md](docs/performance-patterns.md) |
 | Pages, forms, selectors, dialogs, shared controls | [docs/design-system.md](docs/design-system.md) |
 | Forms, saves, polling, navigation | [docs/forms-and-navigation.md](docs/forms-and-navigation.md) |
 | Models or migrations | [docs/MIGRATIONS.md](docs/MIGRATIONS.md) |
@@ -73,7 +73,9 @@ Then:
 5. **Permissions.** Resolve access with `apps/core/request_access.py` and
    filter reports with `visible_reports(..., request=request)`. Never widen an
    existing role gate. Add new routes to
-   `apps/core/tests/portal_e2e/routes.json`.
+   `apps/core/tests/portal_e2e/routes.json` (large ~917 KB manifest — query or
+   update via `apps/core/tests/portal_e2e/manifest.py` or targeted `rg`/Python;
+   never read the whole file into context).
 6. **Lean tests.**
    - Write logic and PostgreSQL tests, plus one Chromium desktop browser check
      for each new UI.
@@ -105,13 +107,23 @@ Then:
   `python scripts/test.py portal` on the integrated candidate before reporting
   final technical readiness. Aim for one final broad run per completed feature;
   repeat only when changes, failures or unresolved concerns justify it.
-- Delegate long test runs and mechanical execution to cheaper or faster
-  models where your tool supports subagents. Give them exact scopes and ask
-  for short reports: commit SHA, what passed, what is still open.
+- Delegate long test runs, codebase research, and mechanical execution to
+  cheaper or faster models where your tool supports subagents (e.g. Antigravity
+  `Model: "flash"` / `"flash_lite"` instead of `"inherit"`). Give them exact
+  scopes and ask for short reports: commit SHA, what passed, what is still open.
+- **Keep `.png` screenshots out of parent context:** When checking desktop and
+  mobile renders (`.artifacts/*.png`), delegate multi-screenshot visual QA to a
+  `flash` subagent that returns a concise pass/fail verdict and file paths.
+- **Batch independent tool calls in parallel** (file reads, edits, searches)
+  rather than one file per turn.
 - Update the relevant framework API, framework guide (including topic and bundle
   registration), customer documentation, and changelog with every feature. State
   explicitly when the feature needs no portal UI changes.
-- Add an `[Unreleased]` entry to `CHANGELOG.md`.
+- Add an `[Unreleased]` entry to `CHANGELOG.md` (read only the top ~40 lines,
+  not the full file).
+- When a task is merged or finished, run the `cleanup-after-task` skill
+  (`.agents/skills/cleanup-after-task/SKILL.md`) to remove stale `.artifacts/`
+  screenshots, prune merged worktrees, and delete merged local branches.
 - Commit messages, code comments and docs state product facts. Product
   strategy, roadmap reasoning and research belong in the maintainers' private
   planning notes, not in this repository or its history. Never reference

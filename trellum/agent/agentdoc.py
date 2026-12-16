@@ -60,9 +60,10 @@ TOPICS: dict[str, str] = {
 
 _ANCHOR = re.compile(r"^<!--\s*topic:\s*([a-z0-9-]+)\s*-->\s*$", re.MULTILINE)
 
-#: Documents searched for anchors, nearest-first. AGENTS.md is authored for
-#: agents and wins; README.md is authored for people and supplies depth.
-_DOCS = ("AGENTS.md", "README.md")
+#: Documents searched for anchors, nearest-first. docs/GUIDE.md holds the
+#: on-demand agent topic guides (kept out of always-loaded AGENTS.md);
+#: AGENTS.md is checked next as fallback; README.md supplies user-facing depth.
+_DOCS = ("docs/GUIDE.md", "AGENTS.md", "README.md")
 
 
 @dataclass(frozen=True)
