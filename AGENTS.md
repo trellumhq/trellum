@@ -107,6 +107,11 @@ Then:
   repeat only when changes, failures or unresolved concerns justify it.
 - **Batch independent tool calls in parallel** (file reads, edits, searches)
   rather than one file per turn.
+- **Targeted reads on large files (`>15 KB`):** Grep for target symbols first
+  and read only the relevant line ranges (`StartLine..EndLine`) instead of
+  loading whole files into context. When editing a large file, also check its
+  top declarations/imports and grep for any state variable, setting, or signal
+  you modify within that file.
 - Update the relevant framework API, framework guide (including topic and bundle
   registration), customer documentation, and changelog with every feature. State
   explicitly when the feature needs no portal UI changes.
