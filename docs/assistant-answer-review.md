@@ -2,7 +2,7 @@
 
 Portal chat uses a direct agent harness: the model calls authorized tools
 (reports, metrics, connected data sources, private authoring, actions, and
-optional inline charts) and replies directly in Markdown. Alert `force_tool`
+optional inline charts and clarification pickers) and replies directly in Markdown. Alert `force_tool`
 execution and the public MCP toolbox retain their existing contracts.
 
 ## Direct Markdown replies and evidence provenance
@@ -34,6 +34,22 @@ from a recent authorized tool result in the current turn. Up to four charts may
 be attached to a single reply; each chart is validated and rendered
 server-side by `trellum.preview.build_inline_chart` from the recorded result
 rows.
+
+## Interactive clarification widgets (`ask_clarification`)
+
+Portal chat sessions also expose an optional `ask_clarification` tool (not
+exposed over MCP) that attaches interactive clarification choice cards and, in
+studio-wide conversations, an optional `"Choose a report"` picker above the chat
+composer without blocking plain Markdown replies:
+- Accepts 1–4 short questions (up to 4 clickable options each) within an 8 KiB
+  structural payload cap, allowing natural business labels with numbers, dates,
+  percentages, and currencies (such as `"Last 30 days"` or `"Gross revenue (EUR)"`).
+- When `choose_report=true` is requested in a studio-wide conversation
+  (`workspace` or `portal`), includes `"report"` in the clarification payload so
+  the existing report chooser opens directly; report-scoped sessions disallow
+  studio-wide report switching.
+- Invalid arguments or omitted calls never block the turn or trigger hidden
+  retry loops—the assistant's streamed Markdown reply always delivers cleanly.
 
 ## Actionable SQL error hints
 

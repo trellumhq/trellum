@@ -338,7 +338,10 @@ text, it must still match the requested date in `YYYY-MM-DD` format.
 If rounding would hide the original amount, Chat can request the unrounded
 measure or sum before answering.
 If you ask Chat to clarify the measure and period first, it can ask for both
-before reading the warehouse.
+before reading the warehouse. When a question is ambiguous (such as metric
+definition, reporting period, data source, or which report to use), Chat can
+also display clickable choice cards or a report picker above the message box so
+you can select options directly or type a custom reply.
 
 If the model leaves out a required field in a single source read, workspace
 Chat can ask it to correct the request up to twice. The worker receives a

@@ -417,6 +417,58 @@ TOOL_SCHEMAS = [
         "mutates": False,
         "role": roles.VIEWER,
     },
+    {
+        "name": "ask_clarification",
+        "description": (
+            "Attach interactive clarification picker cards above the chat input when asking the user "
+            "to clarify an ambiguous metric, date period, data source, filter, or published report "
+            "before running an analysis. Supply 1 to 4 concise questions (each with up to 4 clickable "
+            "options; numbers, dates, and currencies like 'Last 30 days' or 'Net revenue (EUR)' are "
+            "allowed), or set choose_report=true in a studio conversation to show the report chooser. "
+            "Still include a brief natural-language question in your chat reply."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "questions": {
+                    "type": "array",
+                    "description": "1 to 4 clarifying questions to render as interactive step cards.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "id": {"type": "string", "description": "Optional short identifier (e.g. 'metric', 'period')."},
+                            "header": {"type": "string", "description": "Optional short step tab title (e.g. 'Metric', 'Period')."},
+                            "question": {"type": "string", "description": "Concise clarifying question."},
+                            "options": {
+                                "type": "array",
+                                "description": "Up to 4 clickable choices; omit or leave empty for free-text input.",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "label": {"type": "string", "description": "Short choice label (e.g. 'Last 30 days', 'Gross revenue')."},
+                                        "description": {"type": "string", "description": "Optional brief explanation of this option."},
+                                    },
+                                    "required": ["label"],
+                                },
+                            },
+                        },
+                        "required": ["question"],
+                    },
+                },
+                "choose_report": {
+                    "type": "boolean",
+                    "description": "Set true in a studio-wide conversation when the user needs to pick a published report.",
+                },
+                "fields": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional topic tags (e.g. 'metric', 'period', 'source', 'report').",
+                },
+            },
+        },
+        "mutates": False,
+        "role": roles.VIEWER,
+    },
 ]
 
 from apps.assistant.source_tools import SOURCE_SCHEMAS
@@ -504,6 +556,7 @@ class AssistantToolbox:
         self.proposal: dict | None = None
         self.source_access_card: dict | None = None
         self.latest_chart: dict | None = None
+        self.latest_clarification: dict | None = None
         #: ``[(schema, handler), ...]`` a caller adds for one turn only, e.g.
         #: the alert evaluator's ``decide``. A handler takes the args dict and
         #: returns the result string; its result is not framed as data.
@@ -646,7 +699,7 @@ class AssistantToolbox:
         from apps.assistant.source_tools import SOURCE_NAMES, available
         if schema.get("name") in SOURCE_NAMES and not available(self):
             return False
-        if schema.get("name") == "render_chart" and self.session is None:
+        if schema.get("name") in ("render_chart", "ask_clarification") and self.session is None:
             return False
         if rank(self.role) < rank(schema.get("role", roles.VIEWER)):
             return False
@@ -827,6 +880,7 @@ class AssistantToolbox:
             "list_alerts": self._list_alerts,
             "get_alert": self._get_alert,
             "render_chart": self._render_chart,
+            "ask_clarification": self._ask_clarification,
         }.get(name)
         if name in _MUTATING:
             fn = lambda a, _n=name: self._propose(_n, a)  # noqa: E731
@@ -838,6 +892,7 @@ class AssistantToolbox:
         self.source_pending = None
         self.private_draft = None
         self.latest_chart = None
+        self.latest_clarification = None
         from apps.assistant.source_tools import SOURCE_NAMES, execute as execute_source
         if name in SOURCE_NAMES:
             fn = lambda a: execute_source(self, name, a)
@@ -921,6 +976,104 @@ class AssistantToolbox:
             return "Error: Chart exceeds the byte limit; choose fewer rows or series."
         self.latest_chart = compiled
         return f"Inline chart attached: {args.get('title', 'Chart')}."
+
+    def _ask_clarification(self, args: dict) -> str:
+        args = args or {}
+        raw_questions = args.get("questions")
+        if raw_questions is None:
+            raw_questions = []
+        if not isinstance(raw_questions, list) or len(raw_questions) > 4:
+            return "Error: Provide at most 4 clarification questions."
+
+        cleaned_questions = []
+        seen_ids = set()
+        for idx, item in enumerate(raw_questions):
+            if not isinstance(item, dict):
+                return "Error: Each clarification question must be an object."
+            question = item.get("question").strip() if isinstance(item.get("question"), str) else ""
+            if not question or len(question) > 300:
+                return "Error: Each clarification question needs non-empty question text (max 300 chars)."
+            header_raw = item.get("header")
+            header = header_raw.strip()[:48] if isinstance(header_raw, str) else ""
+
+            id_raw = item.get("id")
+            candidate = (id_raw.strip() if isinstance(id_raw, str) else "") or header
+            norm = re.sub(r"[^a-zA-Z0-9_-]+", "_", candidate).strip("_")[:40]
+            if not norm:
+                qid = f"q_{idx + 1}"
+            elif not norm[0].isascii() or not norm[0].isalpha():
+                qid = f"q_{norm}"[:40]
+            else:
+                qid = norm
+            base, suffix = qid[:35], idx + 1
+            while qid in seen_ids:
+                qid = f"{base}_{suffix}"
+                suffix += 1
+            seen_ids.add(qid)
+
+            raw_opts = item.get("options")
+            if raw_opts is None:
+                raw_opts = []
+            if not isinstance(raw_opts, list) or len(raw_opts) > 4:
+                return "Error: Each clarification question may have at most 4 options."
+            options = []
+            for opt in raw_opts:
+                if not isinstance(opt, dict):
+                    return "Error: Each clarification option must be an object."
+                label_raw = opt.get("label")
+                label = label_raw.strip() if isinstance(label_raw, str) else ""
+                if not label or len(label) > 100:
+                    return "Error: Each clarification option needs a concise non-empty label (max 100 chars)."
+                desc_raw = opt.get("description")
+                desc = desc_raw.strip()[:200] if isinstance(desc_raw, str) else ""
+                entry = {"label": label}
+                if desc:
+                    entry["description"] = desc
+                options.append(entry)
+
+            q_entry = {"id": qid, "question": question, "options": options}
+            if header:
+                q_entry["header"] = header
+            cleaned_questions.append(q_entry)
+
+        raw_fields = args.get("fields")
+        fields = []
+        if isinstance(raw_fields, list):
+            seen_fields = set()
+            for f in raw_fields:
+                if not isinstance(f, str):
+                    continue
+                val = f.strip()
+                if val and len(val) <= 40 and val not in seen_fields:
+                    seen_fields.add(val)
+                    fields.append(val)
+                    if len(fields) >= 8:
+                        break
+
+        wants_report = bool(args.get("choose_report")) or ("report" in fields)
+        can_select_report = (
+            not self.is_report_bound
+            and getattr(self.session, "purpose", None) in ("portal", "workspace")
+        )
+        if wants_report and can_select_report:
+            if "report" not in fields:
+                fields = [*fields[:7], "report"]
+        else:
+            fields = [f for f in fields if f != "report"]
+            if wants_report and not cleaned_questions:
+                return "Error: Report selection is only available in studio-wide conversations, not report-scoped ones."
+
+        if not cleaned_questions and "report" not in fields:
+            return "Error: Provide at least one question in questions (or set choose_report=true in a studio conversation)."
+
+        payload = {"fields": fields, "questions": cleaned_questions}
+        if len(json.dumps(payload, ensure_ascii=True).encode("utf-8")) > 8192:
+            return "Error: Clarification payload exceeds the byte limit; shorten labels or descriptions."
+        self.latest_clarification = payload
+        return (
+            "Clarification widget attached above the chat input. Finish your reply with a brief, "
+            "friendly question in Markdown without repeating every option description verbatim."
+        )
 
     def _propose(self, name: str, args: dict) -> str:
         """The gate: a mutating call becomes a ``ProposedAction`` and the

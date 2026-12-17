@@ -7,6 +7,14 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Optional `ask_clarification` Chat tool so the model can attach interactive clarification choice cards (1–4 questions with up to 4 clickable options, including natural numbers, dates, percentages, and currencies) and a studio `"Choose a report"` picker above the chat composer without `submit_answer` gates or lexical option bans.
+
+### Fixed
+
+- Adjusted mobile `#assistantClarify` max-height in AI Workspace Chat (`static/assistant-workspace.css`) so 44px touch-target choice cards and step navigation remain unclipped above the composer on phone viewports.
+
 ## [0.16.1] — 2026-12-15
 
 ### Changed

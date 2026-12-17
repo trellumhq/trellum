@@ -416,7 +416,7 @@ body:has(#privateReportLoading:not([hidden])) .tl-console-loading-feedback { opa
  .assistant-workspace #assistantPanel .assistant-messages { padding: 12px 6px; min-height: 72px; }
  .assistant-workspace #assistantPanel .assistant-input-row { margin: 8px 0; padding: 12px; }
  .assistant-workspace #assistantPanel .assistant-activity { margin: 8px 0 0; }
- .assistant-workspace #assistantPanel .assistant-clarify { margin: 8px 0 0; max-height: min(260px, 38dvh); }
+ .assistant-workspace #assistantPanel .assistant-clarify { margin: 8px 0 0; max-height: min(380px, 48dvh); }
  .assistant-workspace #assistantPanel .assistant-clarify:not([hidden]) + .assistant-input-row { margin-top: 0; }
  .assistant-workspace #assistantPanel .assistant-msg.user { max-width: 90%; }
  .assistant-workspace #assistantPanel .assistant-empty { font-size: 21px; }
