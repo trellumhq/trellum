@@ -222,10 +222,11 @@ def workspace_route(toolbox, message, refs, *, active_report=None):
     toolbox.active_report = active_report
     toolbox.private_edit_needs_target = state.get("_private_edit_needs_target", False)
     toolbox.workspace_source_first = not state.get("_workspace_report_turn", False)
-    if message is None:
-        message = next((entry.get("content") for entry in reversed(state.get("transcript", [])[-200:])
-                        if entry.get("role") == "user" and not entry.get("_internal")), "")
-    toolbox.workspace_question = message[:4096] if isinstance(message, str) else ""
+    from .workspace_knowledge import workspace_questions
+
+    toolbox.workspace_question, toolbox.workspace_clarification_question = workspace_questions(
+        state.get("transcript", []), message, reply_to=getattr(toolbox, "reply_target", None),
+    )
 
 
 def _named_report(toolbox, text):

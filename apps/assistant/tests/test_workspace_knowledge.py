@@ -272,6 +272,112 @@ def test_ambiguous_workspace_kpi_can_return_clarification(
     executor.execute_query.assert_not_called()
 
 
+def test_clarification_option_rebuilds_evidence_on_reply_and_source_resume(
+    project, daily_kpi, source_context, executor, login, install_workspace_adapter,
+):
+    studio, actor, session, grant = source_context
+    grant.relations = ["mart.daily_kpi"]
+    grant.save(update_fields=["relations"])
+    question = "Which period should I use?"
+    calls = []
+
+    def adapter(config, messages, blocks, schemas, **kwargs):
+        repository = evidence(blocks)
+        metric, = repository["metrics.yaml"]["metrics"]
+        report, = repository["related_reports"]
+        calculation, = report["calculations"]
+        assert "SUM(gross_bookings - refunds)" in calculation["text"]
+        assert metric["warehouse"]["table"] == "mart.daily_kpi"
+        assert metric["warehouse"]["calculation"]["column"] == "bookings_net"
+        users = [entry["content"] for entry in messages if entry["role"] == "user"]
+        calls.append((repository, blocks[1]["text"], users))
+        if users == ["How is revenue?"]:
+            if len(calls) == 1:
+                options = [{"label": "Today"}, {"label": "Yesterday"}]
+                yield response([tool({"questions": [{"question": question, "options": options}]},
+                                     name="ask_clarification")])
+            else:
+                yield response([{"type": "text", "text": question}])
+        else:
+            assert users == ["How is revenue?", "Yesterday"]
+            assert metric["definition"] == "Net of refunds and adjustments"
+            if len(calls) == 3:
+                args = metric["warehouse"]["describe_source_args"]
+                assert args == {"source_id": grant.pk}
+                yield response([tool(args, name="describe_source", id="warehouse-read")])
+            else:
+                yield response()
+
+    install_workspace_adapter(adapter)
+    url = f"/s/{studio.org.slug}/{studio.slug}/api/assistant/sessions/{session.pk}/message"
+    client = login(actor)
+    events = frames(client.post(url, {"message": "How is revenue?"}, content_type="application/json"))
+    assert dict(events)["done"]["clarification"]["questions"][0]["question"] == question
+    path, doc = project
+    doc["metrics"][0]["description"] = "Net of refunds and adjustments"
+    path.write_text(yaml.safe_dump(doc))
+
+    events = frames(client.post(url, {"message": "Yesterday"}, content_type="application/json"))
+    assert "source_wait" in dict(events)
+    assert source_queries.process_next(worker_id="test")
+    assert source_continuations.process_next()
+    assert len(calls) == 4 and calls[2] == calls[3]
+    executor.describe_source.assert_called_once()
+    session.refresh_from_db()
+    assert [entry["content"] for entry in session.transcript if entry["role"] == "user"] == [
+        "How is revenue?", "Yesterday",
+    ]
+    assert "gross_bookings" not in repr(session.transcript)
+
+
+@pytest.mark.parametrize(("question", "reply", "metric_id", "has_reports"), [
+    ("How is revenue?", "Orders: Gross revenue\nPeriod: Yesterday", "gross_revenue", True),
+    ("How is revenue?", "Gross", "gross_revenue", True),
+    ("How is revenue without reports?", "Gross revenue", "gross_revenue", False),
+    ("How is revenue?", "How many players joined?", None, False),
+])
+def test_clarification_preserves_metric_choice_and_report_opt_out_without_stale_carryover(
+    project, daily_kpi, source_context, login, install_workspace_adapter, question, reply, metric_id, has_reports,
+):
+    studio, actor, session, _ = source_context
+    prompt_question = "Which measure and period should I use?"
+    multi = "\n" in reply
+    options = [{"label": "Gross" if reply == "Gross" else "Gross revenue"}]
+    questions = [{"question": prompt_question, "options": options}]
+    if multi:
+        questions[0]["header"] = "Orders"
+        questions.append({"header": "Period", "question": "Which date?", "options": [{"label": "Yesterday"}]})
+    else:
+        options.append({"label": "Yesterday"})
+    calls = []
+
+    def adapter(config, messages, blocks, schemas, **kwargs):
+        user = [entry["content"] for entry in messages if entry["role"] == "user"][-1]
+        calls.append(user)
+        if user == question and len(calls) == 1:
+            yield response([tool({"questions": questions}, name="ask_clarification")])
+        elif user == question:
+            yield response([{"type": "text", "text": prompt_question}])
+        elif user == reply and metric_id:
+            repository = evidence(blocks)
+            metric, = repository["metrics.yaml"]["metrics"]
+            assert metric["id"] == metric_id
+            assert ("related_reports" in repository) == has_reports
+            yield response()
+        else:
+            assert user in (reply, "Yesterday")
+            assert '<data source="workspace-repository">' not in blocks[1]["text"]
+            yield response()
+
+    install_workspace_adapter(adapter)
+    url = f"/s/{studio.org.slug}/{studio.slug}/api/assistant/sessions/{session.pk}/message"
+    client = login(actor)
+    for message in (question, reply, "Yesterday"):
+        events = frames(client.post(url, {"message": message}, content_type="application/json"))
+        assert "done" in dict(events)
+    assert calls == [question, question, reply, "Yesterday"]
+
+
 def test_explicit_read_and_truncated_discovery_use_current_grants(project, source_context, monkeypatch):
     execute = source_tools.execute
 

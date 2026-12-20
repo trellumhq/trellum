@@ -17,6 +17,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed
 
+- Workspace Chat keeps permitted repository metric and report evidence when you choose an offered clarification option, including when a warehouse read resumes in either runtime.
 - Adjusted mobile `#assistantClarify` max-height in AI Workspace Chat (`static/assistant-workspace.css`) so 44px touch-target choice cards and step navigation remain unclipped above the composer on phone viewports.
 - Workspace Chat opens the authorized SQL evidence after an interrupted model explanation when the completed query result is still available. Chat reports the interruption and preserves the original rows.
 

@@ -346,7 +346,11 @@ If you ask Chat to clarify the measure and period first, it can ask for both
 before reading the warehouse. When a question is ambiguous (such as metric
 definition, reporting period, data source, or which report to use), Chat can
 also display clickable choice cards or a report picker above the message box so
-you can select options directly or type a custom reply.
+you can select options directly or type a custom reply. When you select an
+offered option in workspace Chat, such as a date, Chat checks the current
+repository definitions and permitted report calculations for the question
+you were clarifying. An explicit metric choice takes precedence, and a request
+to exclude reports still applies.
 
 If the model leaves out a required field in a single source read, workspace
 Chat can ask it to correct the request up to twice. The worker receives a

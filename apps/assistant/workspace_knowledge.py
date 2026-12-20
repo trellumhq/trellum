@@ -15,8 +15,69 @@ from .authoring_access import remember
 from .report_hints import report_hints
 from .source_access import grants_for, validate_grant
 from .source_models import RELATION, SQL_SOURCE_TYPES
-from .source_tools import available as sources_available, remember_grants
+from .source_tools import available as sources_available, excludes_reports, remember_grants
 from .work import digest
+
+
+def _user_question(entries):
+    for entry in entries:
+        if entry.get("role") == "user" and not entry.get("_internal"):
+            content = entry.get("content")
+            return content[:4096] if isinstance(content, str) else ""
+    return ""
+
+
+def _selected_options(widget, reply):
+    if not widget or "report" in (widget.get("fields") or ()):
+        return ""
+    questions = widget.get("questions") or ()
+    # Match the order and optional headers used by the composer. Free-form
+    # text has no reply marker, so it cannot safely bind an earlier question.
+    remaining = reply
+    selections = []
+    for question in questions:
+        header = question.get("header")
+        prefix = f"{header}: " if len(questions) > 1 and header else ""
+        for option in question.get("options") or ():
+            label = option.get("label")
+            if not label:
+                continue
+            match = prefix + label
+            if remaining == match or remaining.startswith(match + "\n"):
+                selections.append(label)
+                remaining = remaining[len(match) + 1:]
+                if not remaining:
+                    return "\n".join(selections)
+                break
+    return ""
+
+
+def workspace_questions(transcript, message, *, reply_to=None):
+    """Return retrieval text and the prior question for an adjacent picker reply."""
+    recent = iter(reversed(transcript[-200:]))
+    question = _user_question(recent) if message is None else message[:4096]
+    if not question or reply_to:
+        return question, ""
+    for entry in recent:
+        if entry.get("_internal"):
+            continue
+        if entry.get("role") == "user":
+            break
+        if entry.get("role") != "assistant":
+            continue
+        content = entry.get("content")
+        if isinstance(content, list):
+            content = any(block.get("type") == "text" and block.get("text", "").strip()
+                          for block in content)
+        if not content:
+            continue
+        selected = _selected_options(entry.get("clarification"), question)
+        if selected:
+            original = _user_question(recent)
+            if original:
+                return selected, original
+        break
+    return question, ""
 
 
 def _words(text):
@@ -124,15 +185,20 @@ def document_bindings(box, raw):
             for m in registry.metrics.values()}
 
 
-def _metrics(box, question, now):
+def _metrics(box, question, now, original):
+    search = original or question
     try:
         raw = metric_context._load(box.project_root, document=True)
         registry = parse_metrics_document(raw)
         if any(level == "fail" for level, _ in registry.problems):
-            return {}
+            return {}, search
         status, names = _matches(registry.metrics.values(), question)
+        if names:
+            search = question
+        elif original:
+            status, names = _matches(registry.metrics.values(), original)
         if not names:
-            return {}
+            return {}, search
         datasets = [registry.datasets.get(registry.metrics[name].dataset) for name in names[:4]]
         sources = _sources(box, datasets)
         formats = {entry["name"]: entry.get("format") for entry in raw["metrics"]}
@@ -155,11 +221,11 @@ def _metrics(box, question, now):
                 break
             items.append(item)
     except (OSError, ValueError, TypeError, UnicodeError, yaml.YAMLError):
-        return {}
+        return {}, search
     if not items:
-        return {}
+        return {}, search
     remember(box, [{"id": "studio-source", "policy": digest([box.studio.pk, box.studio.org_id])}])
-    return {"match": status, "metrics": items, "truncated": len(items) < len(names)}
+    return {"match": status, "metrics": items, "truncated": len(items) < len(names)}, search
 
 
 def workspace_knowledge(box, now):
@@ -168,13 +234,14 @@ def workspace_knowledge(box, now):
     if not question or not sources_available(box) or not repository_context.available(box):
         return ""
     evidence = {}
-    metrics = _metrics(box, question, now)
+    original = getattr(box, "workspace_clarification_question", "")
+    metrics, search = _metrics(box, question, now, original)
     if metrics:
         evidence["metrics.yaml"] = metrics
-    notes = repository_context.relevant_notes(box, question)
+    notes = repository_context.relevant_notes(box, search)
     if notes:
         evidence["notes"] = json.loads(notes)
-    reports = report_hints(box, question)
+    reports = [] if excludes_reports(original) or excludes_reports(question) else report_hints(box, search)
     if reports:
         evidence["related_reports"] = reports
     if not evidence:
