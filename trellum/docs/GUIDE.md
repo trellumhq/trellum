@@ -20,6 +20,14 @@ How to answer:
    full, including its canonical `sql`. If the number the user wants is
    defined there, use that derivation — a second hand-written definition of
    "gross revenue" is how two answers come to disagree.
+   In workspace Chat, start with the matching registry definition, project
+   notes and related report calculations. Report excerpts can show the formula
+   and filters a related report uses. Cite their file and line when they inform
+   the answer. Follow the user's explicit choices and identify material
+   differences from the canonical definition. Ask which formula to use if
+   competing definitions have no documented default. Verify the source, table,
+   time column, grain and measure against the authorized schema, then use an
+   authorized query result to confirm the figure.
 2. **Query the source by NAME**, never by file path — the path breaks the day
    the source is a remote warehouse; the name does not. From the shell:
 

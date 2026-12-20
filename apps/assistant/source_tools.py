@@ -87,6 +87,10 @@ _PG_READS = {"describe_source", "query_source", "compare_source_periods"}
 _OTHER_READS = _REPORT_READS | (SOURCE_NAMES - _PG_READS)
 
 
+_REPORT_EXCLUSION = re.compile(
+    r"\b(?:without|ignore|avoid|do not use|don['’]t use|instead of) "
+    r"(?:the |a |any |existing |these )?(?:reports?|dashboards?)\b", re.I,
+)
 _REPORT_NOUN = re.compile(r"\b(?:reports?|dashboards?)\b", re.I)
 _NEW_REPORT = re.compile(
     r"\b(?:make|create|build|generate|draft|prepare|design|write|give me)\b"
@@ -170,6 +174,10 @@ def _private_edit_route(toolbox, text, refs, active_report):
     return None, False
 
 
+def excludes_reports(text):
+    return bool(_REPORT_EXCLUSION.search(text))
+
+
 def workspace_route(toolbox, message, refs, *, active_report=None):
     """Select the turn's data tools before prompt assembly; resume its saved choice."""
     if not available(toolbox):
@@ -190,9 +198,10 @@ def workspace_route(toolbox, message, refs, *, active_report=None):
         target, needs_target = _private_edit_route(toolbox, text, refs, active_report)
         state["_private_edit_work_id"] = target
         state["_private_edit_needs_target"] = needs_target
-        source_requested = re.search(
-            r"\b(?:from|using|use|query|check) (?:the |our |a )?(?:database|warehouse|data sources?|connected source)\b"
-            r"|\b(?:without|ignore|avoid|do not use|don't use|instead of) (?:the |a |any )?(?:reports?|dashboards?)\b", text, re.I)
+        source_requested = excludes_reports(text) or re.search(
+            r"\b(?:from|using|use|query|check) (?:the |our |a )?(?:database|warehouse|data sources?|connected source)\b",
+            text, re.I,
+        )
         report_ref = any(ref["kind"] == "report" or
                          ref["kind"] == "work" and ref.get("output_kind") == "report" for ref in refs)
         if source_requested:
@@ -213,6 +222,10 @@ def workspace_route(toolbox, message, refs, *, active_report=None):
     toolbox.active_report = active_report
     toolbox.private_edit_needs_target = state.get("_private_edit_needs_target", False)
     toolbox.workspace_source_first = not state.get("_workspace_report_turn", False)
+    if message is None:
+        message = next((entry.get("content") for entry in reversed(state.get("transcript", [])[-200:])
+                        if entry.get("role") == "user" and not entry.get("_internal")), "")
+    toolbox.workspace_question = message[:4096] if isinstance(message, str) else ""
 
 
 def _named_report(toolbox, text):

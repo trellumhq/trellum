@@ -9,9 +9,11 @@ from django.utils import timezone
 
 from apps.assistant import llm, source_continuations, source_queries
 from apps.assistant.chat_turn import prepare_turn
-from apps.assistant.models import AssistantSession, SourceQuery
+from apps.assistant.insights_models import AssistantTurnLog
+from apps.assistant.models import AssistantSession, LlmUsage, SourceQuery
 from apps.assistant.tests.test_answer_review import submission, submit_response
 from apps.assistant.tests.test_message_sse import frames
+from apps.assistant.tests.test_private_work import expire_query_result
 from apps.assistant.tests.test_provider_runtime import response, tool
 from apps.assistant.tests.test_source_access import source_context  # noqa: F401
 from apps.assistant.tests.test_source_queries import executor  # noqa: F401
@@ -69,7 +71,6 @@ def test_repeated_reads_finish_without_browser(source_context, executor, setting
             ids.add(pending["id"])
     assert not source_continuations.process_next()
     assert len(calls) == 4
-    from apps.assistant.insights_models import AssistantTurnLog
     resumed = AssistantTurnLog.objects.filter(session=session, trigger="source_resume")
     assert resumed.count() == 3
     assert len(set(resumed.values_list("request_id", flat=True))) == 3
@@ -183,10 +184,12 @@ def test_unknown_provider_outcome_does_not_replay(source_context, executor, logi
         prepare_turn(session, studio=studio, user=user, role="org_admin", is_admin=True, resume_id=pending["id"])
         # Simulate the runner disappearing just after the durable consume.
         AssistantSession.objects.filter(pk=session.pk).update(in_flight_until=timezone.now() - timedelta(seconds=1))
-        assert client.get(base).json()["continuation_interrupted"]
+        detail = client.get(base).json()
+        assert detail["continuation_interrupted"]
     else:
         assert source_continuations.process_next()
-        message = client.get(base).json()["source_continuation_error"]
+        detail = client.get(base).json()
+        message = detail["source_continuation_error"]
         assert message.endswith(source_continuations.UNCONFIRMED)
         assert "private provider detail" not in message and "synthetic.invalid" not in message
         if failure == "server":
@@ -195,10 +198,108 @@ def test_unknown_provider_outcome_does_not_replay(source_context, executor, logi
             assert message.startswith("The connection to the model failed after the data source step.")
         else:
             assert "incomplete or invalid reply" in message
+    assert detail["interrupted_source_query_id"] is None
     assert not source_continuations.process_next()
     late = client.post(base + "/message", {"resume_source_query": pending["id"]}, content_type="application/json")
     assert late.status_code == 409
     assert len(calls) == (1 if failure == "crash" else 2)
+
+
+@pytest.mark.parametrize("current", ["successful", "describe", "failed", "truncated", "expired", "revoked", "superseded"])
+def test_cut_off_explanation_exposes_only_the_current_authorized_sql_result(
+    source_context, executor, login, monkeypatch, current,
+):
+    from trellum.data.assistant_query import QueryExecutionError
+
+    studio, actor, session, grant = source_context
+    calls = []
+    partial = "Partial explanation from the provider"
+    malformed = "<tool_call><invalid-arguments/></tool_call>"
+    followup = "A separate question"
+    if current == "failed":
+        executor.execute_query.side_effect = [
+            executor.execute_query.return_value,
+            QueryExecutionError("The synthetic read failed.", confirmed=True, cancelled=False),
+        ]
+    elif current == "truncated":
+        complete = executor.execute_query.return_value
+        executor.execute_query.side_effect = [complete, {**complete, "truncated": True}]
+
+    def provider(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            yield source_call(grant, call_id="earlier")
+        elif len(calls) == 2:
+            name = "describe_source" if current == "describe" else "query_source"
+            yield source_call(grant, name=name, call_id="current")
+        elif len(calls) == 3:
+            yield {"type": "text_delta", "text": partial}
+            raise TransportError("protocol", malformed)
+        elif current == "superseded":
+            yield response([{"type": "text", "text": "A complete reply."}])
+
+    monkeypatch.setattr(llm, "_adapter", lambda name: provider)
+    client, base, earlier = begin(source_context, login)
+    assert source_queries.process_next(worker_id="test")
+    assert source_continuations.process_next()
+
+    before = client.get(base + "?status=1").json()
+    query_id = before["source_pending"]["id"]
+    assert query_id != earlier["id"]
+    assert source_queries.process_next(worker_id="test")
+    known_cost = LlmUsage.user_month_total(studio.org, actor)
+    assert known_cost > 0
+    assert source_continuations.process_next()
+    assert not source_continuations.process_next()
+    assert not source_queries.process_next(worker_id="test")
+    assert len(calls) == 3
+    assert SourceQuery.objects.filter(session=session).count() == 2
+    assert executor.execute_query.call_count == (1 if current == "describe" else 2)
+    assert LlmUsage.user_month_total(studio.org, actor) == known_cost
+
+    job = SourceQuery.objects.get(pk=query_id)
+    assert job.chat_resume_at is None
+    log = AssistantTurnLog.objects.get(session=session, request_id=f"source-resume:{query_id}")
+    assert log.outcome == AssistantTurnLog.ERROR and log.error_code == "cut_off"
+    session.refresh_from_db()
+    assert session.usage["cost_usd"] is None
+    assert not session.in_flight_until and not session.state.get("_source_pending")
+    assert [entry["content"] for entry in session.transcript if entry["role"] == "user"] == [QUESTION]
+    assert partial not in str(session.state) and malformed not in str(session.state)
+    evidence = [entry["provenance"] for entry in session.transcript
+                if (entry.get("provenance") or {}).get("kind") == "source_query"]
+    expected_ids = [earlier["id"]] + ([] if current in {"describe", "failed"} else [query_id])
+    assert [entry["query_id"] for entry in evidence] == expected_ids
+
+    late = client.post(base + "/message", {"resume_source_query": query_id}, content_type="application/json")
+    assert late.status_code == 409
+    assert len(calls) == 3
+    if current == "expired":
+        expire_query_result(job)
+    elif current == "revoked":
+        grant.users.clear()
+    elif current == "superseded":
+        reply = client.post(base + "/message", {"message": followup}, content_type="application/json")
+        assert any(kind == "done" for kind, _ in frames(reply))
+
+    detail = client.get(base)
+    poll = client.get(base + "?status=1")
+    if current == "revoked":
+        assert detail.status_code == poll.status_code == 403
+        assert query_id not in detail.content.decode()
+        return
+    assert detail.status_code == poll.status_code == 200
+    assert set(poll.json()) == set(before)
+    assert "interrupted_source_query_id" not in poll.json() and "transcript" not in poll.json()
+    data = detail.json()
+    if current != "superseded":
+        assert data["source_continuation_error"] == poll.json()["source_continuation_error"] == (
+            "The model reply was cut off after the data source step. "
+            "The explanation outcome is unconfirmed. It cannot be safely repeated."
+        )
+    assert data["interrupted_source_query_id"] == (query_id if current == "successful" else None)
+    if current == "successful":
+        assert data["transcript"] == session.visible_transcript
 
 
 def test_unconfirmed_describe_recovers_while_unconfirmed_query_still_discards(source_context, executor, settings, login, monkeypatch):

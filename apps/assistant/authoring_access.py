@@ -112,6 +112,15 @@ def authorize(pins, *, studio, actor, session, limit=MAX_PINS):
                 "id", "studio_id", "slug", "first_seen_at", "audience", "expires_at", "present_in_scan", "archived_in_scan",
                 "last_built_at", "data_expired_at"))
         by_id = {row.pk: row for row in rows}
+        source_ids = {int(key.split(":")[1]) for key in reports if key.startswith("report-source:")}
+        if source_ids:
+            from apps.reports.quarantine import QuarantineBusy, held_report_sources
+
+            try:
+                if held_report_sources(studio, (row.slug for row in rows if row.pk in source_ids)):
+                    raise PermissionDenied(ERROR)
+            except QuarantineBusy:
+                raise PermissionDenied(ERROR) from None
         for key, policy in reports.items():
             row = by_id.get(int(key.split(":")[1]))
             if (row is None or not (row.present_in_scan or row.archived_in_scan)

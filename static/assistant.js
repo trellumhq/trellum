@@ -1761,6 +1761,27 @@
         return banner;
     }
 
+    function sourceContinuationError(session) {
+        return session.interrupted_source_query_id
+            ? 'The data source query finished. The model explanation was interrupted and was not retried.'
+            : session.source_continuation_error;
+    }
+
+    function revealInterruptedQuery(queryId) {
+        if (!queryId) return;
+        var m = messages();
+        var card = Array.from(m.querySelectorAll('[data-source-query]')).find(function (node) {
+            return node.dataset.sourceQuery === queryId;
+        });
+        var header = card && card.querySelector('.assistant-source-disclosure[open] thead');
+        if (!header || !header.getClientRects().length) return;
+        var clipped = m.getBoundingClientRect().top - header.getBoundingClientRect().top;
+        if (clipped > 0) {
+            cancelScrollDown();
+            m.scrollTop -= Math.ceil(clipped) + 6;
+        }
+    }
+
     function appendCapacityBanner(text) {
         var banner = appendErrorBanner(text + ' '), manage = el('a', null, 'Manage my chats');
         manage.href = '/orgs/' + _ctx[1] + '/my-chats';
@@ -2367,6 +2388,9 @@
         return note;
     }
     var _lastTranscriptSig = '';
+    function transcriptSignature(session) {
+        return JSON.stringify([session.id, session.alert_title || '', session.interrupted_source_query_id, session.transcript || []]);
+    }
     var _inFlightTimer = null, _inFlightSid = null, _inFlightDelay = 2000;
     function stopInFlightPoll() {
         clearTimeout(_inFlightTimer);
@@ -2423,8 +2447,11 @@
                 if (serial !== _sessionSerial || controller.signal.aborted) return;
                 if (String(s.id) !== String(id) || (s.purpose && s.purpose !== purpose()) || (workspace && s.scope !== 'full') ||
                     (s.scope === 'report' && s.report !== _contextReport)) throw new Error('This conversation is unavailable in this context.');
-                var sig = JSON.stringify([s.id, s.alert_title || '', s.transcript || []]);
+                var sig = transcriptSignature(s);
                 var unchanged = silent && sig === _lastTranscriptSig && messages().children.length > 0;
+                if (scroll && s.interrupted_source_query_id) {
+                    scroll = { top: m.scrollTop, atBottom: isNearBottom(m) };
+                }
                 _inFlightDelay = 2000;
                 sessionId = s.id;
                 sessionScope = s.scope;
@@ -2440,7 +2467,7 @@
                     if (window.TrellumAssistantCharts) window.TrellumAssistantCharts.destroyIn(messages());
                     messages().innerHTML = '';
                     setAbout(s.alert_title);
-                    if ((s.transcript || []).length) renderTranscript(s.transcript);
+                    if ((s.transcript || []).length) renderTranscript(s.transcript, s.interrupted_source_query_id);
                     else appendEmptyHint(s.alert_title ? 'This conversation starts from the alert above — ask about it.' : null);
                     renderPins();
                     syncReplyButtons();
@@ -2499,7 +2526,7 @@
                     var sysStatus = byId('assistantSystemStatus');
                     var hasErrorBanner = !!(sysStatus && !sysStatus.hidden && sysStatus.querySelector('.assistant-error-banner'));
                     if (!activeInFlight && s.source_continuation_error && !hasErrorBanner) {
-                        appendErrorBanner(s.source_continuation_error);
+                        appendErrorBanner(sourceContinuationError(s));
                         hasErrorBanner = true;
                     }
                     var incomplete = (!activeInFlight && !bgErrorShown && !hasErrorBanner)
@@ -2517,6 +2544,7 @@
                         messages().scrollTop = scroll.top;
                     } else if (!_clarifyState) {
                         scrollDown(true);
+                        revealInterruptedQuery(s.interrupted_source_query_id);
                     }
                 }
                 return s;
@@ -3063,7 +3091,7 @@
         msgEl.appendChild(bar);
     }
 
-    function renderTranscript(transcript) {
+    function renderTranscript(transcript, interruptedQueryId) {
         if (!transcript.length) return;
         closeAssistant();
         clearPrivateReads();
@@ -3123,7 +3151,10 @@
                 if (entry.provenance) {
                     pending.push(entry.provenance);
                     if (entry.provenance.kind === 'source_query') {
-                        renderSourceEvidence(entry.provenance, { historical: true });
+                        renderSourceEvidence(entry.provenance, {
+                            historical: true,
+                            expanded: entry.provenance.query_id === interruptedQueryId
+                        });
                     }
                 } else if (entry.name && !entry._internal && String(entry.result || '').indexOf('Deferred:') !== 0) {
                     appendTool(entry.name, entry.tool_use_id, { historical: true, done: true, isError: !!entry.is_error });
@@ -4073,13 +4104,15 @@
             if (render && !hasTranscript) {
                 return read(sessionUrl).then(function (full) { return observe(full, true); });
             }
+            var revealId = render && s.interrupted_source_query_id;
+            var savedScrollTop = revealId && !isNearBottom() ? messages().scrollTop : null;
             clearSource();
             if (render) {
-                messages().innerHTML = ''; renderTranscript(s.transcript || []);
+                messages().innerHTML = ''; renderTranscript(s.transcript || [], s.interrupted_source_query_id);
             }
             renderPins();
             syncReplyButtons();
-            if (s.source_continuation_error) appendErrorBanner(s.source_continuation_error);
+            if (s.source_continuation_error) appendErrorBanner(sourceContinuationError(s));
             else if (pending.server_owned && s.continuation_interrupted && !s.source_pending && !s.private_run_pending && !s.private_continuation) {
                 appendIncompleteTurnNotice({ interrupted: true });
             }
@@ -4090,6 +4123,15 @@
                 sourceStatus('Preparing your answer…'); pollSourceSoon();
             }
             if (!_source && workspaceUI && workspaceUI.onTurnEnd) workspaceUI.onTurnEnd(pending.session, {});
+            if (revealId) {
+                _lastTranscriptSig = transcriptSignature(s);
+                if (savedScrollTop !== null) {
+                    cancelScrollDown();
+                    messages().scrollTop = savedScrollTop;
+                } else {
+                    revealInterruptedQuery(revealId);
+                }
+            }
         }
         read(sessionUrl + (statusOnly ? '?status=1' : ''))
             .then(function (s) { return observe(s, !statusOnly); })
@@ -4179,6 +4221,7 @@
             card.appendChild(el('p', 'assistant-source-meta', ((pv.executed_at || pv.generated_at) ? fmtWhen(pv.executed_at || pv.generated_at) + ' · ' : '') + rowMeta));
         } else {
             var disclosure = el('details', 'assistant-source-disclosure');
+            disclosure.open = !!opts.expanded;
             var topSummary = el('summary', 'assistant-source-summary');
             topSummary.appendChild(el('strong', '', 'Exploratory query'));
             var summaryBits = [];
@@ -4252,6 +4295,11 @@
             updateGroupSummary(group);
         } else {
             container.appendChild(card);
+        }
+        if (opts.expanded) {
+            var group = card.closest('.assistant-source-group');
+            if (group) group.open = true;
+            work.open = true;
         }
         updateWorkSummary(work, !opts.historical);
         if (stick) scrollDown(true);

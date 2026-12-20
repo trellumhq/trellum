@@ -1,5 +1,16 @@
 # Framework Compatibility Policy
 
+## Unreleased: report calculation evidence in workspace Chat
+
+The portal can read relevant static SQL assignments in `queries.py`, simple
+arithmetic assignments in `generator.py` and declared `data_sources` in a
+matching `report.yaml`. Both workspace runtimes receive the same bounded
+excerpts with source locations when the user has full studio access and the
+organization shares report source. The existing report layout is sufficient.
+The lookup skips dynamically constructed SQL and never invokes report
+functions. The standalone build and query APIs are independent of this portal
+lookup.
+
 ## Unreleased: Vertica catalog search
 
 `trellum.data.assistant_sql.executor_for("vertica").describe_source(conn_info,
@@ -493,7 +504,7 @@ is internal and may change in a patch release without warning.
 | `trellum.runner.local_annotation_events(config)` | A report's `annotations.events` from its `report.yaml` config, normalised the way a build merges them into `_events` |
 | `trellum.data.datasource_config` | `data-sources/config.yaml` read/write helpers |
 | `trellum.metrics.load_metrics` | The project's `metrics.yaml` as `{name: Metric}` — the business-metric registry a host may present or index. `{}` when the file is absent |
-| `trellum.metrics.parse_metrics_document` | Parse an already decoded registry document without file I/O, imports of providers or SQL execution. Raises `ValueError` for non-JSON values, cycles or bounds (64 KiB serialized, 5000 nodes, depth 12, 200 metrics); returns `MetricsLoadResult` with structural `problems`. Callers must bound decoding before calling. |
+| `trellum.metrics.parse_metrics_document` | Parse an already decoded registry document without file I/O, imports of providers or SQL execution. Raises `ValueError` for non-JSON values, cycles or bounds (64 KiB serialized, 5000 nodes, depth 12, 200 metrics); returns `MetricsLoadResult` with structural `problems`. Callers must bound decoding before calling. Hosts can resolve a metric’s `dataset` against `MetricsLoadResult.datasets` to find its declared source, table and time column. Check grants separately before using a mapping. |
 | `trellum.metric_execution` | Optional pure canonical execution: `make_binding`, `publish_bindings`, `execute_metric`, `MetricUnavailable`; explicit build contracts and bounded complete daily inputs, as described below. |
 | Optional execution metadata | `data.json._metric_execution` maps metric IDs to explicit versioned execution fingerprints, semantics, coverage and column mappings. `_meta.json.metric_execution_build` pins the successful build ID; absence never implies canonical eligibility. |
 | `trellum.project.get_project_root()` | Project root resolution |

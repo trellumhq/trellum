@@ -11,9 +11,14 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 - Optional `ask_clarification` Chat tool so the model can attach interactive clarification choice cards (1–4 questions with up to 4 clickable options, including natural numbers, dates, percentages, and currencies) and a studio `"Choose a report"` picker above the chat composer without `submit_answer` gates or lexical option bans.
 
+### Changed
+
+- Workspace Chat checks permitted repository notes and matching metric definitions before choosing a data source in either runtime. It includes authorized warehouse mappings and bounded calculation excerpts from related reports, with source paths and line numbers. Note search now supports case-insensitive text and keyword matching.
+
 ### Fixed
 
 - Adjusted mobile `#assistantClarify` max-height in AI Workspace Chat (`static/assistant-workspace.css`) so 44px touch-target choice cards and step navigation remain unclipped above the composer on phone viewports.
+- Workspace Chat opens the authorized SQL evidence after an interrupted model explanation when the completed query result is still available. Chat reports the interruption and preserves the original rows.
 
 ## [0.16.1] — 2026-12-15
 

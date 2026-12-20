@@ -184,10 +184,13 @@ def test_excluded_files_and_traversal(source, studio_tree, org_admin, assistant_
 def test_durable_budget_and_inherited_source_pin(source, studio_tree, org_admin, assistant_config):
     from apps.assistant.models import AssistantSession
     from apps.assistant.authoring_access import inherited
+    from apps.assistant.repository_context import relevant_notes
     session = AssistantSession.objects.create(studio=studio_tree, org=studio_tree.org, user=org_admin,
         scope='full', purpose='workspace')
     box = AssistantToolbox(studio_tree, actor=org_admin, role='org_admin', session=session)
-    found = result(box)
+    raw = relevant_notes(box, 'warehouse grain')
+    found = json.loads(raw)
+    assert session.authoring_context['repository_bytes'] == len(raw.encode())
     pins = inherited(box)
     assert [p['id'] for p in pins] == ['studio-source']
     assert not session.authoring_context.get('blocked')
@@ -355,3 +358,49 @@ def test_git_tree_type_depth_and_count_refused_before_blob_reads(monkeypatch, st
     with pytest.raises(ValueError):
         materialize_git(sync, 'b' * 40)
     assert calls == ['ls-tree']
+
+
+def test_relevant_notes_rank_and_cite_current_lines(source, studio_tree, org_admin, assistant_config):
+    from apps.assistant.repository_context import relevant_notes
+
+    (source / 'context/README.md').write_text('# Sources\nANALYSIS: net_revenue excludes refunds.\nUnrelated details.\n')
+    (source / 'context/net-revenue.md').write_text('# Reporting convention\n')
+    notes.materialize(source, studio_tree.project_root, owner='import')
+    box = AssistantToolbox(studio_tree, actor=org_admin)
+    raw = relevant_notes(box, 'How does net-revenue handle refunds?')
+    assert box._repository_context_bytes == len(raw.encode())
+    found = json.loads(raw)
+    assert found['snippets'] == [
+        {'path': 'context/README.md', 'line': 2, 'snippet': 'ANALYSIS: net_revenue excludes refunds.'},
+        {'path': 'context/net-revenue.md', 'line': 1, 'snippet': '# Reporting convention'},
+    ]
+    match = found['snippets'][0]
+    read = result(box, 'read_context', path=match['path'], snapshot=found['snapshot'], start_line=match['line'])
+    assert read['content'].startswith(match['snippet'])
+    assert result(box, query='NET_REVENUE')['files'][0]['line'] == 2
+    assert result(box, query='NET-REVENUE')['files'] == []
+    assert [f['path'] for f in result(box, mode='keyword', query='NET-REVENUE')['files']] == [
+        'context/README.md', 'context/net-revenue.md',
+    ]
+
+
+def test_relevant_notes_empty_for_unavailable_or_irrelevant_context(
+        source, studio_tree, org_admin, assistant_config, monkeypatch):
+    from apps.assistant import repository_context as context_tools
+
+    (source / 'context/unrelated.md').write_text('How are they and what can you show?\n')
+    notes.materialize(source, studio_tree.project_root, owner='import')
+    box = AssistantToolbox(studio_tree, actor=org_admin)
+    assert context_tools.relevant_notes(box, 'What can you tell me about the projects?') == ''
+    assert context_tools.relevant_notes(box, 'How are they and what can you show?') == ''
+    assert not getattr(box, '_repository_context_bytes', 0)
+    monkeypatch.setattr(context_tools, 'MAX_DISCLOSURE_BYTES', 0)
+    assert context_tools.relevant_notes(box, 'warehouse grain') == ''
+    assistant_config.share_report_source = False
+    assistant_config.save()
+
+    def unexpected_load(*args):
+        pytest.fail('Loaded notes without source sharing.')
+
+    monkeypatch.setattr(context_tools, 'load', unexpected_load)
+    assert context_tools.relevant_notes(box, 'warehouse grain') == ''

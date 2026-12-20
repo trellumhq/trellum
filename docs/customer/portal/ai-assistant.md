@@ -147,6 +147,11 @@ The portal rechecks the source grant and the saved query result before
 showing the table. If you also ask for a briefing, a recommendation or an
 explanation, Chat keeps the rows as evidence for the written answer.
 
+If a model reply is interrupted just after the worker finishes a SQL query,
+workspace Chat opens the completed query's evidence table when the entire
+result is still available and you have access. Chat flags the interrupted
+explanation and keeps the original query rows available for inspection.
+
 For an unfiltered sum from one PostgreSQL table, Chat can compare two
 adjacent periods of the same length. The result gives both date ranges,
 totals and the difference. Percentage change is shown when the earlier
@@ -374,10 +379,12 @@ When someone asks a question, the assistant sends the model provider:
 - the conversation so far;
 - the results of whatever it looked up to answer — typically an aggregated
   table of a few dozen rows, not a raw export;
-- when **Let the assistant read report source** is on (the default), a
-  report's own source files (`report.yaml`, `queries.py`) if it chooses to
-  read one to explain how a metric is computed. Turn it off and the
-  assistant is told those files are unavailable.
+- when **Let the assistant read report source** is on (the default), relevant
+  calculation excerpts from reports the person can access in workspace Chat.
+  These excerpts can include SQL and its filters from `queries.py`, simple
+  arithmetic from `generator.py`, and `report.yaml` data source names. The
+  assistant can also read permitted report source on demand. Turn off source
+  sharing to prevent these automatic and on-demand disclosures.
 
 Project-wide conversations can also read bounded metric definitions from
 `metrics.yaml`, including canonical SQL, when report source sharing is enabled.
@@ -443,7 +450,7 @@ your-analytics-repo/
     └── cart-funnel/
 ```
 
-### Shared repository notes on demand
+### Repository definitions in workspace Chat
 
 Use `context/` as the shared knowledge directory for local analysts and portal
 Chat: `context/README.md`, `context/warehouse.md` and `context/metrics.md` are
@@ -452,10 +459,67 @@ into one atomically replaced, content-identified snapshot. Notes beside a custom
 reports directory belong in its parent's `context/` directory. They are never
 executed or copied into a report build sandbox.
 
-Chat automatically receives the report catalog, a bounded metric summary and
-legacy root `assistant.md`. It receives only a pointer to the shared-note tools,
-not all note contents. `find_context` lists note paths or searches a literal
-substring; `read_context` reads a line range using the discovery snapshot identity.
+For general source questions, both workspace runtimes look for matching
+definitions before the model chooses a table. With full studio access and
+source sharing, Chat matches words in metric IDs and labels without regard to
+case. It prefers a longer phrase such as “gross revenue” over the shorter
+“revenue” inside it. Partial matches are suggestions. Document the default
+measure in the registry and notes so the assistant can distinguish an everyday
+question from a request for a specific variant.
+
+For example, this project's default revenue excludes refunds.
+
+```yaml
+version: 1
+datasets:
+  finance:
+    source: warehouse
+    table: mart.daily_kpi
+    time: {column: business_day, grain: day}
+metrics:
+  - {name: revenue, label: Revenue, description: Net of refunds, dataset: finance, agg: sum, column: bookings_net}
+  - {name: gross_revenue, label: Gross revenue, dataset: finance, agg: sum, column: bookings_gross}
+```
+
+Chat includes up to four matching definitions. A SQL mapping requires a
+unique authorized connection with the declared name. Chat uses the metric's
+business timezone when declared in its execution metadata. Include the
+business day boundary, update schedule and any exceptions in the notes.
+For a daily metric with a declared timezone, the calendar context identifies
+the current business day as in progress. A closed calendar day can still have
+incomplete warehouse data. Document the source or pipeline signal that confirms
+completeness. Chat is instructed to label current-day totals as so far and only
+compare them with like-for-like elapsed periods supported by the source.
+Document the unit and currency where applicable. When the currency is unspecified,
+Chat is instructed to give the amount without a currency symbol or code. The assistant checks the
+schema and uses existing read-only tools for figures. With source sharing enabled,
+`read_doc` on `metrics.yaml` can also return mappings for authorized SQL sources.
+The mapping grants no access and never runs Python providers or registry SQL.
+Only explicitly bound report outputs support approved report calculations.
+
+The workspace searches the current notes, including the index, for question
+terms and can include up to six matching excerpts (4 KiB total). Both Chat
+runtimes can also check up to 25 permitted reports and include evidence from up
+to four of them (8 KiB total). A question about revenue can find its calculation
+in a report called Daily KPI. Chat receives matching static SQL with its filters,
+simple arithmetic assignments and declared source names with file and line
+references. The lookup reads manifests up to 16 KiB and Python files up to
+32 KiB each. It includes a complete SQL statement or arithmetic expression up to
+1,600 bytes and skips larger expressions and dynamically constructed SQL. It can
+still suggest a title and source paths when the report files are missing. Chat
+skips this lookup when you attach context or ask it to skip reports.
+Conversations scoped to a report keep their existing scope.
+
+Chat is instructed to cite any report formula it uses and follow a matched
+registry definition unless you explicitly choose another formula. If report
+definitions conflict and the registry or your request leaves the choice open,
+the instructions tell it to ask which definition to use. They also tell it to
+check the source schema and query authorized data to confirm the figure. Reading
+a calculation does not run report code or give Chat access to its data sources.
+
+`find_context` lists note paths or searches a case-insensitive literal
+substring. Set `mode` to `keyword` to match words in filenames and content.
+`read_context` reads a line range using the discovery snapshot identity.
 Results cite the path, line range (or search line), SHA-256 content hash and Git
 revision, or a content-derived import revision. A changed snapshot requires fresh
 discovery. No discovery cache survives a call. Repository text is evidence,
@@ -484,7 +548,7 @@ entries (including excluded entries); Git tree output is capped at 128 KiB and
 each Git read has a 30-second deadline (60 seconds for the complete collection). Tool results are at most 8 KiB. Discovery
 returns at most 20 files per page, one search snippet per matching file; ranges
 contain at most 80 lines. A single line exceeding the response limit must be
-split in the source note. Returned bytes, including repeated metadata, count
+split in the source note. Returned note bytes, including automatic excerpts and repeated metadata, count
 toward a conservative **64 KiB per conversation** disclosure budget, which
 survives durable continuations. Stateless MCP requests have an 8 KiB response
 limit; their external conversation lifetime is not tracked by the portal. Start
@@ -633,7 +697,7 @@ routing and fallbacks.
 | Credentials | Encrypted and write-only. Blank fields keep stored credentials only while provider, resolved endpoint, authentication mode and cloud identity are unchanged. Changing that identity requires replacement credentials. |
 | Model | Anthropic defaults to `claude-sonnet-4-6`; OpenAI defaults to `gpt-4o`. Other providers require an explicit model ID. Azure requires a deployment name. |
 | Discover models | Optional catalog lookup using the saved connection. Manual entry always works. Azure catalog names are not deployment discovery. |
-| Let the assistant read report source | On by default. Off prevents reading `report.yaml` and `queries.py`; the assistant can still read built output. |
+| Let the assistant read report source | On by default. Off prevents automatic calculation excerpts and on-demand reads of report source files. The assistant can still read permitted built output. |
 | Let the assistant propose actions | Off by default. Each proposed action waits for a person to approve it. |
 | Monthly / per-user budget | Spend caps per calendar month. Blank means no cap. |
 | Custom endpoint URL | Under *Advanced*. Required for LiteLLM, custom endpoints and Azure; optional for direct APIs. Bedrock and Vertex use native cloud endpoints. |

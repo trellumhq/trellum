@@ -572,6 +572,7 @@ def session_detail(request, org_slug, studio_slug, session_id):  # noqa: ARG001
         except DatabaseError:
             return JsonResponse({"error": "The conversation could not be deleted. It is still saved."}, status=503)
         return JsonResponse({"ok": True})
+    from apps.assistant.source_continuations import interrupted_query_id
     from apps.assistant.source_tools import check_history
     from apps.assistant.source_views import hydrate_source_access_cards
     try:
@@ -580,6 +581,9 @@ def session_detail(request, org_slug, studio_slug, session_id):  # noqa: ARG001
         return JsonResponse({"error": "Source access changed. Start a new conversation with your current permissions."}, status=403)
     full = session.to_full()
     full["source_continuation"] = _source_continuation(session, request.studio, full["in_flight"])
+    full["interrupted_source_query_id"] = interrupted_query_id(
+        session, actor=request.user, studio=request.studio, in_flight=full["in_flight"],
+    )
     hydrate_source_access_cards(request.studio, request.user, full["transcript"])
     response = JsonResponse(full)
     response["Cache-Control"] = "no-store"
