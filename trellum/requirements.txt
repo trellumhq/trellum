@@ -5,8 +5,9 @@
 
 # Core dependencies
 pandas>=3.1.2
-# NumPy 2.5+ requires Python 3.12; keep the Python 3.11 install path.
-numpy>=2.5.5
+# NumPy 2.5+ requires Python 3.12.
+numpy>=2.0.2; python_version < "3.12"
+numpy>=2.5.5; python_version >= "3.12"
 vertica-python>=1.4.0
 openpyxl>=3.1.5
 python-dotenv>=1.2.4
@@ -25,8 +26,8 @@ requests>=2.34.2
 Pillow>=13.0.0
 
 # Cross-platform OS locks for private local credential updates.
-portalocker>=4.5.0,<5
+portalocker>=3.2.0,<4
 
 # Pinned AST contract for restricted PostgreSQL assistant queries.
-# fakesnow 0.12.1 also requires the 30.22.x series.
+# Keep in sync with the SQLGlot series required by fakesnow.
 sqlglot==30.41.0

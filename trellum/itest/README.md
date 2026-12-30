@@ -36,15 +36,13 @@ python -m venv .venv-itest
 pip install -r itest/requirements-itest.txt
 ```
 
-Use this separate environment for the harness. The fakesnow emulator still
-requires Connector 4's removed `snowflake.connector.converter` module; it cannot
-run with the product's Connector 5.1 dependency or `constraints.txt`. Shared
-drivers come from `requirements-drivers-common.txt`. The installed-connector
-checks in `testing/test_snowflake_compat.py` run in the product environment and
-validate Connector 5.1 separately; fakesnow does not validate that connector.
+Use this separate environment for the harness. Fakesnow supports Snowflake
+Connector 4 and 5. Shared drivers come from `requirements-drivers-common.txt`.
+The installed-connector checks in `testing/test_snowflake_compat.py` exercise
+Connector 5 in the product environment.
 
-The harness pins fakesnow 0.12.1, whose SQLGlot requirement is `~=30.22.0`.
-Core requirements and wheel metadata both pin SQLGlot to `30.22.0` so the
+The harness pins fakesnow 0.15.0, whose SQLGlot requirement is `~=30.41.0`.
+Core requirements and wheel metadata both pin SQLGlot to `30.41.0` so the
 restricted PostgreSQL validator uses the same parser version in every
 environment. When updating either pin, resolve this harness too and run
 `testing/test_assistant_query.py` and the disposable PostgreSQL security tests
