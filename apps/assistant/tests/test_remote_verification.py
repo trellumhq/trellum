@@ -129,7 +129,7 @@ def test_success_new_snapshot_and_legacy_consent_unchanged(prepared, transport):
 
 def test_encrypted_minimal_records_no_credentials_or_source_values(prepared):
     ctx, repo, _w, _r = prepared
-    StudioRepo.objects.filter(pk=repo.pk).update(auth_method='https_token', token='private-synthetic-token')
+    ready_repo(ctx['studio'], auth_method='https_token', token='private-synthetic-token')
     row = admit(prepared)
     def process(request, *, alive):
         assert request['token'] == 'private-synthetic-token' and alive()
@@ -206,6 +206,7 @@ def test_admission_idempotency_quota_ttl_and_unsupported(prepared):
     StudioRepo.objects.filter(pk=repo.pk).update(branch='other')
     with pytest.raises(work.WorkError):
         admit(prepared)
+    ready_repo(ctx['studio'], branch='other')
     with patch.object(verify, 'MAX_CHAT', 1), pytest.raises(work.WorkLimitReached):
         admit(prepared, 'another')
     RemoteVerification.objects.filter(pk=first.pk).update(accepted_until=timezone.now() - timedelta(seconds=1))
@@ -213,7 +214,7 @@ def test_admission_idempotency_quota_ttl_and_unsupported(prepared):
     assert verify.run_once(first, **ctx) is None
     first.refresh_from_db()
     assert first.state == 'failure'
-    StudioRepo.objects.filter(pk=repo.pk).update(repo_url='https://enterprise.invalid/owner/repository')
+    ready_repo(ctx['studio'], repo_url='https://enterprise.invalid/owner/repository')
     unsupported = admit(prepared, 'unsupported')
     assert unsupported.state == 'unsupported'
     with patch.object(remote_verify_process, 'run') as process:

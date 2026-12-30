@@ -455,12 +455,13 @@ def build_system_prompt(toolbox, now=None) -> list:
             "Use list_private_work if helpful to identify the saved drafts and ask the user which report "
             "draft to edit or select before making the change.\n"
         )
+    from .actions import rank
     from .authoring_tools import COPY_GUIDANCE, COPY_REPORT, PRIVATE_WRITES, RATE_GUIDANCE
     from . import private_runtime
     available_tools = {s["name"] for s in toolbox.schemas}
     private_writes = bool(available_tools & PRIVATE_WRITES)
     if toolbox.actor is not None and getattr(toolbox.session, "purpose", None) == "workspace":
-        if roles.at_least(toolbox.role, roles.DEVELOPER) and not toolbox.repository_ready_for_tools:
+        if rank(toolbox.role) >= rank(roles.DEVELOPER) and not toolbox.repository_ready_for_tools:
             header += (
                 "\nDrafting, keeping or publishing saved reports or analyses requires a ready studio "
                 "repository. If the user requests one of these actions, explain the requirement and "
@@ -796,7 +797,7 @@ def build_system_prompt(toolbox, now=None) -> list:
     if (
         toolbox.actor is not None
         and getattr(toolbox.session, "purpose", None) == "workspace"
-        and roles.at_least(toolbox.role, roles.DEVELOPER)
+        and rank(toolbox.role) >= rank(roles.DEVELOPER)
         and not toolbox.repository_ready_for_tools
     ):
         session += (

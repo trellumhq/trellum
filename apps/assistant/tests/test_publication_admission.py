@@ -53,8 +53,8 @@ pytestmark = pytest.mark.django_db(transaction=True)
 @pytest.fixture
 def native(ctx, backend, fast_renderer):
     backend[1].output = export_preview(synthetic_context())
-    source, revision, candidate = executed(ctx, backend)
     repo = ready_repo(studio=ctx['studio'], repo_url='https://github.com/owner/repository.git', branch='main', auth_method='none')
+    source, revision, candidate = executed(ctx, backend)
     preparation = private_preview.admit(candidate, idempotency_key='native', **ctx)
     assert private_preview.run_once()
     preparation.refresh_from_db()
@@ -277,8 +277,8 @@ def test_snapshot_assisted_validation_stays_private(source_context, backend, ass
     ctx = {'studio': studio, 'actor': actor, 'session': session}
     query = succeeded_query(ctx, grant)
     backend[1].output = export_preview(synthetic_context())
-    source, revision, candidate = executed(ctx, backend, queries=[query.pk])
     repo = ready_repo(studio=studio, repo_url='https://github.com/owner/repository.git', auth_method='none')
+    source, revision, candidate = executed(ctx, backend, queries=[query.pk])
     prep = private_preview.admit(candidate, idempotency_key='assisted', **ctx)
     private_preview.run_once()
     native = ctx, source, revision, candidate, repo, prep
@@ -628,8 +628,8 @@ def test_review_erasure_preserves_finished_private_preview_after_source_revocati
     ctx = {'studio': studio, 'actor': actor, 'session': session}
     query = succeeded_query(ctx, grant)
     backend[1].output = export_preview(synthetic_context())
-    source, revision, candidate = executed(ctx, backend, queries=[query.pk])
     ready_repo(studio=studio, repo_url='https://github.com/owner/repository.git', auth_method='none')
+    source, revision, candidate = executed(ctx, backend, queries=[query.pk])
     operation = review_preparation.admit(source, revision, audience='private', identity=uuid.uuid4(), **ctx)
     preview_id = operation.request['preview_preparation']
     assert private_preview.run_once()

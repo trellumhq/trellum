@@ -7,6 +7,7 @@ from django.utils import timezone
 
 from apps.assistant import actions, context_refs, work
 from apps.assistant.models import AssistantSession, ProposedAction
+from apps.assistant.tests.repository_fixtures import ready_repo
 from apps.assistant.tests.test_source_access import source_context  # noqa: F401
 from apps.assistant.tools import AssistantToolbox
 from apps.core import roles
@@ -114,6 +115,7 @@ def test_dispatch_boundaries_and_stale_session(login, org_admin, prefix, studio_
 
 
 def test_legacy_work_preserved_but_cannot_acquire_authoring(login, viewer, org, studio_tree, prefix):
+    ready_repo(studio_tree)
     session = create(login(viewer), prefix, 'workspace')
     ctx = dict(studio=studio_tree, actor=viewer, session=session)
     item, revision = work.create_work(files=[{'path': 'analysis.py', 'content': 'x=1'}], **ctx)
@@ -197,6 +199,7 @@ def test_sources_need_grants_and_revalidate_policy(source_context, login):
 
 
 def test_work_this_chat_only_and_analysis_metadata(login, viewer, prefix, studio_tree):
+    ready_repo(studio_tree)
     client = login(viewer)
     session = create(client, prefix, 'workspace')
     other = create(client, prefix, 'workspace')
@@ -218,6 +221,7 @@ def test_append_private_source_advances_attached_work_ref_in_same_turn(
     login, org_admin, prefix, studio_tree, assistant_config, monkeypatch,
 ):
     from apps.assistant import authoring_access, private_runtime, turns
+    ready_repo(studio_tree)
     monkeypatch.setattr(private_runtime, 'get_runtime', lambda: object())
     type(assistant_config).objects.filter(pk=assistant_config.pk).update(actions_enabled=True)
     session = create(login(org_admin), prefix, 'workspace')
@@ -279,6 +283,7 @@ def test_picker_bounds_and_no_paged_dropdown(login, viewer, prefix, studio_tree,
 
 def test_workspace_private_dispatch_remains_operational(login, org_admin, prefix, studio_tree, assistant_config, monkeypatch):
     from apps.assistant import authoring_access, private_runtime, turns
+    ready_repo(studio_tree)
     monkeypatch.setattr(private_runtime, 'get_runtime', lambda: object())
     session = create(login(org_admin), prefix, 'workspace')
     type(assistant_config).objects.filter(pk=assistant_config.pk).update(actions_enabled=True)

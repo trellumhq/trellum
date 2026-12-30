@@ -140,6 +140,9 @@ def test_real_tools_enforce_scope_and_current_authorization(seeded, monkeypatch,
     cfg.actions_enabled = True
     cfg.save()
     user = User.objects.get(email='dev-developer-demo-demo@dev.local')
+    if purpose == 'workspace':
+        from apps.assistant.tests.repository_fixtures import ready_repo
+        ready_repo(seeded)
     from apps.reports.models import Report
     report = Report.objects.get(studio=seeded) if purpose == 'report_qa' else None
     session = AssistantSession.objects.create(studio=seeded, org=seeded.org, user=user,

@@ -184,7 +184,7 @@ class TestReportCap:
 
         sync = gitsync.StudioGitSync(repo)
         revision = "a" * 40
-        pending = {"from": None, "to": revision, "initial": True, "reports": {}, "root_files": []}
+        pending = {"from": None, "to": revision, "initial": True, "initialization_state": "legacy", "reports": {}, "root_files": []}
         monkeypatch.setattr(sync, "fetch", lambda: pending)
         monkeypatch.setattr(sync, "_run_git", lambda *args, **kwargs: (0, "", ""))
         context_reads = []

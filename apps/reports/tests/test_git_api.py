@@ -107,7 +107,7 @@ class TestRepoSettingsPage:
         resp = c.post(
             url,
             {
-                "repo_url": "https://github.com/demo/new.git",
+                "repo_url": repo.repo_url,
                 "branch": "main",
                 "path": "reports",
                 "auth_method": "https_token",
@@ -119,7 +119,8 @@ class TestRepoSettingsPage:
         )
         assert resp.status_code == 302
         repo.refresh_from_db()
-        assert repo.repo_url == "https://github.com/demo/new.git"
+        assert repo.repo_url == "https://github.com/demo/reports.git"
+        assert repo.sync_interval_minutes == 10
         assert repo.webhook_secret == "hook-secret"  # preserved
         assert repo.sync_requested is True  # saving schedules a sync
         assert repo.sync_reason == "manual"

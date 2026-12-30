@@ -230,10 +230,11 @@ def grouped(native, make_group, settings, monkeypatch):
     original = reviews.create_review
     def create_group_review(*args, **kwargs):
         return original(*args, **(kwargs | {'audience': audience(grant)}))
+    from types import SimpleNamespace
     # Supply selected groups as the real review input before the existing
     # publisher fixture admits its one permanent destination receipt.
     with patch.object(reviews, 'create_review', side_effect=create_group_review):
-        prepared = ready.__wrapped__(native, monkeypatch)
+        prepared = ready.__wrapped__(native, monkeypatch, SimpleNamespace(param=False))
     return prepared, group, grant
 
 

@@ -20,6 +20,8 @@ def test_selected_old_chat_renewed_before_cleanup_mutation(studio, org_admin, mo
     session = AssistantSession.objects.create(studio=studio, org=studio.org, user=org_admin, purpose='workspace')
     if kept:
         from apps.assistant import work
+        from apps.assistant.tests.repository_fixtures import ready_repo
+        ready_repo(studio)
         context = dict(studio=studio, actor=org_admin, session=session)
         item, revision = work.create_work(files=[{'path': 'analysis.py', 'content': '# synthetic'}], **context)
         work.keep_revision(item, revision, **context)
@@ -52,6 +54,8 @@ def test_selected_old_chat_renewed_before_cleanup_mutation(studio, org_admin, mo
 
 @pytest.fixture
 def ctx(studio, org_admin):
+    from apps.assistant.tests.repository_fixtures import ready_repo
+    ready_repo(studio)
     session = AssistantSession.objects.create(studio=studio, org=studio.org, user=org_admin, purpose='workspace')
     return dict(studio=studio, actor=org_admin, session=session)
 
@@ -100,6 +104,8 @@ def test_terminal_source_partial_results_are_cleared_and_accounted(source_contex
     from apps.assistant.storage_models import ChatStorageLedger, ChatStorageRecord
 
     studio, actor, session, grant = source_context
+    from apps.assistant.tests.repository_fixtures import ready_repo
+    ready_repo(studio)
     context = dict(studio=studio, actor=actor, session=session)
     item, revision = make_work(context)
     work.keep_revision(item, revision, **context)
@@ -578,6 +584,8 @@ def test_expired_inherited_query_recipe_does_not_block_new_work(source_context):
     from apps.assistant.tests.test_private_work import expire_query_result
 
     studio, actor, session, grant = source_context
+    from apps.assistant.tests.repository_fixtures import ready_repo
+    ready_repo(studio)
     session.purpose = 'workspace'
     session.save(update_fields=['purpose'])
     fp = policy_fingerprint(grant)

@@ -181,8 +181,10 @@ def test_report_evidence_preserves_float_precision(built, studio_tree, viewer): 
 
 def test_system_prompt_requires_written_chat_reply_for_private_work(studio_tree, org_admin, assistant_config, monkeypatch):
     from apps.assistant.system_prompt import build_system_prompt
+    from apps.assistant.tests.repository_fixtures import ready_repo
     from apps.orgs.models import OrgAssistantConfig
 
+    ready_repo(studio_tree)
     OrgAssistantConfig.objects.filter(pk=assistant_config.pk).update(actions_enabled=True)
     session = AssistantSession.objects.create(studio=studio_tree, org=studio_tree.org, user=org_admin, purpose="workspace")
     box = AssistantToolbox(studio_tree, actor=org_admin, session=session, role="org_admin", may_write=True)

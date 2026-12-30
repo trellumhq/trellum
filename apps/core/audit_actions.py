@@ -199,6 +199,7 @@ ACTIONS: dict[str, ActionSpec] = {
     "studio.rename": _m(CATEGORY_ADMIN, "Studio renamed"),
     "studio.delete": _m(CATEGORY_ADMIN, "Studio deleted"),
     "studio.repo_update": _m(CATEGORY_ADMIN, "Studio repository updated"),
+    "studio.repo_disconnect": _m(CATEGORY_ADMIN, "Studio repository disconnected"),
     "studio.theme_set": _m(CATEGORY_ADMIN, "Studio default theme updated"),
     "assistant.config.update": _m(CATEGORY_ADMIN, "AI settings updated"),
     # A proposed action carries its own audit row too (datasource.update,
