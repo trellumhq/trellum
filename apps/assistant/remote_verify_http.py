@@ -218,6 +218,8 @@ class Reader:
             require(len(data) <= MAX_RESPONSE and self.total <= MAX_TOTAL)
             require(length is None or int(length) == len(data))
             return document(data)
+        except http.client.HTTPException:
+            raise Refused() from None
         finally:
             conn.close()
 
