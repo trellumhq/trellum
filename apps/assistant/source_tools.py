@@ -182,10 +182,18 @@ def workspace_route(toolbox, message, refs, *, active_report=None):
     """Select the turn's data tools before prompt assembly; resume its saved choice."""
     if not available(toolbox):
         return
+    from .workspace_knowledge import workspace_questions
+
     state = toolbox.session.state
+    toolbox.workspace_question, toolbox.workspace_clarification_question = workspace_questions(
+        state.get("transcript", []), message, reply_to=getattr(toolbox, "reply_target", None),
+    )
     if message is not None:
         text = message.strip()
         previous = state.get("_workspace_report_turn")
+        clarification_followup = (
+            previous is True and not refs and bool(toolbox.workspace_clarification_question)
+        )
         if previous is None:
             # Conversations predating this switch can still continue an accepted report answer.
             review = state.get("_answer_review") or {}
@@ -206,7 +214,7 @@ def workspace_route(toolbox, message, refs, *, active_report=None):
                          ref["kind"] == "work" and ref.get("output_kind") == "report" for ref in refs)
         if source_requested:
             use_report = False
-        elif report_ref or target or needs_target:
+        elif report_ref or target or needs_target or clarification_followup:
             use_report = True
         elif _NEW_REPORT.search(text):
             # Creation uses source data unless an existing report is its input.
@@ -222,11 +230,6 @@ def workspace_route(toolbox, message, refs, *, active_report=None):
     toolbox.active_report = active_report
     toolbox.private_edit_needs_target = state.get("_private_edit_needs_target", False)
     toolbox.workspace_source_first = not state.get("_workspace_report_turn", False)
-    from .workspace_knowledge import workspace_questions
-
-    toolbox.workspace_question, toolbox.workspace_clarification_question = workspace_questions(
-        state.get("transcript", []), message, reply_to=getattr(toolbox, "reply_target", None),
-    )
 
 
 def _named_report(toolbox, text):
