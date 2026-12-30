@@ -11750,9 +11750,9 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "0607d9e79951b3a4e843f9fda3f0b81143d35e529af6f49586558fbe87c2de40",
+      "source_sha256": "61c0131cd4d4ad5fb956f5040c6f274e2af6c5e500ffa1625f9b418225deef94",
       "request_conditions": [],
-      "adapter_sha256": "883e6c450ecfeae27eaab7814c3aa753b414ec1050691844cb23435412391876",
+      "adapter_sha256": "2aeab804a471935a304c4a723cf9b1472eac1ff320b1fd20455b8eac66b136ab",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -23605,11 +23605,11 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "33ff87df05a50ee611b05aba4e80a4e2e9bfb5a2abc893ca1c7cea0dc16049ff",
+      "source_sha256": "4b30b8da4ed09cbeb9ce731af3d016d0fd309d32d9a417f18a092276a6ae2cd3",
       "request_conditions": [
         "Session authentication only; existing full studio visibility required; private to current user."
       ],
-      "adapter_sha256": "e7339ba184620e8ccd6ee09fd2e139609f594290ca9e972038922cc27d79395b",
+      "adapter_sha256": "3495154d97b1c799dcba82a7c7debaa240aeec972ff08120e8fb87dfb1ccf821",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
