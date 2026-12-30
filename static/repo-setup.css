@@ -8,7 +8,7 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
 }
-.repo-setup-choice {
+.repo-setup-choice.ui-btn {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
@@ -38,14 +38,15 @@
   color: var(--accent-ink);
 }
 .repo-setup-answer { display: grid; gap: 4px; color: var(--text2); }
-.repo-setup-answer strong { font-size: var(--fs-lg); color: var(--text); }
+.repo-setup-answer strong { font-size: var(--fs-xl); color: var(--text); }
 .repo-setup-arrow { color: var(--accent-ink); }
 .repo-setup-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 12px; }
 .repo-setup-back.ui-btn { margin-bottom: 12px; }
+.repo-setup-back + h2 { margin-top: 0; }
 .repo-setup-details { margin-block: 16px; }
 .repo-setup-details > summary { cursor: pointer; color: var(--accent-ink); padding-block: 12px; }
 @media (max-width: 767px) {
   .repo-setup-choices { grid-template-columns: 1fr; gap: 12px; }
-  .repo-setup-choice { min-height: 96px; padding: 16px; }
+  .repo-setup-choice.ui-btn { min-height: 96px; padding: 16px; }
   .repo-setup-details > summary { min-height: 44px; }
 }

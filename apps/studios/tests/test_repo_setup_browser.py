@@ -45,6 +45,8 @@ def test_fresh_repository_choices_keep_draft_and_submit_through_settings(
         clone = page.get_by_label("HTTPS clone URL")
         back = page.get_by_role("button", name="Back", exact=False)
         expect(question).to_be_visible()
+        expect(yes).to_have_css("display", "grid")
+        expect(no).to_have_css("display", "grid")
         expect(clone).to_be_hidden()
         expect(page.get_by_role("heading", name="Default audiences")).to_be_hidden()
         yes.focus()
