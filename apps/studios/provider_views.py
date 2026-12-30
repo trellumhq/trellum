@@ -103,7 +103,7 @@ def _admit(request, flow, action):
                 or any(part in ("", ".", "..") for part in reports_path.split("/"))):
             raise ValidationError("Enter a reports directory within the repository.")
         try:
-            validate_repo_fields(reports_path, None)
+            validate_repo_fields(reports_path, "main")
         except ValueError as exc:
             raise ValidationError(str(exc)) from exc
         for name in ("selected", "review", "review_branch"):

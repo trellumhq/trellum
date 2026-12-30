@@ -31,31 +31,40 @@
           <form method="post">
             {% csrf_token %}
             <input type="hidden" name="action" value="inspect">
-            <label for="provider-repository">Authorized repositories</label>
-            <select id="provider-repository" name="repository" data-choice-picker required>
-              <option value="">Choose a repository</option>
-              {% for key in flow.result.choices %}<option value="{{ key }}"{% if key == flow.result.selected.key %} selected{% endif %}>{{ key }}</option>{% endfor %}
-            </select>
-            <div class="ui-field">
-              <label for="provider-choice-reports">Reports directory</label>
-              <input id="provider-choice-reports" name="reports_path" value="{{ flow.result.selected.reports_path|default:'reports' }}" maxlength="200" required>
+            <div class="ui-form-row">
+              <div class="ui-field">
+                <label for="provider-repository">Authorized repositories</label>
+                <select id="provider-repository" name="repository" data-choice-picker required>
+                  <option value="">Choose a repository</option>
+                  {% for key in flow.result.choices %}<option value="{{ key }}"{% if key == flow.result.selected.key %} selected{% endif %}>{{ key }}</option>{% endfor %}
+                </select>
+              </div>
+              <div class="ui-field">
+                <label for="provider-choice-reports">Reports directory</label>
+                <input id="provider-choice-reports" name="reports_path" value="{{ flow.result.selected.reports_path|default:'reports' }}" maxlength="200" required>
+              </div>
             </div>
             <button type="submit" class="ui-btn">Inspect repository</button>
           </form>
         {% endif %}
-        <form method="post">
-          {% csrf_token %}
-          <input type="hidden" name="action" value="inspect">
-          <div class="ui-field">
-            <label for="provider-repository-path">Repository path</label>
-            <input id="provider-repository-path" name="repository_path" maxlength="190" placeholder="owner/repository" value="{{ flow.result.created|default:'' }}" required>
-          </div>
-          <div class="ui-field">
-            <label for="provider-path-reports">Reports directory</label>
-            <input id="provider-path-reports" name="reports_path" value="{{ flow.result.selected.reports_path|default:'reports' }}" maxlength="200" required>
-          </div>
-          <button type="submit" class="ui-btn">Inspect by path</button>
-        </form>
+        <details{% if not flow.result.choices or flow.result.created %} open{% endif %}>
+          <summary>Enter a repository path</summary>
+          <form method="post">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="inspect">
+            <div class="ui-form-row">
+              <div class="ui-field">
+                <label for="provider-repository-path">Repository path</label>
+                <input id="provider-repository-path" name="repository_path" maxlength="190" placeholder="owner/repository" value="{{ flow.result.created|default:'' }}" required>
+              </div>
+              <div class="ui-field">
+                <label for="provider-path-reports">Reports directory</label>
+                <input id="provider-path-reports" name="reports_path" value="{{ flow.result.selected.reports_path|default:'reports' }}" maxlength="200" required>
+              </div>
+            </div>
+            <button type="submit" class="ui-btn">Inspect by path</button>
+          </form>
+        </details>
       </section>
       {% if flow.result.selected %}
         {% with selected=flow.result.selected %}

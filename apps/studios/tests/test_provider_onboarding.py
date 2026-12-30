@@ -161,3 +161,60 @@ def test_github_requires_exact_repository_in_user_installation(monkeypatch):
     monkeypatch.setattr(api, "api", lambda _p, _m, path, *_a, **_kw: responses[path])
     with pytest.raises(api.ProviderError, match="Give the GitHub App access"):
         api.repo_info("github", KEY, "synthetic-token")
+
+
+@pytest.mark.parametrize(
+    ("provider", "expected_host"),
+    [("github", "https://github.com"), ("gitlab", "https://gitlab.com"), ("bitbucket", "https://bitbucket.org")],
+)
+def test_setup_proposal_uses_new_branch_and_create_only_file(provider, expected_host, monkeypatch):
+    requests = []
+
+    def request(method, url, **kwargs):
+        requests.append((method, url, kwargs))
+        return {"number": 7, "iid": 8, "id": 9}
+
+    monkeypatch.setattr(api, "_request", request)
+    branch = "trellum-setup-fixture"
+    info = {"key": KEY, "branch": "main", "manifest": "sales/trellum.yaml", "reports_path": "sales/reports"}
+    review = api.propose_manifest(provider, "synthetic-token", info, HEAD, branch)
+    assert review.startswith(expected_host + "/" + KEY)
+    assert all(url.startswith(api.API[provider] + "/") for _, url, _ in requests)
+    if provider == "github":
+        ref, file_write, pull = (entry[2]["json"] for entry in requests)
+        assert ref == {"ref": "refs/heads/" + branch, "sha": HEAD}
+        assert file_write["branch"] == branch and "sha" not in file_write
+        assert requests[1][1].endswith("/contents/sales/trellum.yaml")
+        assert pull["head"] == branch and pull["base"] == "main"
+    elif provider == "gitlab":
+        commit, merge = (entry[2]["json"] for entry in requests)
+        assert commit["branch"] == branch and commit["start_sha"] == HEAD
+        assert commit["actions"] == [{"action": "create", "file_path": "sales/trellum.yaml", "content": api.MANIFEST}]
+        assert merge["source_branch"] == branch and merge["target_branch"] == "main"
+    else:
+        write = requests[0][2]
+        pull = requests[1][2]["json"]
+        assert write["empty"] and write["data"]["branch"] == branch and write["data"]["parents"] == HEAD
+        assert write["files"]["/sales/trellum.yaml"][1] == api.MANIFEST
+        assert pull["source"]["branch"]["name"] == branch and pull["destination"]["branch"]["name"] == "main"
+
+
+@pytest.mark.django_db
+def test_expired_oauth_credential_is_renewed_once(provider_config, studio, monkeypatch):
+    repo = StudioRepo.objects.create(studio=studio, repo_url=api.clone_url("gitlab", KEY), auth_method="hosted")
+    credential = Credential.objects.create(
+        repo=repo, provider="gitlab", repository_key=KEY,
+        authorization=json.dumps({"token": "expired", "refresh": "synthetic-refresh", "expires": 1}),
+    )
+    refreshes = []
+
+    def refresh(provider, authorization):
+        refreshes.append((provider, authorization["refresh"]))
+        return {"token": "fresh", "refresh": "fresh-refresh", "expires": 9999999999}
+
+    monkeypatch.setattr(api, "refresh", refresh)
+    assert clone_credentials(repo) == ("oauth2", "fresh")
+    assert clone_credentials(repo) == ("oauth2", "fresh")
+    assert refreshes == [("gitlab", "synthetic-refresh")]
+    credential.refresh_from_db()
+    assert credential.refresh_started_at is None

@@ -1,4 +1,4 @@
-{% load repo_provider_tags %}
+{% load docs repo_provider_tags %}
 {% studio_repository_providers request as repository_providers %}
 {% if not repo.repo_url %}
 <section class="ui-form-section" aria-labelledby="hosted-repository-heading">
@@ -14,7 +14,8 @@
   {% else %}
     <details>
       <summary>Set up hosted repository sign-in</summary>
-      <p>Hosted sign-in needs an HTTPS portal address and a provider application configured by your operator. You can connect by HTTPS above.</p>
+      <p>Hosted sign-in needs an HTTPS portal address and a provider application configured by your operator. You can also connect by HTTPS.</p>
+      <a href="{% docs_url 'portal/repository-providers' %}">Hosted provider configuration</a>
     </details>
   {% endif %}
 </section>

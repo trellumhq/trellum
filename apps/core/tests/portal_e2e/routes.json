@@ -28905,7 +28905,7 @@
       "request_conditions": [
         "Mock provider responses throughout onboarding, including operations on the worker."
       ],
-      "adapter_sha256": "f2142c5f8305efc712cdd9ae750137e807a54f375e6db9eb2307b9db2ee4d55f",
+      "adapter_sha256": "fb368a6f437f0eea366fbcb61161f144e4725d381f49e3431d5f1f26179df269",
       "conditional_roles": {
         "group-admin": {
           "condition": "Configured hosted provider and HTTPS, valid same-session authorization for the selected studio.",

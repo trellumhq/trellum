@@ -71,7 +71,11 @@ def execute(flow):
         info = api.repo_info(provider, payload["key"], token)
         from apps.runner.gitsync import validate_repo_fields
 
-        validate_repo_fields(payload["reports_path"], info["branch"])
+        if info["branch"]:
+            try:
+                validate_repo_fields(payload["reports_path"], info["branch"])
+            except ValueError as exc:
+                raise api.ProviderError("The provider returned an unsupported branch or reports directory.") from exc
         info["reports_path"] = payload["reports_path"]
         info["manifest"] = posixpath.join(posixpath.dirname(info["reports_path"]), "trellum.yaml")
         result["selected"] = info

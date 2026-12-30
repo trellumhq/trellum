@@ -25,7 +25,12 @@
         credentials: "same-origin",
       });
       if (current.signal.aborted) return;
-      if (!response.ok || response.redirected) throw new Error();
+      if (response.redirected || [401, 403, 404].includes(response.status)) {
+        region.removeAttribute("data-provider-pending");
+        region.querySelector("[role=status]").textContent = "This repository setup session ended. Return to Repository settings to start again.";
+        return;
+      }
+      if (!response.ok) throw new Error();
       const page = new DOMParser().parseFromString(await response.text(), "text/html");
       if (current.signal.aborted) return;
       const next = page.getElementById(region.id);
