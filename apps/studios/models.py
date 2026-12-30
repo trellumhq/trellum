@@ -273,3 +273,7 @@ class RepoPublish(models.Model):
 
     def __str__(self) -> str:
         return f"publish({self.studio}, {self.to_sha[:10]}, {self.status})"
+
+
+# Register provider records without coupling repository settings to provider APIs.
+from .provider_models import RepositoryOnboarding, StudioRepoProviderCredential  # noqa: E402,F401

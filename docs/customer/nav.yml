@@ -67,6 +67,8 @@
       slug: portal/api-keys
     - title: Connecting a repository
       slug: portal/connecting-a-repository
+    - title: Hosted repository sign-in
+      slug: portal/repository-providers
     - title: Publishing from git
       slug: portal/publishing-from-git
     - title: Connecting your data sources

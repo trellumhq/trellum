@@ -353,6 +353,10 @@ class MaintenanceThread(threading.Thread):
             worked = False
             try:
                 worked = run_once(self.worker_id, self.pools)
+                if not worked and getattr(settings, "TRELLUM_REPO_PROVIDER_ORIGIN", ""):
+                    from apps.studios.provider_operations import run_once as run_provider_operation
+
+                    worked = run_provider_operation(self.pools)
             except Exception:  # noqa: BLE001 - the loop must live
                 logger.exception("maintenance action tick failed")
             finally:

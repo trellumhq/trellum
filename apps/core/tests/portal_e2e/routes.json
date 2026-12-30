@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "first_party_expected": 297,
+  "first_party_expected": 299,
   "routes": [
     {
       "id": "route-000",
@@ -28816,6 +28816,183 @@
       "adapter_sha256": "2a60566b513f514f664f2a269b005542d7788be958c2401a0da04c659237a6cc",
       "principal_parameter_overrides": {},
       "conditional_roles": {}
+    },
+    {
+      "id": "route-410",
+      "pattern": "s/<slug:org_slug>/<slug:studio_slug>/settings/repo/provider",
+      "name": "studio-repository-provider",
+      "view": "apps.studios.provider_views.repository_provider",
+      "first_party": true,
+      "case": "C20",
+      "shard": "L4",
+      "allowed_roles": [],
+      "denied_roles": [
+        "anonymous",
+        "cross-org",
+        "developer",
+        "group-member",
+        "group-selected",
+        "impersonated",
+        "inactive",
+        "private-viewer",
+        "revoked",
+        "viewer",
+        "viewer-full"
+      ],
+      "role_policy": "session-bound-studio-admin-provider-onboarding",
+      "seeded_parameters": {
+        "org_slug": {
+          "value": "alpha"
+        },
+        "studio_slug": {
+          "value": "studio-0"
+        }
+      },
+      "disposition": "existing async",
+      "scenarios": [
+        {
+          "method": "GET",
+          "action": null,
+          "planned_node_id": "apps/studios/tests/test_provider_onboarding.py::test_start_requires_configuration_role_and_csrf",
+          "verification": "pending"
+        },
+        {
+          "method": "POST",
+          "action": null,
+          "planned_node_id": "apps/studios/tests/test_provider_onboarding.py::test_start_requires_configuration_role_and_csrf",
+          "verification": "pending"
+        },
+        {
+          "method": "POST",
+          "action": "action=connect",
+          "planned_node_id": "apps/studios/tests/test_provider_onboarding.py::test_start_requires_configuration_role_and_csrf",
+          "verification": "pending"
+        },
+        {
+          "method": "POST",
+          "action": "action=create",
+          "planned_node_id": "apps/studios/tests/test_provider_onboarding.py::test_start_requires_configuration_role_and_csrf",
+          "verification": "pending"
+        },
+        {
+          "method": "POST",
+          "action": "action=inspect",
+          "planned_node_id": "apps/studios/tests/test_provider_onboarding.py::test_start_requires_configuration_role_and_csrf",
+          "verification": "pending"
+        },
+        {
+          "method": "POST",
+          "action": "action=list",
+          "planned_node_id": "apps/studios/tests/test_provider_onboarding.py::test_start_requires_configuration_role_and_csrf",
+          "verification": "pending"
+        },
+        {
+          "method": "POST",
+          "action": "action=propose",
+          "planned_node_id": "apps/studios/tests/test_provider_onboarding.py::test_start_requires_configuration_role_and_csrf",
+          "verification": "pending"
+        },
+        {
+          "method": "POST",
+          "action": "action=start",
+          "planned_node_id": "apps/studios/tests/test_provider_onboarding.py::test_start_requires_configuration_role_and_csrf",
+          "verification": "pending"
+        }
+      ],
+      "verification": "pending",
+      "verified_node_ids": [],
+      "source_sha256": "a05d5deda882c76e1e826b2e27505ab3d9e8e494ca825d755bb440442202346c",
+      "request_conditions": [
+        "Mock provider responses throughout onboarding, including operations on the worker."
+      ],
+      "adapter_sha256": "f2142c5f8305efc712cdd9ae750137e807a54f375e6db9eb2307b9db2ee4d55f",
+      "conditional_roles": {
+        "group-admin": {
+          "condition": "Configured hosted provider and HTTPS, valid same-session authorization for the selected studio.",
+          "planned_node_id": "apps/studios/tests/test_provider_onboarding.py::test_start_requires_configuration_role_and_csrf",
+          "verification": "pending"
+        },
+        "operator": {
+          "condition": "Configured hosted provider and HTTPS, valid same-session authorization for the selected studio.",
+          "planned_node_id": "apps/studios/tests/test_provider_onboarding.py::test_start_requires_configuration_role_and_csrf",
+          "verification": "pending"
+        },
+        "org-admin": {
+          "condition": "Configured hosted provider and HTTPS, valid same-session authorization for the selected studio.",
+          "planned_node_id": "apps/studios/tests/test_provider_onboarding.py::test_start_requires_configuration_role_and_csrf",
+          "verification": "pending"
+        },
+        "studio-admin": {
+          "condition": "Configured hosted provider and HTTPS, valid same-session authorization for the selected studio.",
+          "planned_node_id": "apps/studios/tests/test_provider_onboarding.py::test_start_requires_configuration_role_and_csrf",
+          "verification": "pending"
+        }
+      },
+      "not_applicable_roles": {}
+    },
+    {
+      "id": "route-411",
+      "pattern": "repository-provider/callback",
+      "name": "repository-provider-callback",
+      "view": "apps.studios.provider_views.repository_provider_callback",
+      "first_party": true,
+      "case": "C20",
+      "shard": "L4",
+      "allowed_roles": [],
+      "denied_roles": [
+        "anonymous",
+        "cross-org",
+        "developer",
+        "group-member",
+        "group-selected",
+        "impersonated",
+        "inactive",
+        "private-viewer",
+        "revoked",
+        "viewer",
+        "viewer-full"
+      ],
+      "role_policy": "session-bound-studio-admin-provider-onboarding",
+      "seeded_parameters": {},
+      "disposition": "non-UI API/asset",
+      "scenarios": [
+        {
+          "method": "GET",
+          "action": null,
+          "planned_node_id": "apps/studios/tests/test_provider_onboarding.py::test_configured_studio_admin_gets_a_session_bound_single_use_callback",
+          "verification": "pending"
+        }
+      ],
+      "verification": "pending",
+      "verified_node_ids": [],
+      "source_sha256": "1ae47d7d77bacb5ef0fe8e34b5f16b34993caf2d37b1bdd08952ab81b5b9ece9",
+      "request_conditions": [
+        "A one-use callback state and code from the same authorized browser session."
+      ],
+      "adapter_sha256": "5e87b6f330666fab3e32ee889a2889f21d723149d41bcc4e7450f6f3918ff24c",
+      "conditional_roles": {
+        "group-admin": {
+          "condition": "Configured hosted provider and HTTPS, valid same-session authorization for the selected studio.",
+          "planned_node_id": "apps/studios/tests/test_provider_onboarding.py::test_configured_studio_admin_gets_a_session_bound_single_use_callback",
+          "verification": "pending"
+        },
+        "operator": {
+          "condition": "Configured hosted provider and HTTPS, valid same-session authorization for the selected studio.",
+          "planned_node_id": "apps/studios/tests/test_provider_onboarding.py::test_configured_studio_admin_gets_a_session_bound_single_use_callback",
+          "verification": "pending"
+        },
+        "org-admin": {
+          "condition": "Configured hosted provider and HTTPS, valid same-session authorization for the selected studio.",
+          "planned_node_id": "apps/studios/tests/test_provider_onboarding.py::test_configured_studio_admin_gets_a_session_bound_single_use_callback",
+          "verification": "pending"
+        },
+        "studio-admin": {
+          "condition": "Configured hosted provider and HTTPS, valid same-session authorization for the selected studio.",
+          "planned_node_id": "apps/studios/tests/test_provider_onboarding.py::test_configured_studio_admin_gets_a_session_bound_single_use_callback",
+          "verification": "pending"
+        }
+      },
+      "not_applicable_roles": {}
     }
   ],
   "scenario_role_policy": "inherits explicit route principal sets unless scenario overrides",
