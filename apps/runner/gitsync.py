@@ -82,7 +82,7 @@ def validate_repo_fields(path: str | None, branch: str | None) -> None:
     ``ValidationError`` from ``StudioRepo.clean`` so the settings form blocks
     a hostile value before it is ever stored.
     """
-    p = path or ""
+    p = (path or "").rstrip("/")
     if not _SAFE_REPO_PATH.fullmatch(p) or any(part in {"", ".", "..", ".git"} for part in p.split("/")):
         raise ValueError(f"unsafe repo path: {p!r}")
     ref = branch or ""
@@ -193,6 +193,11 @@ class StudioGitSync:
     def is_configured(self) -> bool:
         return bool(self.repo.repo_url)
 
+    @property
+    def _reports_path(self) -> str:
+        # Legacy configurations could include a terminal slash.
+        return self.repo.path.rstrip("/")
+
     def _token(self) -> str:
         """The HTTPS token, or '' when this repo isn't token-authenticated."""
         if self._clone_auth:
@@ -263,7 +268,7 @@ class StudioGitSync:
     def _destination_identity(self):
         from apps.studios.repository_connection import project_identity
 
-        identity = project_identity(self.repo.repo_url, self.repo.branch, self.repo.path)
+        identity = project_identity(self.repo.repo_url, self.repo.branch, self._reports_path)
         if self.repo.project_identity and self.repo.project_identity != identity:
             raise RuntimeError("The configured destination changed outside the repository connection flow.")
         return identity
@@ -283,14 +288,14 @@ class StudioGitSync:
         _, origin, _ = self._run_git("config", "--local", "--get", "remote.origin.url")
         _, cone, _ = self._run_git("sparse-checkout", "list")
         origin = re.sub(r"https://[^@/\s]+@", "https://", origin)
-        return origin == self.repo.repo_url and cone == self.repo.path
+        return origin == self.repo.repo_url and cone == self._reports_path
 
     @serialized_sync
     def ensure_clone(self) -> bool:
         """Clone on first run: partial + sparse, only the reports dir is
         materialized. The checkout is a cache for publish(); nothing here
         reaches the project dir."""
-        validate_repo_fields(self.repo.path, self.repo.branch)
+        validate_repo_fields(self._reports_path, self.repo.branch)
         identity = self._destination_identity()
         if self._cache_matches():
             rc, _, err = self._run_git("remote", "set-url", "origin", self.repo.repo_url)
@@ -314,7 +319,7 @@ class StudioGitSync:
         _ensure_directory(cache)
         logger.info(
             f"{self.studio}: cloning {self._scrub(self.repo.repo_url)} "
-            f"(branch {self.repo.branch}, sparse: {self.repo.path}/)"
+            f"(branch {self.repo.branch}, sparse: {self._reports_path}/)"
         )
         # The URL is clean (no embedded token); auth flows through GIT_ASKPASS.
         rc, _, err = self._run_git(
@@ -332,7 +337,7 @@ class StudioGitSync:
         for cmd in (
             ("sparse-checkout", "init", "--cone"),
             # ``--`` so a path beginning with '-' can't become a git option.
-            ("sparse-checkout", "set", "--", self.repo.path),
+            ("sparse-checkout", "set", "--", self._reports_path),
             ("checkout",),
             ("config", "--local", "trellum.projectIdentity", identity),
         ):
@@ -353,7 +358,7 @@ class StudioGitSync:
         is always forward-slash), not a filesystem path -- os.path.join
         would emit backslashes on Windows and silently stop matching.
         """
-        parent = posixpath.dirname(self.repo.path.rstrip("/"))
+        parent = posixpath.dirname(self._reports_path)
         return posixpath.join(parent, name) if parent else name
 
     def _root_synced_files(self) -> list[str]:
@@ -380,7 +385,7 @@ class StudioGitSync:
         would change relative to ``last_synced_sha``. Returns that pending
         summary (``{}`` when the published commit is the remote head). The
         project dir is not touched."""
-        validate_repo_fields(self.repo.path, self.repo.branch)
+        validate_repo_fields(self._reports_path, self.repo.branch)
         branch = self.repo.branch
         identity = self._destination_identity()
         fresh_cache = self.ensure_clone()
@@ -448,7 +453,7 @@ class StudioGitSync:
         mode, size, error = self._tree_entry(sha, relpath)
         if error:
             raise RuntimeError(error)
-        reports_mode, _, error = self._tree_entry(sha, self.repo.path)
+        reports_mode, _, error = self._tree_entry(sha, self._reports_path)
         if error:
             raise RuntimeError(error)
         if reports_mode and reports_mode != "040000":
@@ -458,7 +463,7 @@ class StudioGitSync:
                 return "incomplete"
             try:
                 raw = git_bytes(self, ["cat-file", "blob", f"{sha}:{relpath}"], MAX_MANIFEST_BYTES)
-                if valid_manifest(raw.decode("utf-8"), reports_dir=posixpath.basename(self.repo.path)):
+                if valid_manifest(raw.decode("utf-8"), reports_dir=posixpath.basename(self._reports_path)):
                     return "manifest"
             except (UnicodeError, ValueError):
                 return "incomplete"
@@ -472,14 +477,14 @@ class StudioGitSync:
                 ).exists():
                     return "legacy"
             return "uninitialized"
-        entries = git_bytes(self, ["ls-tree", "-r", "-z", sha, "--", self.repo.path], 4 * 1024 * 1024)
+        entries = git_bytes(self, ["ls-tree", "-r", "-z", sha, "--", self._reports_path], 4 * 1024 * 1024)
         names = set()
         for entry in entries.split(b"\0"):
             meta, _, name = entry.partition(b"\t")
             if meta.startswith((b"100644 ", b"100755 ")):
                 names.add(name)
         for name in names:
-            relative = name.removeprefix(self.repo.path.encode() + b"/")
+            relative = name.removeprefix(self._reports_path.encode() + b"/")
             if relative.count(b"/") == 1 and relative.endswith(b"/report.yaml"):
                 folder = name.removesuffix(b"report.yaml")
                 if any(folder + source in names for source in (b"generator.py", b"content.md", b"slides.yaml")):
@@ -580,11 +585,11 @@ class StudioGitSync:
                          for n in (*self._root_synced_files(), DECLARATION_FILE)}
         rc, out, err = self._run_git(
             "diff", "--name-status", "--no-renames", base, to_sha,
-            "--", self.repo.path, *root_relpaths,
+            "--", self._reports_path, *root_relpaths,
         )
         if rc != 0:
             raise RuntimeError(f"diff failed: {err}")
-        report_prefix = self.repo.path.rstrip("/") + "/"
+        report_prefix = self._reports_path + "/"
         statuses: dict[str, str] = {}  # slug -> A / D (report.yaml itself) / M (anything else)
         root_files: list[str] = []
         for line in out.split("\n"):
@@ -669,7 +674,7 @@ class StudioGitSync:
     # ── publish ──────────────────────────────────────────────────────────
     @serialized_sync
     def _copy_reports(self, only_slugs: set[str] | None = None) -> None:
-        src_reports = os.path.join(self.cache_dir, self.repo.path)
+        src_reports = os.path.join(self.cache_dir, self._reports_path)
         dst_reports = str(self.studio.reports_dir)
         _ensure_directory(self.studio.project_root)
         if self.studio.reports_dir.exists() or self.studio.reports_dir.is_symlink():
@@ -686,7 +691,7 @@ class StudioGitSync:
                         shutil.rmtree(dst)
                         logger.info(f"{self.studio}: removed deleted report {slug}")
             elif only_slugs is None:
-                logger.warning(f"{self.studio}: {self.repo.path}/ not in repo")
+                logger.warning(f"{self.studio}: {self._reports_path}/ not in repo")
             # else: only_slugs == set() -- e.g. an events.yaml-only push with
             # a reports/ dir that never existed. Nothing changed under
             # reports/, nothing to do, no warning to log.
@@ -710,7 +715,7 @@ class StudioGitSync:
                 _checked_path(dst, directory=True)
             src = Path(src_reports) / slug
             if src.is_dir():
-                check_repository_source(self.studio, posixpath.join(self.repo.path, slug), self.repo.path, held=held, recursive=True)
+                check_repository_source(self.studio, posixpath.join(self._reports_path, slug), self._reports_path, held=held, recursive=True)
                 check_directory(self.studio, src, held=held)
                 reject_symlinks(src, root=Path(self.cache_dir))
                 inputs.append((src, Path(dst_reports) / slug))
@@ -751,7 +756,7 @@ class StudioGitSync:
             src = Path(self.cache_dir) / source
             if not src.is_file():
                 continue
-            check_repository_source(self.studio, source, self.repo.path, held=held)
+            check_repository_source(self.studio, source, self._reports_path, held=held)
             dst = Path(self.studio.project_root) / name
             dst.parent.mkdir(parents=True, exist_ok=True)
             tmp = dst.with_name(dst.name + f".tmp{os.getpid()}")
@@ -869,7 +874,7 @@ class StudioGitSync:
         from django.core.exceptions import PermissionDenied
         source = self._root_file_relpath(rel)
         try:
-            check_repository_source(self.studio, source, self.repo.path)
+            check_repository_source(self.studio, source, self._reports_path)
         except PermissionDenied:
             return "", "declared source is quarantined", 0
         dst = self._project_path(rel)
@@ -1063,7 +1068,7 @@ class StudioGitSync:
 
     def _reconcile_report_tree(self) -> None:
         """Verify copied manifests and remove directories outside the checked-out tree."""
-        source_reports = Path(self.cache_dir) / self.repo.path
+        source_reports = Path(self.cache_dir) / self._reports_path
         retained = set()
         if source_reports.is_dir():
             for source in source_reports.iterdir():
@@ -1119,7 +1124,7 @@ class StudioGitSync:
                 raise RuntimeError(f"Restore checkout failed: {err}")
             if self._initialization_state(sha) not in {"manifest", "legacy"}:
                 raise ProjectVerificationError("The previously published commit could not be verified as a Trellum project.")
-            scan_report_configs(os.path.join(self.cache_dir, self.repo.path))
+            scan_report_configs(os.path.join(self.cache_dir, self._reports_path))
             self._copy_root_files()
             self._copy_reports()
             self._reconcile_report_tree()
@@ -1187,7 +1192,7 @@ class StudioGitSync:
             state = pending.get("initialization_state") or self._initialization_state(to_sha)
             if state not in {"manifest", "legacy"}:
                 raise ProjectVerificationError("This commit does not contain an initialized Trellum project.")
-            report_root = Path(self.cache_dir) / self.repo.path
+            report_root = Path(self.cache_dir) / self._reports_path
             if not self.repo.last_synced_sha:
                 self._validate_imported_files(report_root)
             # Reject held identities/aliases before validation or downstream
@@ -1195,16 +1200,16 @@ class StudioGitSync:
             from apps.reports.quarantine import held_destinations, check_directory, check_repository_source
             held = held_destinations(self.studio)
             if held:
-                root = Path(self.cache_dir) / self.repo.path
+                root = Path(self.cache_dir) / self._reports_path
                 slugs = os.listdir(root) if root.is_dir() and (initial or pending.get('full_listing')) else added | modified
                 for slug in slugs:
                     directory = root / slug
                     if directory.is_dir():
-                        check_repository_source(self.studio, posixpath.join(self.repo.path, slug), self.repo.path, held=held, recursive=True)
+                        check_repository_source(self.studio, posixpath.join(self._reports_path, slug), self._reports_path, held=held, recursive=True)
                         check_directory(self.studio, directory, held=held)
             # Validate before anything reaches the project dir.
             try:
-                scan_report_configs(os.path.join(self.cache_dir, self.repo.path))
+                scan_report_configs(os.path.join(self.cache_dir, self._reports_path))
             except Exception as exc:  # noqa: BLE001 - any broken report.yaml blocks the publish
                 raise RuntimeError(f"report.yaml invalid: {self._yaml_problem(exc)}") from exc
             from apps.runner.repository_context import materialize_git

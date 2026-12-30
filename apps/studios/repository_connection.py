@@ -14,7 +14,7 @@ from .models import StudioRepo
 
 
 def project_identity(repo_url, branch, path):
-    return sha256(json.dumps([repo_url, branch, path]).encode()).hexdigest()
+    return sha256(json.dumps([repo_url, branch, path.rstrip("/")]).encode()).hexdigest()
 
 
 def validate_connection_url(value):

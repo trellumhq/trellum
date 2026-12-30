@@ -1998,6 +1998,12 @@ def test_context_only_publish_and_deletion_preserve_imported_notes(studio_repo, 
     assert set(load(studio_repo.studio.project_root)['files']) == {'context/seed.md'}
 
 
+def test_legacy_reports_path_can_have_a_trailing_slash(studio_repo):
+    StudioRepo.objects.filter(pk=studio_repo.pk).update(path="reports/")
+    assert _sync(studio_repo)["ok"]
+    assert _fresh_repo(studio_repo).initialization_state == "legacy"
+
+
 @pytest.mark.parametrize("manifest", [b"schema_version: 1\n", b"schema_version: 1\nreports_path: published\n"])
 def test_monorepo_manifest_without_reports_is_ready(studio_repo, upstream, manifest):
     from trellum.project_manifest import FILENAME
