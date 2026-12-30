@@ -103,6 +103,9 @@ def _admit(review, *, displayed_digest, identity, _browser=None, _approval=None,
         with transaction.atomic():
             reviews._lock_scope()
             repo = StudioRepo.objects.select_for_update(nowait=True).get(studio=ctx['studio'])
+            if _browser is not None:
+                from .publisher import _credential
+                _credential(repo)
             approved = _approve() if _approve is not None else None
             current = _eligible(review, displayed_digest, renderer, ctx, _approval, validate=_approve is None)
             if current['snapshot'] != snap:

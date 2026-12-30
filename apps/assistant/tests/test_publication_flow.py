@@ -12,6 +12,7 @@ from django.db import connection, connections
 from django.test import Client, RequestFactory
 from django.utils import timezone
 
+from apps.assistant.tests.repository_fixtures import ready_repo
 from apps.assistant import publication_operations as flow, publication_views as views
 from apps.assistant import publisher, publisher_process, source_review as reviews, work
 from apps.assistant.models import AssistantSession, PublicationIntent, PublicationReceipt, PublicationOperation
@@ -33,8 +34,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 @pytest.fixture
 def browser_ready(native, login, monkeypatch):
     ctx, source, revision, candidate, repo, preparation = native
-    StudioRepo.objects.filter(pk=repo.pk).update(auth_method='https_token', token='synthetic-token')
-    repo.refresh_from_db()
+    ready_repo(ctx['studio'], auth_method='https_token', token='synthetic-token')
     root, reports = base()
     with patch.dict(PROOF, root_tree=root['sha'], reports_tree=reports['sha']):
         review = make_review(native, confirm=False)

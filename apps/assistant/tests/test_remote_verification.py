@@ -41,8 +41,7 @@ def test_idle_recovery_leaves_private_review_writes_available():
 @pytest.fixture
 def prepared(setup_review):  # noqa: F811 - imported pytest fixture
     ctx, repo, w, r = setup_review
-    StudioRepo.objects.filter(pk=repo.pk).update(repo_url='https://github.com/owner/repository.git', branch='main')
-    repo.refresh_from_db()
+    repo = ready_repo(ctx['studio'], repo_url='https://github.com/owner/repository.git', branch='main')
     return ctx, repo, w, r
 
 
@@ -64,6 +63,37 @@ def review(prepared, verification=None):
     ctx, _repo, w, r = prepared
     return reviews.create_review(w, r, selected_paths=PATHS, slug='fresh',
         audience={'audience': 'private', 'grants': []}, verification=verification, **ctx)
+
+
+def test_hosted_verification_reads_without_a_write_grant(prepared, monkeypatch):
+    from django.db import connection
+    from apps.studios import provider_api
+    from apps.studios.provider_models import StudioRepoProviderCredential
+
+    ctx, _, _, _ = prepared
+    repo = ready_repo(ctx['studio'], auth_method='hosted')
+    StudioRepoProviderCredential.objects.create(
+        repo=repo, provider='github', repository_key='owner/repository',
+        installation_id=17, github_repo_id=12, publish_granted=False,
+    )
+    monkeypatch.setattr(provider_api, 'config', lambda name: {'write': False})
+
+    def mint(installation_id, repo_id, *, write=False):
+        assert not connection.in_atomic_block and not write
+        assert (installation_id, repo_id) == (17, 12)
+        return 'synthetic-read-token'
+
+    def transport(request, *, alive):
+        assert alive() and request['token'] == 'synthetic-read-token'
+        return {'state': 'success', 'proof': PROOF}
+
+    monkeypatch.setattr(provider_api, 'mint_github_token', mint)
+    monkeypatch.setattr(remote_verify_process, 'run', transport)
+    row = admit(prepared)
+    assert row.state == 'pending'
+    assert verify.run_once(row, **ctx) == row.pk
+    row.refresh_from_db()
+    assert row.state == 'success'
 
 
 def test_success_new_snapshot_and_legacy_consent_unchanged(prepared, transport):  # noqa: F811 - imported pytest fixture

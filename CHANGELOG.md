@@ -9,6 +9,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Added
 
+- Studio administrators can connect repositories using optional GitHub App, GitLab, or Bitbucket sign-in. Repository setup uses explicit creation and initialization proposals, recognizes versioned `trellum.yaml` and existing legacy projects, verifies the chosen branch and report directory, and preserves existing portal content when disconnecting.
+
 - Chat can attach interactive clarification cards for up to four questions and a studio report picker above the composer. Plain replies remain supported.
 - The README now links to video chapters for the report and portal tours and
   includes walkthroughs of local review, interactive reports, presentations

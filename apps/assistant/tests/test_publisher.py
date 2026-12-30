@@ -11,6 +11,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import close_old_connections, connection, connections
 from django.utils import timezone
 
+from apps.assistant.tests.repository_fixtures import ready_repo
 from apps.assistant import publication_admission as admission, publisher, work
 from apps.assistant import publisher_process, source_review as reviews
 from apps.assistant.publisher_models import PublicationAttempt as Attempt, PublicationPlan as Plan, PublicationSlot as Slot
@@ -42,10 +43,30 @@ def successful(request, head='b'*40):
 
 
 @pytest.fixture
-def ready(native, monkeypatch):
+def ready(native, monkeypatch, request):
     context, source, revision, candidate, repo, prep = native
-    StudioRepo.objects.filter(pk=repo.pk).update(auth_method='https_token', token='synthetic-token')
-    repo.refresh_from_db()
+    hosted = getattr(request, 'param', False)
+    if hosted:
+        from apps.studios import provider_api
+        from apps.studios.provider_models import StudioRepoProviderCredential
+        repo = ready_repo(context['studio'], auth_method='hosted', token='')
+        StudioRepoProviderCredential.objects.create(
+            repo=repo, provider='github', repository_key='owner/repository',
+            installation_id=17, github_repo_id=12, publish_granted=True,
+        )
+        monkeypatch.setattr(provider_api, 'config', lambda name: {'write': True} if name == 'github' else {})
+
+        def mint(installation_id, repo_id, *, write=False):
+            assert not connection.in_atomic_block
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT COUNT(*) FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()")
+                assert cursor.fetchone() == (0,)
+            assert (installation_id, repo_id) == (17, 12)
+            return 'synthetic-write-token' if write else 'synthetic-read-token'
+
+        monkeypatch.setattr(provider_api, 'mint_github_token', mint)
+    else:
+        ready_repo(context['studio'], auth_method='https_token', token='synthetic-token')
     root, reports = base()
     with patch.dict(PROOF, root_tree=root['sha'], reports_tree=reports['sha']):
         review = make_review(native)
@@ -55,7 +76,12 @@ def ready(native, monkeypatch):
         'qualified_ref':'refs/heads/main', 'expected_parent':PROOF['base'], 'root':root, 'reports':reports}
     def transport(value, *, alive):
         assert not connection.in_atomic_block and alive()
-        assert value['token'] == 'synthetic-token'
+        if hosted:
+            assert value['token'] in {'synthetic-read-token', 'synthetic-write-token'}
+            if value['mode'] == 'publish':
+                assert value['token'] == 'synthetic-write-token'
+        else:
+            assert value['token'] == 'synthetic-token'
         calls.append(copy.deepcopy(value))
         request = value['request']
         if value['mode'] == 'observe':
@@ -70,6 +96,7 @@ def prepare(ready):
     return publisher.prepare(ready[3].pk, **ready[0])
 
 
+@pytest.mark.parametrize('ready', [False, True], indirect=True)
 def test_executable_prepare_dispatch_success_and_permanent_facts(ready):
     context, source, review, intent, calls, observation, transport = ready
     before = Report.objects.count()
@@ -247,6 +274,21 @@ def unknown(ready, monkeypatch):
     row.refresh_from_db()
     assert row.state == 'unconfirmed'
     return row
+
+
+@pytest.mark.parametrize('ready', [True], indirect=True)
+def test_hosted_write_grant_revocation_prevents_worker_dispatch(ready):
+    from apps.studios.provider_models import StudioRepoProviderCredential
+
+    row = prepare(ready)
+    assert row.state == 'prepared'
+    assert ready[4][0]['token'] == 'synthetic-read-token'
+    StudioRepoProviderCredential.objects.filter(repo__studio=ready[0]['studio']).update(publish_granted=False)
+    with pytest.raises(work.WorkError, match='explicit GitHub App write access'):
+        publisher.run_once(row.pk, **ready[0])
+    row.refresh_from_db()
+    assert row.permitted_at is None
+    assert [call['mode'] for call in ready[4]] == ['observe']
 
 
 def test_reconciliation_after_erasure_query_only_and_historical_success(ready, monkeypatch):
