@@ -16,7 +16,7 @@ psycopg[binary]==3.3.11
 pyodbc==5.5.0
 gunicorn==27.0.1
 whitenoise==6.12.0
-django-allauth[socialaccount]==65.23.3
+django-allauth[socialaccount]==65.23.4
 # LDAP / Active Directory sign-in (apps/accounts/ldap.py). Pure Python, no
 # system libraries, so the image and Windows dev boxes build unchanged.
 ldap3==2.9.1
@@ -34,11 +34,11 @@ docker==7.2.0
 # delivery attachments). apps/reports/snapshot.py imports it lazily, so its
 # absence only degrades that one feature rather than failing the whole app.
 # Match the pinned CI browser image and previous-release browser lane.
-playwright==1.62.0
+playwright==1.66.1
 # Object storage for the S3 report backend (apps/core/s3.py). Imported lazily,
 # so a local deployment loads none of it.
 # Pinned to match aiobotocore's requirement; raising it alone breaks that pin.
-boto3==1.43.117
+boto3==1.45.8
 # Per-connection transactional API backends; SES uses the existing boto3 pin.
 django-anymail==15.3
 # Custom HTTPS sender uses the already-locked urllib3 directly.
