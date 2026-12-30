@@ -188,36 +188,31 @@ The source appears in the portal on the next sync.
 declares, every source configured in the portal, and every source a report
 references. Studio admins can open this page.
 
-A newly declared source arrives as **Needs credentials**, and a banner at the
-top of the page counts what is outstanding:
+If a declared source needs credentials, select **Configure** on its row.
+The page also shows a banner when sources need setup and reports are waiting
+for them. The editor shows the **Effective declaration**, including the
+repository file, its read-only connection settings, and the reports that
+use the source. To change repository settings, edit the declaration and
+publish it.
 
-> **2 data sources still need credentials** — 5 reports are waiting for them.
+Enter the credentials requested by the connector. For example, PostgreSQL
+uses **User** and **Password**, and Firebase Analytics uses **Service account
+JSON**. When editing an existing binding, blank secret fields normally keep
+the values saved for that owner. The first studio-owned binding requires its
+own credentials. An organization admin manages shared credentials separately.
 
-Press **Configure** on the row. The form has two halves:
+Select **Save source** to store the credentials encrypted. You can use
+**Test draft** to check changes before saving. To check the saved binding,
+choose **Test saved configuration** in the editor or **More → Test** on the
+source row when available. The saved check records the result from the web
+process.
 
-- **From repository** — read-only: type, host, port, database (or path),
-  which file declared it, and which reports use it. These come from the
-  commit; to change them, change the repository and publish.
-- The credential fields for that type. Postgres asks for
-  **User** and **Password**. BigQuery asks for **Credentials JSON**.
-  Databricks asks for **Access token**. OneDrive/SharePoint asks for
-  **Client secret**. Google Sheets asks for **Credentials JSON** too — the
-  service account key, pasted as-is, so no key file has to be placed on the
-  worker; leave it blank to keep using a declared `credentials_path` or the
-  worker's default credentials. On a source you have already configured,
-  leaving a secret field blank keeps the stored value for that same owner.
-  The first studio-owned binding requires its own credentials; blank fields
-  never copy an organization's shared secret into the studio.
-
-**Save source** stores the credentials encrypted. The editor tests the saved
-connection and shows the result. If the check fails, correct the settings or
-credentials and test again. When a check succeeds, the worker can queue
-reports that were waiting on this source.
-
-Choose **More → Test** on the source row to rerun the saved check. Use
-**Remove credentials** in the editor to clear a repository source's saved
-credentials. Reports that depend on the binding wait until it is configured
-again.
+To change an existing repository binding, choose **More → Edit credentials**
+or **More → Edit value** for a scalar. For a portal-only source, choose
+**More → Edit**. **Remove credentials** is available for a studio-owned
+credential binding in the repository source's editor. Removing that binding
+can make an existing shared connection effective. If no eligible connection
+remains, dependent reports wait for setup.
 
 ## Use a new connection for every query
 
@@ -285,23 +280,28 @@ private network, not across the internet.
 A portal-only source has the same fields in its own form, under **SSH tunnel
 (optional)**.
 
-## The states a source can be in
+## Read the source status
 
-| State | What it means | What to do |
-|---|---|---|
-| **Needs credentials** | Declared in the repository, but the portal has no credentials for it — or a required field is still blank. Reports that use it are held. | Press **Configure** and enter the credentials. |
-| **Needs upload** | A file source declared with `upload: true` that has no file yet. Reports that use it are held. | Open **File details** on the row, then choose **Upload file**. |
-| **Connected** | The portal can reach it. The detail says when it was last checked, or *file in repository* for a file committed to git. | Nothing. |
-| **Failing** | The last connection check failed. The detail carries the error and how long it has been failing. Reports that use it are held. | Fix the credentials or the source itself, then choose **More → Test**. |
-| **Not in repository** | A portal-only source: it exists here but your repository does not declare it. Not an error. | Nothing, unless you meant to declare it. |
-| **Referenced but not declared** | A report's `data_sources` names something that neither the repository declares nor the portal has. Listed in its own section below the table. Reports that use it are held. | Declare it in `data-sources/config.yaml` and publish, or add a portal-only source with the same name. |
+| Status or section | What it means |
+|---|---|
+| **Needs credentials** | The source needs a required connection setting, a credential, or approval of changed provider settings. Check the detail and open **Configure** or the source editor. |
+| **Needs upload** | A required file is unavailable. Open **File details** and choose **Upload file** when uploads are enabled. |
+| **Configured / not tested** | The portal has no saved check outcome. The detail may say *not tested yet*, *not testable*, *file in repository*, or *declared in repository*. |
+| **Last confirmed at** followed by a date and time | The latest saved check succeeded. The detail shows how long ago it ran. |
+| **Failed at** followed by a date and time | The latest saved check failed. The detail shows the error. Correct the settings, then choose **More → Test**. |
+| **Not in repository** | A portal-only source may show this status before a saved check. The detail says *portal-only* or lists missing fields. After a check the row can show its outcome instead. |
+| **Saved**, **Empty**, or **Referenced** | A scalar value is stored, has no value, or resolves an organization secret during the build. Scalars are read during a build. |
+| **Referenced but not declared** | A report names a source that is missing from both the repository and the portal. Declare it in `data-sources/config.yaml` and publish, or create a portal-only source with the same name. |
 
-**Connected** and **Not in repository** are the only two states that let a
-report build. Everything else holds it — see *What a held report shows* below.
+Build eligibility depends on the effective source settings and the saved check
+state. A report waits when a source requires credentials or an upload, has a
+saved connection failure, or is missing entirely. Sources can be usable before
+a test. An empty scalar does not hold a build at preflight. If the generator
+reads it, the generator must handle the missing value when the input is optional.
 
-A OneDrive/SharePoint source reads *not testable*: there is no connection
-test for it yet, so run a report to verify it. A Google Sheets check opens the
-spreadsheet and reads its first sheet with the stored credentials.
+OneDrive/SharePoint has no connection test. Run a report to verify its access.
+A Google Sheets check opens the spreadsheet and reads its first sheet with
+the configured credentials.
 
 ## File sources: committed, uploaded, or both
 
@@ -309,7 +309,8 @@ spreadsheet and reads its first sheet with the stored credentials.
 replace them. They are independent, and all three combinations are useful:
 
 - **Committed, no upload** — the file is in the repository. It reads as
-  **Connected** (*file in repository*) as soon as it is published.
+  **Configured / not tested**, with *file in repository* in the detail, when
+  the published declaration supplies the file and there is no saved check.
 - **Uploaded** — the file is declared with `upload: true` but not committed.
   The source reads **Needs upload** until someone uploads it, then the portal
   owns the bytes. Nothing has to go through git to refresh it.
@@ -416,33 +417,25 @@ the new write-side guarantees.
 Studio admins can add sources in **Studio settings → Data sources**.
 Organization admins can add shared sources in **Organization settings →
 Data sources**. Select **Add data source** or **Explore all** to open the
-searchable provider catalogue. **Recommended** shows suggested providers.
+searchable provider catalogue. **Recommended built-ins** shows suggested
+providers.
 
 Select a provider to open the create form with its source type
 already selected. Enter the source name and the fields for that type.
 
-The source is stored in the portal and appears as **Not in repository** with
-the detail *portal-only*. Reports reference it by name, just like a
-repository-declared source.
+The source is stored in the portal. Reports reference it by name, just like a
+repository-declared source. Its status can change when a saved check records
+success or failure.
 
 ## What a held report shows
 
-A report whose sources are not ready is **not started**. Nothing runs, nothing
-fails halfway, and no partial output is published. Instead:
+When a source blocks a build, the portal holds the report before its generator
+runs. Opening a report that has never built shows **`<slug>` is waiting for a
+data source**. A report with a previous build can still serve that result.
 
-- On the dashboard, its card carries an amber **Needs setup** dot.
-- Opening a report that has never built shows a page headed **`<slug>` is
-  waiting for a data source**, naming the source and saying whether your
-  repository declares it or the report references something undeclared.
-- The **Operations** page counts held reports under *Waiting for data source*.
-
-The moment a source's check passes — you configure it, upload its file, or
-choose **More → Test** and it succeeds — every report that was waiting on it is queued
-automatically. There is nothing to re-run by hand.
-
-A report that has already built keeps serving its last build even if its source
-starts failing; the dashboard marks it **Source failing** so you know the page
-is older than it looks.
+Resolve the source issues before expecting a new result. A successful saved
+check or file upload can trigger the worker to queue waiting reports. Reports
+with other blocked sources continue waiting.
 
 ## What a viewer sees
 
