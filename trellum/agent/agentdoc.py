@@ -7,7 +7,7 @@ trusts it produces confidently wrong code. So:
 * component names come from :data:`trellum.components.__all__`
 * theme names come from :data:`trellum.themes.THEME_REGISTRY`
 * validator check ids are read out of ``validation.py`` itself
-* prose comes from ``AGENTS.md`` and ``README.md``, addressed by anchor
+* prose comes from ``docs/GUIDE.md``, ``AGENTS.md`` and ``README.md``, addressed by anchor
 
 Anchors, not headings. A section is addressed by an HTML comment carrying a
 stable key::
@@ -104,7 +104,7 @@ def _sections_in(name: str) -> dict[str, Section]:
 
 @lru_cache(maxsize=1)
 def sections() -> dict[str, Section]:
-    """Every anchored section, with AGENTS.md taking precedence, plus bundled skills."""
+    """Every anchored section, with docs/GUIDE.md taking precedence, plus bundled skills."""
     from trellum.agent.skills import SKILL_TOPICS, read_skill, strip_frontmatter
 
     merged: dict[str, Section] = {}

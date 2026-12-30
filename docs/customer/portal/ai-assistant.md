@@ -102,25 +102,24 @@ started in, and the assistant reads that studio's reports and no others.
 Someone who cannot open a report in the portal cannot get its numbers out of
 the assistant either — access is checked the same way for both.
 
-**Check the evidence behind an answer.** Analytical answers pass a structured
-review before delivery. The server renders referenced values from successful,
-authorized tool results, checks declared intended context against available
-executor metadata, and rejects mismatched values and unsupported complete totals.
-The answer names its source context and shows the assistant's actual assumptions
-and unresolved business-analysis rationales. Draft answers stay private while the
-assistant gathers evidence or corrects a submission.
+**Check the evidence behind an answer.** Chat streams Markdown replies directly
+and grounds figures in executed, authorized tool results (built-report queries,
+governed SQL/API/tabular source reads, and attached inline charts via
+`render_chart`). Each analytical answer cites the data source or report used,
+and you can inspect the executed query, filters, dates, and returned rows
+directly in the conversation.
 
-These checks establish result cells and supported structured context. They do
-not prove that the assistant understood your question, selected the right metric,
-interpreted SQL correctly or explained a cause correctly. Qualitative explanations
-remain model assessments, including when a canonical metric was calculated.
-Clarifications can ask specifically which revenue definition, population or
-period you mean; ordinary help and documentation explanations remain available.
-Conversational explanations receive no numerical-evidence assurance.
+Tool outputs establish the exact queried rows and values, but they do not prove
+that the model chose the right metric definition, wrote the intended SQL filter,
+or explained a cause correctly. Qualitative explanations remain model
+assessments, even when a canonical metric was calculated. When a request is
+ambiguous, Chat can present interactive clarification cards (for metric,
+period, or funnel choices) or a studio report picker above the composer before
+querying.
 
-The result tables come from executed reads; the model's explanation can still be mistaken. Review the
-query, filters, dates, metric definition and any truncation before relying on an
-answer. There is no guarantee that every question receives a correct answer.
+Review the query, filters, dates, metric definition, and any truncation before
+relying on an answer. There is no guarantee that every question receives a
+correct answer.
 
 ## Single-query tables in pilot organizations
 
@@ -951,9 +950,15 @@ assistant request export and check the model connection from the worker.
 
 ## Draft and revise a report from Chat
 
-With developer access, organization actions and private execution enabled,
-choose **Draft report** beneath a table in a workspace answer. Chat selects
-that answer as the reply target and adds an editable request to your composer.
+With developer access, a connected and initialized studio repository,
+organization actions, and private execution enabled, choose **Draft report**
+beneath a table (or **Build full report** beneath an inline chart) in a
+workspace answer. If the studio repository is not connected or verified yet,
+Chat keeps those actions visible and opens a setup dialog (alongside the
+**Connect repository** / **Finish repository setup** / **Repository required**
+button in the Chat header) so administrators can finish setup in a new tab and
+return to the same conversation and unsent draft. Once ready, Chat selects that
+answer as the reply target and adds an editable request to your composer.
 It preserves anything you had typed. Review the request and send it when
 ready. Describe the decision the reader needs to make, the comparisons that
 matter and any filters the report needs. The authoring tools recheck access
@@ -985,9 +990,10 @@ An operator can check rendering in the worker with
 to execute private source returns `analysis_unavailable`. Chat settings and
 model instructions cannot enable execution.
 
-Full-studio conversations provide private work storage. With organization actions
-enabled, a developer can ask the assistant to create or revise ordinary Trellum
-Python report source or root `analysis.py` with Python helpers. The assistant
+Full-studio conversations provide private work storage once a verified studio
+repository is connected. With organization actions enabled, a developer can ask
+the assistant to create or revise ordinary Trellum Python report source or root
+`analysis.py` with Python helpers. The assistant
 uses fixed package guidance and saves an immutable private revision. Saving source does not execute, validate or preview
 it. Keep, discard, sharing and publication are separate explicit actions; source
 tools cannot perform them. API keys, MCP and selected-report conversations cannot
@@ -1154,7 +1160,11 @@ for the internal APIs and remaining deployment requirements.
 
 ### Publish a report from Chat
 
-Open **Review publication** from the report or its work menu. The compact form
+Publishing requires a connected, initialized studio repository. Open **Review
+publication** (or **Publish report** / **Publish analysis** for `kind: analysis`
+documents — see [Published analyses](/docs/latest/workflow/published-analyses/))
+from the report or its work menu. If repository setup is incomplete, Chat opens
+the repository-setup dialog without submitting a write. The compact form
 shows the report name, studio and **Portal access**, without repeating the report
 preview. **Back to report** keeps your filters and unsent chat draft.
 Reopening a pending check keeps its selected audience. If a publication request

@@ -21,9 +21,11 @@ Start with source discovery and named queries (`python -m trellum data` and
 `python -m trellum guide answer`). Keep reproducible queries and sanitized
 findings in `analysis/`; save CSV exports under `analysis/results/`, which is
 ignored by Git by default. Record source, query, parameters, data dates and
-limitations beside each investigation. Promote verified facts into `context/`
-and approved metric definitions into the existing registry. These are editable
-project notes, not an automatic portal assistant memory or data-ingestion job.
+limitations beside each investigation. Promote verified facts into `context/` and approved metric definitions into the
+existing registry. Git sync and `import_project` copy eligible `.md`/`.txt`
+notes from `context/` so workspace Chat can read them (when report-source
+sharing is enabled), while Chat never writes back into `context/` or turns
+notes into an ingestion job.
 
 `python -m trellum setup project --remove` removes only unchanged context files
 that setup recorded as its own in `.trellum/project-context.json`. Keep that

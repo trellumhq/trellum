@@ -112,7 +112,7 @@ def test_tour_page_has_accessible_self_paced_screenshot_slides(client):
     assert body.count('alt="') >= 14
     assert "JavaScript is off. Scroll through the 14 features below" in body
     assert 'id="slide-portal-repository"' in body
-    assert 'alt="Edit the repository URL, branch and reports directory settings."' in body
+    assert 'alt="Choose whether to connect an existing repository or create a new one, by provider sign-in or HTTPS."' in body
     assert 'alt="Read the organization-wide rate limit for report live queries."' in body
     assert 'alt="Review the disabled assistant’s readiness and provider connection settings."' in body
     images = re.findall(
@@ -131,7 +131,7 @@ def test_tour_page_has_accessible_self_paced_screenshot_slides(client):
     assert "/docs/latest/install/try-it/" in body
     assert "/demo/" in body
     assert "do not depict an agent session" in body
-    assert "No remote Git repository, Buddy provider or email service is configured" in body
+    assert "No remote Git repository, AI assistant provider or email service is configured" in body
 
 
 def test_legal_pages_describe_the_static_site(client):
