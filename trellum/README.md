@@ -30,6 +30,10 @@ The bundled `report-upgrade` guide shows native v0.9.5 and current captures.
 
 ## Install
 
+If a coding agent is setting up Trellum for you, give it the
+[pre-install setup guide](https://github.com/trellumhq/trellum/blob/main/docs/customer/workflow/set-up-with-an-agent.md)
+before it creates a repository or installs anything.
+
 Trellum requires Python 3.11 or newer. Install the package from PyPI:
 
 ```bash
