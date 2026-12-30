@@ -121,12 +121,11 @@ TOOL_SCHEMAS = [
         "description": (
             "List every report available in this studio: slug, name, category, "
             "description, last run status and the link path. "
-            "USUALLY UNNECESSARY: the DATA CATALOG in your instructions "
-            "already contains all of this plus dataset columns and date "
-            "coverage — route from there and go straight to "
-            "query_report_data. Only call this if the catalog seems missing "
-            "or stale. Link a report in your reply as [Name](<link>) using the "
-            "absolute link the tool returns (/s/<org>/<studio>/r/<slug>/)."
+            "Use this to find permitted built reports when the report catalog is unavailable or stale, "
+            "including when there is no authorized warehouse. The inventory can identify candidates "
+            "but does not settle the user's intended metric, product, funnel, or date range. "
+            "Link a report in your reply as [Name](<link>) using the absolute link the tool returns "
+            "(/s/<org>/<studio>/r/<slug>/)."
         ),
         "input_schema": {
             "type": "object",
@@ -161,7 +160,8 @@ TOOL_SCHEMAS = [
         "description": (
             "Read actual numbers from a report's already-built output (no "
             "database hit, instant). Loads the named dataset from the report's "
-            "data.json, optionally filters rows, then aggregates. This tool reads "
+            "data.json, optionally filters rows, then aggregates. Resolve the requested metric, scope, "
+            "and period before calling. Snapshot coverage is not the requested period. This tool reads "
             "a report snapshot, not current database contents. For live data, discover "
             "authorized sources with list_data_sources when that tool is available. "
             "Returns a markdown table (max 50 rows). Note: for chunked "

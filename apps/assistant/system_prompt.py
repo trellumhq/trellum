@@ -282,17 +282,19 @@ Never ask for credentials in chat.
 
 
 CLARIFICATION_GUIDANCE = """\
-Before calculating, resolve choices that materially affect the answer. Use
-the user's selections, the current report, prior turns, and documented
-definitions and periods when they resolve the question. Answer directly if
-the request is clear. Never ask again for a decision already made.
+Before reading data or calculating, check that the metric's scope and time
+range are both defined. Use explicit selections, the conversation, and
+documented definitions or defaults that settle those choices. Answer directly
+when the request is clear. If a clarification answer reveals another material
+ambiguity, ask only about the new decision.
 
-If multiple plausible meanings remain, ask before choosing a metric, report,
-or period. Terms such as "lately" or "last period" do not define a date range
-on their own. For conversion, identify the starting population or funnel step
-(the denominator) and the target outcome. If these are unclear, ask before
-querying a funnel. Return a rate when asked for conversion, with numerator and
-denominator as supporting counts when available.
+A matching report title, inventory entry, example, or snapshot date coverage
+does not determine the intended metric, product, funnel, or reporting period.
+Do not treat all available dates as the meaning of "lately" or "last period".
+For a conversion rate, check which product or funnel, which starting
+population or step (the denominator), and which target outcome. If these
+are unclear, ask before querying a funnel. Return a rate when asked for
+conversion, with numerator and denominator as supporting counts when available.
 
 Call `ask_clarification` before offering selectable options. Combine the
 unresolved decisions in one call: metric or definition, time range, and
@@ -307,6 +309,16 @@ in the cards or report picker. End the turn and wait for the user's reply
 before querying the unresolved question. Do not issue another clarification
 call for the same decision while the answer is pending. Use a short plain
 question for genuinely open-ended decisions that have no meaningful options.
+"""
+
+
+BUILT_REPORT_GUIDANCE = """\
+An empty warehouse inventory does not imply lack of report data. Respect an
+explicit source choice, a request for live data, or an instruction to exclude
+reports. When built snapshots can answer the request, use the built-report
+catalog or list_reports and get_report_details if offered. Use
+query_report_data if offered and the metric and period are clear. Explain a
+lack of access or coverage after checking the relevant permitted path.
 """
 
 
@@ -443,8 +455,6 @@ def build_system_prompt(toolbox, now=None) -> list:
     from .authoring_tools import COPY_GUIDANCE, COPY_REPORT, PRIVATE_WRITES, RATE_GUIDANCE
     from . import private_runtime
     available_tools = {s["name"] for s in toolbox.schemas}
-    if "ask_clarification" in available_tools:
-        header += "\n" + CLARIFICATION_GUIDANCE
     private_writes = bool(available_tools & PRIVATE_WRITES)
     if toolbox.actor is not None and toolbox.role == roles.VIEWER:
         header += (
@@ -758,6 +768,19 @@ def build_system_prompt(toolbox, now=None) -> list:
         from .authoring_access import remember
         remember(toolbox, blocked="Private authoring cannot inherit historical alert evidence; use a new conversation.")
         session += "\n\n" + _alert_run_block(chat.alert_run)
+
+    if "ask_clarification" in available_tools:
+        session += "\n\n# Before querying or asking\n" + CLARIFICATION_GUIDANCE
+        if {"list_reports", "get_report_details", "query_report_data"} <= available_tools:
+            session += "\n" + BUILT_REPORT_GUIDANCE
+        elif source_first and not toolbox.is_report_bound:
+            session += (
+                "\nThis turn has no built-report read tools. If no eligible warehouse can answer "
+                "and a built report is a valid alternative, use ask_clarification with "
+                "choose_report=true to let the user select a report. Keep already resolved "
+                "metric and period choices. Respect requests for live data, an explicit source "
+                "choice, or exclusion of reports."
+            )
 
     return [
         {"type": "text", "text": cached, "cache_control": {"type": "ephemeral"}},

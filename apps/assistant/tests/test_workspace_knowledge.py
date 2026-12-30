@@ -242,10 +242,17 @@ def test_dispatch_and_durable_resume(
 def test_clarification_prompt_is_shared_by_chat_paths(source_context, source_first):
     box = toolbox(source_context)
     box.workspace_source_first = source_first
-    header = " ".join(build_system_prompt(box, now=CLOCK)[0]["text"].split())
-    assert header.count("Call `ask_clarification` before offering selectable options") == 1
-    assert "End the turn and wait for the user's reply before querying" in header
-    assert "without any questions" in header
+    session = " ".join(build_system_prompt(box, now=CLOCK)[1]["text"].split())
+    assert session.count("Call `ask_clarification` before offering selectable options") == 1
+    assert "End the turn and wait for the user's reply before querying" in session
+    assert "without any questions" in session
+    built_reports = "An empty warehouse inventory does not imply lack of report data"
+    assert (built_reports in session) is not source_first
+    assert ("This turn has no built-report read tools" in session) is source_first
+    schemas = {tool["name"]: tool["description"] for tool in box.schemas}
+    assert ("query_report_data" in schemas) is not source_first
+    if not source_first:
+        assert "Snapshot coverage is not the requested period" in schemas["query_report_data"]
 
 
 def test_ambiguous_workspace_kpi_can_return_clarification(
@@ -267,11 +274,12 @@ def test_ambiguous_workspace_kpi_can_return_clarification(
         metrics = evidence(blocks)["metrics.yaml"]
         assert metrics["match"] == "candidates"
         assert {metric["id"] for metric in metrics["metrics"]} == {"net_revenue", "gross_revenue"}
-        prompt = " ".join(blocks[0]["text"].split())
+        prompt = " ".join(blocks[1]["text"].split())
         assert "Call `ask_clarification` before offering selectable options" in prompt
         assert "Combine the unresolved decisions in one call" in prompt
         assert "If these are unclear, ask before querying a funnel" in prompt
-        assert "Never ask again for a decision already made" in prompt
+        assert "ask only about the new decision" in prompt
+        assert prompt.index("CURRENT AUTHORIZED QUERY SOURCES") < prompt.index("Before querying or asking")
         assert "ask_clarification" in {schema["name"] for schema in schemas}
         yield response(reply)
 
