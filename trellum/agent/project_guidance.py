@@ -26,6 +26,8 @@ evidence. It can use databases, spreadsheets, files and APIs; SQL is optional.
 Reports combine Python data preparation with reusable charts, tables, KPIs,
 filters and themes, and build to HTML and JSON for local or published viewing.
 Local authoring and browser review work without the optional Trellum portal.
+A versioned `trellum.yaml` marks the project root, which can be a monorepo
+subfolder. Existing valid report layouts can also be connected to the portal.
 
 **Ask the installed Trellum version for its commands, components and guides**
 before choosing an API or copying an example.
@@ -35,7 +37,8 @@ It checks for newer releases at most once per local calendar day. If an update
 is available, tell the user and include the upgrade command; continue the task
 without upgrading automatically. Offline and opted-out checks stay quiet.
 
-Use this exact interpreter, **run from the repository root**:
+Use this exact interpreter from the **Trellum project root**, which may be the
+repository root or a subfolder in a monorepo.
 
 ```
 {py} -m trellum                      what it is, the components, the commands
@@ -67,7 +70,7 @@ date coverage and joins; do not substitute invented data for a failed source.
 An explicit report request goes through the build and browser handoff below.
 
 `trellum` alone is not on PATH. Report paths like `reports/<slug>` are
-relative to the repository root, so run these from there.{cwd_note}
+relative to the Trellum project root, so run these from there.{cwd_note}
 
 ## Discover data and author the result
 

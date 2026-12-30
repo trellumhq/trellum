@@ -410,7 +410,11 @@
       }
       if (modeConfirmed) modeConfirmed = false;
     }
-    if (form.id === 'repoConnectionForm' || form.id === 'modeForm' || form.id === 'repoSyncForm') {
+    if (form.id === 'repoDisconnectForm' && !window.confirm(form.dataset.repoConfirm)) {
+      event.preventDefault();
+      return;
+    }
+    if (form.id === 'repoConnectionForm' || form.id === 'modeForm' || form.id === 'repoSyncForm' || form.id === 'repoDisconnectForm') {
       generation++;
       refreshBlocked = true;
       if (refreshRequest) refreshRequest.abort();
@@ -470,7 +474,25 @@
   document.addEventListener('settings:saved', requestDeferredRefresh);
   document.addEventListener('reset', function () { setTimeout(requestDeferredRefresh, 0); });
   function onSettingsEdit(event) {
-    if (results.contains(event.target)) requestDeferredRefresh();
+    var field = event.target;
+    if (!results.contains(field)) return;
+    if (field.matches('#repoConnectionForm [name="path"]')) {
+      var preview = results.querySelector('[data-repo-init-preview]');
+      var path = field.value.trim();
+      var parts = path.split('/');
+      if (preview && /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(path) &&
+          parts.every(function (part) { return part && part !== '.' && part !== '..' && part !== '.git'; })) {
+        var leaf = parts.pop();
+        var folder = parts.join('/');
+        preview.querySelector('[data-repo-init-path]').textContent = (folder ? folder + '/' : '') + 'trellum.yaml';
+        preview.querySelector('[data-repo-init-command]').textContent =
+          'python -m trellum.init ' + (folder || '.') + ' --non-interactive';
+        preview.querySelector('[data-repo-init-manifest]').textContent =
+          'schema_version: 1' + (leaf === 'reports' ? '' : '\nreports_path: ' + JSON.stringify(leaf));
+        preview.querySelector('[data-repo-init-custom]').hidden = leaf === 'reports';
+      }
+    }
+    requestDeferredRefresh();
   }
   document.addEventListener('input', onSettingsEdit);
   document.addEventListener('change', onSettingsEdit);
@@ -483,6 +505,7 @@
     if (root && data.publish_mode) root.dataset.publishMode = data.publish_mode;
     refreshBlocked = false;
     generation++;
+    if (data.repo_configured === false) stopPolling();
     if (busyState(data) || form.id === 'repoSyncForm' || form.id === 'repoConnectionForm') {
       startPolling(data);
     } else {

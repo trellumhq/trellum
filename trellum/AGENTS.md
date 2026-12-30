@@ -16,6 +16,12 @@ If data access is server-only, explain the limit and use the approved server
 workflow. Only mark local author setup complete after verifying local data
 access and building, validating and opening the first report.
 
+For a new project within an existing repository, run
+`python -m trellum.init <project-folder>`. It writes a versioned `trellum.yaml`
+marker if it is missing. Existing report layouts can be verified without a
+marker. For portal authoring, connect and verify the chosen branch and
+reports directory under Studio settings → Repository.
+
 See the [pre-install setup guide](https://github.com/trellumhq/trellum/blob/main/docs/customer/workflow/set-up-with-an-agent.md).
 
 This guide helps coding agents choose the result the user needs, use the

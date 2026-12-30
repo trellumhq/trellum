@@ -527,6 +527,8 @@ class TestApprove:
     ):
         repo = StudioRepo.objects.create(
             studio=studio_tree, repo_url="https://github.com/demo/reports.git", publish_mode="manual",
+            initialization_state="manifest", last_synced_sha="a" * 40,
+            verified_sha="a" * 40, verified_generation=1,
         )
         client = login(developer)
         events, _ = propose_via_model(

@@ -148,10 +148,15 @@ def _getting_started(org):
 
     from apps.datasources.models import DataSource
     from apps.studios.models import StudioRepo
+    from apps.studios.repository_readiness import INITIALIZED
 
     first_studio = org.studios.order_by("pk").first()
-    has_repo = StudioRepo.objects.filter(
-        studio__org=org, repo_url__gt=""
+    connections = StudioRepo.objects.filter(studio__org=org, repo_url__gt="")
+    has_repo = connections.exists()
+    ready_repo = connections.filter(
+        initialization_state__in=INITIALIZED, verified_sha__gt="",
+        verified_sha=models.F("last_synced_sha"),
+        verified_generation=models.F("configuration_generation"),
     ).exists()
     has_source = DataSource.objects.filter(
         models.Q(org=org) | models.Q(studio__org=org)
@@ -208,10 +213,10 @@ def _getting_started(org):
             "done": first_studio is not None,
         },
         {
-            "label": "Connect a reports repository",
-            "help": "You can reuse an existing Git repository. Confirm access before connecting it.",
+            "label": "Set up a reports repository",
+            "help": "Connect an existing Git repository and verify the Trellum project in it.",
             "href": repo_url,
-            "done": has_repo,
+            "done": ready_repo,
         },
         sources_item,
         {

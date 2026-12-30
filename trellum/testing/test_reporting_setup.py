@@ -294,3 +294,23 @@ def test_new_metrics_report_has_inherited_schedule(monkeypatch, tmp_path, capsys
     assert _scaffold_report(str(tmp_path)) == 0
     report = yaml.safe_load((tmp_path / "reports/metrics/report.yaml").read_text())
     assert report["schedule"] == {"project": "metrics"}
+
+
+def test_init_adds_marker_without_replacing_existing_manifest(tmp_path):
+    marker = tmp_path / "trellum.yaml"
+    init_project(str(tmp_path))
+    assert marker.read_text() == "schema_version: 1\n"
+
+    marker.write_text("# existing project\nschema_version: 1\n")
+    init_project(str(tmp_path))
+    assert marker.read_text() == "# existing project\nschema_version: 1\n"
+
+
+def test_init_never_follows_existing_marker_link(tmp_path):
+    outside = tmp_path / "outside.yaml"
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "trellum.yaml").symlink_to(outside)
+    init_project(str(project))
+    assert not outside.exists()
+    assert (project / "trellum.yaml").is_symlink()

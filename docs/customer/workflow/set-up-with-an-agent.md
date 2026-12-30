@@ -46,7 +46,8 @@ From the project root choose the applicable command:
 
 - **First Trellum setup**, even in an existing Git repository — check for
   conflicting project files, then use `python -m trellum.init` to create
-  report and source folders, settings and agent guidance.
+  the `trellum.yaml` project marker, report and source folders, settings and agent guidance.
+  In a monorepo, pass the project subfolder to the command.
 - **Existing Trellum project** — preserve its reports and source declarations.
   Use `python -m trellum setup project` if agent guidance or hooks need setup.
 
@@ -83,5 +84,5 @@ Local author setup is complete only after data access, build, validation and
 browser review all succeed. Report any unverified step.
 
 For sharing, get approval before [connecting the same repository](https://trellum.dev/docs/latest/portal/connecting-a-repository/).
-Check the branch and reports directory, configure [portal access to data](https://trellum.dev/docs/latest/portal/connecting-your-data-sources/)
+Verify the configured branch and reports directory in the studio, then configure [portal access to data](https://trellum.dev/docs/latest/portal/connecting-your-data-sources/)
 separately and verify the published report on the server.

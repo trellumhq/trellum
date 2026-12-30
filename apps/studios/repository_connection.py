@@ -62,7 +62,7 @@ def disconnect_repository(repo):
     """Detach credentials and requests. Leave published studio data in place."""
     if not repo or not repo.repo_url:
         raise ValidationError("There is no repository to disconnect.")
-    repo.project_identity = project_identity(repo.repo_url, repo.branch, repo.path)
+    repo.project_identity = repo.project_identity or project_identity(repo.repo_url, repo.branch, repo.path)
     _clear_provider_credential(repo)
     repo.repo_url = ""
     repo.auth_method = "none"
@@ -89,7 +89,9 @@ def save_connection(repo):
     prior = StudioRepo.objects.filter(studio=repo.studio).first()
     identity = project_identity(repo.repo_url, repo.branch, repo.path)
     if prior and prior.repo_url:
-        if identity != project_identity(prior.repo_url, prior.branch, prior.path):
+        if identity != project_identity(prior.repo_url, prior.branch, prior.path) or (
+            prior.project_identity and identity != prior.project_identity
+        ):
             raise ValidationError("Disconnect the current repository before selecting a different URL, branch, or reports directory.")
         if prior.auth_method == "hosted" and repo.auth_method != "hosted":
             _clear_provider_credential(prior)
@@ -103,7 +105,17 @@ def save_connection(repo):
     repo.project_identity = identity
     repo.sync_requested = True
     repo.sync_reason = "manual"
-    repo.save()
+    if prior is None:
+        repo.save()
+    else:
+        fields = (
+            "repo_url", "branch", "path", "auth_method", "token", "webhook_secret",
+            "sync_interval_minutes", "auto_run_changed", "publish_mode", "project_identity",
+            "publish_requested", "publish_requested_by_id", "sync_requested", "sync_reason",
+        )
+        changed = [field for field in fields if getattr(repo, field) != getattr(prior, field)]
+        repo.save(update_fields=[*changed, "updated_at"])
+        repo.refresh_from_db(fields=["configuration_generation"])
     return repo
 
 

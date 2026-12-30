@@ -33,6 +33,28 @@ class StudioRepoForm(forms.ModelForm):
             "sync_interval_minutes", "auto_run_changed", "publish_mode", "webhook_secret",
         ]
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        connected = bool(self.instance.repo_url)
+        if connected:
+            for field in ("repo_url", "branch", "path"):
+                self.fields[field].widget.attrs["readonly"] = True
+        if not connected or self.instance.auth_method != "hosted":
+            self.fields["auth_method"].choices = [
+                choice for choice in StudioRepo.AUTH_CHOICES if choice[0] != "hosted"
+            ]
+        if not connected and self.instance.pk:
+            self.initial.update(repo_url="", branch="main", path="reports", publish_mode="manual")
+        elif not self.instance.pk:
+            self.initial["publish_mode"] = "manual"
+
+    def clean_repo_url(self):
+        from .repository_connection import validate_connection_url
+
+        value = self.cleaned_data["repo_url"]
+        validate_connection_url(value)
+        return value
+
     def save(self, commit=True):
         obj = super().save(commit=False)
         # Preserve stored secrets when the field came back empty.

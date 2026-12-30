@@ -8,7 +8,10 @@ alongside it.
 ## Set up the project
 
 Run `python -m trellum.init` in your project to create source/report folders,
-agent guidance, editable `context/` notes and an `analysis/` investigation area.
+agent guidance, editable `context/` notes, an `analysis/` investigation area,
+and the versioned project marker `trellum.yaml`. The marker identifies an empty
+project before the first report is committed. An existing valid report layout
+can connect to the portal without adding a marker.
 For an existing Trellum project, `python -m trellum setup project` adds the guidance and
 context without replacing your notes. Both commands preserve authored context
 on subsequent runs. `python -m trellum.demo --dest my-project` also installs
@@ -30,7 +33,7 @@ local results remain; malformed ownership metadata is retained and reported.
 
 ## What {{BRAND}} requires
 
-All of it:
+The report layout follows this structure.
 
 {{figure:repository-contract}}
 
@@ -55,6 +58,7 @@ a perfectly normal way to start.
 
 ```
 your-analytics/
+├── trellum.yaml         # project marker, schema_version: 1
 ├── AGENTS.md            # how your team works
 ├── .mcp.json            # optional: the portal as an MCP server
 ├── context/
