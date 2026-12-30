@@ -9,7 +9,7 @@ alongside it.
 
 Run `python -m trellum.init` in your project to create source/report folders,
 agent guidance, editable `context/` notes and an `analysis/` investigation area.
-For an existing project, `python -m trellum setup project` adds the guidance and
+For an existing Trellum project, `python -m trellum setup project` adds the guidance and
 context without replacing your notes. Both commands preserve authored context
 on subsequent runs. `python -m trellum.demo --dest my-project` also installs
 this guidance alongside the offline demo.
@@ -38,7 +38,7 @@ Directories whose names start with `_` are skipped. A report needs
 `report.yaml` and `generator.py`. An analysis uses the same directory convention
 with `kind: analysis` in `report.yaml` and `content.md` instead of a generator.
 See [Publish an analysis](/docs/latest/workflow/published-analyses/) for the
-article and evidence format. Point a studio at the repository and it works.
+article and evidence format. Connect the repository to a studio for publishing.
 
 No other directory structure is required for report discovery. Project files
 such as `data-sources/config.yaml`, `metrics.yaml`, and `config.yaml` are read
@@ -113,7 +113,8 @@ project is loaded automatically — and the framework connects. The same file
 serves both workflows: a report and a throwaway script reach the source
 identically. See [Ad-hoc analysis](/docs/latest/workflow/ad-hoc-analysis/).
 
-**On the portal, commit the file.** Every publish reads it and mirrors the
+**Commit `data-sources/config.yaml` without secrets. Never commit `.env`.**
+Each portal publish reads the source configuration and mirrors the
 declarations into the studio: each source appears on the studio's Data sources
 page with its type and connection details already filled in, read-only, and
 asks only for the credentials. Those are stored encrypted and injected,

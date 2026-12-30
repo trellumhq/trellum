@@ -7,6 +7,8 @@
 - section: Recommended workflow
   summary: How teams get the most out of this. Advice, not requirements.
   pages:
+    - title: Set up with a coding agent
+      slug: workflow/set-up-with-an-agent
     - title: Two workflows
       slug: workflow/two-workflows
     - title: Who builds it, who it serves

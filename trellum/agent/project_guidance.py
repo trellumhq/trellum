@@ -1,5 +1,15 @@
 """Managed instruction templates for installed Trellum projects."""
 
+AUTHOR_SETUP = """For “set up Trellum”, default to local authoring. Administrators can start
+with the portal. Prefer a suitable existing repository and ask before creating
+one or granting portal access. Install Trellum in the project's Python
+environment for local work. Never copy server data-source secrets to a local machine.
+If data access is server-only, explain the limit and use the approved server
+workflow. Only mark local author setup complete after verifying local data
+access and building, validating and opening the first report.
+
+"""
+
 #: Full CLAUDE.md / AGENTS.md guidance for a newly initialized project.
 #: Workflow defaults live here; detailed APIs remain behind `trellum guide`.
 #: `{py}` is substituted with the interpreter that actually has the framework
@@ -38,6 +48,7 @@ Read `context/README.md` and source/metric notes first; use `analysis/README.md`
 Keep exports in `analysis/results/`; update verified context and preserve questions.
 
 {portal}
+""" + AUTHOR_SETUP + """\
 ## Choose the result the user needs
 
 - **A number or an investigation:** inspect configured sources and existing
@@ -185,6 +196,7 @@ Keep exports in `analysis/results/`; update verified context and preserve questi
 `trellum` alone is not on PATH, so name the interpreter as shown.
 {portal}
 
+""" + AUTHOR_SETUP + """\
 For a number or investigation, read `trellum guide answer` and check
 `trellum metrics`. For a report/dashboard, read `trellum guide queries format
 components`; edit `reports/<slug>/`, then build and validate. For a written

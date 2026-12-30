@@ -4,6 +4,11 @@ This is the main instruction file for AI coding agents working in this
 repository, whichever model or tool you use. Read it before changing code.
 People should start with [CONTRIBUTING.md](CONTRIBUTING.md).
 
+For a request to set up Trellum for use, start with the
+[pre-install guide](docs/customer/workflow/set-up-with-an-agent.md).
+Prefer local authoring in a suitable existing user project. Confirm before
+creating a repository or granting portal access. Respect server-only access.
+
 ## Repository
 
 - This is a monorepo with two layers. The AGPL-3.0-only portal is in `apps/`

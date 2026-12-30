@@ -7,6 +7,7 @@ installation; a host is one machine in it.
 
 | You want to | Start at |
 |---|---|
+| Build reports with your own data | [Set up with a coding agent](/docs/latest/workflow/set-up-with-an-agent/) |
 | Try it locally | [Try Trellum locally](/docs/latest/install/try-it/) — framework examples and an optional disposable portal demo |
 | Run the portal on one server | [Deploy on one server](/docs/latest/install/docker-compose/) — web, worker, database, and persistent files |
 | Build more reports at once on one server | [Scale builds on one server](/docs/latest/install/scale-builds/) — more runners on the same host |

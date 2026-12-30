@@ -1,0 +1,8 @@
+# Trellum
+
+> For “set up Trellum”, start with local report authoring unless the user needs portal administration or access is server-only. Prefer a suitable existing repository. Ask before creating one or granting portal access. Never copy portal data-source credentials to a local machine.
+
+## Start here
+
+- [Pre-install setup guide for coding agents](https://raw.githubusercontent.com/trellumhq/trellum/main/docs/customer/workflow/set-up-with-an-agent.md): Choose the workspace, install locally, verify data access and open a validated first report.
+- [Portal deployment options](https://trellum.dev/docs/latest/install/overview/): For administrators.

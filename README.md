@@ -32,6 +32,25 @@ Trellum supplies interactive filters, charts, KPI cards, tables, themes,
 exports, validation, and portable HTML output. The source stays readable to
 people, coding agents, and code review tools.
 
+## Install for local authoring
+
+[Give your agent the setup guide](docs/customer/workflow/set-up-with-an-agent.md)
+before it creates anything. Have the agent reuse a suitable existing repository
+and ask before creating one or granting portal access. Use the project's
+Python 3.11+ environment. To create one, run these commands from the project root.
+
+```bash
+python -m venv .venv
+source .venv/bin/activate  # Windows PowerShell: .venv\Scripts\Activate.ps1
+python -m pip install trellum
+```
+
+If you already have an active environment, run `python -m pip install trellum`.
+For database drivers, use `python -m pip install "trellum[drivers]"`.
+Portal data-source credentials stay on the server. Local builds need separate data access.
+If access is server-only, follow your organization's server workflow.
+Administrators can start with [portal deployment](docs/customer/install/overview.md).
+
 ## Walkthrough: build and refine a report
 
 <!-- Paste uploaded GitHub user-attachment MP4 URL for trellum-desktop-walkthrough-story.mp4 to enable inline video playback in the GitHub README. -->
@@ -44,7 +63,7 @@ people, coding agents, and code review tools.
 Choose where to build and review your report:
 
 1. **In your own coding harness with passive skills (your existing subscription):**
-   Run `trellum setup project` once in an existing repository (or `python -m trellum.init` for a new project). Trellum installs bundled passive skills ([`trellum-analyst`](trellum/skills/trellum-analyst/SKILL.md) and [`trellum-design`](trellum/skills/trellum-design/SKILL.md) into `.agents/skills/` and `.claude/skills/`), project instructions (`AGENTS.md` / `CLAUDE.md`), and hooks. Ask your coding agent (Claude Code, Codex, Cursor, Gemini CLI) for a report: it runs on your existing subscription with no extra API key, executes the build and validation CLI script, and launches an interactive browser review (`python -m trellum review start reports/<slug>`) where you click any chart or section to refine it live while Git records the diff.
+   Run `python -m trellum.init` for first-time Trellum setup, even in an existing Git repository. For an existing Trellum project needing agent integration, run `python -m trellum setup project`. Trellum installs bundled passive skills ([`trellum-analyst`](trellum/skills/trellum-analyst/SKILL.md) and [`trellum-design`](trellum/skills/trellum-design/SKILL.md) into `.agents/skills/` and `.claude/skills/`), project instructions (`AGENTS.md` / `CLAUDE.md`), and hooks. Ask your coding agent (Claude Code, Codex, Cursor, Gemini CLI) for a report: it runs on your existing subscription with no extra API key, executes the build and validation CLI script, and launches an interactive browser review (`python -m trellum review start reports/<slug>`) where you click any chart or section to refine it live while Git records the diff.
 2. **In the self-hosted Portal AI Workspace:**
    Open Chat to ask about connected sources you have permission to query, or name a published report to ask about its figures. In the Chat pilot, an author can turn a checked PostgreSQL or report-query table into a private draft, open its preview, and edit it. A private snapshot stays in the workspace. [Chat setup, editing and publication](docs/customer/portal/ai-assistant.md)
 
@@ -136,15 +155,7 @@ and choose **Present** to try the synthetic four-slide walkthrough. See its
   pull request, see why a number changed, rebuild an earlier commit, or revert
   a report change with the tools your team already uses.
 
-## Quick start
-
-Trellum requires Python 3.11 or newer:
-
-```bash
-python -m venv .venv
-source .venv/bin/activate  # Windows PowerShell: .venv\Scripts\Activate.ps1
-python -m pip install trellum
-```
+## Quick start with sample data
 
 Install the synthetic demo, initialize passive agent skills, build one report,
 and start a local browser preview:

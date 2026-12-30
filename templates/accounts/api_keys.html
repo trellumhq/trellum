@@ -18,7 +18,9 @@
   {% include "_copy_field.html" with value=new_secret %}
   <p class="muted" style="margin:12px 0 4px">Try it against any studio you can see:</p>
   <pre class="ui-code-block">curl -H "Authorization: Bearer {{ new_secret }}" {{ portal_url }}/s/{{ new_key.org.slug }}/&lt;studio&gt;/api/registry</pre>
-  <p class="muted" style="margin:12px 0 4px">Wire a reports repository to a studio — run in the repository root. It writes
+  <p class="muted" style="margin:12px 0 4px"><strong>Connect your coding agent to this studio</strong></p>
+  <p class="muted">Run this command in the reports repository with Trellum installed locally.
+    Git sync and local data access are configured separately. The command writes
     <code>.mcp.json</code> and <code>.cursor/mcp.json</code>, puts the key in <code>.env</code> and tells the agent the portal exists:</p>
   {% for studio in new_key_studios %}
   <pre class="ui-code-block">trellum setup portal --url {{ portal_url }}/s/{{ new_key.org.slug }}/{{ studio.slug }} --key {{ new_secret }}</pre>

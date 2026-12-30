@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from trellum.agent import agentsetup as setup
-from trellum.agent import legacy_guidance
+from trellum.agent import legacy_guidance, project_guidance
 
 #: What each outcome means. ``deleted`` and ``removed`` both changed the
 #: project; ``kept`` and ``unreadable`` mean part of the integration is still
@@ -88,6 +88,8 @@ _CONTEXT_PARAGRAPH = (
     "Keep exports in `analysis/results/`; update verified context and preserve questions.\n\n"
 )
 _POINTERS = _pointer_patterns()
+# Keep recognizing the exact full pointer written before author setup guidance.
+_POINTERS.extend(_pointer_patterns(setup.POINTER.replace(project_guidance.AUTHOR_SETUP, "", 1)))
 for _template in (legacy_guidance.POINTER, legacy_guidance.POINTER.replace(_CONTEXT_PARAGRAPH, "", 1)):
     for _portal in (legacy_guidance.PORTAL_SECTION, setup.PORTAL_SECTION):
         _POINTERS.extend(_pointer_patterns(_template, _portal))

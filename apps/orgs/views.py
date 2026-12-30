@@ -178,7 +178,7 @@ def _getting_started(org):
     # at the first studio that still has one waiting.
     sources_item = {
         "label": "Add a data source",
-        "help": "Credentials are encrypted and injected only into that studio's builds.",
+        "help": "Portal credentials stay encrypted on the server. Local builds need separate access.",
         "href": sources_url,
         "done": has_source,
     }
@@ -192,7 +192,7 @@ def _getting_started(org):
                 f"{n} data source{'s' if n != 1 else ''} need{'s' if n == 1 else ''} credentials"
                 if n else "Configure data sources"
             ),
-            "help": "Sources are declared in the repository; the portal holds their credentials.",
+            "help": "The repository declares sources. Portal credentials do not carry over to local builds.",
             "href": (
                 reverse("studio-datasources", args=[org.slug, summary.first_waiting_studio_slug])
                 if n else sources_url
@@ -208,8 +208,8 @@ def _getting_started(org):
             "done": first_studio is not None,
         },
         {
-            "label": "Point it at a reports repository",
-            "help": "Reports come from a git repo; pushes sync and rebuild them.",
+            "label": "Connect a reports repository",
+            "help": "You can reuse an existing Git repository. Confirm access before connecting it.",
             "href": repo_url,
             "done": has_repo,
         },

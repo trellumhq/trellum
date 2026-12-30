@@ -89,6 +89,7 @@ class Command(BaseCommand):
                 self._write(output / relative, body)
 
         shutil.copytree(source_root / "static", output / "static")
+        shutil.copyfile(source_root / "llms.txt", output / "llms.txt")
         demo_files = self._copy_demo(demo_artifact, output / "demo")
         (output / ".nojekyll").write_text("", encoding="utf-8")
         (output / "CNAME").write_text(origin.hostname + "\n", encoding="utf-8")
@@ -238,7 +239,7 @@ class Command(BaseCommand):
             for path in (settings.BASE_DIR / "static").rglob("*")
             if path.is_file()
         }
-        expected = routes | static | {".nojekyll", "CNAME"} | (imported or set())
+        expected = routes | static | {".nojekyll", "CNAME", "llms.txt"} | (imported or set())
         actual = {
             path.relative_to(output).as_posix()
             for path in output.rglob("*")

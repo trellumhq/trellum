@@ -8,6 +8,16 @@ and JSON. They can run locally or be published to a static host. The optional
 Trellum portal adds shared access, scheduled builds and team workflows; local
 report authoring and browser review do not require it.
 
+For “set up Trellum”, default to local authoring. Administrators can start
+with the portal. Prefer a suitable existing repository and ask before creating
+one or granting portal access. Install Trellum in the project's Python
+environment for local work. Never copy server data-source secrets to a local machine.
+If data access is server-only, explain the limit and use the approved server
+workflow. Only mark local author setup complete after verifying local data
+access and building, validating and opening the first report.
+
+See the [pre-install setup guide](https://github.com/trellumhq/trellum/blob/main/docs/customer/workflow/set-up-with-an-agent.md).
+
 This guide helps coding agents choose the result the user needs, use the
 project's data and metric definitions, and deliver a validated result they can
 review. Read `context/README.md` and existing source/metric notes when present;

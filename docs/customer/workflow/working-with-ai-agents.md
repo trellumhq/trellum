@@ -5,7 +5,11 @@ assistant works well in: it can read what exists, write something new, and open
 a pull request you review. This page covers how to set that up so the first
 draft is usually right.
 
-## Write AGENTS.md first
+Start with [Set up with a coding agent](/docs/latest/workflow/set-up-with-an-agent/)
+for installation, repository selection and local access. Setup supplies the
+agent instructions. Add your own project conventions alongside them.
+
+## Customize AGENTS.md
 
 Most bad output comes from missing context rather than a weak model. `AGENTS.md`
 is where you put what a new colleague would need on day one:
@@ -76,7 +80,7 @@ an available update and its upgrade command. Trellum does not upgrade itself.
 Offline checks stay quiet, as do CI runs and projects with `update_check: false`
 in `config.yaml` or `FW_UPDATE_CHECK=0` in the environment.
 
-`python -m trellum.init` does this for a new project; for an existing one run it
+`python -m trellum.init` does this for a first Trellum setup; for an existing Trellum project run it
 yourself, from the repository root:
 
 ```bash

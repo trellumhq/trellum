@@ -14,7 +14,7 @@
   <p class="muted page-sub">Shared credentials and files every studio in {{ org.name }} can use.
     A studio-level source with the same name shadows the shared one. Upload a data
     file here and every studio's reports can read it by name — nothing has to be
-    committed to a repository.</p>
+    committed to a repository. Portal credentials stay on the server. Local builds need separate access.</p>
 </header>
 {% else %}
 <header class="page-head">
@@ -29,7 +29,7 @@
     <a data-console-nav href="/s/{{ org.slug }}/{{ studio.slug }}/settings/repo">repository</a> to declare
     sources from git, or add a portal-only source.{% endif %}
     New sources added here are studio-owned. Sources marked <span class="scope-chip org mini">Shared by organization</span> use an organization-owned binding. Contact an organization admin to change shared definitions or credentials. AI read access is managed separately below.
-    Credentials are stored encrypted and injected only into report builds.</p>
+    Credentials are encrypted on the server. To build locally, configure separate access on your computer.</p>
 </header>
 {% endif %}
 

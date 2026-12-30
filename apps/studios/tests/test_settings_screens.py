@@ -421,7 +421,7 @@ class TestDataSourceScreen:
         assert 'name="org_level"' in form  # org admin
         assert "Organization/shared target, using the declaration from" in form
         assert "Blank secrets retain only existing organization credentials." in form
-        assert "A first local binding requires its own credentials; blank fields never copy shared secrets." in page
+        assert "The first studio connection needs its own credentials. Blank fields never copy shared secrets." in page
 
     def test_configure_form_for_a_sheet_asks_only_for_the_key(
         self, html, login, org_admin, prefix, studio_tree, monkeypatch
@@ -677,7 +677,7 @@ class TestConfigureAgainstSharedCredentials:
         page = html(editor)
         assert warning in page
         assert 'value="shared"' not in page
-        assert "A first local binding requires its own credentials; blank fields never copy shared secrets." in page
+        assert "The first studio connection needs its own credentials. Blank fields never copy shared secrets." in page
         DataSource.objects.create(
             studio=studio_tree, name="warehouse", type="postgres",
             credentials={"user": "mine", "password": "mp"},
