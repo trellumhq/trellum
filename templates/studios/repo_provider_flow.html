@@ -4,8 +4,8 @@
 {% block settings %}
 <div class="ui-form-rail">
   <header class="page-head">
-    <h1>Connect a {{ provider_label }} repository</h1>
-    <a href="{% url 'studio-repo' org.slug studio.slug %}">Back to Repository settings</a>
+    <h1>{{ provider_label }} repository</h1>
+    <a class="ui-btn ghost" data-console-nav href="{% url 'studio-repo' org.slug studio.slug %}">← Back to Repository settings</a>
   </header>
   <div id="repository-provider-status"{% if pending %} data-provider-pending{% endif %}>
     {% if pending %}
@@ -21,13 +21,22 @@
       {% if flow.result.created %}
         <p role="status">Private repository <strong>{{ flow.result.created }}</strong> was created.</p>
       {% endif %}
+      {% if allow_create and flow.result.create_first and not flow.result.created %}
+        <section class="ui-form-section" aria-labelledby="create-hosted-heading">
+          <h2 id="create-hosted-heading">Name your private repository</h2>
+          {% include "studios/repo_provider_create.html" %}
+        </section>
+      {% else %}
       <section class="ui-form-section" aria-labelledby="choose-repository-heading">
-        <h2 id="choose-repository-heading">Choose an existing repository</h2>
+        <h2 id="choose-repository-heading">{% if flow.result.created %}Connect your new repository{% else %}Choose an existing repository{% endif %}</h2>
+        {% if flow.result.created and flow.provider == "bitbucket" %}
+          <p>Add a README in Bitbucket before inspecting the repository.</p>
+        {% endif %}
         {% if installation_url %}
           <p>Install the Trellum GitHub App on the repositories you want to connect.</p>
           <a href="{{ installation_url }}" target="_blank" rel="noopener noreferrer">Manage GitHub App access</a>
         {% endif %}
-        {% if flow.result.choices %}
+        {% if flow.result.choices and not flow.result.created %}
           <form method="post">
             {% csrf_token %}
             <input type="hidden" name="action" value="inspect">
@@ -48,7 +57,7 @@
           </form>
         {% endif %}
         <details{% if not flow.result.choices or flow.result.created %} open{% endif %}>
-          <summary>Enter a repository path</summary>
+          <summary>{% if flow.result.created %}Repository path{% else %}Enter a repository path{% endif %}</summary>
           <form method="post">
             {% csrf_token %}
             <input type="hidden" name="action" value="inspect">
@@ -110,24 +119,12 @@
         </section>
         {% endwith %}
       {% endif %}
-      {% if allow_writes and not flow.result.created %}
-        <section class="ui-form-section">
-          <details>
-            <summary>Create a private repository</summary>
-            <form method="post">
-              {% csrf_token %}
-              <input type="hidden" name="action" value="create">
-              <div class="ui-form-row">
-                {% if flow.provider == "bitbucket" %}
-                  <div class="ui-field"><label for="provider-workspace">Workspace slug</label><input id="provider-workspace" name="workspace" maxlength="80" required></div>
-                {% endif %}
-                <div class="ui-field"><label for="provider-repo-name">Repository name</label><input id="provider-repo-name" name="name" maxlength="80" required></div>
-              </div>
-              <label><input type="checkbox" name="confirm_create" value="yes" required> Create a private repository in {{ provider_label }}</label>
-              <button type="submit" class="ui-btn">Create repository</button>
-            </form>
-          </details>
-        </section>
+      {% if allow_create and not flow.result.created %}
+        <details class="ui-form-section"{% if error and request.POST.action == "create" %} open{% endif %}>
+          <summary>Create a private repository</summary>
+          {% include "studios/repo_provider_create.html" %}
+        </details>
+      {% endif %}
       {% endif %}
     {% endif %}
   </div>

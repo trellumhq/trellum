@@ -148,6 +148,7 @@
       window.TrellumSettingsForms.init(results);
     }
     restoreView(results, view);
+    results.dispatchEvent(new Event("repository:refreshed", { bubbles: true }));
     pendingRefresh = false;
     refreshFailures = 0;
     message('');

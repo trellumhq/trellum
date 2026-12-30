@@ -125,11 +125,19 @@ def test_inspect_propose_and_connect(provider, provider_config, studio_url, stud
 def test_private_creation_requires_confirmation_and_unknown_result_is_terminal(
         provider_config, studio_url, login, org_admin, monkeypatch):
     client = login(org_admin)
-    state = start(client, studio_url, "gitlab")
+    start = client.post(studio_url, {
+        "action": "start", "provider": "gitlab", "setup_intent": "create",
+    }, secure=True)
+    assert start.status_code == 302
+    state = parse_qs(urlsplit(start.url).query)["state"][0]
     client.get(reverse("repository-provider-callback"), {"state": state, "code": "fixture"}, secure=True)
     monkeypatch.setattr(api, "exchange", lambda *_a, **_kw: {"token": "synthetic-token", "expires": None})
     monkeypatch.setattr(api, "list_repos", lambda *_a: [])
     assert operations.run_once([])
+    page = client.get(studio_url, secure=True)
+    assert b"Name your private repository" in page.content
+    assert b"Choose an existing repository" not in page.content
+    assert b'required> Create a private repository in GitLab' in page.content
     create = {"action": "create", "name": "new-project"}
     assert client.post(studio_url, create, secure=True).status_code == 400
     assert client.post(studio_url, {**create, "confirm_create": "yes"}, secure=True).status_code == 202

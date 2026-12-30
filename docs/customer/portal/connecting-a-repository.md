@@ -6,10 +6,12 @@ Chat and existing published items are available while setup is incomplete.
 
 ## Connect and verify a project
 
-Open **Studio settings → Repository** as a studio administrator. Select your
-existing repository through a configured Git provider, or enter its HTTPS
-clone URL. For HTTPS, choose public access or supply a repository-scoped read
-token. Select the branch and reports directory, such as `reports` or
+Open **Studio settings → Repository** as a studio administrator. Choose
+**Yes** to use an existing repository. Sign in with a configured Git provider
+or enter the HTTPS clone URL. Choose **No** to create a private repository.
+Create it through a configured provider or open your Git host, add a README
+for the first commit, then return to **Paste HTTPS URL**. For HTTPS, choose public access or supply a repository-scoped read
+token. Open **Connection options** to change the branch or reports directory, such as `reports` or
 `analytics/reports` in a monorepo. The portal verifies that target in the
 background. With manual publishing, review and publish the initial import to
 finish setup.

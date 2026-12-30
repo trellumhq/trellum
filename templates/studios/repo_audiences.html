@@ -1,0 +1,16 @@
+<section class="ui-form-section" aria-labelledby="default-audiences">
+<h2 id="default-audiences">Default audiences</h2>
+  <p>Choose signed-in access for newly discovered reports and analyses. Existing items keep their audience when these defaults change or they are rebuilt. A repository manifest can set an initial audience for a new item.</p>
+  <p class="muted">Studio audience includes Viewers with access to the whole studio. Private includes organization admins, studio Admins and Developers, plus explicitly assigned Viewer groups. Internet sharing uses separate public links.</p>
+  {% if audience_block_reason %}<p class="muted repo-audience-note" role="note">Private defaults cannot be enabled: {{ audience_block_reason }}.</p>{% endif %}
+  <form method="post" id="defaultAudienceForm" data-settings-form data-settings-save>
+    {% csrf_token %}<input type="hidden" name="set_default_audiences" value="1">
+    {{ audience_form.non_field_errors }}
+    <div class="ui-form-row">
+      <div class="ui-field"><label for="{{ audience_form.default_report_audience.id_for_label }}">New reports</label>{{ audience_form.default_report_audience }}{{ audience_form.default_report_audience.errors }}</div>
+      <div class="ui-field"><label for="{{ audience_form.default_analysis_audience.id_for_label }}">New analyses</label>{{ audience_form.default_analysis_audience }}{{ audience_form.default_analysis_audience.errors }}</div>
+    </div>
+    <p><button class="ui-btn primary" type="submit">Save default audiences</button></p>
+  </form>
+  <p class="muted">For an existing item, open its <a data-console-nav href="/s/{{ org.slug }}/{{ studio.slug }}/">studio page</a> and choose Access in the Options menu to change its audience or assign groups.</p>
+</section>

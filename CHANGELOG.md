@@ -18,6 +18,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Changed
 
+- Repository setup starts with a choice to connect an existing repository or create a private one. Studios without hosted sign-in can create a repository on their Git host and return to connect it by HTTPS.
+
 - Portal authoring requires a connected and initialized studio repository to save or publish reports and analyses. Chat history, permitted reads, inline charts and tables, and existing private work remain accessible.
 
 - Workspace Chat checks permitted repository notes and matching metric definitions before choosing a data source in either runtime. It includes authorized warehouse mappings and bounded calculation excerpts from related reports, with source paths and line numbers. Note search now supports case-insensitive text and keyword matching.

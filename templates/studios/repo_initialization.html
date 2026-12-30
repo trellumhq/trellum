@@ -1,0 +1,10 @@
+  <details data-preserve-key="repo-initialization-preview" data-repo-init-preview>
+    <summary>Preview initialization or repair</summary>
+    <p>Proposed marker at <code data-repo-init-path>{{ project_manifest_path }}</code></p>
+    <pre class="ui-break"><code data-repo-init-manifest>{{ project_manifest_preview }}</code></pre>
+    <p>In a local clone, check out the selected branch. Run this from the repository root after installing Trellum in your Python environment.</p>
+    <pre class="ui-break"><code data-repo-init-command>python -m trellum.init {{ project_subfolder }} --non-interactive</code></pre>
+    <p>For a monorepo, replace <code>.</code> with the parent of the reports directory. For example, use <code>analytics</code> when the reports directory is <code>analytics/reports</code>.</p>
+    <p>The initializer adds <code>trellum.yaml</code>, report and source directories, reporting settings, and agent guidance. <span data-repo-init-custom{% if not custom_reports_path %} hidden{% endif %}>For this custom directory, update the marker to match the preview above before committing. </span>Review the changes, then commit and push the files you want to share. Keep credentials and <code>.env</code> out of Git.</p>
+    <p>For an existing manifest, review its contents before editing it. The supported marker is <code>schema_version: 1</code>. When the directory or branch is incorrect, disconnect and reconnect to the correct destination.</p>
+  </details>

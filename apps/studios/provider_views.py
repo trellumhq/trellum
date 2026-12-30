@@ -57,6 +57,9 @@ def _status(request, flow, error="", status=None):
     return render(request, "studios/repo_provider_flow.html", {
         "org": request.org, "studio": request.studio, "flow": flow,
         "provider_label": api.LABELS[flow.provider], "allow_writes": cfg.get("write", False),
+        "allow_create": cfg.get("write", False) and not StudioRepo.objects.filter(
+            studio=request.studio, last_synced_sha__gt="",
+        ).exists(),
         "pending": flow.status in RUNNING, "error": error,
         "manifest_lines": api.manifest_content(selection.get("reports_path", "reports")).splitlines(),
         "installation_url": (f"https://github.com/apps/{cfg['app_slug']}/installations/new"
@@ -66,7 +69,8 @@ def _status(request, flow, error="", status=None):
 
 def _start(request):
     provider = request.POST.get("provider", "")
-    if not api.config(provider):
+    cfg = api.config(provider)
+    if not cfg:
         raise Http404
     if StudioRepo.objects.filter(studio=request.studio).exclude(repo_url="").exists():
         messages.error(request, "Disconnect the current repository before connecting a hosted provider.")
@@ -82,10 +86,12 @@ def _start(request):
     current = Flow.objects.select_for_update().filter(studio=request.studio).first()
     if current and current.status in RUNNING and current.expires_at > now:
         return HttpResponseForbidden("A repository provider operation is already in progress.")
+    create_first = request.POST.get("setup_intent") == "create" and cfg.get("write", False)
     Flow.objects.update_or_create(studio=request.studio, defaults={
         "provider": provider, "user": request.user, "session_digest": _digest("session", request.session.session_key),
         "state_digest": _digest("state", state), "pkce_verifier": verifier, "callback_url": callback_url,
-        "authorization": "", "status": "authorize", "operation": "", "result": {},
+        "authorization": "", "status": "authorize", "operation": "",
+        "result": {"create_first": True} if create_first else {},
         "expires_at": now + FLOW_TTL, "lease_expires_at": None, "payload": "",
     })
     return redirect(api.authorization_url(provider, callback_url, state, challenge))

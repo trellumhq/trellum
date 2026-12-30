@@ -1,6 +1,6 @@
 # Hosted repository sign-in
 
-Open **Studio settings → Repository** as a studio administrator. Choose a provider,
+Open **Studio settings → Repository** as a studio administrator. Choose **Yes**, select a provider,
 authorize the portal and inspect an existing repository. Enter the repository's
 reports directory when you inspect it. For example, enter `sales/reports` when
 the Trellum project lives in `sales/` inside a larger repository. You can also
@@ -14,8 +14,8 @@ opens a pull or merge request. Complete the provider's normal review and merge
 to apply it. The studio's publish settings still control what becomes available
 to its viewers.
 
-A configured provider can also create a private repository after you confirm
-creation. GitHub and GitLab create it in your personal namespace with an
+Choose **No** to create a private repository. A provider with creation enabled
+opens the private repository form after sign-in. Enter a name and confirm creation. GitHub and GitLab create it in your personal namespace with an
 initial README. Check that the GitHub App has access to a newly created
 repository in GitHub before inspecting it. Bitbucket creates the repository
 in the workspace you enter, and you add its first commit in Bitbucket before
