@@ -328,6 +328,11 @@ def test_disconnected_workspace_prompt_guides_upfront_without_dead_end_clarifica
     admin_session_block = " ".join(build_system_prompt(admin_box)[1]["text"].split())
     assert "# Repository required for saved reports" in admin_session_block
     assert "no authorized data sources and no built reports" in admin_session_block
+    clarify_result = admin_box._ask_clarification({
+        "questions": [{"id": "metric", "header": "Metric", "question": "Which metric?",
+                       "options": [{"label": "Revenue"}, {"label": "Orders"}]}],
+    })
+    assert "Connect repository button in Chat" in clarify_result
 
     viewer_session = AssistantSession.objects.create(
         user=viewer, org=studio_tree.org, studio=studio_tree, purpose="workspace",
@@ -335,3 +340,8 @@ def test_disconnected_workspace_prompt_guides_upfront_without_dead_end_clarifica
     viewer_box = AssistantToolbox(studio_tree, role=roles.VIEWER, actor=viewer, session=viewer_session)
     viewer_session_block = build_system_prompt(viewer_box)[1]["text"]
     assert "# Repository required for saved reports" not in viewer_session_block
+    viewer_clarify = viewer_box._ask_clarification({
+        "questions": [{"id": "metric", "header": "Metric", "question": "Which metric?",
+                       "options": [{"label": "Revenue"}, {"label": "Orders"}]}],
+    })
+    assert "Connect repository button in Chat" not in viewer_clarify

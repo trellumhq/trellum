@@ -1079,10 +1079,23 @@ class AssistantToolbox:
         if len(json.dumps(payload, ensure_ascii=True).encode("utf-8")) > 8192:
             return "Error: Clarification payload exceeds the byte limit; shorten labels or descriptions."
         self.latest_clarification = payload
-        return (
+        msg = (
             "Clarification widget attached above the chat input. Finish your reply with a brief, "
             "friendly question in Markdown without repeating every option description verbatim."
         )
+        if (
+            self.actor is not None
+            and getattr(self.session, "purpose", None) == "workspace"
+            and rank(self.role) >= rank(roles.DEVELOPER)
+            and not self.repository_ready_for_tools
+        ):
+            msg += (
+                " If the user asked to create, save, or publish a report or analysis, also include "
+                "one short sentence noting that saving or publishing requires a connected repository "
+                "(using the Connect repository button in Chat) and that you can explore the data "
+                "here in chat meanwhile."
+            )
+        return msg
 
     def _propose(self, name: str, args: dict) -> str:
         """The gate: a mutating call becomes a ``ProposedAction`` and the
