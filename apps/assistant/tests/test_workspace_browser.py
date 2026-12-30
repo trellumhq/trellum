@@ -98,6 +98,8 @@ def workspace_browser(live_server, viewer, org, studio_tree, login, assistant_co
 
 @pytest.fixture
 def author_workspace_browser(viewer, studio_tree, request):
+    from apps.assistant.tests.repository_fixtures import ready_repo
+    ready_repo(studio_tree)
     from apps.studios.models import StudioMembership
 
     StudioMembership.objects.filter(user=viewer, studio=studio_tree).update(role='developer')

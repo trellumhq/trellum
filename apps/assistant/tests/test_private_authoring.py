@@ -18,7 +18,7 @@ from apps.assistant.models import AssistantSession, PrivateWork, ProposedAction,
 from apps.assistant.private_preview import overview
 from apps.assistant.source_access import policy_fingerprint
 from apps.assistant.tools import AssistantToolbox, _MUTATING
-from apps.assistant.tests.test_source_access import source_context  # noqa: F401
+from apps.assistant.tests.test_source_access import ready_source_context as source_context  # noqa: F401
 from apps.assistant.tests.test_source_queries import executor  # noqa: F401
 from apps.assistant.tests.test_metric_tools import canonical  # noqa: F401
 from apps.assistant.tests.test_message_sse import fake_llm, frames  # noqa: F401
@@ -41,6 +41,8 @@ FILES = [{"path": "reports/example/generator.py", "content": SOURCE},
 
 
 def make_box(studio, user, session=None):
+    from apps.assistant.tests.repository_fixtures import ready_repo
+    ready_repo(studio)
     session = session or AssistantSession.objects.create(studio=studio, org=studio.org, user=user, purpose='workspace')
     assert turns.claim(session, 300)
     box = AssistantToolbox(studio, actor=user, session=session, role="org_admin", may_write=True)

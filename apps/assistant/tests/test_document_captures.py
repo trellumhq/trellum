@@ -25,7 +25,7 @@ from apps.assistant.tests.private_preview_fixtures import (  # noqa: F401
     trusted_install,
 )
 from apps.assistant.tests.test_private_work import ctx, succeeded_query  # noqa: F401
-from apps.assistant.tests.test_source_access import source_context  # noqa: F401
+from apps.assistant.tests.test_source_access import ready_source_context as source_context  # noqa: F401
 from apps.core import roles
 from apps.orgs.models import OrgMembership
 from apps.reports.models import Report

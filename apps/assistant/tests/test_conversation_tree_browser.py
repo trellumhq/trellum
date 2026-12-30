@@ -8,6 +8,7 @@ import uuid
 import pytest
 from playwright.sync_api import expect
 
+from apps.assistant.tests.repository_fixtures import ready_repo
 from apps.assistant import private_preview as previews
 from apps.assistant.models import AssistantSession
 from apps.assistant.tests.test_workspace_browser import author_workspace_browser, workspace_browser  # noqa: F401
@@ -159,6 +160,7 @@ def test_previous_next_versions_preserve_kept_preview_and_pin_url(author_workspa
     from apps.assistant.tests.private_preview_fixtures import synthetic_candidate
     page, base, old, turns, errors = author_workspace_browser
     ctx = {'studio': old.studio, 'actor': old.user, 'session': old}
+    ready_repo(old.studio)
     one = synthetic_candidate(ctx, title='Baseline')
     first = previews.admit(one[2], idempotency_key='baseline', **ctx)
     assert previews.run_once()
@@ -418,6 +420,7 @@ def test_compact_tree_icons_actions_focus_and_refresh(workspace_browser, fast_re
     old.title = 'Revenue trends and customer retention across regions'
     old.save(update_fields=['title'])
     ctx = {'studio': old.studio, 'actor': old.user, 'session': old}
+    ready_repo(old.studio)
     title = 'Regional revenue and customer retention overview'
     one = synthetic_candidate(ctx, title=title)
     two = synthetic_candidate(ctx, title='Operations pulse')
@@ -520,6 +523,7 @@ def test_quiet_status_exact_output_pin_and_detail_lifecycle(author_workspace_bro
 
     page, base, old, turns, errors = author_workspace_browser
     ctx = {'studio': old.studio, 'actor': old.user, 'session': old}
+    ready_repo(old.studio)
     one = synthetic_candidate(ctx)
     first = previews.admit(str(one[2].pk), idempotency_key=str(uuid.uuid4()), **ctx)
     assert previews.run_once()
@@ -581,6 +585,7 @@ def test_quiet_detail_pagination_and_obsolete_conversation_reply(workspace_brows
 
     page, base, old, turns, errors = workspace_browser
     ctx = {'studio': old.studio, 'actor': old.user, 'session': old}
+    ready_repo(old.studio)
     items = [work.create_work(files=[{'path': 'analysis.py', 'content': '# source'}], **ctx)[0]
              for _ in range(26)]
     page.goto(base + f'/chat?conversation={old.pk}')

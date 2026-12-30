@@ -8,7 +8,7 @@ from apps.assistant import llm, source_continuations, source_queries
 from apps.assistant.models import SourceQuery
 from apps.assistant.tests.test_message_sse import frames
 from apps.assistant.tests.test_provider_runtime import USAGE, response, tool
-from apps.assistant.tests.test_source_access import source_context  # noqa: F401
+from apps.assistant.tests.test_source_access import ready_source_context as source_context  # noqa: F401
 from apps.assistant.tests.test_source_queries import executor  # noqa: F401
 from apps.assistant.tools import AssistantToolbox
 

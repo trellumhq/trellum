@@ -11,6 +11,7 @@ from django.utils import timezone
 from django.test import Client
 from playwright.sync_api import expect
 
+from apps.assistant.tests.repository_fixtures import ready_repo
 from apps.assistant import native_activation, private_preview, publication_operations, publisher_process, source_review
 from apps.assistant.models import PublicationOperation
 from apps.assistant.disclosure_models import PublicationDisclosureIntent
@@ -20,7 +21,7 @@ from apps.assistant.tests.test_publication_flow_browser import (
     action_authority, executed, source_context, git_base, make_review, PROOF, successful,
 )
 from apps.reports.models import Report
-from apps.studios.models import StudioMembership, StudioRepo
+from apps.studios.models import StudioMembership
 from trellum.preview import export_preview
 from trellum.testing.test_native_preview import synthetic_context
 
@@ -42,7 +43,7 @@ def test_explicit_availability_lost_ack_and_second_viewer(workspace_browser, bac
             connections.close_all()
     with ThreadPoolExecutor(max_workers=1) as pool:
         source, revision, candidate = pool.submit(controller).result(timeout=20)
-    repo = StudioRepo.objects.create(studio=chat.studio, repo_url='https://github.com/owner/repository.git',
+    repo = ready_repo(studio=chat.studio, repo_url='https://github.com/owner/repository.git',
         auth_method='https_token', token='synthetic-token')
     prep = private_preview.admit(candidate, idempotency_key='activation-browser', **ctx)
     assert private_preview.run_once()

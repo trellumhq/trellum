@@ -7,6 +7,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import connection
 from django.utils import timezone
 
+from apps.assistant.tests.repository_fixtures import ready_repo
 from apps.assistant import remote_verification as verify
 from apps.assistant import remote_verify_process, work
 from apps.assistant import source_review as reviews
@@ -136,7 +137,7 @@ def test_bound_evidence_refuses_changed_or_expired_inputs(prepared, change, assi
     elif change == 'repo_replace':
         url = repo.repo_url
         repo.delete()
-        StudioRepo.objects.create(studio=ctx['studio'], repo_url=url, branch='main', auth_method='none')
+        ready_repo(studio=ctx['studio'], repo_url=url, branch='main', auth_method='none')
     elif change == 'authority':
         assistant_config.actions_enabled = False
         assistant_config.save()
@@ -242,7 +243,7 @@ def test_private_source_policy_revocation(source_context, assistant_config):  # 
     assistant_config.actions_enabled = True
     assistant_config.save()
     ctx = {'studio': studio, 'actor': actor, 'session': session}
-    repo = StudioRepo.objects.create(studio=studio, repo_url='https://github.com/owner/repository', auth_method='none')
+    repo = ready_repo(studio=studio, repo_url='https://github.com/owner/repository', auth_method='none')
     query = succeeded_query(ctx, grant)
     w, r = work.create_work(files=FILES, source_query_ids=[query.pk], **ctx)
     row = success((ctx, repo, w, r))

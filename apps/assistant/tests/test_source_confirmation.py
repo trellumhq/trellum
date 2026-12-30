@@ -6,6 +6,7 @@ import pytest
 from django.urls import reverse
 from django.utils import timezone
 
+from apps.assistant.tests.repository_fixtures import ready_repo
 from apps.assistant import source_review as reviews, work
 from apps.assistant.models import AssistantSession, SourceDisclosureConfirmation, SourceReview
 from apps.assistant.tests.test_source_access import source_context  # noqa: F401
@@ -121,7 +122,7 @@ def test_inherited_revocation_invalidates_confirmed_read_and_write(source_contex
     studio, actor, session, grant = source_context
     assistant_config.actions_enabled = True; assistant_config.save()
     ctx = dict(studio=studio, actor=actor, session=session)
-    StudioRepo.objects.create(studio=studio, repo_url='https://example.invalid/reports.git')
+    ready_repo(studio=studio, repo_url='https://example.invalid/reports.git')
     query = succeeded_query(ctx, grant)
     w, r = work.create_work(files=FILES, source_query_ids=[query.pk], **ctx)
     row = reviews.create_review(w, r, selected_paths=[f['path'] for f in FILES], slug='fresh', audience={'audience': 'studio', 'grants': []}, **ctx)

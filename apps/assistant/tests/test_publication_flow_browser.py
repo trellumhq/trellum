@@ -12,6 +12,7 @@ from django.db import connection, connections
 from django.utils import timezone
 from playwright.sync_api import expect
 
+from apps.assistant.tests.repository_fixtures import ready_repo
 from apps.assistant import private_preview, publisher, publisher_process, publication_operations as flow
 from apps.assistant.models import PublicationOperation
 from apps.assistant.disclosure_models import PublicationDisclosureIntent
@@ -24,7 +25,7 @@ from apps.assistant.tests.test_publisher import successful
 from apps.assistant.tests.test_remote_verification import PROOF
 from apps.assistant.tests.test_source_access import source_context
 from apps.assistant.tests.test_workspace_browser import workspace_browser
-from apps.studios.models import StudioMembership, StudioRepo
+from apps.studios.models import StudioMembership
 from trellum.preview import export_preview
 from trellum.testing.test_native_preview import synthetic_context
 
@@ -43,7 +44,7 @@ def test_explicit_publish_lost_responses_and_readonly_recovery(workspace_browser
             connections.close_all()
     with ThreadPoolExecutor(max_workers=1) as pool:
         source, revision, candidate = pool.submit(controller).result(timeout=20)
-    repo = StudioRepo.objects.create(studio=chat.studio, repo_url='https://github.com/owner/repository.git',
+    repo = ready_repo(studio=chat.studio, repo_url='https://github.com/owner/repository.git',
         auth_method='https_token', token='synthetic-token')
     preparation = private_preview.admit(candidate, idempotency_key='publication-browser', **ctx)
     assert private_preview.run_once()

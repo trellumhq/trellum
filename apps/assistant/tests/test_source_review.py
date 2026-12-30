@@ -8,6 +8,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import connection
 from django.utils import timezone
 
+from apps.assistant.tests.repository_fixtures import ready_repo
 from apps.assistant import source_review as reviews, work
 from apps.assistant.models import AssistantSession, SourceReview
 from apps.assistant.tests.test_source_access import source_context  # noqa: F401
@@ -27,7 +28,7 @@ def setup_review(studio, org_admin, assistant_config, client):
     assistant_config.save()
     ctx = dict(studio=studio, actor=org_admin, session=AssistantSession.objects.create(
         org=studio.org, studio=studio, user=org_admin, purpose='workspace'))
-    repo = StudioRepo.objects.create(studio=studio, repo_url='https://example.invalid/reports.git', auth_method='none')
+    repo = ready_repo(studio=studio, repo_url='https://example.invalid/reports.git', auth_method='none')
     w, r = work.create_work(files=FILES, **ctx)
     return ctx, repo, w, r
 
@@ -89,6 +90,7 @@ def test_current_configuration_generation_head_and_source(setup_review):
     assert repo.configuration_generation == 3  # ABA does not restore evidence
     StudioRepo.objects.filter(pk=repo.pk).update(remote_sha='a' * 40)
     assert reviews.read_review(row, **ctx)['status'] == 'stale'
+    ready_repo(ctx['studio'])
     work.append_revision(w, parent_revision=r, files=FILES, **ctx)
     assert 'work_revision_changed' in reviews.read_review(row, **ctx)['reasons']
     with pytest.raises(work.WorkError):
@@ -140,7 +142,7 @@ def test_inherited_revocation_blocks_read_and_list_but_not_erasure(source_contex
     assistant_config.actions_enabled = True
     assistant_config.save()
     ctx = dict(studio=studio, actor=actor, session=session)
-    StudioRepo.objects.create(studio=studio, repo_url='https://example.invalid/reports.git')
+    ready_repo(studio=studio, repo_url='https://example.invalid/reports.git')
     query = succeeded_query(ctx, grant)
     w, r = work.create_work(files=FILES, source_query_ids=[query.pk], **ctx)
     row = reviews.create_review(w, r, selected_paths=[f['path'] for f in FILES], slug='fresh',

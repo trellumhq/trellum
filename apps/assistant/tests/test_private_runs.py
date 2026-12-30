@@ -17,7 +17,7 @@ from apps.assistant.authoring_models import PrivateInvocation
 from apps.assistant.private_run_models import PrivateRunContinuation as Continuation
 from apps.assistant.tests.test_private_authoring import box, ctx, create, edit, FILES  # noqa: F401
 from apps.assistant.tests.test_analysis_controller import backend  # noqa: F401
-from apps.assistant.tests.test_source_access import source_context  # noqa: F401
+from apps.assistant.tests.test_source_access import ready_source_context as source_context  # noqa: F401
 from apps.orgs.models import OrgAssistantConfig
 
 pytestmark = pytest.mark.django_db(transaction=True)

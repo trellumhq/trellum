@@ -3,6 +3,7 @@ import json
 
 import pytest
 
+from apps.assistant.tests.repository_fixtures import ready_repo
 from apps.assistant import authoring_tools, private_preview, source_queries, source_tools
 from apps.assistant.models import AgentRun, AssistantSession, PrivateWork, PublicationOperation, SourceQuery, WorkRevision
 from apps.assistant.preview_models import PreparedPreview, PreviewPreparation, PreviewReservation
@@ -25,6 +26,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 @pytest.fixture
 def author(viewer, studio_tree, assistant_config, settings, monkeypatch):
+    ready_repo(studio_tree)
     from apps.assistant import private_runtime
     monkeypatch.setattr(private_runtime, "get_runtime", lambda: object())
     settings.TRELLUM_GROUNDED_CHAT_ORGS = [str(studio_tree.org_id)]

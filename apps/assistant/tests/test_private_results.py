@@ -13,7 +13,7 @@ from apps.assistant import private_results as results, answer_review as review, 
 from apps.assistant.candidate_access import read_candidate
 from apps.assistant.tests.test_analysis_results import candidate
 from apps.assistant.tests.test_private_work import ctx, succeeded_query  # noqa: F401
-from apps.assistant.tests.test_source_access import source_context  # noqa: F401
+from apps.assistant.tests.test_source_access import ready_source_context as source_context  # noqa: F401
 from apps.assistant.tests.test_answer_review import state_for, submission
 from trellum.analysis_results import export_analysis_result
 

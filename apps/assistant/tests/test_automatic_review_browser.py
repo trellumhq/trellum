@@ -11,6 +11,7 @@ from django.db import connections, transaction
 from django.utils import timezone
 from playwright.sync_api import expect
 
+from apps.assistant.tests.repository_fixtures import ready_repo
 from apps.assistant import remote_verify_process, source_review, work
 from apps.assistant import review_preparation as prepare
 from apps.assistant.models import (
@@ -21,7 +22,7 @@ from apps.assistant.models import (
 from apps.assistant.tests.test_remote_verification import PROOF
 from apps.assistant.tests.test_source_review import FILES
 from apps.assistant.tests.test_workspace_browser import open_publication_review, ensure_work_overview, workspace_browser  # noqa: F401
-from apps.studios.models import StudioMembership, StudioRepo
+from apps.studios.models import StudioMembership
 
 
 def tick():
@@ -43,7 +44,7 @@ def test_review_admission_recovers_short_local_contention(workspace_browser, ass
     assistant_config.actions_enabled = True; assistant_config.save()
     session.studio.default_report_audience = 'private'
     session.studio.save(update_fields=['default_report_audience'])
-    StudioRepo.objects.create(studio=session.studio, repo_url='https://github.com/owner/repository', auth_method='none')
+    ready_repo(studio=session.studio, repo_url='https://github.com/owner/repository', auth_method='none')
     work.create_work(files=FILES, studio=session.studio, actor=session.user, session=session)
     page.goto(base + f'/chat?conversation={session.pk}')
     ensure_work_overview(page)
@@ -95,7 +96,7 @@ def test_operation_reconnect_checked_expired_and_audience(workspace_browser, ass
     assistant_config.actions_enabled = True; assistant_config.save()
     session.studio.default_report_audience = 'private'
     session.studio.save(update_fields=['default_report_audience'])
-    StudioRepo.objects.create(studio=session.studio, repo_url='https://github.com/owner/repository', auth_method='none')
+    ready_repo(studio=session.studio, repo_url='https://github.com/owner/repository', auth_method='none')
     ctx = {'studio': session.studio, 'actor': session.user, 'session': session}
     source, _revision = work.create_work(files=FILES, **ctx)
     artifacts = Path(os.environ.get('TRELLUM_TEST_ARTIFACTS', tmp_path)); artifacts.mkdir(parents=True, exist_ok=True)
@@ -187,7 +188,7 @@ def test_rejected_admission_restores_history_only_after_exact_absence(workspace_
     assistant_config.actions_enabled = True; assistant_config.save()
     session.studio.default_report_audience = 'private'
     session.studio.save(update_fields=['default_report_audience'])
-    StudioRepo.objects.create(studio=session.studio, repo_url='https://github.com/owner/repository', auth_method='none')
+    ready_repo(studio=session.studio, repo_url='https://github.com/owner/repository', auth_method='none')
     from apps.assistant.tests.test_source_confirmation_browser import seed_legacy_history
     ctx = dict(studio=session.studio, actor=session.user, session=session)
     source, revision = work.create_work(files=FILES, **ctx)
@@ -256,7 +257,7 @@ def test_late_summary_cannot_cross_new_audience_or_hidden_view(workspace_browser
     assistant_config.actions_enabled = True; assistant_config.save()
     session.studio.default_report_audience = 'private'
     session.studio.save(update_fields=['default_report_audience'])
-    StudioRepo.objects.create(studio=session.studio, repo_url='https://github.com/owner/repository', auth_method='none')
+    ready_repo(studio=session.studio, repo_url='https://github.com/owner/repository', auth_method='none')
     work.create_work(files=FILES, studio=session.studio, actor=session.user, session=session)
     page.goto(base + f'/chat?conversation={session.pk}')
     ensure_work_overview(page)

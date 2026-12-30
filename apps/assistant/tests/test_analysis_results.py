@@ -14,7 +14,7 @@ from apps.assistant.analysis_models import AnalysisCandidate, AnalysisExecutionR
 from apps.assistant.models import AgentRun, AssistantSession
 from apps.assistant.tests.private_preview_fixtures import synthetic_candidate
 from apps.assistant.tests.test_private_work import ctx, succeeded_query  # noqa: F401
-from apps.assistant.tests.test_source_access import source_context  # noqa: F401
+from apps.assistant.tests.test_source_access import ready_source_context as source_context  # noqa: F401
 from apps.core.crypto import EncryptedJSONField
 from apps.orgs.models import OrgMembership
 from trellum.analysis_results import export_analysis_result

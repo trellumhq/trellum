@@ -9,6 +9,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from apps.assistant import work
+from apps.assistant.tests.repository_fixtures import ready_repo
 from apps.assistant.models import AssistantSession, LlmUsage, PrivateWork, WorkRevision, SourceQuery
 from apps.assistant.source_access import policy_fingerprint
 from apps.assistant.tests.test_source_access import source_context  # noqa: F401
@@ -23,24 +24,19 @@ FILES = [{"path": "reports/example/report.py", "content": "print('synthetic')\n"
 
 @pytest.fixture
 def ctx(studio, org_admin, client):
+    ready_repo(studio)
     client.defaults['HTTP_X_TRELLUM_CHAT_PURPOSE'] = 'workspace'
     session = AssistantSession.objects.create(studio=studio, org=studio.org, user=org_admin, purpose='workspace')
     return {"studio": studio, "actor": org_admin, "session": session}
 
 
-def connect_repository(studio):
-    StudioRepo.objects.get_or_create(studio=studio, defaults={
-        "repo_url": "https://example.invalid/reports.git",
-        "last_synced_sha": "a" * 40,
-    })
-
-
 def create(ctx, **kwargs):
-    connect_repository(ctx["studio"])
+    ready_repo(ctx["studio"])
     return work.create_work(**ctx, files=kwargs.pop("files", FILES), **kwargs)
 
 
 def test_disconnected_repository_blocks_mutations_but_preserves_work(ctx):
+    StudioRepo.objects.filter(studio=ctx['studio']).delete()
     with pytest.raises(work.WorkError, match="Connect and initialize"):
         work.create_work(**ctx, files=FILES)
     source, revision = create(ctx)

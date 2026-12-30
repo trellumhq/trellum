@@ -17,7 +17,7 @@ from apps.assistant.review_models import SourceReview
 from apps.assistant.source_models import SourceQuery
 from apps.assistant.storage_models import ChatStorageReservation
 from apps.assistant.tests.test_private_work import ctx, succeeded_query  # noqa: F401
-from apps.assistant.tests.test_source_access import source_context  # noqa: F401
+from apps.assistant.tests.test_source_access import ready_source_context as source_context  # noqa: F401
 from apps.assistant.tests.private_preview_fixtures import synthetic_candidate
 from apps.core.models import OpsState
 
