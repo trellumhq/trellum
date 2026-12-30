@@ -7,6 +7,7 @@ import pytest
 from playwright.sync_api import expect
 from django.db import connections
 
+from apps.assistant.tests.repository_fixtures import ready_repo
 from apps.assistant.tests.test_automatic_review_browser import tick
 from apps.assistant import private_results
 from apps.assistant.candidate_access import read_candidate
@@ -16,7 +17,7 @@ from apps.assistant.tests.test_build_evidence import executed
 from apps.assistant.tests.test_private_work import succeeded_query
 from apps.assistant.tests.test_workspace_browser import open_publication_review, ensure_work_overview, workspace_browser  # noqa: F401
 from apps.datasources.models import DataSource
-from apps.studios.models import StudioMembership, StudioRepo
+from apps.studios.models import StudioMembership
 
 
 @pytest.mark.django_db(transaction=True)
@@ -26,7 +27,7 @@ def test_preserved_build_evidence_and_chat_history(workspace_browser, assistant_
     StudioMembership.objects.filter(user=session.user, studio=session.studio).update(role='developer')
     assistant_config.actions_enabled = True
     assistant_config.save()
-    StudioRepo.objects.create(studio=session.studio, repo_url='https://github.com/owner/repository', auth_method='none')
+    ready_repo(studio=session.studio, repo_url='https://github.com/owner/repository', auth_method='none')
     context = dict(studio=session.studio, actor=session.user, session=session)
     source = DataSource.objects.create(studio=session.studio, name='Synthetic warehouse',
         type='postgres', config={'host': 'synthetic.invalid'})

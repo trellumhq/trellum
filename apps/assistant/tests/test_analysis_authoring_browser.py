@@ -15,6 +15,7 @@ import pytest
 from django.db import connection
 from playwright.sync_api import expect, sync_playwright
 
+from apps.assistant.tests.repository_fixtures import ready_repo
 from apps.assistant import (
     authoring_tools as tools,
     document_captures,
@@ -38,7 +39,6 @@ from apps.assistant.tests.test_remote_verification import PROOF
 from apps.assistant.tests.test_workspace_browser import ensure_work_overview
 from apps.orgs.models import OrgAssistantConfig
 from apps.reports.models import Report
-from apps.studios.models import StudioRepo
 
 SCRATCH_ARTIFACTS = Path(os.environ.get('TRELLUM_UI_ARTIFACTS', '/tmp/trellum-analysis-ui'))
 
@@ -82,7 +82,7 @@ def test_analysis_authoring_upload_preview_and_publish_journey(
         render_preview(export_preview(demo_context('Revenue Summary'))),
         encoding='utf-8',
     )
-    StudioRepo.objects.create(
+    ready_repo(
         studio=studio_tree,
         repo_url='https://github.com/owner/repository.git',
         branch='main',
@@ -349,7 +349,8 @@ def test_analysis_authoring_upload_preview_and_publish_journey(
                 page.wait_for_function(
                     "() => { const d = document.getElementById('fwOptionsDropdown'); "
                     "return d && d.classList.contains('open') "
-                    "&& getComputedStyle(d).transform === 'matrix(1, 0, 0, 1, 0, 0)'; }"
+                    "&& getComputedStyle(d).visibility === 'visible' "
+                    "&& parseFloat(getComputedStyle(d).opacity) === 1; }"
                 )
                 cap_item = page.locator('#fwOptionsDropdown [data-item-id="capture-analysis"]')
                 expect(cap_item).to_be_visible(timeout=5000)
@@ -451,7 +452,7 @@ def test_presentation_slides_do_not_jitter_or_creep_in_native_frames(
     studio_tree.default_analysis_audience = 'private'
     studio_tree.save(update_fields=['default_report_audience', 'default_analysis_audience'])
     Report.objects.create(studio=studio_tree, slug='revenue', name='Revenue Summary')
-    StudioRepo.objects.create(
+    ready_repo(
         studio=studio_tree,
         repo_url='https://github.com/owner/repository.git',
         branch='main',

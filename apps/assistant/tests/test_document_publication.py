@@ -14,6 +14,7 @@ from django.db import connection, transaction
 from django.test import Client
 from django.utils import timezone
 
+from apps.assistant.tests.repository_fixtures import ready_repo
 from apps.assistant import (
     authoring_tools as tools,
     disclosure_approval as approval,
@@ -47,7 +48,6 @@ from apps.core import roles
 from apps.orgs.models import OrgAssistantConfig
 from apps.reports.models import Report, SourceQuarantine
 from apps.reports.native_models import NativeReportArtifact
-from apps.studios.models import StudioRepo
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -77,6 +77,7 @@ def test_schema5_publication_binary_git_and_admin_only_delivery(
     studio_tree.default_analysis_audience = 'private'
     studio_tree.save(update_fields=['default_report_audience', 'default_analysis_audience'])
 
+    ready_repo(studio_tree)
     # Studio availability exposes can_author_workspace only for Developer/Admin
     dev_avail = _client_for(member).get(f'/s/{studio_tree.org.slug}/{studio_tree.slug}/api/assistant/available?purpose=workspace').json()
     assert dev_avail['can_author_workspace'] is True
@@ -108,7 +109,7 @@ def test_schema5_publication_binary_git_and_admin_only_delivery(
     saved = json.loads(tools.execute(box, 'create_private_source', {'files': files, 'capture_ids': [str(cap.pk)]}))
     assert document_preview.run_once() is True
 
-    repo = StudioRepo.objects.create(
+    repo = ready_repo(
         studio=studio_tree,
         repo_url='https://github.com/owner/repository.git',
         branch='main',
@@ -225,7 +226,7 @@ def test_review_marks_stale_if_bound_capture_expires(
     settings.TRELLUM_REPORT_SCOPED_ACCESS_READY = True
     OrgAssistantConfig.objects.filter(pk=assistant_config.pk).update(actions_enabled=True)
     Report.objects.create(studio=studio_tree, slug='orders', name='Orders')
-    StudioRepo.objects.create(
+    ready_repo(
         studio=studio_tree, repo_url='https://github.com/owner/repository.git', branch='main', auth_method='none'
     )
     box = make_box(studio_tree, org_admin)

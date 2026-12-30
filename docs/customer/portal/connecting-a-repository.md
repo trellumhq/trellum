@@ -1,25 +1,49 @@
 # Connecting a repository
 
-A studio syncs one git repository. That repository is the source of truth for
-its reports: nothing is authored in the portal UI.
+A studio syncs its reports and analyses from one Git repository, branch and
+reports directory. You can connect a repository you already use. Read-only
+Chat and existing published items are available while setup is incomplete.
 
-## Configure the repository
+## Connect and verify a project
 
-In **Studio settings → Repository**, set:
+Open **Studio settings → Repository** as a studio administrator. Choose
+**Yes** to use an existing repository. Sign in with a configured Git provider
+or enter the HTTPS clone URL. Choose **No** to create a private repository.
+Create it through a configured provider or open your Git host, add a README
+for the first commit, then return to **Paste HTTPS URL**. For HTTPS, choose public access or supply a repository-scoped read
+token. Open **Connection options** to change the branch or reports directory, such as `reports` or
+`analytics/reports` in a monorepo. The portal verifies that target in the
+background. With manual publishing, review and publish the initial import to
+finish setup.
 
-- **URL** — the HTTPS clone URL
-- **Token** — a read-only access token, stored encrypted; it is scrubbed from
-  every log line
-- **Branch** — usually `main`
-- **Subdirectory** — when reports live in part of a larger repository
-- **Poll interval** — how often to check for changes when no webhook is set up
+A valid existing Trellum layout works with its report and analysis sources.
+A new project can start with one committed `trellum.yaml` at the project root.
+The default manifest contains:
 
-Use **Sync now** to fetch immediately — the button reads **Check for changes**
-in a studio set to publish manually.
+```yaml
+schema_version: 1
+```
 
-The same page carries the **Publishing** switch, the pending change set and
-the publish history; see
-[Publishing from git](/docs/latest/portal/publishing-from-git/).
+For `analytics/reports`, commit the marker at `analytics/trellum.yaml`.
+If the selected directory uses a different final name, include that name in a
+`reports_path` field. The project is still valid when no reports are committed yet.
+
+Use **Preview initialization or repair** to see the marker and the local
+initialization command. Running `python -m trellum.init` in a local clone
+adds missing project files, including the marker. Commit the changes you want
+to share and push them to the selected branch. A pre-existing manifest is
+preserved, so fix an invalid marker explicitly after reviewing it. Keep
+credentials and `.env` out of Git.
+
+To change the URL, branch or reports directory, first choose **Disconnect
+repository**. Disconnecting clears the saved repository credentials and pending
+sync and publish requests. Published reports and analyses, their built output
+and portal data-source credentials are retained. For a studio with previously
+published files, reconnect to the original destination. Use a new studio for
+a different project, so its sources cannot replace those already published.
+
+The Repository page also shows **Publishing**, pending changes and publish
+history. See [Publishing from Git](/docs/latest/portal/publishing-from-git/).
 
 ## Push-triggered builds
 
@@ -54,6 +78,7 @@ directory. It does not copy your entire repository into the studio project.
 Alongside the reports, it reads these files from the **parent of the selected
 directory**:
 
+- `trellum.yaml` is read for project verification when present.
 - `config.yaml`, `metrics.yaml` and `events.yaml` are copied into the project
   and included in report builds.
 - `assistant.md` is copied for the AI assistant's project instructions; it is
@@ -84,8 +109,8 @@ rules and does not expand what later Git syncs copy.
 
 ## Access tokens
 
-Use a token with read access to exactly the one repository. The portal never
-needs write access: it does not commit, tag, or open pull requests.
+Use a token with read access to exactly the one repository for Git sync.
+Configure publishing credentials separately if your workflow requires write access.
 
 ## Migrating an existing project
 
@@ -108,8 +133,11 @@ mount attached, then exits once the import finishes.
 This copies `reports/`, `data-sources/`, `config.yaml`, `events.yaml` and
 `metrics.yaml` from the source directory into the studio, imports any
 `data-sources/config.yaml` entries as data sources (credentials still need
-to be entered in the portal UI), and re-scans the registry. The studio then
-syncs from its configured repository as usual afterward.
+to be entered in the portal UI), and re-scans the registry. When you
+later connect a repository to this studio, the first import compares its
+existing report sources and project settings with the selected branch before
+copying files. Commit matching sources or use a new studio if the repository
+contains a different project.
 
 ## Next
 

@@ -98,6 +98,8 @@ def workspace_browser(live_server, viewer, org, studio_tree, login, assistant_co
 
 @pytest.fixture
 def author_workspace_browser(viewer, studio_tree, request):
+    from apps.assistant.tests.repository_fixtures import ready_repo
+    ready_repo(studio_tree)
     from apps.studios.models import StudioMembership
 
     StudioMembership.objects.filter(user=viewer, studio=studio_tree).update(role='developer')
@@ -246,6 +248,79 @@ def test_browser_navigation_preserves_pending_source_and_draft(workspace_browser
     assert len(calls) == 2 and executor.execute_query.call_count == 1
     assert [body['message'] for body in posts] == ['Count sales']
     assert not dialogs and not errors
+
+
+@pytest.mark.django_db(transaction=True)
+def test_browser_opens_current_query_evidence_after_explanation_is_cut_off(
+    workspace_browser, executor, monkeypatch,
+):
+    from apps.assistant import source_continuations, source_queries
+    from apps.assistant.models import SourceQuery, SourceReadGrant
+    from apps.assistant.tests.test_provider_runtime import response, tool
+    from apps.assistant.transport import TransportError
+    from apps.datasources.models import DataSource
+
+    page, base, chat, _, errors = workspace_browser
+    source = DataSource.objects.create(studio=chat.studio, name="Warehouse", type="postgres",
+        config={"host": "synthetic.invalid"}, credentials={"user": "synthetic", "password": "test-only"})
+    grant = SourceReadGrant.objects.create(studio=chat.studio, datasource=source, enabled=True,
+        relations=["analytics.sales"])
+    grant.users.add(chat.user)
+    calls = []
+
+    def adapter(*args, **kwargs):
+        calls.append(1)
+        if len(calls) <= 2:
+            yield response([tool(name="query_source", id=f"synthetic-read-{len(calls)}", args={
+                "source_id": grant.pk,
+                "sql": "SELECT count(*) FROM analytics.sales" if len(calls) == 1
+                else "SELECT count(*) FROM analytics.sales WHERE amount > 0",
+            })])
+        else:
+            yield {"type": "text_delta", "text": "Partial synthetic explanation"}
+            raise TransportError("protocol", "<tool_call><invalid-arguments/></tool_call>")
+
+    monkeypatch.setattr(llm, "_adapter", lambda name: adapter)
+    monkeypatch.setattr(llm, "stream_turn", REAL_STREAM)
+    posts = []
+    page.on("request", lambda request: posts.append(request.post_data_json) if request.url.endswith("/message") else None)
+    page.goto(base + f"/chat?conversation={chat.pk}")
+    page.locator("#assistantInput").fill("Count sales and positive sales")
+    page.locator("#assistantSend").click()
+    expect(page.locator(".assistant-source-progress")).to_contain_text(re.compile("queued|Reading"))
+    page.locator("#assistantInput").fill("Draft for later")
+    earlier = SourceQuery.objects.get(session=chat)
+    assert source_queries.process_next(worker_id="browser-synthetic")
+    assert source_continuations.process_next()
+    current = SourceQuery.objects.get(session=chat, state=SourceQuery.ACCEPTED)
+    assert current.pk != earlier.pk
+
+    detail_url = base + f"/api/assistant/sessions/{chat.pk}"
+    with page.expect_response(lambda r: r.url == detail_url) as reconciled:
+        assert source_queries.process_next(worker_id="browser-synthetic")
+        assert source_continuations.process_next()
+    assert reconciled.value.json()["interrupted_source_query_id"] == str(current.pk)
+
+    card = page.locator(f'[data-source-query="{current.pk}"]')
+    earlier_disclosure = page.locator(f'[data-source-query="{earlier.pk}"] .assistant-source-disclosure')
+    result = card.get_by_role("region", name="Source query result")
+    banner = page.locator(".assistant-error-banner:visible")
+    for reload_page in (False, True):
+        if reload_page:
+            page.reload()
+        expect(banner).to_contain_text("The data source query finished.")
+        expect(banner).to_contain_text("The model explanation was interrupted and was not retried.")
+        expect(result).to_be_visible()
+        expect(result.get_by_role("cell", name="42", exact=True)).to_be_visible()
+        expect(earlier_disclosure).to_have_js_property("open", False)
+        expect(page.locator("#assistantInput")).to_have_value("Draft for later")
+        expect(page.locator("#assistantMessages .assistant-msg.user")).to_have_count(1)
+        expect(page.locator("#assistantMessages")).not_to_contain_text("Partial synthetic explanation")
+        expect(page.get_by_role("button", name=re.compile("retry", re.I))).to_have_count(0)
+    assert "invalid-arguments" not in page.content()
+    assert len(calls) == 3 and executor.execute_query.call_count == 2
+    assert [body.get("message") for body in posts] == ["Count sales and positive sales"]
+    assert not errors
 
 
 @pytest.mark.django_db(transaction=True)
@@ -403,9 +478,11 @@ def test_reply_to_message_attaches_composer_bar_and_renders_quote(workspace_brow
 @pytest.mark.django_db(transaction=True)
 def test_analysis_research_brief_toolbar_tables_and_status_badges(workspace_browser):
     import json
+    from apps.assistant.tests.repository_fixtures import ready_repo
     from apps.studios.models import StudioMembership
 
     page, base, old, turns, errors = workspace_browser
+    ready_repo(old.studio)
     StudioMembership.objects.filter(user=old.user, studio=old.studio).update(role='developer')
     page.goto(base + '/chat')
     work_id = '11111111-1111-1111-1111-111111111111'
@@ -1480,12 +1557,14 @@ def test_open_report_chat_captures_visible_revision_after_a_b_a(
     from apps.assistant.tests.test_private_authoring import FILES
     from apps.assistant.work_models import PrivateWork, WorkRevision
     from apps.orgs.models import OrgAssistantConfig
+    from apps.assistant.tests.repository_fixtures import ready_repo
     from apps.studios.models import StudioMembership
 
     page, base, old, _, errors = workspace_browser
     old.authoring_context = {"version": 1, "pins": []}
     old.state["transcript"] = [{"role": "assistant", "content": [{"type": "text", "text": "Earlier private answer"}]}]
     old.save(update_fields=["authoring_context", "state"])
+    ready_repo(old.studio)
     StudioMembership.objects.filter(user=old.user, studio=old.studio).update(role='developer')
     OrgAssistantConfig.objects.filter(pk=assistant_config.pk).update(actions_enabled=True)
     ctx = dict(studio=old.studio, actor=old.user, session=old)

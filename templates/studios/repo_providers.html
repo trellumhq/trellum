@@ -1,0 +1,8 @@
+<form method="post" class="repo-setup-actions" action="{% url 'studio-repository-provider' request.org.slug request.studio.slug %}">
+  {% csrf_token %}
+  <input type="hidden" name="action" value="start">
+  {% if create %}<input type="hidden" name="setup_intent" value="create">{% endif %}
+  {% for provider, title in provider_choices.items %}
+    <button class="ui-btn" type="submit" name="provider" value="{{ provider }}">Sign in to {{ title }}</button>
+  {% endfor %}
+</form>

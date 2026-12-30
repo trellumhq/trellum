@@ -1,0 +1,12 @@
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="create">
+      <div class="ui-form-row">
+        {% if flow.provider == "bitbucket" %}
+          <div class="ui-field"><label for="provider-workspace">Workspace slug</label><input id="provider-workspace" name="workspace" value="{{ request.POST.workspace }}" maxlength="80" required></div>
+        {% endif %}
+        <div class="ui-field"><label for="provider-repo-name">Repository name</label><input id="provider-repo-name" name="name" value="{{ request.POST.name }}" maxlength="80" required></div>
+      </div>
+      <label><input type="checkbox" name="confirm_create" value="yes" required> Create a private repository in {{ provider_label }}</label>
+      <button type="submit" class="ui-btn">Create repository</button>
+    </form>

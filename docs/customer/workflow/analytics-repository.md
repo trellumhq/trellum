@@ -8,8 +8,11 @@ alongside it.
 ## Set up the project
 
 Run `python -m trellum.init` in your project to create source/report folders,
-agent guidance, editable `context/` notes and an `analysis/` investigation area.
-For an existing project, `python -m trellum setup project` adds the guidance and
+agent guidance, editable `context/` notes, an `analysis/` investigation area,
+and the versioned project marker `trellum.yaml`. The marker identifies an empty
+project before the first report is committed. An existing valid report layout
+can connect to the portal without adding a marker.
+For an existing Trellum project, `python -m trellum setup project` adds the guidance and
 context without replacing your notes. Both commands preserve authored context
 on subsequent runs. `python -m trellum.demo --dest my-project` also installs
 this guidance alongside the offline demo.
@@ -30,7 +33,7 @@ local results remain; malformed ownership metadata is retained and reported.
 
 ## What {{BRAND}} requires
 
-All of it:
+The report layout follows this structure.
 
 {{figure:repository-contract}}
 
@@ -38,7 +41,7 @@ Directories whose names start with `_` are skipped. A report needs
 `report.yaml` and `generator.py`. An analysis uses the same directory convention
 with `kind: analysis` in `report.yaml` and `content.md` instead of a generator.
 See [Publish an analysis](/docs/latest/workflow/published-analyses/) for the
-article and evidence format. Point a studio at the repository and it works.
+article and evidence format. Connect the repository to a studio for publishing.
 
 No other directory structure is required for report discovery. Project files
 such as `data-sources/config.yaml`, `metrics.yaml`, and `config.yaml` are read
@@ -55,6 +58,7 @@ a perfectly normal way to start.
 
 ```
 your-analytics/
+├── trellum.yaml         # project marker, schema_version: 1
 ├── AGENTS.md            # how your team works
 ├── .mcp.json            # optional: the portal as an MCP server
 ├── context/
@@ -113,7 +117,8 @@ project is loaded automatically — and the framework connects. The same file
 serves both workflows: a report and a throwaway script reach the source
 identically. See [Ad-hoc analysis](/docs/latest/workflow/ad-hoc-analysis/).
 
-**On the portal, commit the file.** Every publish reads it and mirrors the
+**Commit `data-sources/config.yaml` without secrets. Never commit `.env`.**
+Each portal publish reads the source configuration and mirrors the
 declarations into the studio: each source appears on the studio's Data sources
 page with its type and connection details already filled in, read-only, and
 asks only for the credentials. Those are stored encrypted and injected,

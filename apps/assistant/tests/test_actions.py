@@ -131,7 +131,7 @@ class TestCatalogue:
         private_reads = [s["name"] for s in AUTHORING_SCHEMAS if not s["mutates"]]
         source_reads = ["list_data_sources", "describe_source", "compare_source_periods", "query_source",
                         "fetch_api_source", "read_tabular_source", "suggest_source_access_request"]
-        expected_reads = DEVELOPER_READ_TOOLS + ["render_chart"] + source_reads + METRIC_READ_TOOLS + private_reads + ["find_context", "read_context"]
+        expected_reads = DEVELOPER_READ_TOOLS + ["render_chart", "ask_clarification"] + source_reads + METRIC_READ_TOOLS + private_reads + ["find_context", "read_context"]
         assert [s["name"] for s in TOOL_SCHEMAS if not s["mutates"]] == expected_reads
         from apps.assistant.authoring_tools import PRIVATE_WRITES
         assert {s["name"] for s in TOOL_SCHEMAS if s["mutates"]} == PRIVATE_WRITES | {
@@ -527,6 +527,8 @@ class TestApprove:
     ):
         repo = StudioRepo.objects.create(
             studio=studio_tree, repo_url="https://github.com/demo/reports.git", publish_mode="manual",
+            initialization_state="manifest", last_synced_sha="a" * 40,
+            verified_sha="a" * 40, verified_generation=1,
         )
         client = login(developer)
         events, _ = propose_via_model(

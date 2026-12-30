@@ -112,6 +112,8 @@ def dev_user(make_user, org, studio, grant_studio):
 
 
 def _setup_workspace_session(studio, user):
+    from apps.assistant.tests.repository_fixtures import ready_repo
+    ready_repo(studio)
     OrgAssistantConfig.objects.update_or_create(
         org=studio.org,
         defaults={

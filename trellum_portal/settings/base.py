@@ -680,3 +680,26 @@ for _chat_name, _chat_default in (
         raise ImproperlyConfigured(_chat_setting + ' must be between 65536 bytes and 1 TiB.')
     globals()[_chat_setting] = _chat_value
 del _chat_name, _chat_default, _chat_setting, _chat_value
+
+# Hosted repository onboarding is available only for each configured provider.
+TRELLUM_REPO_PROVIDER_ORIGIN = env("TRELLUM_REPO_PROVIDER_ORIGIN", default="")
+TRELLUM_REPO_PROVIDERS = {
+    "github": {
+        "client_id": env("TRELLUM_REPO_GITHUB_CLIENT_ID", default=""),
+        "client_secret": env("TRELLUM_REPO_GITHUB_CLIENT_SECRET", default=""),
+        "app_id": env("TRELLUM_REPO_GITHUB_APP_ID", default=""),
+        "app_slug": env("TRELLUM_REPO_GITHUB_APP_SLUG", default=""),
+        "private_key": env("TRELLUM_REPO_GITHUB_PRIVATE_KEY", default=""),
+        "write": env.bool("TRELLUM_REPO_GITHUB_WRITE", default=False),
+    },
+    "gitlab": {
+        "client_id": env("TRELLUM_REPO_GITLAB_CLIENT_ID", default=""),
+        "client_secret": env("TRELLUM_REPO_GITLAB_CLIENT_SECRET", default=""),
+        "write": env.bool("TRELLUM_REPO_GITLAB_WRITE", default=False),
+    },
+    "bitbucket": {
+        "client_id": env("TRELLUM_REPO_BITBUCKET_CLIENT_ID", default=""),
+        "client_secret": env("TRELLUM_REPO_BITBUCKET_CLIENT_SECRET", default=""),
+        "write": env.bool("TRELLUM_REPO_BITBUCKET_WRITE", default=False),
+    },
+}

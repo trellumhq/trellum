@@ -3,12 +3,17 @@ land with their milestones)."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+import json
+from pathlib import PurePosixPath
 
 from django.contrib import messages
+from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
 from django.db import transaction
 from django.http import Http404
 from django.shortcuts import redirect, render
+from django.template import TemplateDoesNotExist
+from django.template.loader import select_template
 from django.utils import timezone
 from django.views.decorators.http import require_POST, require_http_methods
 
@@ -24,6 +29,8 @@ from apps.orgs.models import OrgMembership
 from .forms import DefaultAudiencesForm, StudioRepoForm
 from .member_roles import describe_role, inherited_members, member_role_summaries
 from .models import RepoPublish, Studio, StudioMembership, StudioRepo
+from .repository_connection import disconnect_repository, lock_configuration, save_connection
+from .repository_readiness import repo_is_ready
 
 
 def settings_home(request, org_slug, studio_slug):  # noqa: ARG001
@@ -127,10 +134,9 @@ def repo_settings(request, org_slug, studio_slug):  # noqa: ARG001
     if request.method == "POST" and "sync_now" in request.POST:
         # The "Sync now" button: flag the repo and let the worker's git thread
         # pull. Enhanced requests stay on the settings page; native forms redirect.
-        if repo and repo.repo_url:
-            repo.sync_requested = True
-            repo.sync_reason = "manual"
-            repo.save(update_fields=["sync_requested", "sync_reason"])
+        if repo and repo.repo_url and StudioRepo.objects.filter(
+            pk=repo.pk, configuration_generation=repo.configuration_generation,
+        ).update(sync_requested=True, sync_reason="manual"):
             audit(request, "git.sync_now", target=request.studio)
             if is_settings_request(request):
                 return settings_success(request, "Sync scheduled — the worker pulls within seconds.", sync_requested=True)
@@ -148,19 +154,26 @@ def repo_settings(request, org_slug, studio_slug):  # noqa: ARG001
                 return settings_error(request, "Configure a repository first.", errors={"publish_mode": ["Configure a repository first."]})
             messages.error(request, "Configure a repository first.")
             return redirect(request.path)
-        if repo.publish_mode == "manual" and mode == "auto":
-            # Whatever was held back publishes on the next tick.
-            repo.publish_requested = True
-            repo.publish_requested_by = request.user
-            repo.publish_requested_to = ""
-            repo.sync_requested = True
-            repo.sync_reason = "manual"
-        repo.publish_mode = mode
-        # Only these columns: the runner writes the rest between our read and this save.
-        repo.save(update_fields=[
-            "publish_mode", "publish_requested", "publish_requested_by",
-            "publish_requested_to", "sync_requested", "sync_reason", "updated_at",
-        ])
+        with transaction.atomic():
+            generation = repo.configuration_generation
+            repo = StudioRepo.objects.select_for_update().get(pk=repo.pk)
+            if repo.configuration_generation != generation:
+                if is_settings_request(request):
+                    return settings_error(request, "The repository connection changed. Open Repository settings again.", status=409)
+                messages.error(request, "The repository connection changed. Open Repository settings again.")
+                return redirect(request.path)
+            if repo.publish_mode == "manual" and mode == "auto":
+                # Whatever was held back publishes on the next tick.
+                repo.publish_requested = True
+                repo.publish_requested_by = request.user
+                repo.publish_requested_to = ""
+                repo.sync_requested = True
+                repo.sync_reason = "manual"
+            repo.publish_mode = mode
+            repo.save(update_fields=[
+                "publish_mode", "publish_requested", "publish_requested_by",
+                "publish_requested_to", "sync_requested", "sync_reason", "updated_at",
+            ])
         audit(
             request, "studio.repo_update", target=request.studio,
             repo=repo.repo_url, publish_mode=mode,
@@ -174,31 +187,62 @@ def repo_settings(request, org_slug, studio_slug):  # noqa: ARG001
         )
         return redirect(request.path)
     if request.method == "POST" and "set_default_audiences" not in request.POST:
-        # Captured before the form binds: is_valid() writes onto ``repo``.
-        was_manual = repo is not None and repo.publish_mode == "manual"
-        form = StudioRepoForm(request.POST, instance=repo)
-        if form.is_valid():
-            obj = form.save(commit=False)
-            obj.studio = request.studio
-            obj.sync_requested = True  # sync right away with the new config
-            obj.sync_reason = "manual"
-            if was_manual and obj.publish_mode == "auto":
-                # Whatever was held back publishes on the next tick.
-                obj.publish_requested = True
-                obj.publish_requested_by = request.user
-            obj.save()
-            audit(
-                request, "studio.repo_update", target=request.studio,
-                repo=obj.repo_url, publish_mode=obj.publish_mode,
-            )
-            if is_settings_request(request):
-                return settings_success(request, "Repository settings saved — sync scheduled.", repo_configured=bool(obj.repo_url), publish_mode=obj.publish_mode, values={"token": "", "webhook_secret": ""})
-            messages.success(request, "Repository settings saved — sync scheduled.")
-            return redirect(request.path)
+        form = None
+        try:
+            with transaction.atomic():
+                lock_configuration(request.studio)
+                repo = StudioRepo.objects.filter(studio=request.studio).first()
+                if "disconnect_repository" in request.POST:
+                    if not repo or str(repo.configuration_generation) != request.POST.get("configuration_generation"):
+                        raise ValidationError("The connection changed. Open Repository settings again and confirm the current connection.")
+                    disconnect_repository(repo)
+                    audit(request, "studio.repo_disconnect", target=request.studio)
+                    message = "Repository disconnected. Published reports and analyses are still available."
+                    if is_settings_request(request):
+                        return settings_success(request, message, repo_configured=False)
+                    messages.success(request, message)
+                    return redirect(request.path)
+                generation = request.POST.get("configuration_generation")
+                current = str(repo.configuration_generation) if repo else ""
+                if generation is not None and generation != current:
+                    raise ValidationError("The connection changed. Open Repository settings again before saving.")
+                was_manual = bool(repo and repo.repo_url and repo.publish_mode == "manual")
+                form = StudioRepoForm(request.POST, instance=repo)
+                if form.is_valid():
+                    obj = form.save(commit=False)
+                    obj.studio = request.studio
+                    if was_manual and obj.publish_mode == "auto":
+                        obj.publish_requested = True
+                        obj.publish_requested_by = request.user
+                    save_connection(obj)
+                    audit(request, "studio.repo_update", target=request.studio,
+                          repo=obj.repo_url, publish_mode=obj.publish_mode)
+                    message = "Repository settings saved. The worker will verify the project."
+                    if is_settings_request(request):
+                        return settings_success(
+                            request, message, repo_configured=True, publish_mode=obj.publish_mode,
+                            sync_requested=True, values={"token": "", "webhook_secret": ""},
+                        )
+                    messages.success(request, message)
+                    return redirect(request.path)
+                repo = StudioRepo.objects.filter(studio=request.studio).first()
+        except ValidationError as exc:
+            if form is None:
+                if is_settings_request(request):
+                    return settings_error(request, exc.messages[0], status=409)
+                messages.error(request, exc.messages[0])
+                return redirect(request.path)
+            form.add_error(None, exc)
+            repo = StudioRepo.objects.filter(studio=request.studio).first()
         if is_settings_request(request):
             return settings_error(request, form=form)
     else:
         form = StudioRepoForm(instance=repo)
+
+    try:
+        repo_provider_template = select_template(["studios/repo_providers.html"]).template
+    except TemplateDoesNotExist:
+        repo_provider_template = None
     from apps.core.instance import base_url
 
     webhook_url = (
@@ -233,6 +277,10 @@ def repo_settings(request, org_slug, studio_slug):  # noqa: ARG001
         and repo.remote_checked_at
         < timezone.now() - timedelta(minutes=2 * repo.sync_interval_minutes)
     )
+    configured_path = PurePosixPath(repo.path if repo and repo.repo_url else "reports")
+    manifest = "schema_version: 1"
+    if configured_path.name != "reports":
+        manifest += f"\nreports_path: {json.dumps(configured_path.name)}"
     return render(
         request,
         "studios/repo.html",
@@ -244,6 +292,13 @@ def repo_settings(request, org_slug, studio_slug):  # noqa: ARG001
             "audience_block_reason": selected_report_access_block_reason(),
             "repo": repo,
             "studio_files": studio_files,
+            "repo_ready": repo_is_ready(repo) and studio_files["ready"],
+            "repo_provider_template": repo_provider_template,
+            "project_subfolder": str(configured_path.parent),
+            "project_manifest_path": str(configured_path.parent / "trellum.yaml"),
+            "project_manifest_preview": manifest,
+            "custom_reports_path": configured_path.name != "reports",
+
             "webhook_url": webhook_url,
             "pending": pending,
             "ahead": pending.get("commits_total") or len(commits),

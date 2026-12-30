@@ -610,6 +610,57 @@ def test_workspace_report_selection_and_scope(source_context):
     assert resumed.workspace_source_first
 
 
+@pytest.mark.parametrize(
+    ("previous_report_route", "funnel", "refs", "reply_to", "intervening_answer", "matches", "keeps_reports"),
+    [
+        (True, "Nova Play purchase conversion (store view to purchase)", (), None, False, True, True),
+        (True, "Monthly signups", (), None, False, False, False),
+        (True, "Use the warehouse", (), None, False, True, False),
+        (True, "Purchase conversion without reports", (), None, False, True, False),
+        (False, "Nova Play purchase conversion (store view to purchase)", (), None, False, True, False),
+        (True, "Nova Play purchase conversion (store view to purchase)", ({"kind": "source"},), None, False, True, False),
+        (True, "Nova Play purchase conversion (store view to purchase)", (), {"index": 1, "excerpt": "Which date range and conversion funnel?"}, False, False, False),
+        (True, "Nova Play purchase conversion (store view to purchase)", (), None, True, False, False),
+    ],
+)
+def test_workspace_clarification_reply_preserves_only_adjacent_report_route(
+    source_context, previous_report_route, funnel, refs, reply_to, intervening_answer, matches, keeps_reports,
+):
+    box = toolbox(source_context)
+    original_question = "Show me conversion for the last period."
+    box.session.state["_workspace_report_turn"] = previous_report_route
+    transcript = [
+        {"role": "user", "content": original_question},
+        {"role": "assistant", "content": "Which date range and conversion funnel?", "clarification": {
+            "questions": [
+                {"question": "Which period?", "options": [{"label": "Last 7 days"}]},
+                {"question": "Which funnel?", "options": [
+                    {"label": "Nova Play purchase conversion (store view to purchase)"},
+                    {"label": "Use the warehouse"},
+                    {"label": "Purchase conversion without reports"},
+                ]},
+            ],
+        }},
+    ]
+    if intervening_answer:
+        transcript.append({"role": "assistant", "content": "A later answer."})
+    box.session.state["transcript"] = transcript
+    box.reply_target = reply_to
+    selection = f"Last 7 days\n{funnel}"
+
+    source_tools.workspace_route(box, selection, refs)
+
+    assert box.workspace_question == selection
+    assert box.workspace_clarification_question == (original_question if matches else "")
+    assert box.workspace_source_first is not keeps_reports
+    assert ("query_report_data" in {tool["name"] for tool in box.schemas}) is keeps_reports
+
+    transcript.append({"role": "user", "content": selection})
+    resumed = toolbox(source_context)
+    source_tools.workspace_route(resumed, None, ())
+    assert resumed.workspace_source_first is not keeps_reports
+
+
 def test_workspace_report_confirmation_keeps_report_routing(source_context):
     from apps.reports.models import Report
 

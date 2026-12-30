@@ -23,6 +23,7 @@ from apps.assistant.tests.test_publication_flow import (
     native, make_review, backend, ctx, fast_renderer, installed_package,
     trusted_install, action_authority, source_context, succeeded_query,
 )
+from apps.assistant.tests.repository_fixtures import ready_repo
 from apps.assistant.tests.test_source_confirmation import url
 from apps.assistant.tests.test_publisher import successful
 from apps.assistant.tests.test_publication_git import base
@@ -38,8 +39,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 def ready(native, login, monkeypatch, settings):
     settings.TRELLUM_REPORT_SCOPED_ACCESS_READY = True
     ctx, source, revision, candidate, repo, preparation = native
-    StudioRepo.objects.filter(pk=repo.pk).update(auth_method='https_token', token='synthetic-token')
-    repo.refresh_from_db()
+    repo = ready_repo(ctx['studio'], auth_method='https_token', token='synthetic-token')
     root, reports = base()
     with patch.dict(PROOF, root_tree=root['sha'], reports_tree=reports['sha']):
         review = make_review(native, confirm=False)

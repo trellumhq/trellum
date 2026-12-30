@@ -41,6 +41,7 @@ declaration name it) or it will silently find nothing.
 """
 from __future__ import annotations
 
+import filecmp
 import logging
 import os
 import posixpath
@@ -81,10 +82,14 @@ def validate_repo_fields(path: str | None, branch: str | None) -> None:
     ``ValidationError`` from ``StudioRepo.clean`` so the settings form blocks
     a hostile value before it is ever stored.
     """
-    p = path or ""
-    if not _SAFE_REPO_PATH.match(p) or ".." in p.split("/"):
+    p = (path or "").rstrip("/")
+    if not _SAFE_REPO_PATH.fullmatch(p) or any(part in {"", ".", "..", ".git"} for part in p.split("/")):
         raise ValueError(f"unsafe repo path: {p!r}")
-    if (branch or "").startswith("-"):
+    ref = branch or ""
+    if (not ref or ref.startswith("-") or ".." in ref or "@{" in ref
+            or any(c.isspace() or c in "~^:?*[\\" or ord(c) < 32 or ord(c) == 127 for c in ref)
+            or any(not part or part.startswith(".") or part.endswith(".lock") for part in ref.split("/"))
+            or ref.endswith(".")):
         raise ValueError(f"unsafe branch: {branch!r}")
 
 
@@ -171,20 +176,32 @@ class studio_sync_lock:
             self.acquired = False
 
 
+class ProjectVerificationError(ValueError):
+    """A fetched commit could not be verified as the configured project."""
+
+
 class StudioGitSync:
     def __init__(self, repo):
         """``repo`` is a StudioRepo row (with studio+org preloaded)."""
         self.repo = repo
         self.studio = repo.studio
         self.cache_dir = str(self.studio.repo_dir)
+        self._clone_auth = None
 
     # ── plumbing ─────────────────────────────────────────────────────────
     @property
     def is_configured(self) -> bool:
         return bool(self.repo.repo_url)
 
+    @property
+    def _reports_path(self) -> str:
+        # Legacy configurations could include a terminal slash.
+        return self.repo.path.rstrip("/")
+
     def _token(self) -> str:
         """The HTTPS token, or '' when this repo isn't token-authenticated."""
+        if self._clone_auth:
+            return self._clone_auth[1]
         if self.repo.auth_method != "https_token":
             return ""
         return self.repo.token or ""
@@ -203,19 +220,24 @@ class StudioGitSync:
         need credentials too. ``GIT_TERMINAL_PROMPT=0`` is always set so a
         missing credential fails fast instead of blocking on a prompt.
         """
-        env = dict(os.environ)
+        env = {key: value for key, value in os.environ.items()
+               if not key.startswith(("GIT_", "TRELLUM_GIT_"))}
+        env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
         env["GIT_TERMINAL_PROMPT"] = "0"
         token = self._token()
         if token:
             askpass = Path(settings.BASE_DIR) / "docker" / "git-askpass.sh"
             env["GIT_ASKPASS"] = str(askpass)
-            env["TRELLUM_GIT_ASKPASS_USER"] = "x-token-auth"
+            env["TRELLUM_GIT_ASKPASS_USER"] = self._clone_auth[0] if self._clone_auth else "x-token-auth"
+            env.update(GIT_CONFIG_COUNT="2",
+                       GIT_CONFIG_KEY_0="credential.helper", GIT_CONFIG_VALUE_0="",
+                       GIT_CONFIG_KEY_1="http.followRedirects", GIT_CONFIG_VALUE_1="false")
             env["TRELLUM_GIT_ASKPASS_TOKEN"] = token
         return env
 
     def _scrub(self, text: str) -> str:
         """Never let the token reach logs or the DB."""
-        token = self.repo.token or ""
+        token = self._token()
         if token and text:
             text = text.replace(token, "***")
         return re.sub(r"https://[^@/\s]+@", "https://***@", text or "")
@@ -243,17 +265,43 @@ class StudioGitSync:
             return 1, "", self._scrub(str(exc))
 
     # ── clone / fetch ────────────────────────────────────────────────────
+    def _destination_identity(self):
+        from apps.studios.repository_connection import project_identity
+
+        identity = project_identity(self.repo.repo_url, self.repo.branch, self._reports_path)
+        if self.repo.project_identity and self.repo.project_identity != identity:
+            raise RuntimeError("The configured destination changed outside the repository connection flow.")
+        return identity
+
+    def _cache_matches(self):
+        try:
+            if not _checkout_head(Path(self.cache_dir)):
+                return False
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return False
+        identity = self._destination_identity()
+        rc, configured, _ = self._run_git("config", "--local", "--get", "trellum.projectIdentity")
+        if rc == 0:
+            return configured == identity
+        # Older checkouts lack an identity. Discarding them could discard
+        # objects needed for restoration, so require exact origin and cone.
+        _, origin, _ = self._run_git("config", "--local", "--get", "remote.origin.url")
+        _, cone, _ = self._run_git("sparse-checkout", "list")
+        origin = re.sub(r"https://[^@/\s]+@", "https://", origin)
+        return origin == self.repo.repo_url and cone == self._reports_path
+
     @serialized_sync
-    def ensure_clone(self) -> None:
+    def ensure_clone(self) -> bool:
         """Clone on first run: partial + sparse, only the reports dir is
         materialized. The checkout is a cache for publish(); nothing here
         reaches the project dir."""
-        validate_repo_fields(self.repo.path, self.repo.branch)
-        try:
-            if _checkout_head(Path(self.cache_dir)):
-                return
-        except (OSError, ValueError, subprocess.SubprocessError):
-            pass
+        validate_repo_fields(self._reports_path, self.repo.branch)
+        identity = self._destination_identity()
+        if self._cache_matches():
+            rc, _, err = self._run_git("remote", "set-url", "origin", self.repo.repo_url)
+            if rc:
+                raise RuntimeError(f"Could not normalize the cached origin: {err}")
+            return False
         # Only the dedicated cache may be replaced. Never follow a link or
         # remove the project (which can also contain portal-owned uploads).
         cache = Path(self.cache_dir)
@@ -271,7 +319,7 @@ class StudioGitSync:
         _ensure_directory(cache)
         logger.info(
             f"{self.studio}: cloning {self._scrub(self.repo.repo_url)} "
-            f"(branch {self.repo.branch}, sparse: {self.repo.path}/)"
+            f"(branch {self.repo.branch}, sparse: {self._reports_path}/)"
         )
         # The URL is clean (no embedded token); auth flows through GIT_ASKPASS.
         rc, _, err = self._run_git(
@@ -289,12 +337,14 @@ class StudioGitSync:
         for cmd in (
             ("sparse-checkout", "init", "--cone"),
             # ``--`` so a path beginning with '-' can't become a git option.
-            ("sparse-checkout", "set", "--", self.repo.path),
+            ("sparse-checkout", "set", "--", self._reports_path),
             ("checkout",),
+            ("config", "--local", "trellum.projectIdentity", identity),
         ):
             rc, _, err = self._run_git(*cmd)
             if rc != 0:
                 raise RuntimeError(f"{' '.join(cmd)} failed: {err}")
+        return True
 
     def _root_file_relpath(self, name: str) -> str:
         """Path to a project-root file inside the checkout, at the PARENT
@@ -308,7 +358,7 @@ class StudioGitSync:
         is always forward-slash), not a filesystem path -- os.path.join
         would emit backslashes on Windows and silently stop matching.
         """
-        parent = posixpath.dirname(self.repo.path.rstrip("/"))
+        parent = posixpath.dirname(self._reports_path)
         return posixpath.join(parent, name) if parent else name
 
     def _root_synced_files(self) -> list[str]:
@@ -335,40 +385,163 @@ class StudioGitSync:
         would change relative to ``last_synced_sha``. Returns that pending
         summary (``{}`` when the published commit is the remote head). The
         project dir is not touched."""
-        validate_repo_fields(self.repo.path, self.repo.branch)
+        validate_repo_fields(self._reports_path, self.repo.branch)
         branch = self.repo.branch
-        try:
-            valid_cache = bool(_checkout_head(Path(self.cache_dir)))
-        except (OSError, ValueError, subprocess.SubprocessError):
-            valid_cache = False
-        if not valid_cache:
-            self.ensure_clone()
-        else:
-            # Scrub any token a previous version embedded in the remote URL.
-            self._run_git("remote", "set-url", "origin", self.repo.repo_url)
-            # Explicit refspec: a single-branch clone only tracks the branch
-            # it was cloned with, and the settings page may since have named
-            # another. ``+`` accepts a rewritten branch.
+        identity = self._destination_identity()
+        fresh_cache = self.ensure_clone()
+        if not fresh_cache:
             rc, _, err = self._run_git(
                 "fetch", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}"
             )
             if rc != 0:
                 raise RuntimeError(f"fetch failed: {err}")
-        rc, remote_sha, err = self._run_git("rev-parse", f"origin/{branch}")
+        rc, remote_sha, err = self._run_git("rev-parse", "--verify", f"refs/remotes/origin/{branch}^{{commit}}")
         if rc != 0:
             raise RuntimeError(f"rev-parse failed: {err}")
 
         published = self.repo.last_synced_sha
+        requires_lineage = (
+            (self.repo.project_identity and self.repo.remote_checked_at is None)
+            or (not self.repo.project_identity and fresh_cache)
+        )
+        if published and requires_lineage and remote_sha != published:
+            # A reconnect must re-establish lineage before it can modify
+            # published files. Deepen once if the cache missed commits.
+            if self._run_git("merge-base", "--is-ancestor", published, remote_sha)[0]:
+                self._run_git("fetch", "--deepen=1000", "origin", f"refs/heads/{branch}")
+                if self._run_git("merge-base", "--is-ancestor", published, remote_sha)[0]:
+                    raise ProjectVerificationError("The branch does not contain this studio’s last published commit. Restore its history or use a new studio.")
+
         pending = {} if remote_sha == published else self._pending_summary(published, remote_sha)
+        state = self._initialization_state(remote_sha)
+        if state == "uninitialized" and published and pending and not pending.get("rewritten"):
+            # A legacy project may deliberately delete its last report. This
+            # exception applies only to a child of a verified legacy commit.
+            if self._initialization_state(published) == "legacy":
+                state = "legacy"
+        self.repo.initialization_state = state
+        self.repo.project_identity = identity
+        if state not in {"manifest", "legacy"}:
+            self.repo.remote_sha = remote_sha
+            self.repo.remote_checked_at = timezone.now()
+            self.repo.last_sync_at = self.repo.remote_checked_at
+            self.repo.pending_changes = {}
+            self.repo.save(update_fields=[
+                "initialization_state", "project_identity", "remote_sha", "remote_checked_at",
+                "last_sync_at", "pending_changes",
+            ])
+            raise ProjectVerificationError("The selected branch and directory do not contain a valid Trellum project.")
+        if pending:
+            pending["initialization_state"] = state
+
         now = timezone.now()
         self.repo.remote_sha = remote_sha
         self.repo.remote_checked_at = now
         self.repo.last_sync_at = now
         self.repo.pending_changes = pending
         self.repo.save(
-            update_fields=["remote_sha", "remote_checked_at", "last_sync_at", "pending_changes"]
+            update_fields=["remote_sha", "remote_checked_at", "last_sync_at", "pending_changes",
+                           "initialization_state", "project_identity"]
         )
         return pending
+
+    def _initialization_state(self, sha):
+        from apps.runner.repository_context import git_bytes
+        from trellum.project_manifest import FILENAME, MAX_MANIFEST_BYTES, valid_manifest
+
+        relpath = self._root_file_relpath(FILENAME)
+        mode, size, error = self._tree_entry(sha, relpath)
+        if error:
+            raise RuntimeError(error)
+        reports_mode, _, error = self._tree_entry(sha, self._reports_path)
+        if error:
+            raise RuntimeError(error)
+        if reports_mode and reports_mode != "040000":
+            return "incomplete"
+        if mode:
+            if mode not in {"100644", "100755"} or not 0 < size <= MAX_MANIFEST_BYTES:
+                return "incomplete"
+            try:
+                raw = git_bytes(self, ["cat-file", "blob", f"{sha}:{relpath}"], MAX_MANIFEST_BYTES)
+                if valid_manifest(raw.decode("utf-8"), reports_dir=posixpath.basename(self._reports_path)):
+                    return "manifest"
+            except (UnicodeError, ValueError):
+                return "incomplete"
+            return "incomplete"
+        if not reports_mode:
+            if sha == self.repo.last_synced_sha:
+                from apps.studios.models import RepoPublish
+
+                if RepoPublish.objects.filter(
+                    studio=self.studio, to_sha=sha, status="ok", summary__initialization_state="legacy",
+                ).exists():
+                    return "legacy"
+            return "uninitialized"
+        entries = git_bytes(self, ["ls-tree", "-r", "-z", sha, "--", self._reports_path], 4 * 1024 * 1024)
+        names = set()
+        for entry in entries.split(b"\0"):
+            meta, _, name = entry.partition(b"\t")
+            if meta.startswith((b"100644 ", b"100755 ")):
+                names.add(name)
+        for name in names:
+            relative = name.removeprefix(self._reports_path.encode() + b"/")
+            if relative.count(b"/") == 1 and relative.endswith(b"/report.yaml"):
+                folder = name.removesuffix(b"report.yaml")
+                if any(folder + source in names for source in (b"generator.py", b"content.md", b"slides.yaml")):
+                    return "legacy"
+        return "incomplete"
+
+    def _validate_imported_files(self, source_reports):
+        """An existing import can be adopted if its report sources match."""
+        from apps.reports.models import Report
+
+        message = (
+            "The repository does not match this studio’s existing sources. Commit an exact copy of "
+            "the imported project to the configured path or use a new studio."
+        )
+        local = self.studio.reports_dir
+        if local.exists() or local.is_symlink():
+            _checked_path(local, directory=True)
+        for slug in Report.objects.filter(
+            studio=self.studio, present_in_scan=True, native_artifact__isnull=True,
+        ).values_list("slug", flat=True).iterator():
+            if not _safe_slug(slug) or not (local / slug).is_dir():
+                raise ProjectVerificationError(message)
+
+        inspected = 0
+        total_bytes = 0
+        for directory, subdirs, files in os.walk(local, followlinks=False):
+            relative = Path(directory).relative_to(local)
+            for name in (*subdirs, *files):
+                inspected += 1
+                if inspected > 10_000:
+                    raise ProjectVerificationError("Existing report sources exceed the import comparison limit. Use a new studio.")
+                old = local / relative / name
+                new = source_reports / relative / name
+                is_dir = name in subdirs
+                try:
+                    _checked_path(old, directory=is_dir)
+                    _checked_path(new, directory=is_dir)
+                except (OSError, ValueError) as exc:
+                    raise ProjectVerificationError(message) from exc
+                if not is_dir:
+                    total_bytes += old.stat().st_size
+                    if total_bytes > 256 * 1024 * 1024:
+                        raise ProjectVerificationError("Existing report sources exceed the import comparison limit. Use a new studio.")
+                    if not filecmp.cmp(old, new, shallow=False):
+                        raise ProjectVerificationError(message)
+
+        for name in self._root_synced_files():
+            old = self.studio.project_root / name
+            if old.exists() or old.is_symlink():
+                new = Path(self.cache_dir) / self._root_file_relpath(name)
+                try:
+                    _checked_path(old, directory=False)
+                    _checked_path(new, directory=False)
+                except (OSError, ValueError) as exc:
+                    raise ProjectVerificationError(message) from exc
+                if old.stat().st_size > 16 * 1024 * 1024 or not filecmp.cmp(old, new, shallow=False):
+                    raise ProjectVerificationError(message)
 
     def _pending_summary(self, from_sha: str, to_sha: str) -> dict:
         """What publishing ``to_sha`` changes against ``from_sha`` (the
@@ -412,11 +585,11 @@ class StudioGitSync:
                          for n in (*self._root_synced_files(), DECLARATION_FILE)}
         rc, out, err = self._run_git(
             "diff", "--name-status", "--no-renames", base, to_sha,
-            "--", self.repo.path, *root_relpaths,
+            "--", self._reports_path, *root_relpaths,
         )
         if rc != 0:
             raise RuntimeError(f"diff failed: {err}")
-        report_prefix = self.repo.path.rstrip("/") + "/"
+        report_prefix = self._reports_path + "/"
         statuses: dict[str, str] = {}  # slug -> A / D (report.yaml itself) / M (anything else)
         root_files: list[str] = []
         for line in out.split("\n"):
@@ -501,7 +674,7 @@ class StudioGitSync:
     # ── publish ──────────────────────────────────────────────────────────
     @serialized_sync
     def _copy_reports(self, only_slugs: set[str] | None = None) -> None:
-        src_reports = os.path.join(self.cache_dir, self.repo.path)
+        src_reports = os.path.join(self.cache_dir, self._reports_path)
         dst_reports = str(self.studio.reports_dir)
         _ensure_directory(self.studio.project_root)
         if self.studio.reports_dir.exists() or self.studio.reports_dir.is_symlink():
@@ -518,7 +691,7 @@ class StudioGitSync:
                         shutil.rmtree(dst)
                         logger.info(f"{self.studio}: removed deleted report {slug}")
             elif only_slugs is None:
-                logger.warning(f"{self.studio}: {self.repo.path}/ not in repo")
+                logger.warning(f"{self.studio}: {self._reports_path}/ not in repo")
             # else: only_slugs == set() -- e.g. an events.yaml-only push with
             # a reports/ dir that never existed. Nothing changed under
             # reports/, nothing to do, no warning to log.
@@ -542,7 +715,7 @@ class StudioGitSync:
                 _checked_path(dst, directory=True)
             src = Path(src_reports) / slug
             if src.is_dir():
-                check_repository_source(self.studio, posixpath.join(self.repo.path, slug), self.repo.path, held=held, recursive=True)
+                check_repository_source(self.studio, posixpath.join(self._reports_path, slug), self._reports_path, held=held, recursive=True)
                 check_directory(self.studio, src, held=held)
                 reject_symlinks(src, root=Path(self.cache_dir))
                 inputs.append((src, Path(dst_reports) / slug))
@@ -583,7 +756,7 @@ class StudioGitSync:
             src = Path(self.cache_dir) / source
             if not src.is_file():
                 continue
-            check_repository_source(self.studio, source, self.repo.path, held=held)
+            check_repository_source(self.studio, source, self._reports_path, held=held)
             dst = Path(self.studio.project_root) / name
             dst.parent.mkdir(parents=True, exist_ok=True)
             tmp = dst.with_name(dst.name + f".tmp{os.getpid()}")
@@ -701,7 +874,7 @@ class StudioGitSync:
         from django.core.exceptions import PermissionDenied
         source = self._root_file_relpath(rel)
         try:
-            check_repository_source(self.studio, source, self.repo.path)
+            check_repository_source(self.studio, source, self._reports_path)
         except PermissionDenied:
             return "", "declared source is quarantined", 0
         dst = self._project_path(rel)
@@ -895,7 +1068,7 @@ class StudioGitSync:
 
     def _reconcile_report_tree(self) -> None:
         """Verify copied manifests and remove directories outside the checked-out tree."""
-        source_reports = Path(self.cache_dir) / self.repo.path
+        source_reports = Path(self.cache_dir) / self._reports_path
         retained = set()
         if source_reports.is_dir():
             for source in source_reports.iterdir():
@@ -949,7 +1122,9 @@ class StudioGitSync:
             rc, _, err = self._run_git("checkout", "--force", "--detach", sha)
             if rc:
                 raise RuntimeError(f"Restore checkout failed: {err}")
-            scan_report_configs(os.path.join(self.cache_dir, self.repo.path))
+            if self._initialization_state(sha) not in {"manifest", "legacy"}:
+                raise ProjectVerificationError("The previously published commit could not be verified as a Trellum project.")
+            scan_report_configs(os.path.join(self.cache_dir, self._reports_path))
             self._copy_root_files()
             self._copy_reports()
             self._reconcile_report_tree()
@@ -1014,21 +1189,27 @@ class StudioGitSync:
             rc, _, err = self._run_git("checkout", "--force", "--detach", to_sha)
             if rc != 0:
                 raise RuntimeError(f"checkout failed: {err}")
+            state = pending.get("initialization_state") or self._initialization_state(to_sha)
+            if state not in {"manifest", "legacy"}:
+                raise ProjectVerificationError("This commit does not contain an initialized Trellum project.")
+            report_root = Path(self.cache_dir) / self._reports_path
+            if not self.repo.last_synced_sha:
+                self._validate_imported_files(report_root)
             # Reject held identities/aliases before validation or downstream
             # materialization. _copy_reports independently gates direct calls.
             from apps.reports.quarantine import held_destinations, check_directory, check_repository_source
             held = held_destinations(self.studio)
             if held:
-                root = Path(self.cache_dir) / self.repo.path
+                root = Path(self.cache_dir) / self._reports_path
                 slugs = os.listdir(root) if root.is_dir() and (initial or pending.get('full_listing')) else added | modified
                 for slug in slugs:
                     directory = root / slug
                     if directory.is_dir():
-                        check_repository_source(self.studio, posixpath.join(self.repo.path, slug), self.repo.path, held=held, recursive=True)
+                        check_repository_source(self.studio, posixpath.join(self._reports_path, slug), self._reports_path, held=held, recursive=True)
                         check_directory(self.studio, directory, held=held)
             # Validate before anything reaches the project dir.
             try:
-                scan_report_configs(os.path.join(self.cache_dir, self.repo.path))
+                scan_report_configs(os.path.join(self.cache_dir, self._reports_path))
             except Exception as exc:  # noqa: BLE001 - any broken report.yaml blocks the publish
                 raise RuntimeError(f"report.yaml invalid: {self._yaml_problem(exc)}") from exc
             from apps.runner.repository_context import materialize_git
@@ -1039,7 +1220,10 @@ class StudioGitSync:
             row.status, row.error = "error", message
             row.save()
             self.repo.last_error = message
-            self.repo.save(update_fields=[*consumed, "last_error"])
+            if isinstance(exc, ProjectVerificationError):
+                self.repo.initialization_state = "incomplete"
+            self.repo.verified_sha = None
+            self.repo.save(update_fields=[*consumed, "last_error", "verified_sha", "initialization_state"])
             return [], False
 
         # Root files land on disk BEFORE the registry re-scan reads them
@@ -1069,11 +1253,15 @@ class StudioGitSync:
             warnings.append(f"declared data files: {type(exc).__name__}")
 
         self.repo.last_synced_sha = to_sha
+        self.repo.initialization_state = state
+        self.repo.verified_sha = to_sha
+        self.repo.verified_generation = self.repo.configuration_generation
         self.repo.last_sync_at = timezone.now()
         self.repo.pending_changes = {}
         self.repo.last_error = "; ".join(w for w in warnings if w)
         self.repo.save(
-            update_fields=[*consumed, "last_synced_sha", "last_sync_at", "pending_changes", "last_error"]
+            update_fields=[*consumed, "last_synced_sha", "last_sync_at", "pending_changes", "last_error",
+                           "verified_sha", "verified_generation", "initialization_state"]
         )
         row.save()
 
@@ -1124,12 +1312,29 @@ class StudioGitSync:
             result["error"] = "sync already in progress on another worker"
             return result
         try:
+            from apps.studios.models import StudioRepo
+
+            # Poll selection occurs outside the lock. Never apply a stale
+            # snapshot or credentials after a web configuration change.
+            self.repo = StudioRepo.objects.select_related("studio__org").get(pk=self.repo.pk)
+            self._clone_auth = None
+            if not self.is_configured:
+                result["error"] = "no repository configured"
+                return result
+            if self.repo.auth_method == "hosted":
+                from apps.studios.provider_credentials import clone_credentials
+                self._clone_auth = clone_credentials(self.repo)
+                if not self._clone_auth or not all(self._clone_auth):
+                    raise RuntimeError("Hosted repository access needs reconnecting.")
+            self._destination_identity()
             needs_restore = (
                 bool(self.repo.last_synced_sha) and not check_studio_files(self.repo)["ready"]
             )
             fetch_error = None
             try:
                 pending = self.fetch()
+            except ProjectVerificationError:
+                raise
             except Exception as exc:  # noqa: BLE001 - local recovery can still work
                 fetch_error = exc
                 pending = self.repo.pending_changes
@@ -1200,7 +1405,12 @@ class StudioGitSync:
                     self.repo.last_error = "; ".join(filter(None, (self.repo.last_error, warning)))[:2000]
             self.repo.sync_requested = False
             self.repo.sync_reason = "schedule"
-            self.repo.save(update_fields=["sync_requested", "sync_reason", "last_error"])
+            if self.repo.last_synced_sha and not pending and check_studio_files(self.repo)["ready"]:
+                self.repo.verified_sha = self.repo.last_synced_sha
+                self.repo.verified_generation = self.repo.configuration_generation
+            self.repo.save(update_fields=[
+                "sync_requested", "sync_reason", "last_error", "verified_sha", "verified_generation",
+            ])
             if published and restore_with_publish:
                 result["restored"] = True
             result.update(ok=True, changed=changed, had_changes=published or result["restored"])
@@ -1209,11 +1419,16 @@ class StudioGitSync:
             message = self._scrub(str(exc))
             logger.error(f"{self.studio}: sync failed: {message}")
             self.repo.last_error = message[:2000]
+            self.repo.last_sync_at = timezone.now()
+            self.repo.verified_sha = None
+            if self.repo.initialization_state is None:
+                self.repo.initialization_state = "incomplete"
             # Every request is spent, or the repo stays due every tick.
             self.repo.sync_requested = False
             self.repo.sync_reason = "schedule"
             self.repo.save(update_fields=[
-                "last_error", "sync_requested", "sync_reason", *self._spend_request(),
+                "last_error", "last_sync_at", "initialization_state", "sync_requested", "sync_reason",
+                "verified_sha", *self._spend_request(),
             ])
             result["error"] = message
             return result
@@ -1245,7 +1460,10 @@ def due_repos():
     qs = StudioRepo.objects.exclude(repo_url="").select_related("studio", "studio__org")
     due = []
     for repo in qs:
-        if repo.sync_requested or repo.publish_requested:
+        if (
+            repo.sync_requested or repo.publish_requested
+            or (repo.last_synced_sha and repo.initialization_state is None)
+        ):
             due.append(repo)
         elif repo.sync_interval_minutes > 0:
             if repo.last_sync_at is None or (

@@ -48,6 +48,22 @@ NON_SCHEMA_MODULES = frozenset({
     "apps/assistant/tests/test_private_runs.py",
     "apps/assistant/tests/test_actions.py",
     "apps/assistant/tests/test_actions_alerts.py",
+    "apps/assistant/tests/test_remote_verify_http.py",
+})
+
+# Individual Playwright browser tests that live alongside non-browser DB tests
+# in modules whose filename does not end in `_browser.py`. The browserless
+# `schema` lane skips them while keeping the rest of each module running.
+NON_SCHEMA_TESTS = frozenset({
+    "apps/datasources/tests/test_editor.py::test_rendered_editor_draft_failure_layout",
+    "apps/datasources/tests/test_scalar_editor.py::test_scalar_browser_switches_fields_and_masks",
+    "apps/datasources/tests/test_scalar_editor.py::test_real_scalar_editor_multiline_types_and_reference",
+    "apps/datasources/tests/test_scalar_editor.py::test_real_scalar_clear_response_preserves_newer_draft",
+    "apps/reports/tests/test_report_access_unavailable.py::test_html_report_block_has_console_shell_and_admin_actions",
+    "apps/studios/tests/test_files_status.py::test_missing_files_notice_rendered_on_open",
+    "apps/assistant/tests/test_report_chat_entry.py::test_repository_report_options_opens_chat",
+    "apps/assistant/tests/test_source_audience_editor.py::test_everyone_editor_hides_picker_saves_and_reopens",
+    "apps/reports/tests/test_report_mobile_header.py::test_docked_assistant_close_stays_above_mounted_console_header",
 })
 
 
@@ -102,7 +118,7 @@ def pytest_collection_modifyitems(config, items):
         node = item.nodeid.split("[", 1)[0]
         module_path = node.split("::", 1)[0]
         docker = node in DOCKER_HOST_TESTS or module_path in DOCKER_HOST_MODULES
-        non_schema = docker or _is_non_schema_module(module_path)
+        non_schema = docker or node in NON_SCHEMA_TESTS or _is_non_schema_module(module_path)
         path = item.nodeid.split("/", 2)
         shard = _browser_shard(path[1] if path[0] == "apps" and len(path) == 3 else "")
         lanes = ("docker",) if docker else ("browser", shard)

@@ -289,3 +289,59 @@ def test_changed_configuration_at_message_admission_uses_safe_copy(
     assert "secret-value" not in response.content.decode()
     session.refresh_from_db()
     assert session.transcript == []
+
+@pytest.mark.django_db
+def test_disconnected_workspace_retains_chat_and_links_only_admin(
+    login, org_admin, viewer, studio_tree, assistant_config,
+):
+    base = f"/s/{studio_tree.org.slug}/{studio_tree.slug}"
+    admin = login(org_admin)
+    page = admin.get(base + "/chat")
+    assert page.status_code == 200
+    assert b'data-repository-state="missing"' in page.content
+    assert (base + "/settings/repo").encode() in page.content
+    available = admin.get(base + "/api/assistant/available?purpose=workspace").json()
+    assert available["available"] is True
+    assert available["can_author_workspace"] is False
+    assert available["can_draft_report"] is False
+    assert available["repository_state"] == "missing"
+    assert available["repository_settings_url"] == base + "/settings/repo"
+    page = login(viewer).get(base + "/chat")
+    assert page.status_code == 200
+    assert b'data-repository-state=""' in page.content
+    assert b'id="chatRepositorySettings" target="_blank" rel="noopener" hidden' in page.content
+
+
+@pytest.mark.django_db
+def test_disconnected_workspace_prompt_guides_upfront_without_dead_end_clarification(
+    org_admin, viewer, studio_tree, assistant_config,
+):
+    from apps.assistant.models import AssistantSession
+    from apps.assistant.system_prompt import build_system_prompt
+    from apps.assistant.tools import AssistantToolbox
+    from apps.core import roles
+
+    admin_session = AssistantSession.objects.create(
+        user=org_admin, org=studio_tree.org, studio=studio_tree, purpose="workspace",
+    )
+    admin_box = AssistantToolbox(studio_tree, role=roles.ADMIN, actor=org_admin, session=admin_session)
+    admin_session_block = " ".join(build_system_prompt(admin_box)[1]["text"].split())
+    assert "# Repository required for saved reports" in admin_session_block
+    assert "no authorized data sources and no built reports" in admin_session_block
+    clarify_result = admin_box._ask_clarification({
+        "questions": [{"id": "metric", "header": "Metric", "question": "Which metric?",
+                       "options": [{"label": "Revenue"}, {"label": "Orders"}]}],
+    })
+    assert "Connect repository button in Chat" in clarify_result
+
+    viewer_session = AssistantSession.objects.create(
+        user=viewer, org=studio_tree.org, studio=studio_tree, purpose="workspace",
+    )
+    viewer_box = AssistantToolbox(studio_tree, role=roles.VIEWER, actor=viewer, session=viewer_session)
+    viewer_session_block = build_system_prompt(viewer_box)[1]["text"]
+    assert "# Repository required for saved reports" not in viewer_session_block
+    viewer_clarify = viewer_box._ask_clarification({
+        "questions": [{"id": "metric", "header": "Metric", "question": "Which metric?",
+                       "options": [{"label": "Revenue"}, {"label": "Orders"}]}],
+    })
+    assert "Connect repository button in Chat" not in viewer_clarify

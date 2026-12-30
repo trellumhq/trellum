@@ -62,6 +62,65 @@
     var workspace = document.querySelector('[data-assistant-workspace]');
     var canAuthorWorkspace = !!(workspace && workspace.dataset.regenerationAuthor === '1');
     var canDraftReport = false;
+    function repositoryBlocked() {
+        var state = workspace && workspace.dataset.repositoryState;
+        return state === 'missing' || state === 'incomplete';
+    }
+    function allowRepositoryAction(action, trigger) {
+        if (!repositoryBlocked()) return canAuthorWorkspace;
+        var dialog = byId('chatRepositoryDialog');
+        var settings = byId('chatRepositorySettings');
+        var incomplete = workspace.dataset.repositoryState === 'incomplete';
+        var title = incomplete ? 'Finish repository setup' : 'Connect a repository';
+        var outcome = {
+            build: 'build a report', draft: 'draft a report', keep: 'keep this version',
+            publishReport: 'publish this report', publishAnalysis: 'publish this analysis'
+        }[action];
+        byId('chatRepositoryHeading').textContent = title + (outcome ? ' to ' + outcome : '');
+        var detail = 'Trellum saves report and analysis files in your repository.';
+        if (action === 'keep' || action === 'draft' || action === 'build') {
+            detail = 'Setup is required to save drafts. They stay private in Chat until you publish.';
+        }
+        if (!settings.hasAttribute('href')) {
+            detail = 'Ask a studio administrator to ' + (incomplete ? 'finish setting up the repository.' : 'connect a repository.');
+        }
+        byId('chatRepositoryDetail').textContent = detail;
+        if (!dialog.open) {
+            dialog.addEventListener('close', function () {
+                var fallback = byId('chatRepositoryAction');
+                if (trigger && trigger.getClientRects().length) trigger.focus({ preventScroll: true });
+                else if (fallback.getClientRects().length) fallback.focus({ preventScroll: true });
+                else input().focus({ preventScroll: true });
+            }, { once: true });
+            dialog.showModal();
+        }
+        return false;
+    }
+    function updateRepositoryState(state, settingsUrl) {
+        var previous = workspace.dataset.repositoryState;
+        var settings = byId('chatRepositorySettings');
+        var setup = byId('chatRepositoryAction');
+        canAuthorWorkspace = state === 'ready';
+        workspace.dataset.regenerationAuthor = canAuthorWorkspace ? '1' : '0';
+        workspace.dataset.repositoryState = state;
+        var setupFocused = document.activeElement === setup;
+        setup.hidden = !repositoryBlocked();
+        if (setup.hidden && setupFocused) input().focus({ preventScroll: true });
+        settings.textContent = state === 'incomplete' ? 'Finish repository setup' : 'Connect repository';
+        setup.textContent = settingsUrl ? settings.textContent : 'Repository required';
+        if (settingsUrl) settings.href = settingsUrl + '?from=chat';
+        else settings.removeAttribute('href');
+        settings.hidden = !settingsUrl;
+        byId('chatRepositoryCancel').textContent = settingsUrl ? 'Maybe later' : 'Close';
+        if (previous !== state) {
+            if (state !== 'ready') workspace.dispatchEvent(new CustomEvent('trellum:workspace-read-only'));
+            var dialog = byId('chatRepositoryDialog');
+            if (dialog.open) dialog.close();
+            var hint = messages().querySelector('.assistant-empty');
+            if (hint) { hint.remove(); appendEmptyHint(); }
+            workspace.dispatchEvent(new CustomEvent('trellum:workspace-repository-changed'));
+        }
+    }
     var S = window.TrellumAssistantShared;
     function purpose() { return workspace ? 'workspace' : _contextReport ? 'report_qa' : 'portal'; }
     var workspaceUI = null, sessionLoading = false, decisionPending = false;
@@ -203,7 +262,7 @@
         '  <div class="assistant-context-chips" id="assistantContextChips" aria-label="Context for your next message"></div>' +
         '  <textarea id="assistantInput" rows="1" aria-label="Your question" placeholder="Type your message…"></textarea>' +
         '  <div class="assistant-composer-actions"><div class="assistant-composer-left"><button type="button" id="assistantAddContext" aria-expanded="false" aria-controls="assistantContextPicker" title="Add context"><svg class="assistant-context-plus" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg><span>Add context</span><span class="assistant-context-count" aria-hidden="true" hidden></span></button>' +
-        (workspace && workspace.dataset.regenerationAuthor === '1'
+        (workspace && workspace.dataset.repositoryState
             ? '<button type="button" id="assistantAttachEvidence" class="assistant-attach-btn" title="Attach .trellum-capture.json evidence"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5"/><circle cx="5.5" cy="6.5" r="1"/><path d="M3 11.5 6.5 8l2.5 2.5L11 8.5l2 3"/></svg><span>Attach evidence</span></button><input type="file" id="assistantCaptureFile" accept=".json,application/json" hidden>'
             : '') +
         '</div><button id="assistantSend" aria-label="Send">Send</button></div>' +
@@ -975,9 +1034,11 @@
             }
             if (workspace) {
                 if (!busy) showWorkspaceRuntime(j.workspace_runtime);
-                if (j.can_author_workspace === false) downgradeWorkspace();
+                if (typeof j.repository_state === 'string') {
+                    updateRepositoryState(j.repository_state, j.repository_settings_url);
+                } else if (j.can_author_workspace === false) downgradeWorkspace();
                 canDraftReport = !!(canAuthorWorkspace && j.can_draft_report);
-                workspace.classList.toggle('can-draft-report', canDraftReport);
+                workspace.classList.toggle('can-draft-report', canDraftReport || (repositoryBlocked() && j.can_offer_draft_report));
                 return;
             }
             setStudioLabel(j);
@@ -1016,7 +1077,10 @@
             },
             onStatus: apply,
             onError: function (e) {
-                if ([401, 403, 404].indexOf(e.status) >= 0) revokeVisible();
+                if ([401, 403, 404].indexOf(e.status) >= 0) {
+                    if (workspace) downgradeWorkspace();
+                    revokeVisible();
+                }
                 apply({ available: false, reason: [401, 403, 404].indexOf(e.status) >= 0 ? 'Your access changed. Open Chat again to continue.' : 'Could not check AI availability. Reconnecting automatically; your draft is preserved.' });
             }
         });
@@ -1031,20 +1095,17 @@
         if (document.hidden) availabilityPoller.pause();
     }
     function downgradeWorkspace() {
-        if (!canAuthorWorkspace) return;
-        canAuthorWorkspace = false;
-        workspace.dataset.regenerationAuthor = '0';
+        if (!workspace || !workspace.dataset.repositoryState) return;
+        updateRepositoryState('', null);
         input().placeholder = 'Type your message…';
-        var hint = messages().querySelector('.assistant-empty');
-        if (hint) { hint.remove(); appendEmptyHint(); }
-        workspace.dispatchEvent(new CustomEvent('trellum:workspace-read-only'));
+        workspace.classList.remove('can-draft-report');
     }
     function appendEmptyHint(intro) {
         var hint = el('div', 'assistant-empty');
         if (workspace) {
             if (!canAuthorWorkspace) {
                 hint.textContent = intro || 'Ask about reports and data you can access.';
-                hint.appendChild(el('p', 'assistant-empty-capabilities',
+                if (!repositoryBlocked()) hint.appendChild(el('p', 'assistant-empty-capabilities',
                     'Chat can show tables and charts. Creating, editing, and publishing saved reports requires developer access.'));
                 messages().appendChild(hint);
                 return;
@@ -1286,6 +1347,7 @@
         get_metric_definition: 'Reading metric definition',
         query_metric: 'Running an approved calculation',
         render_chart: 'Building an inline chart',
+        ask_clarification: 'Preparing options',
         list_alerts: 'Checking alerts',
         get_alert: 'Inspecting an alert',
         check_repo_changes: 'Checking repository changes',
@@ -1444,13 +1506,13 @@
         var live = !!(opts && opts.live);
         var scrollOpts = live ? { smooth: true } : undefined;
         window.TrellumAssistantCharts.mount(msgEl, charts, {
-            canBuildReport: canAuthorWorkspace,
+            canBuildReport: canAuthorWorkspace || repositoryBlocked(),
             onReply: function (detail) {
                 var idx = turnIndex(msgEl);
                 setReplyTo(idx, msgEl.dataset.md || '', detail || {});
             },
-            onBuildReport: function (chart) {
-                if (!canAuthorWorkspace) return;
+            onBuildReport: function (chart, trigger) {
+                if (!allowRepositoryAction('build', trigger)) return;
                 var title = chart && chart.title ? String(chart.title) : 'this chart';
                 draftFromAnswer(msgEl, 'Build an interactive report from this chart: ' + title);
             },
@@ -1758,6 +1820,27 @@
         var status = byId('assistantSystemStatus'); status.hidden = false; status.replaceChildren(banner);
         if (stick) scrollDown(true);
         return banner;
+    }
+
+    function sourceContinuationError(session) {
+        return session.interrupted_source_query_id
+            ? 'The data source query finished. The model explanation was interrupted and was not retried.'
+            : session.source_continuation_error;
+    }
+
+    function revealInterruptedQuery(queryId) {
+        if (!queryId) return;
+        var m = messages();
+        var card = Array.from(m.querySelectorAll('[data-source-query]')).find(function (node) {
+            return node.dataset.sourceQuery === queryId;
+        });
+        var header = card && card.querySelector('.assistant-source-disclosure[open] thead');
+        if (!header || !header.getClientRects().length) return;
+        var clipped = m.getBoundingClientRect().top - header.getBoundingClientRect().top;
+        if (clipped > 0) {
+            cancelScrollDown();
+            m.scrollTop -= Math.ceil(clipped) + 6;
+        }
     }
 
     function appendCapacityBanner(text) {
@@ -2366,6 +2449,9 @@
         return note;
     }
     var _lastTranscriptSig = '';
+    function transcriptSignature(session) {
+        return JSON.stringify([session.id, session.alert_title || '', session.interrupted_source_query_id, session.transcript || []]);
+    }
     var _inFlightTimer = null, _inFlightSid = null, _inFlightDelay = 2000;
     function stopInFlightPoll() {
         clearTimeout(_inFlightTimer);
@@ -2422,8 +2508,11 @@
                 if (serial !== _sessionSerial || controller.signal.aborted) return;
                 if (String(s.id) !== String(id) || (s.purpose && s.purpose !== purpose()) || (workspace && s.scope !== 'full') ||
                     (s.scope === 'report' && s.report !== _contextReport)) throw new Error('This conversation is unavailable in this context.');
-                var sig = JSON.stringify([s.id, s.alert_title || '', s.transcript || []]);
+                var sig = transcriptSignature(s);
                 var unchanged = silent && sig === _lastTranscriptSig && messages().children.length > 0;
+                if (scroll && s.interrupted_source_query_id) {
+                    scroll = { top: m.scrollTop, atBottom: isNearBottom(m) };
+                }
                 _inFlightDelay = 2000;
                 sessionId = s.id;
                 sessionScope = s.scope;
@@ -2439,7 +2528,7 @@
                     if (window.TrellumAssistantCharts) window.TrellumAssistantCharts.destroyIn(messages());
                     messages().innerHTML = '';
                     setAbout(s.alert_title);
-                    if ((s.transcript || []).length) renderTranscript(s.transcript);
+                    if ((s.transcript || []).length) renderTranscript(s.transcript, s.interrupted_source_query_id);
                     else appendEmptyHint(s.alert_title ? 'This conversation starts from the alert above — ask about it.' : null);
                     renderPins();
                     syncReplyButtons();
@@ -2498,7 +2587,7 @@
                     var sysStatus = byId('assistantSystemStatus');
                     var hasErrorBanner = !!(sysStatus && !sysStatus.hidden && sysStatus.querySelector('.assistant-error-banner'));
                     if (!activeInFlight && s.source_continuation_error && !hasErrorBanner) {
-                        appendErrorBanner(s.source_continuation_error);
+                        appendErrorBanner(sourceContinuationError(s));
                         hasErrorBanner = true;
                     }
                     var incomplete = (!activeInFlight && !bgErrorShown && !hasErrorBanner)
@@ -2516,6 +2605,7 @@
                         messages().scrollTop = scroll.top;
                     } else if (!_clarifyState) {
                         scrollDown(true);
+                        revealInterruptedQuery(s.interrupted_source_query_id);
                     }
                 }
                 return s;
@@ -3051,9 +3141,9 @@
             if (_replyTo && _replyTo.index === idx) clearReplyTo();
             else setReplyTo(idx, msgEl.dataset.md || '');
         });
-        if (workspace && canAuthorWorkspace && msgEl.querySelector('table')) {
-            btn('assistant-draft-report', 'Draft report from this answer', 'Draft report').addEventListener('click', function () {
-                if (!canDraftReport || workspace.classList.contains('has-private-report')) return;
+        if (workspace && (canAuthorWorkspace || repositoryBlocked()) && msgEl.querySelector('table')) {
+            btn('assistant-draft-report', 'Draft report from this answer', 'Draft report').addEventListener('click', function (event) {
+                if (workspace.classList.contains('has-private-report') || !allowRepositoryAction('draft', event.currentTarget) || !canDraftReport) return;
                 draftFromAnswer(msgEl, 'Build a new private report from the answer I replied to. ' +
                     'Use the same data, period, filters and units. Include key metrics, a labeled chart ' +
                     'and a supporting table. Identify missing data. Build the preview and keep it private.');
@@ -3062,7 +3152,7 @@
         msgEl.appendChild(bar);
     }
 
-    function renderTranscript(transcript) {
+    function renderTranscript(transcript, interruptedQueryId) {
         if (!transcript.length) return;
         closeAssistant();
         clearPrivateReads();
@@ -3122,7 +3212,10 @@
                 if (entry.provenance) {
                     pending.push(entry.provenance);
                     if (entry.provenance.kind === 'source_query') {
-                        renderSourceEvidence(entry.provenance, { historical: true });
+                        renderSourceEvidence(entry.provenance, {
+                            historical: true,
+                            expanded: entry.provenance.query_id === interruptedQueryId
+                        });
                     }
                 } else if (entry.name && !entry._internal && String(entry.result || '').indexOf('Deferred:') !== 0) {
                     appendTool(entry.name, entry.tool_use_id, { historical: true, done: true, isError: !!entry.is_error });
@@ -4072,13 +4165,15 @@
             if (render && !hasTranscript) {
                 return read(sessionUrl).then(function (full) { return observe(full, true); });
             }
+            var revealId = render && s.interrupted_source_query_id;
+            var savedScrollTop = revealId && !isNearBottom() ? messages().scrollTop : null;
             clearSource();
             if (render) {
-                messages().innerHTML = ''; renderTranscript(s.transcript || []);
+                messages().innerHTML = ''; renderTranscript(s.transcript || [], s.interrupted_source_query_id);
             }
             renderPins();
             syncReplyButtons();
-            if (s.source_continuation_error) appendErrorBanner(s.source_continuation_error);
+            if (s.source_continuation_error) appendErrorBanner(sourceContinuationError(s));
             else if (pending.server_owned && s.continuation_interrupted && !s.source_pending && !s.private_run_pending && !s.private_continuation) {
                 appendIncompleteTurnNotice({ interrupted: true });
             }
@@ -4089,6 +4184,15 @@
                 sourceStatus('Preparing your answer…'); pollSourceSoon();
             }
             if (!_source && workspaceUI && workspaceUI.onTurnEnd) workspaceUI.onTurnEnd(pending.session, {});
+            if (revealId) {
+                _lastTranscriptSig = transcriptSignature(s);
+                if (savedScrollTop !== null) {
+                    cancelScrollDown();
+                    messages().scrollTop = savedScrollTop;
+                } else {
+                    revealInterruptedQuery(revealId);
+                }
+            }
         }
         read(sessionUrl + (statusOnly ? '?status=1' : ''))
             .then(function (s) { return observe(s, !statusOnly); })
@@ -4178,6 +4282,7 @@
             card.appendChild(el('p', 'assistant-source-meta', ((pv.executed_at || pv.generated_at) ? fmtWhen(pv.executed_at || pv.generated_at) + ' · ' : '') + rowMeta));
         } else {
             var disclosure = el('details', 'assistant-source-disclosure');
+            disclosure.open = !!opts.expanded;
             var topSummary = el('summary', 'assistant-source-summary');
             topSummary.appendChild(el('strong', '', 'Exploratory query'));
             var summaryBits = [];
@@ -4251,6 +4356,11 @@
             updateGroupSummary(group);
         } else {
             container.appendChild(card);
+        }
+        if (opts.expanded) {
+            var group = card.closest('.assistant-source-group');
+            if (group) group.open = true;
+            work.open = true;
         }
         updateWorkSummary(work, !opts.historical);
         if (stick) scrollDown(true);
@@ -4520,10 +4630,10 @@
             }
     }
     var analysisAbort = null, analysisSerial = 0;
-    function setAnalysisActions(visible, canBuild) {
+    function setAnalysisActions(visible) {
         var askBtn = byId('privateAnalysisAsk'), buildBtn = byId('privateAnalysisBuildReport');
         if (askBtn) askBtn.hidden = !visible;
-        if (buildBtn) buildBtn.hidden = !(visible && (canBuild === undefined ? canAuthorWorkspace : (canBuild && canAuthorWorkspace)));
+        if (buildBtn) buildBtn.hidden = !visible;
     }
     function closeAnalysis() {
         ++analysisSerial; if (analysisAbort) analysisAbort.abort(); analysisAbort = null;
@@ -4553,7 +4663,7 @@
                 title: row.title || row.label || data.title || 'Exploratory observations',
                 findingsMd: findAnalysisFindings(row, candidate),
             });
-            setAnalysisActions(!!row.latest_revision && (row.output_kind || row.kind || 'analysis') === 'analysis', canAuthorWorkspace);
+            setAnalysisActions(!!row.latest_revision && (row.output_kind || row.kind || 'analysis') === 'analysis');
         }).catch(function (e) {
             if (serial !== analysisSerial || sessionId !== expectedSession) return;
             content.textContent = 'Analysis unavailable. Your conversation and draft are preserved.';
@@ -4689,6 +4799,16 @@
         startAvailability();
         if (workspace) {
             setSessionLoading(false);
+            byId('chatRepositoryCancel').textContent = byId('chatRepositorySettings').hasAttribute('href') ? 'Maybe later' : 'Close';
+            byId('chatRepositoryDialog').addEventListener('keydown', function (event) {
+                if (event.key === 'Escape') event.stopPropagation();
+            });
+            byId('chatRepositoryAction').addEventListener('click', function (event) {
+                allowRepositoryAction(null, event.currentTarget);
+            });
+            byId('chatRepositorySettings').addEventListener('click', function () {
+                byId('chatRepositoryDialog').close();
+            });
             workspaceUI = window.TrellumAssistantWorkspace({
                 base: API_BASE,
                 load: loadSession,
@@ -4719,7 +4839,7 @@
                 hasWorking: function () { return _bgStreams.size > 0 || _bgPending.size > 0 || !!busy || !!_source; },
                 configure: function (j) { available = !!j.available; _deadline = j.deadline_s; setSessionLoading(sessionLoading); },
                 sendDraft: sendDraft,
-                downgradeAuthoring: downgradeWorkspace,
+                downgradeAuthoring: downgradeWorkspace, allowRepositoryAction: allowRepositoryAction,
                 unsent: function () { return _abort && _abort.unsentMessage; },
                 clarification: clarificationDraft,
                 restoreClarification: restoreClarification,

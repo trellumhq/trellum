@@ -11,6 +11,7 @@ from django.db import connection, transaction
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
+from apps.assistant.tests.repository_fixtures import ready_repo
 from apps.assistant import remote_verification as remote
 from apps.assistant import remote_verify_process, review_views, work
 from apps.assistant import review_preparation as prepare
@@ -358,7 +359,7 @@ def test_revoked_source_blocks_operation_but_allows_cancellation(source_context,
     studio, actor, session, grant = source_context
     assistant_config.actions_enabled = True; assistant_config.save()
     ctx = {'studio': studio, 'actor': actor, 'session': session}
-    repo = StudioRepo.objects.create(studio=studio, repo_url='https://github.com/owner/repository', auth_method='none')
+    repo = ready_repo(studio=studio, repo_url='https://github.com/owner/repository', auth_method='none')
     query = succeeded_query(ctx, grant)
     source, revision = work.create_work(files=FILES, source_query_ids=[query.pk], **ctx)
     row = admit((ctx, repo, source, revision))

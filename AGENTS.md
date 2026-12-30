@@ -4,6 +4,11 @@ This is the main instruction file for AI coding agents working in this
 repository, whichever model or tool you use. Read it before changing code.
 People should start with [CONTRIBUTING.md](CONTRIBUTING.md).
 
+For a request to set up Trellum for use, start with the
+[pre-install guide](docs/customer/workflow/set-up-with-an-agent.md).
+Prefer local authoring in a suitable existing user project. Confirm before
+creating a repository or granting portal access. Respect server-only access.
+
 ## Repository
 
 - This is a monorepo with two layers. The AGPL-3.0-only portal is in `apps/`
@@ -107,6 +112,11 @@ Then:
   repeat only when changes, failures or unresolved concerns justify it.
 - **Batch independent tool calls in parallel** (file reads, edits, searches)
   rather than one file per turn.
+- **Targeted reads on large files (`>15 KB`):** Grep for target symbols first
+  and read only the relevant line ranges (`StartLine..EndLine`) instead of
+  loading whole files into context. When editing a large file, also check its
+  top declarations/imports and grep for any state variable, setting, or signal
+  you modify within that file.
 - Update the relevant framework API, framework guide (including topic and bundle
   registration), customer documentation, and changelog with every feature. State
   explicitly when the feature needs no portal UI changes.

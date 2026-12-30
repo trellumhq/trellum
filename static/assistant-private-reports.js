@@ -18,6 +18,19 @@
         var conversation = null, generation = 0, reportGeneration = 0, workGeneration = 0, page = 1;
         var workAbort = null, reportAbort = null, regenAbort = null, writeAbort = null, captureAbort = null, pollTimer = null, workTimer = null;
         function canAuthor() { return root.dataset.regenerationAuthor === '1'; }
+        function showRepositoryActions() { return !!root.dataset.repositoryState; }
+        function publicationLabel(row) {
+            if (isDocWork(row)) return 'Publish analysis';
+            return canAuthor() ? 'Review publication' : 'Publish report';
+        }
+        function allowPublication(row, trigger) {
+            return assistant.allowRepositoryAction(isDocWork(row) ? 'publishAnalysis' : 'publishReport', trigger);
+        }
+        function prepareUnavailable() {
+            return showRepositoryActions()
+                ? 'Connect and initialize a studio repository to prepare a new preview.'
+                : 'Preparing a preview requires developer access.';
+        }
         var open = new Map(), active = null, displayed = null, disposed = false, writing = false, flushingQueue = false;
         var mobile = window.matchMedia('(max-width: 1023px)');
         var workQueued = false, reconcileUntil = 0, failureUntil = 0, postDiscardCheck = false;
@@ -411,9 +424,28 @@
                 if (entry && entry.preparation) loadStatus(entry.preparation);
             }
         });
-        byId('publicationReviewOpen').addEventListener('click', function () {
-            if (root.dataset.regenerationAuthor !== '1') return;
-            var entry = selection(); if (entry) publication.open(entry.row);
+        root.addEventListener('trellum:workspace-repository-changed', function () {
+            var entry = selection();
+            if (entry && isPreviewableWork(entry.row)) {
+                var pubBtn = byId('publicationReviewOpen');
+                pubBtn.hidden = !showRepositoryActions();
+                pubBtn.textContent = publicationLabel(entry.row);
+            }
+            if (displayed) keep.hidden = !showRepositoryActions();
+            if (entry && !entry.preparation && !pane.hidden) {
+                var doc = isDocWork(entry.row);
+                var hasCurrentSource = doc ? !entry.row.capture_expired && !!entry.row.latest_revision
+                    : !entry.row.candidate_expired_at && !!entry.row.candidate;
+                if (hasCurrentSource) {
+                    prepare.hidden = !canAuthor();
+                    reportStatus.textContent = canAuthor() ? 'Prepare a validated preview.' : prepareUnavailable();
+                }
+            }
+            refresh();
+        });
+        byId('publicationReviewOpen').addEventListener('click', function (event) {
+            var entry = selection();
+            if (entry && allowPublication(entry.row, event.currentTarget)) publication.open(entry.row);
         });
         function selection() { return active && open.get(active); }
         function paintVersions() {
@@ -620,15 +652,15 @@
             byId('privateReportVersion').textContent = revisionLabel(entry);
             var pubBtn = byId('publicationReviewOpen');
             if (pubBtn) {
-                pubBtn.textContent = doc ? 'Publish analysis' : 'Review publication';
-                pubBtn.hidden = root.dataset.regenerationAuthor !== '1';
+                pubBtn.textContent = publicationLabel(entry.row);
+                pubBtn.hidden = !showRepositoryActions();
             }
             var closeBtn = byId('privateReportClose');
             if (closeBtn) closeBtn.textContent = doc ? 'Close analysis' : 'Close report';
             if (entry.preparation) { beginOpening(previousHeight); loadStatus(entry.preparation); }
-            else if (doc) { showReport(true); paintTabs(); window.scrollTo(0, 0); reportStatus.textContent = !canAuthor() ? 'Preparing a preview requires developer access.' : entry.row.capture_expired ? 'Attached evidence capture expired; source remains saved.' : 'Prepare a validated preview of this analysis.'; prepare.hidden = !canAuthor() || !!entry.row.capture_expired || !entry.row.latest_revision; regenerate.hidden = true; }
+            else if (doc) { showReport(true); paintTabs(); window.scrollTo(0, 0); reportStatus.textContent = !canAuthor() ? prepareUnavailable() : entry.row.capture_expired ? 'Attached evidence capture expired; source remains saved.' : 'Prepare a validated preview of this analysis.'; prepare.hidden = !canAuthor() || !!entry.row.capture_expired || !entry.row.latest_revision; regenerate.hidden = true; }
             else if (!entry.row.candidate) { showReport(true); paintTabs(); window.scrollTo(0, 0); prepare.hidden = true; regenerate.hidden = true; renderUnbuiltDraftState(entry); }
-            else { showReport(true); paintTabs(); window.scrollTo(0, 0); reportStatus.textContent = !canAuthor() ? 'Preparing a preview requires developer access.' : entry.row.candidate_expired_at ? 'Generated data expired. Your source is saved.' : 'Prepare a validated native preview of this private report.'; prepare.hidden = !canAuthor() || !!entry.row.candidate_expired_at || !entry.row.candidate; regenerate.hidden = !entry.row.candidate_expired_at || root.dataset.regenerationAuthor !== '1'; }
+            else { showReport(true); paintTabs(); window.scrollTo(0, 0); reportStatus.textContent = !canAuthor() ? prepareUnavailable() : entry.row.candidate_expired_at ? 'Generated data expired. Your source is saved.' : 'Prepare a validated native preview of this private report.'; prepare.hidden = !canAuthor() || !!entry.row.candidate_expired_at || !entry.row.candidate; regenerate.hidden = !entry.row.candidate_expired_at || root.dataset.regenerationAuthor !== '1'; }
         }
         function reopen(row, kept, fresh, exactPreparation, restoring) {
             restored = true;
@@ -768,7 +800,7 @@
                         if (!opening) byId('chatViewTitle').textContent = payload.title;
                         byId('privateReportVersion').textContent = revisionLabel(entry);
                         var isKept = isVersionKept(entry.row, displayed);
-                        keep.hidden = !canAuthor(); keep.textContent = isKept ? 'Kept this version' : 'Keep this version';
+                        keep.hidden = !showRepositoryActions(); keep.textContent = isKept ? 'Kept this version' : 'Keep this version';
                         keep.disabled = isKept;
                         paintWorkSelection();
                         source.href = payload.source_url; byId('privateReportLicenceText').textContent = payload.licence_text; licence.hidden = false;
@@ -948,7 +980,7 @@
                         : outputKind === 'analysis' ? 'Analysis' : 'Source work';
                     var title = r.title || r.label || kindLabel + ' · ' + r.id.slice(0, 8);
                     var sig = JSON.stringify([
-                        outputKind, r.document_format || '', !!r.capture_expired, title, workState(r),
+                        root.dataset.repositoryState, outputKind, r.document_format || '', !!r.capture_expired, title, workState(r),
                         r.preparation || '', r.pending_preparation || '',
                         r.preview_number || 0, r.kept_preparation || '', r.kept_number || 0,
                         r.candidate || '', r.preview_candidate || '',
@@ -998,10 +1030,13 @@
                     function button(text, fn, danger) {
                         var b = node('button', text); b.type = 'button'; b.className = 'ui-btn' + (danger ? ' danger' : ' ghost');
                         b.dataset.workAction = text.replace(/ v\d+$/, '');
-                        b.addEventListener('click', function () { closeWorkMenu(actions, true); fn(); }); menu.appendChild(b);
+                        b.addEventListener('click', function () { closeWorkMenu(actions, true); fn(trigger); }); menu.appendChild(b);
                     }
                     if (!isDoc && root.dataset.regenerationAuthor === '1' && (r.candidate_expired_at || r.preview_expired_at || r.kept_expired_at)) button('Regenerate / Open in Chat', function () { regenerateWork(r); });
-                    if (isPreviewableWork(r) && root.dataset.regenerationAuthor === '1') button(isDoc ? 'Publish analysis' : 'Review publication', function () { reopen(r, false); publication.open(r); });
+                    if (isPreviewableWork(r) && showRepositoryActions()) button(publicationLabel(r), function (opener) {
+                        if (!allowPublication(r, opener)) return;
+                        reopen(r, false); publication.open(r);
+                    });
                     if (r.preparation) button('Open preview v' + r.preview_number, function () { reopen(r, false, false, r.preparation); });
                     else if (isDoc && r.latest_revision) button('Open draft', function () { reopen(r, false); });
                     else if (r.candidate && !analysis) button('Open report', function () { reopen(r, false); });
@@ -1137,8 +1172,8 @@
         }
         root.addEventListener('trellum:regenerate-work', function (e) { regenerateWork(e.detail); });
         regenerate.addEventListener('click', function () { var entry = selection(); if (entry) regenerateWork(entry.row, entry.preparation); });
-        keep.addEventListener('click', function () {
-            if (!canAuthor() || !displayed || writing) return;
+        keep.addEventListener('click', function (event) {
+            if (!displayed || writing || !assistant.allowRepositoryAction('keep', event.currentTarget)) return;
             var pin = displayed, entry = selection(), doc = isDocWork(entry && entry.row);
             var keepPath = prefix() + (doc ? '/document-preparations/' : '/previews/') + pin.preparation + '/keep';
             action(keepPath, {}, function (j) {
@@ -1240,7 +1275,8 @@
             byId('privateAnalysisAsk').addEventListener('click', function () { attachActiveAnalysis(''); });
         }
         if (byId('privateAnalysisBuildReport')) {
-            byId('privateAnalysisBuildReport').addEventListener('click', function () {
+            byId('privateAnalysisBuildReport').addEventListener('click', function (event) {
+                if (!assistant.allowRepositoryAction('build', event.currentTarget)) return;
                 attachActiveAnalysis('Build an interactive visual report from this analysis with executive KPIs, key trend charts, and clear commentary.');
             });
         }

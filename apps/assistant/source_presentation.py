@@ -57,14 +57,21 @@ def current_entry(state, *, explicit_entry=None):
 
 def available(state, *, explicit_entry=None):
     entry = current_entry(state, explicit_entry=explicit_entry)
+    return complete_reference(entry) is not None and len(entry["provenance"]["columns"]) <= 16
+
+
+def complete_reference(entry):
+    """Return a reference only when the evidence includes the entire SQL result."""
     ref = answer_review.reference(entry or {})
-    if not ref:
-        return False
+    if not ref or entry["name"] not in SQL_READS:
+        return None
     prov = entry["provenance"]
-    return bool(prov.get("query") and prov.get("source_id") == entry.get("input", {}).get("source_id")
-                and prov.get("query_id") and prov.get("policy_revision") and prov.get("executed_at")
-                and not prov["truncated"] and prov.get("preview_truncated") is False
-                and prov.get("rows_returned") == len(prov["rows"]) and len(prov["columns"]) <= 16)
+    if (prov.get("query") and prov.get("source_id") == (entry.get("input") or {}).get("source_id")
+            and prov.get("query_id") and prov.get("policy_revision") and prov.get("executed_at")
+            and not prov["truncated"] and prov.get("preview_truncated") is False
+            and prov.get("rows_returned") == len(prov["rows"])):
+        return ref
+    return None
 
 
 def recheck(toolbox, ref):

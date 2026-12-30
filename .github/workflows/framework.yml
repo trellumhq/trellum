@@ -1,4 +1,5 @@
 name: framework
+run-name: ${{ inputs.publish && format('Publish to PyPI from release {0}', inputs.release_run_id) || '' }}
 
 # Always report the aggregate; the classifier scopes expensive jobs below.
 on:
@@ -6,20 +7,20 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: >-
-          Publish the built wheel to PyPI. Leave this off for ordinary
-          validation; publishing requires the protected PyPI environment and
-          a public repository. See CONTRIBUTING.md and trellum/RELEASING.md.
+        description: Publish the stable release wheel through the protected PyPI environment.
         type: boolean
         default: false
+      release_run_id:
+        description: Original release.yml run ID. Required for PyPI publication.
+        type: string
 
 permissions:
   contents: read
 
 # A superseded run is pure cost: when a PR gets a new push, kill the old run.
 concurrency:
-  group: framework-${{ github.ref }}
-  cancel-in-progress: true
+  group: framework-${{ github.ref }}-${{ inputs.publish && 'publish' || 'checks' }}
+  cancel-in-progress: ${{ !inputs.publish }}
 
 jobs:
   lint:
@@ -30,6 +31,7 @@ jobs:
     #
     # Fast and dependency-free, so it runs first and fails in seconds.
     name: lint
+    if: ${{ !inputs.publish }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -54,6 +56,7 @@ jobs:
     # matrix; `benchmark` covers rendering/data performance paths. Dispatch
     # validates every lane, while unrelated and docs-only PRs skip heavy jobs.
     name: what changed
+    if: ${{ !inputs.publish }}
     runs-on: ubuntu-latest
     outputs:
       code: ${{ steps.diff.outputs.code }}
@@ -286,8 +289,8 @@ jobs:
     # monorepo it is exactly the kind of thing that rots silently, so it is a
     # gate.
     #
-    # The wheel is BUILT and PROVEN on every PR. Publishing remains a separate
-    # manual action protected by the PyPI environment below.
+    # This lane validates the standalone package on framework changes and on
+    # the release candidate on main. The publisher uses release.yml's wheel.
     name: wheel installs standalone
     needs: changes
     if: needs.changes.outputs.code == 'yes'
@@ -492,7 +495,7 @@ jobs:
   framework-checks:
     name: framework checks
     needs: [changes, lint, tests, windows-context, integration, package, benchmarks]
-    if: always()
+    if: always() && !inputs.publish
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -501,46 +504,74 @@ jobs:
           CI_NEEDS: ${{ toJSON(needs) }}
         run: python3 .github/workflows/ci_checks.py framework-gate
 
-  publish:
-    # DELIBERATELY MANUAL. Publishing is a release-owner action, not something
-    # that should happen merely because a validation workflow is already wired.
-    #
-    # It exists so the path is written down and reviewed rather than improvised
-    # during a release. Select the stable tag itself and set publish=true.
-    name: publish to PyPI (manual approval)
-    needs: package
-    if: github.event_name == 'workflow_dispatch' && inputs.publish && startsWith(github.ref, 'refs/tags/v')
+  publication-source:
+    name: validate the release wheel source
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
     runs-on: ubuntu-latest
-    environment: pypi          # a human approval gate, configured on the repo
+    timeout-minutes: 5
     permissions:
+      actions: read
+      contents: read
+    outputs:
+      artifact_id: ${{ steps.source.outputs.artifact_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Require a public Trellum release and find its sealed wheel
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_RUN_ID: ${{ inputs.release_run_id }}
+          PRIVATE_REPOSITORY: ${{ github.event.repository.private }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == trellumhq/trellum && "$PRIVATE_REPOSITORY" == false ]] || {
+            echo "ERROR: PyPI publication requires the public Trellum repository"
+            exit 1
+          }
+          PORTAL=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' trellum_portal/__init__.py)
+          FRAMEWORK=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' trellum/__init__.py)
+          [[ "v$PORTAL" == "$GITHUB_REF_NAME" && "$PORTAL" == "$FRAMEWORK" ]] || {
+            echo "ERROR: $GITHUB_REF_NAME must match both Trellum package versions"
+            exit 1
+          }
+          python3 .github/workflows/release_publish.py source "$RELEASE_RUN_ID" "$GITHUB_REF_NAME" "$(git rev-parse HEAD)"
+
+  publish:
+    name: publish to PyPI (manual approval)
+    needs: publication-source
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: pypi
+    permissions:
+      actions: read
+      contents: read
       id-token: write          # trusted publishing; no API token to leak
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: trellum-wheel
+          artifact-ids: ${{ needs.publication-source.outputs.artifact_id }}
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.release_run_id }}
           path: dist
 
-      - name: Refuse to publish from a private repository
-        run: |
-          if [ "${{ github.event.repository.private }}" = "true" ]; then
-            echo "ERROR: this repository is still private."
-            echo "Publishing the framework to PyPI from here would put the"
-            echo "package on a public index before the source it is built"
-            echo "from is public. Make the repository public first."
-            exit 1
-          fi
-
-      - name: Require a stable tag matching the wheel version
-        run: |
-          [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] \
-            || { echo "ERROR: select a stable vX.Y.Z tag"; exit 1; }
-          REPO_VERSION=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' trellum/__init__.py)
-          [ "v$REPO_VERSION" = "$GITHUB_REF_NAME" ] \
-            || { echo "ERROR: $GITHUB_REF_NAME does not match trellum $REPO_VERSION"; exit 1; }
+      - name: Check whether PyPI already serves this wheel
+        id: preflight
+        run: python3 .github/workflows/release_publish.py preflight "$GITHUB_REF_NAME" dist
 
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        if: steps.preflight.outputs.matches == 'false'
+
+      - name: Confirm the published wheel's digest on PyPI
+        env:
+          WHEEL_DIGEST: ${{ steps.preflight.outputs.digest }}
+        run: python3 .github/workflows/release_publish.py verify "$GITHUB_REF_NAME" "$WHEEL_DIGEST"
 
 # The two on-demand lanes -- browser benchmarks and the vertica integration
 # run -- live in their own workflow files (benchmarks.yml, vertica.yml) so

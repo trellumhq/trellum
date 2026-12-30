@@ -91,10 +91,10 @@ def disclosure(request, org_slug, studio_slug, session_id, review_id):
         available = True
     except StudioRepo.DoesNotExist:
         available = False
-        reason = 'Publishing is not set up yet: a studio administrator must configure a repository with an HTTPS token. Your report and chat are kept.'
+        reason = 'Publishing is not set up yet: a studio administrator must configure a repository with GitHub publishing access. Your report and chat are kept.'
     except publisher.Refused:
         available = False
-        reason = 'Publishing is not set up yet: a studio administrator must configure a supported repository with an HTTPS token. Your report and chat are kept.'
+        reason = 'Publishing is not set up yet: a studio administrator must configure a supported GitHub connection with an HTTPS token or allow publishing through the GitHub App. Your report and chat are kept.'
     except PermissionDenied:
         available = False
         reason = 'Publishing is unavailable: you do not have permission to publish this report. Your report and chat are kept.'
@@ -105,7 +105,7 @@ def disclosure(request, org_slug, studio_slug, session_id, review_id):
         elif output_evidence.renderer_identity() is None:
             reason = 'Publishing is not set up yet: a studio administrator must configure the preview renderer. Your report and chat are kept.'
         elif 'HTTPS token' in str(exc):
-            reason = 'Publishing is not set up yet: a studio administrator must configure a supported repository with an HTTPS token. Your report and chat are kept.'
+            reason = 'Publishing is not set up yet: a studio administrator must configure a supported GitHub connection with an HTTPS token or allow publishing through the GitHub App. Your report and chat are kept.'
         else:
             reason = f'Publishing is not ready yet: {exc} Ask a studio administrator to check the report and repository setup. Your report and chat are kept.'
     result.update(dispatch_available=available,

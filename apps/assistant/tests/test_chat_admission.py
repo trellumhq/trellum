@@ -11,6 +11,7 @@ from django.db import close_old_connections, connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
+from apps.assistant.tests.repository_fixtures import ready_repo
 from apps.assistant.admission import admit, ChatLimitReached
 from apps.assistant.models import AssistantSession, LlmUsage
 from apps.assistant import work
@@ -139,6 +140,7 @@ def test_owned_metadata_redacts_before_search_and_erasure(login, viewer, other_v
 def test_kept_review_change_and_independent_reservations(login, org_admin, org, studio_tree):
     row = AssistantSession.objects.create(user=org_admin, org=org, studio=studio_tree, purpose='workspace')
     ctx = {'session': row, 'studio': studio_tree, 'actor': org_admin}
+    ready_repo(studio_tree)
     w, revision = work.create_work(**ctx, files=[{'path': 'analysis.py', 'content': 'print(1)'}])
     client = login(org_admin)
     url = f'/orgs/{org.slug}/my-chats/{row.pk}/delete'
@@ -349,6 +351,7 @@ def test_keep_winning_reviewed_deletion_race(login, org_admin, org, studio_tree,
     from apps.assistant import history_management
     row = AssistantSession.objects.create(user=org_admin, org=org, studio=studio_tree, purpose='workspace')
     ctx = {'session': row, 'studio': studio_tree, 'actor': org_admin}
+    ready_repo(studio_tree)
     item, revision = work.create_work(**ctx, files=[{'path': 'analysis.py', 'content': 'print(1)'}])
     client = login(org_admin)
     url = f'/orgs/{org.slug}/my-chats/{row.pk}/delete'

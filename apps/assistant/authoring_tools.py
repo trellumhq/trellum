@@ -153,6 +153,7 @@ def _context(toolbox, *, write=False):
         from apps.assistant.actions import rank
         if rank(actor_studio_access(actor, current).role) < rank(roles.DEVELOPER):
             raise PermissionDenied("Private source writes require developer access.")
+        work.require_repository(current)
     return context
 
 

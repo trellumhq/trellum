@@ -8,7 +8,7 @@ from django.db import connection, connections, transaction
 
 from apps.assistant import work, query_recipes as recipes
 from apps.assistant.models import PrivateWork, SourceQuery, WorkQueryRecipe, WorkRevision
-from apps.assistant.tests.test_source_access import source_context  # noqa: F401
+from apps.assistant.tests.test_source_access import ready_source_context as source_context  # noqa: F401
 from apps.assistant.tests.test_private_work import succeeded_query, expire_query_result
 
 pytestmark = pytest.mark.django_db

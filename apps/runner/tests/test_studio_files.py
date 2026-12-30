@@ -102,6 +102,24 @@ def test_removed_and_other_studio_rows_are_excluded(published_repo, studio2):
     assert check_studio_files(published_repo)["ready"]
 
 
+def test_native_artifact_does_not_need_a_checkout_directory(published_repo, django_assert_num_queries):
+    from uuid import uuid4
+
+    from apps.reports.native_models import NativeReportArtifact
+
+    studio = published_repo.studio
+    report = Report.objects.create(studio=studio, slug="native")
+    NativeReportArtifact.objects.create(
+        report=report, receipt_identity=uuid4(), renderer="v1", content_digest="a" * 64,
+        byte_count=0, commit="b" * 40, tree="c" * 40, review_digest="d" * 64,
+    )
+    assert not (studio.reports_dir / "native").exists()
+    with django_assert_num_queries(1):
+        assert check_studio_files(published_repo)["ready"]
+    (studio.reports_dir / "alpha" / "report.yaml").unlink()
+    assert check_studio_files(published_repo)["state"] == "missing"
+
+
 @pytest.mark.parametrize("slug", ["../outside", "/absolute", "a/b", "a\\b", ".", "..", "a:stream", "bad\nslug"])
 def test_unsafe_registry_paths_are_rejected(published_repo, slug):
     Report.objects.create(studio=published_repo.studio, slug=slug)

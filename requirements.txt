@@ -6,7 +6,7 @@
 -r trellum/requirements.txt
 
 # Scheduling and auth
-APScheduler>=3.10.0
+APScheduler>=3.11.4
 PyJWT[crypto]>=2.15.1
 
 # AI assistant (lazy-imported; the portal runs fine without them, the

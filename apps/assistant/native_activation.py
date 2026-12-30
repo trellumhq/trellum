@@ -152,6 +152,7 @@ def validate(row, ctx, renderer, *, prepared=None):
     from .review_models import SourceDisclosureConfirmation
     from .remote_verification import stable_repository
     ctx = reviews._context(ctx)
+    work.require_repository(ctx["studio"])
     review = reviews._row(row.review_id, ctx)
     if row.expires_at != review.expires_at or row.expires_at <= timezone.now():
         raise work.WorkError('The original report review expired.')

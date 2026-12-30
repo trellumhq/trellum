@@ -23,7 +23,7 @@ from apps.assistant.tests.private_preview_fixtures import (  # noqa: F401
 )
 from apps.assistant.tests.test_private_authoring import ctx, make_box  # noqa: F401
 from apps.assistant.tests.test_private_work import succeeded_query  # noqa: F401
-from apps.assistant.tests.test_source_access import source_context  # noqa: F401
+from apps.assistant.tests.test_source_access import ready_source_context as source_context  # noqa: F401
 from apps.core import roles
 from apps.orgs.models import OrgAssistantConfig
 from apps.reports.models import Report

@@ -63,15 +63,15 @@ def tool_allowed(toolbox, schema):
             return period_comparison_available(toolbox)
         if getattr(toolbox, "workspace_source_first", False) and name in report_reads:
             return False
-        return name in report_reads | AUTHORING_NAMES | SOURCE_NAMES | {'read_doc', 'find_context', 'read_context', 'render_chart'}
+        return name in report_reads | AUTHORING_NAMES | SOURCE_NAMES | {'read_doc', 'find_context', 'read_context', 'render_chart', 'ask_clarification'}
     if purpose == PORTAL:
         return name in report_reads | {
-            'read_doc', 'find_context', 'read_context', 'render_chart', 'list_alerts', 'get_alert', 'check_repo_changes',
+            'read_doc', 'find_context', 'read_context', 'render_chart', 'ask_clarification', 'list_alerts', 'get_alert', 'check_repo_changes',
             'configure_data_source', 'test_data_source', 'run_report',
             'publish_repo_changes', 'create_alert', 'update_alert',
         }
     # Unknown purposes and future tools acquire no implicit authority.
-    return purpose in (LEGACY, REPORT_QA) and name in (report_reads | {'render_chart'})
+    return purpose in (LEGACY, REPORT_QA) and name in (report_reads | {'render_chart', 'ask_clarification'})
 
 
 def check_toolbox(toolbox):

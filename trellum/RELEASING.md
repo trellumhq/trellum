@@ -9,12 +9,12 @@ framework can also be installed independently from its wheel.
 - `trellum_portal/__init__.py` and `trellum/__init__.py` carry the same
   `__version__`.
 - The release tag is `vX.Y.Z`, matching both versions exactly.
-- The tag publishes the portal and runner images to GHCR and creates the
-  GitHub Release through `.github/workflows/release.yml`, then dispatches the
-  Pages workflow after the release assets exist.
-- The wheel is built and tested by `.github/workflows/framework.yml`, then
-  rebuilt from the exact tag and attached to the GitHub Release. Publishing
-  it to PyPI is a separate, manually approved action.
+- One stable tag starts `.github/workflows/release.yml`, which builds the
+  standalone wheel and proves, publishes and signs the portal and runner
+  images. The release then publishes that exact wheel to GitHub and PyPI.
+- The PyPI upload uses the existing Trusted Publisher in `framework.yml` and
+  requires approval in the `pypi` environment. The release confirms the wheel's
+  SHA-256 on PyPI before it dispatches Pages.
 - Published tags and releases are immutable. Fix a bad release with a new
   patch version; never move or delete a published tag.
 
@@ -70,7 +70,7 @@ MAJOR release and must include concrete upgrade steps in `CHANGELOG.md`.
    why a conditional lane was not applicable rather than treating it as an
    automatic release gate.
 
-## Tag and publish the GitHub release
+## Tag and publish the release
 
 Start from a clean, current `main`, then verify the versions and preview the
 release notes with the same extraction used by `release.yml`:
@@ -101,21 +101,33 @@ git tag -a "v$VERSION" -m "Trellum v$VERSION"
 git push origin "v$VERSION"
 ```
 
-The tag starts `.github/workflows/release.yml`. It checks the tag against both
-versions, builds and scans the portal and runner images, publishes them to
-`ghcr.io/trellumhq/trellum` and `ghcr.io/trellumhq/trellum-runner`, signs both
-digests with keyless Cosign, attaches SBOM attestations, verifies the published
-signatures, uploads the SBOM artifacts, and then creates the GitHub Release
-from the changelog section, attaches the wheel, and dispatches the Pages
-workflow on `main`. Do not create the GitHub Release by hand.
+The tag starts `.github/workflows/release.yml`. It checks both versions,
+smoke-tests the exact release wheel, builds and scans the portal and runner
+images, and publishes them to `ghcr.io/trellumhq/trellum` and
+`ghcr.io/trellumhq/trellum-runner`. It signs both digests with keyless Cosign,
+attaches SBOM attestations, verifies the signatures and saves the SBOMs and
+wheel as workflow artifacts.
+
+The release automatically starts `framework.yml` at the tag with the original
+release run ID. Approve its `pypi` environment request using the link in the
+release run summary. The protected publisher uploads the saved wheel. As soon
+as the release verifies the PyPI digest, it publishes the changelog section
+and the same wheel to GitHub Releases. Pages is dispatched on `main` after
+both publications succeed.
+
+Keep the PyPI Trusted Publisher configured for `trellumhq/trellum`, workflow
+`framework.yml`, and environment `pypi`. Keep required reviewers and the stable
+tag restrictions on that environment. No PyPI API token is required.
 
 Watch the release to completion:
 
 ```bash
 gh run list --workflow release.yml --branch "v$VERSION" --limit 1
-gh run watch <run-id> --exit-status
+gh run watch <release-run-id> --exit-status
 gh release view "v$VERSION"
 ```
+
+## Recover a partial release
 
 If the workflow fails before publishing either image, keep the tag fixed,
 repair the workflow on `main`, and dispatch it against the existing tag:
@@ -124,31 +136,33 @@ repair the workflow on `main`, and dispatch it against the existing tag:
 gh workflow run release.yml --ref main -f tag="v$VERSION"
 ```
 
-The workflow refuses to replace an existing portal or runner image tag. If
-only the GitHub Release job failed after the image job completed, re-run that
-failed job to finish attaching the original wheel. If the image job partially
-published or the tagged product itself is wrong, release a new version; do not
-delete or overwrite the existing artifacts.
+The workflow refuses to replace an existing portal or runner image tag. If an
+image was only partially published or the tagged product itself is wrong,
+release a new version. After the image job succeeds, use its original wheel
+artifact to recover either publication job. Rerun failed jobs on that release
+run to finish an interrupted GitHub publication or to verify a completed PyPI
+upload. The GitHub job checks an existing wheel byte for byte before accepting
+it. It resumes a draft only if the original release run created it.
 
-## Publish the standalone wheel to PyPI
+The parent release waits about an hour for PyPI. The publisher can continue
+waiting for approval after that limit. Use the exact publisher run link in the
+release summary to check its state. If the dispatch response was lost, look for
+**Publish to PyPI from release &lt;release-run-id&gt;** in the Framework workflow
+at the same tag. Let a pending run finish and rerun a failed publisher only
+after confirming its outcome. An already published wheel with the exact digest
+satisfies a retry. If several runs match, inspect them before retrying.
 
-PyPI publication is deliberately separate from the tag workflow. A PyPI
-project owner must configure the Trusted Publisher for this repository,
-`.github/workflows/framework.yml`, and the protected `pypi` environment. A
-repository environment approver then authorizes each upload; no API token is
-stored in GitHub.
-
-After the GitHub release succeeds, the release owner dispatches the framework
-workflow at the immutable tag and requests publication:
+If no publisher run was created, recover by dispatching it against the same tag
+and setting `RELEASE_RUN_ID` to the original `release.yml` run ID:
 
 ```bash
-gh workflow run framework.yml --ref "v$VERSION" -f publish=true
-gh run list --workflow framework.yml --branch "v$VERSION" --event workflow_dispatch --limit 1
-gh run watch <run-id> --exit-status
+gh workflow run framework.yml --ref "v$VERSION" -f publish=true -f release_run_id="$RELEASE_RUN_ID"
 ```
 
-The workflow rebuilds and tests the wheel before the protected `publish` job
-uploads it. A tag push by itself never publishes to PyPI.
+Approve the `pypi` job and watch it finish, then rerun the failed release jobs
+so the parent workflow verifies both publications and dispatches Pages. If the
+original wheel is unavailable or either destination holds different wheel
+bytes, prepare a new version. Keep published artifacts and tags fixed.
 
 The wheel's full PyPI description comes from `trellum/README.md`; its short
 summary comes from the `description` field in `trellum/pyproject.toml`. Before
@@ -167,8 +181,8 @@ The public website and documentation ship from this repository as one Pages
 site: website source lives under `website/`, canonical customer documentation
 under `docs/`, and the synthetic demo gallery under `/demo/`. The combined
 site is published at `https://trellum.dev/`, with the gallery at
-`https://trellum.dev/demo/`. `pages.yml` owns the deployment; `release.yml`
-dispatches it only after the GitHub Release and wheel exist.
+`https://trellum.dev/demo/`. `pages.yml` owns the deployment. The release workflow dispatches it after
+GitHub and PyPI publication have both succeeded.
 
 `scripts/sync-docs.sh` reads `docs/customer/` from stable release tags and copies
 the newest version to `/docs/latest/`. It does not publish uncommitted or
@@ -190,7 +204,7 @@ gh run watch <run-id> --exit-status
 Scheduled Pages runs rebuild the latest published stable release. Manual runs
 are previews unless deployment is explicitly requested on `main` and a
 published stable release exists. If the automatic dispatch fails after the
-release is published, recover with:
+release has been published to GitHub and PyPI, recover with:
 
 ```bash
 gh workflow run pages.yml --ref main -f deploy=true

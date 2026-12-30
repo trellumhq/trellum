@@ -9,6 +9,7 @@ import json
 import os
 import uuid
 
+from apps.assistant.tests.repository_fixtures import ready_repo
 from apps.assistant.tests.review_preparation_fixtures import automatic_reviews  # noqa: F401
 import pytest
 from playwright.sync_api import expect
@@ -239,10 +240,9 @@ def test_report_resume_durable_prep_two_named_native_tabs(journey, fast_renderer
 @pytest.mark.heavy
 @pytest.mark.django_db(transaction=True)
 def test_report_result_can_review_source_without_work_overview(journey, fast_renderer, automatic_reviews):
-    from apps.studios.models import StudioRepo
     from apps.assistant.models import SourceReview
     page, base, box, backend, calls, errors = journey
-    StudioRepo.objects.create(studio=box.studio, repo_url='https://github.com/owner/repository', auth_method='none')
+    ready_repo(studio=box.studio, repo_url='https://github.com/owner/repository', auth_method='none')
     start(box, backend, kind='report')
     # A secondary overview need not contain this report (another page, or stale).
     page.route('**/sessions/*/work?*', lambda route: route.fulfill(json={

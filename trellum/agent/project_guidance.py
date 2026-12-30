@@ -1,5 +1,15 @@
 """Managed instruction templates for installed Trellum projects."""
 
+AUTHOR_SETUP = """For “set up Trellum”, default to local authoring. Administrators can start
+with the portal. Prefer a suitable existing repository and ask before creating
+one or granting portal access. Install Trellum in the project's Python
+environment for local work. Never copy server data-source secrets to a local machine.
+If data access is server-only, explain the limit and use the approved server
+workflow. Only mark local author setup complete after verifying local data
+access and building, validating and opening the first report.
+
+"""
+
 #: Full CLAUDE.md / AGENTS.md guidance for a newly initialized project.
 #: Workflow defaults live here; detailed APIs remain behind `trellum guide`.
 #: `{py}` is substituted with the interpreter that actually has the framework
@@ -16,6 +26,8 @@ evidence. It can use databases, spreadsheets, files and APIs; SQL is optional.
 Reports combine Python data preparation with reusable charts, tables, KPIs,
 filters and themes, and build to HTML and JSON for local or published viewing.
 Local authoring and browser review work without the optional Trellum portal.
+A versioned `trellum.yaml` marks the project root, which can be a monorepo
+subfolder. Existing valid report layouts can also be connected to the portal.
 
 **Ask the installed Trellum version for its commands, components and guides**
 before choosing an API or copying an example.
@@ -25,7 +37,8 @@ It checks for newer releases at most once per local calendar day. If an update
 is available, tell the user and include the upgrade command; continue the task
 without upgrading automatically. Offline and opted-out checks stay quiet.
 
-Use this exact interpreter, **run from the repository root**:
+Use this exact interpreter from the **Trellum project root**, which may be the
+repository root or a subfolder in a monorepo.
 
 ```
 {py} -m trellum                      what it is, the components, the commands
@@ -38,6 +51,7 @@ Read `context/README.md` and source/metric notes first; use `analysis/README.md`
 Keep exports in `analysis/results/`; update verified context and preserve questions.
 
 {portal}
+""" + AUTHOR_SETUP + """\
 ## Choose the result the user needs
 
 - **A number or an investigation:** inspect configured sources and existing
@@ -56,7 +70,7 @@ date coverage and joins; do not substitute invented data for a failed source.
 An explicit report request goes through the build and browser handoff below.
 
 `trellum` alone is not on PATH. Report paths like `reports/<slug>` are
-relative to the repository root, so run these from there.{cwd_note}
+relative to the Trellum project root, so run these from there.{cwd_note}
 
 ## Discover data and author the result
 
@@ -185,6 +199,7 @@ Keep exports in `analysis/results/`; update verified context and preserve questi
 `trellum` alone is not on PATH, so name the interpreter as shown.
 {portal}
 
+""" + AUTHOR_SETUP + """\
 For a number or investigation, read `trellum guide answer` and check
 `trellum metrics`. For a report/dashboard, read `trellum guide queries format
 components`; edit `reports/<slug>/`, then build and validate. For a written

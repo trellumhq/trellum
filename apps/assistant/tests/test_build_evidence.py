@@ -8,6 +8,7 @@ import pytest
 from django.core.exceptions import PermissionDenied
 from django.db import connection
 
+from apps.assistant.tests.repository_fixtures import ready_repo
 from apps.assistant import agent_runs as runs, source_review as reviews, work
 from apps.assistant.analysis_models import AnalysisCandidate, AnalysisExecutionReceipt as Record
 from apps.assistant.analysis_controller import _request
@@ -17,7 +18,6 @@ from apps.assistant.candidate_access import read_candidate
 from apps.assistant.tests.test_analysis_controller import backend, ctx, source_context, succeeded_query  # noqa: F401
 from apps.assistant.tests.private_preview_fixtures import synthetic_candidate, installed_package  # noqa: F401
 from apps.runner.analysis_backend import AnalysisError, Identity, Operation
-from apps.studios.models import StudioRepo
 
 pytestmark = pytest.mark.django_db(transaction=True)
 @pytest.fixture(autouse=True)
@@ -45,7 +45,7 @@ def executed(ctx, backend, files=FILES, queries=()):
 
 
 def review(ctx, w, r, candidate=None):
-    StudioRepo.objects.get_or_create(studio=ctx['studio'], defaults={'repo_url': 'https://example.invalid/synthetic.git'})
+    ready_repo(ctx['studio'], repo_url='https://example.invalid/synthetic.git')
     files = work.read_revision(w, r, **ctx)['files']
     return reviews.create_review(w, r, selected_paths=[f['path'] for f in files], slug='fresh',
         audience={'audience': 'private', 'grants': []}, candidate=candidate, **ctx)

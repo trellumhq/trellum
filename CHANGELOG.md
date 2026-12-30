@@ -7,6 +7,37 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Studio administrators can connect repositories using optional GitHub App, GitLab, or Bitbucket sign-in. Repository setup uses explicit creation and initialization proposals, recognizes versioned `trellum.yaml` and existing legacy projects, verifies the chosen branch and report directory, and preserves existing portal content when disconnecting.
+
+- Chat can attach interactive clarification cards for up to four questions and a studio report picker above the composer. Plain replies remain supported.
+- The README now links to video chapters for the report and portal tours and
+  includes walkthroughs of local review, interactive reports, presentations
+  and source access settings.
+
+### Changed
+
+- Chat explains repository setup when a developer or administrator drafts, keeps, or publishes work. Administrators can open setup in a separate tab and return to the same conversation and unsent draft.
+
+- Repository setup starts with a choice to connect an existing repository or create a private one. Studios without hosted sign-in can create a repository on their Git host and return to connect it by HTTPS.
+
+- Portal authoring requires a connected and initialized studio repository to save or publish reports and analyses. Chat history, permitted reads, inline charts and tables, and existing private work remain accessible.
+
+- Workspace Chat checks permitted repository notes and matching metric definitions before choosing a data source in either runtime. It includes authorized warehouse mappings and bounded calculation excerpts from related reports, with source paths and line numbers. Note search now supports case-insensitive text and keyword matching.
+- Added a pre-install guide for coding agents and a static `/llms.txt` index. The README, agent instructions and portal now clarify repository reuse, local installation and separate data access for local and portal builds.
+- Updated Python dependencies and GitHub Actions, with NumPy requirements
+  specific to Python 3.11 and Python 3.12 or later.
+- Stable releases now publish the same standalone wheel to GitHub Releases and PyPI from one tagged release workflow, with the existing PyPI approval and Trusted Publisher.
+
+### Fixed
+
+- Chat notes the studio repository requirement upfront when asked to create, save, or publish a report without a ready repository, avoids asking dead-end clarification questions in studios with no data sources or reports, and explains `schema.table` qualification and allowed SQL aggregations when `query_source` rejects a query.
+- Chat asks for unresolved metric, time range, and conversion choices together using interactive clarification cards and uses the report picker when a report choice is needed.
+- Workspace Chat keeps permitted repository metric and report evidence when you choose an offered clarification option, including when a warehouse read resumes in either runtime.
+- Adjusted mobile `#assistantClarify` max-height in AI Workspace Chat (`static/assistant-workspace.css`) so 44px touch-target choice cards and step navigation remain unclipped above the composer on phone viewports.
+- Workspace Chat opens the authorized SQL evidence after an interrupted model explanation when the completed query result is still available. Chat reports the interruption and preserves the original rows.
+
 ## [0.16.1] — 2026-12-15
 
 ### Changed

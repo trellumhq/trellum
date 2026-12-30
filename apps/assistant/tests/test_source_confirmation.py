@@ -6,6 +6,7 @@ import pytest
 from django.urls import reverse
 from django.utils import timezone
 
+from apps.assistant.tests.repository_fixtures import ready_repo
 from apps.assistant import source_review as reviews, work
 from apps.assistant.models import AssistantSession, SourceDisclosureConfirmation, SourceReview
 from apps.assistant.tests.test_source_access import source_context  # noqa: F401
@@ -39,6 +40,7 @@ def post(client, ctx, row, body):
 
 def test_exact_view_binding_durable_idempotent_and_recovery(setup_review, login):
     ctx, repo, w, r = setup_review
+    before_sha = repo.last_synced_sha
     client = login(ctx['actor']); row = create(setup_review)
     body = viewed(client, ctx, row)
     original = row.content
@@ -51,7 +53,8 @@ def test_exact_view_binding_durable_idempotent_and_recovery(setup_review, login)
     assert SourceDisclosureConfirmation.objects.count() == 1
     row.refresh_from_db(); assert row.content == original
     assert not SourceQuarantine.objects.exists()
-    assert repo.remote_sha == '' and repo.last_synced_sha == ''
+    repo.refresh_from_db()
+    assert repo.remote_sha == '' and repo.last_synced_sha == before_sha
     response = client.get(url(ctx, review_id=row.pk))
     assert response['Cache-Control'] == 'private, no-store'
     assert response['X-Content-Type-Options'] == 'nosniff'
@@ -102,7 +105,7 @@ def test_effective_confirmation_rechecks_current_authority(setup_review, login, 
 
 def test_view_expiry_bounds_no_urls_and_erasure(setup_review, login):
     ctx, repo, w, r = setup_review
-    repo.repo_url = 'https://secret:password@example.invalid/token/path?token=secret#secret'; repo.save()
+    ready_repo(ctx['studio'], repo_url='https://secret:password@example.invalid/token/path?token=secret#secret')
     row = create(setup_review); client = login(ctx['actor']); body = viewed(client, ctx, row)
     summary = client.get(url(ctx, review_id=row.pk))
     assert all(v not in summary.content.decode() for v in ('password', 'token/path', '?token=', 'https://'))
@@ -121,7 +124,7 @@ def test_inherited_revocation_invalidates_confirmed_read_and_write(source_contex
     studio, actor, session, grant = source_context
     assistant_config.actions_enabled = True; assistant_config.save()
     ctx = dict(studio=studio, actor=actor, session=session)
-    StudioRepo.objects.create(studio=studio, repo_url='https://example.invalid/reports.git')
+    ready_repo(studio=studio, repo_url='https://example.invalid/reports.git')
     query = succeeded_query(ctx, grant)
     w, r = work.create_work(files=FILES, source_query_ids=[query.pk], **ctx)
     row = reviews.create_review(w, r, selected_paths=[f['path'] for f in FILES], slug='fresh', audience={'audience': 'studio', 'grants': []}, **ctx)

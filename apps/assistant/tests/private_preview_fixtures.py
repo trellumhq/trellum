@@ -25,6 +25,8 @@ from trellum.testing.test_native_preview import synthetic_context
 
 
 def synthetic_candidate(context, *, title='Synthetic revenue preview', value=None, revision=None, source_query_ids=()):
+    from apps.assistant.tests.repository_fixtures import ready_repo
+    ready_repo(context['studio'])
     report = synthetic_context()
     report.config['name'] = title
     report.set_header(subtitle='Synthetic preview UI · test fixture, no AI execution')

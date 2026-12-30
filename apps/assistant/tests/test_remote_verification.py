@@ -7,6 +7,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import connection
 from django.utils import timezone
 
+from apps.assistant.tests.repository_fixtures import ready_repo
 from apps.assistant import remote_verification as verify
 from apps.assistant import remote_verify_process, work
 from apps.assistant import source_review as reviews
@@ -40,8 +41,7 @@ def test_idle_recovery_leaves_private_review_writes_available():
 @pytest.fixture
 def prepared(setup_review):  # noqa: F811 - imported pytest fixture
     ctx, repo, w, r = setup_review
-    StudioRepo.objects.filter(pk=repo.pk).update(repo_url='https://github.com/owner/repository.git', branch='main')
-    repo.refresh_from_db()
+    repo = ready_repo(ctx['studio'], repo_url='https://github.com/owner/repository.git', branch='main')
     return ctx, repo, w, r
 
 
@@ -63,6 +63,37 @@ def review(prepared, verification=None):
     ctx, _repo, w, r = prepared
     return reviews.create_review(w, r, selected_paths=PATHS, slug='fresh',
         audience={'audience': 'private', 'grants': []}, verification=verification, **ctx)
+
+
+def test_hosted_verification_reads_without_a_write_grant(prepared, monkeypatch):
+    from django.db import connection
+    from apps.studios import provider_api
+    from apps.studios.provider_models import StudioRepoProviderCredential
+
+    ctx, _, _, _ = prepared
+    repo = ready_repo(ctx['studio'], auth_method='hosted')
+    StudioRepoProviderCredential.objects.create(
+        repo=repo, provider='github', repository_key='owner/repository',
+        installation_id=17, github_repo_id=12, publish_granted=False,
+    )
+    monkeypatch.setattr(provider_api, 'config', lambda name: {'write': False})
+
+    def mint(installation_id, repo_id, *, write=False):
+        assert not connection.in_atomic_block and not write
+        assert (installation_id, repo_id) == (17, 12)
+        return 'synthetic-read-token'
+
+    def transport(request, *, alive):
+        assert alive() and request['token'] == 'synthetic-read-token'
+        return {'state': 'success', 'proof': PROOF}
+
+    monkeypatch.setattr(provider_api, 'mint_github_token', mint)
+    monkeypatch.setattr(remote_verify_process, 'run', transport)
+    row = admit(prepared)
+    assert row.state == 'pending'
+    assert verify.run_once(row, **ctx) == row.pk
+    row.refresh_from_db()
+    assert row.state == 'success'
 
 
 def test_success_new_snapshot_and_legacy_consent_unchanged(prepared, transport):  # noqa: F811 - imported pytest fixture
@@ -87,7 +118,7 @@ def test_success_new_snapshot_and_legacy_consent_unchanged(prepared, transport):
     assert reviews.read_review(legacy, **ctx)['snapshot'] == old['snapshot']
     assert reviews.read_review(legacy, **ctx)['confirmed']
     assert reviews.confirm_disclosure(current, displayed_digest=current.digest, **ctx)['confirmed']
-    StudioRepo.objects.filter(pk=repo.pk).update(remote_sha='d' * 40, remote_checked_at=timezone.now(), last_synced_sha='e' * 40)
+    StudioRepo.objects.filter(pk=repo.pk).update(remote_sha='d' * 40, remote_checked_at=timezone.now(), last_synced_sha='e' * 40, verified_sha='e' * 40)
     assert reviews.read_review(current, **ctx)['confirmed']  # Cached sync observations are independent.
     assert reviews.read_review(legacy, **ctx)['status'] == 'stale'
     verify.cancel(row, **ctx)
@@ -98,7 +129,7 @@ def test_success_new_snapshot_and_legacy_consent_unchanged(prepared, transport):
 
 def test_encrypted_minimal_records_no_credentials_or_source_values(prepared):
     ctx, repo, _w, _r = prepared
-    StudioRepo.objects.filter(pk=repo.pk).update(auth_method='https_token', token='private-synthetic-token')
+    ready_repo(ctx['studio'], auth_method='https_token', token='private-synthetic-token')
     row = admit(prepared)
     def process(request, *, alive):
         assert request['token'] == 'private-synthetic-token' and alive()
@@ -136,7 +167,7 @@ def test_bound_evidence_refuses_changed_or_expired_inputs(prepared, change, assi
     elif change == 'repo_replace':
         url = repo.repo_url
         repo.delete()
-        StudioRepo.objects.create(studio=ctx['studio'], repo_url=url, branch='main', auth_method='none')
+        ready_repo(studio=ctx['studio'], repo_url=url, branch='main', auth_method='none')
     elif change == 'authority':
         assistant_config.actions_enabled = False
         assistant_config.save()
@@ -175,6 +206,7 @@ def test_admission_idempotency_quota_ttl_and_unsupported(prepared):
     StudioRepo.objects.filter(pk=repo.pk).update(branch='other')
     with pytest.raises(work.WorkError):
         admit(prepared)
+    ready_repo(ctx['studio'], branch='other')
     with patch.object(verify, 'MAX_CHAT', 1), pytest.raises(work.WorkLimitReached):
         admit(prepared, 'another')
     RemoteVerification.objects.filter(pk=first.pk).update(accepted_until=timezone.now() - timedelta(seconds=1))
@@ -182,7 +214,7 @@ def test_admission_idempotency_quota_ttl_and_unsupported(prepared):
     assert verify.run_once(first, **ctx) is None
     first.refresh_from_db()
     assert first.state == 'failure'
-    StudioRepo.objects.filter(pk=repo.pk).update(repo_url='https://enterprise.invalid/owner/repository')
+    ready_repo(ctx['studio'], repo_url='https://enterprise.invalid/owner/repository')
     unsupported = admit(prepared, 'unsupported')
     assert unsupported.state == 'unsupported'
     with patch.object(remote_verify_process, 'run') as process:
@@ -242,7 +274,7 @@ def test_private_source_policy_revocation(source_context, assistant_config):  # 
     assistant_config.actions_enabled = True
     assistant_config.save()
     ctx = {'studio': studio, 'actor': actor, 'session': session}
-    repo = StudioRepo.objects.create(studio=studio, repo_url='https://github.com/owner/repository', auth_method='none')
+    repo = ready_repo(studio=studio, repo_url='https://github.com/owner/repository', auth_method='none')
     query = succeeded_query(ctx, grant)
     w, r = work.create_work(files=FILES, source_query_ids=[query.pk], **ctx)
     row = success((ctx, repo, w, r))

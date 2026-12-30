@@ -154,6 +154,7 @@ def _admit(candidate, *, idempotency_key, renderer, studio, actor, session, repl
     work.lock_scope()
     _require_developer(studio, actor)
     candidate, revision, source, binding, _ = _candidate(candidate, studio=studio, actor=actor, session=session)
+    work.require_repository(studio)
     if type(idempotency_key) is not str or not re.fullmatch(r'[A-Za-z0-9_.:-]{1,80}', idempotency_key):
         raise work.WorkError('Provide a valid preparation request key.')
     if replace_preparation is not None:
@@ -207,6 +208,9 @@ def _claim(identifier):
 
 
 def _live(job, context):
+    from apps.studios.repository_readiness import repository_ready
+    if not repository_ready(context["studio"]):
+        return False
     fresh = Job.objects.filter(pk=job.pk, state='running', lease_token=job.lease_token,
                                lease_expires_at__gt=timezone.now()).first()
     if fresh is None:
@@ -384,6 +388,7 @@ def _keep(identifier, renderer, context):
     work.lock_scope()
     _require_developer(context['studio'], context['actor'])
     job = _job(identifier, context)
+    work.require_repository(context["studio"])
     _check(job.state == 'ready' and job.renderer == renderer)
     row = Output.objects.defer('content').get(preparation=job)
     if row.data_expired_at is not None:

@@ -106,6 +106,8 @@ def test_seed_creates_workspace_welcome_without_relabeling_legacy(settings, monk
     assert len(sessions) == 2
     assert all(s.purpose == 'workspace' and not s.authoring_context['blocked'] for s in sessions)
     first = sessions[0]
+    from apps.studios.repository_readiness import repository_ready
+    assert repository_ready(first.studio)
     legacy = AssistantSession.objects.create(user=first.user, org=first.org, studio=first.studio,
         state={'transcript': [{'role': 'user', 'content': 'Historical conversation'}]})
     chat_review.Command().seed()
@@ -180,6 +182,8 @@ def test_review_worker_prepares_retention_without_activating_or_deleting(org, or
 
 @pytest.mark.django_db(transaction=True)
 def test_scenario_persists_real_private_results_and_denies_other_user(studio, org_admin, member, monkeypatch):
+    from apps.assistant.tests.repository_fixtures import ready_repo
+    ready_repo(studio)
     from apps.assistant import (
         analysis_receipts, analysis_candidates, analysis_controller,
         candidate_access, private_results, turns,

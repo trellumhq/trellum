@@ -23,10 +23,16 @@ def _require_full(request):
 @_session_only
 def workspace(request, org_slug, studio_slug):
     _require_full(request)
-    from apps.core.request_access import actor_studio_access
-    response = render(request, "assistant/workspace.html", {"assistant_workspace": True,
-        "native_frame_layout": layout_asset(),
-        "regeneration_author": roles.at_least(actor_studio_access(request.user, request.studio).role, roles.DEVELOPER)})
+    from apps.studios.repository_readiness import repository_authoring_state
+
+    role = request.studio_role
+    repository_state = repository_authoring_state(request.studio) if roles.at_least(role, roles.DEVELOPER) else ""
+    response = render(request, "assistant/workspace.html", {
+        "assistant_workspace": True, "native_frame_layout": layout_asset(),
+        "regeneration_author": repository_state == "ready",
+        "repository_state": repository_state,
+        "can_configure_repository": roles.at_least(role, roles.ADMIN),
+    })
     # srcdoc inherits enforced parent CSP. Authorize only the fixed installed
     # native asset hashes on this workspace; global portal/report policies keep
     # their existing definitions and the frame adds its stricter document CSP.

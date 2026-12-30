@@ -173,7 +173,9 @@ class StudioRepo(models.Model):
 
     configuration_generation = models.PositiveBigIntegerField(default=1, db_default=1, editable=False)
 
-    AUTH_CHOICES = [("https_token", "HTTPS + token"), ("none", "Public / no auth")]
+    AUTH_CHOICES = [
+        ("https_token", "HTTPS + token"), ("none", "Public / no auth"), ("hosted", "Hosted provider"),
+    ]
     PUBLISH_CHOICES = [("auto", "Publish every push"), ("manual", "Review, then publish")]
     SYNC_REASONS = [("schedule", "schedule"), ("manual", "manual"), ("webhook", "webhook")]
 
@@ -220,6 +222,10 @@ class StudioRepo(models.Model):
     #: The commit the project dir was last published from.
     last_synced_sha = models.CharField(max_length=64, blank=True)
     last_error = models.TextField(blank=True)
+    initialization_state = models.CharField(max_length=16, null=True, blank=True)
+    verified_sha = models.CharField(max_length=64, null=True, blank=True)
+    verified_generation = models.PositiveBigIntegerField(null=True, blank=True)
+    project_identity = models.CharField(max_length=64, null=True, blank=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     def clean(self) -> None:
@@ -267,3 +273,7 @@ class RepoPublish(models.Model):
 
     def __str__(self) -> str:
         return f"publish({self.studio}, {self.to_sha[:10]}, {self.status})"
+
+
+# Register provider records without coupling repository settings to provider APIs.
+from .provider_models import RepositoryOnboarding, StudioRepoProviderCredential  # noqa: E402,F401

@@ -502,6 +502,7 @@ def _stream_turn(
         transcript_of(state).append(entry)
         state["_turn_start"] = len(transcript_of(state)) - 1
         state.pop("_turn_charts", None)
+        state.pop("_turn_clarification", None)
         state.pop("_read_argument_repairs", None)
     if is_chat_toolbox:
         from .source_tools import route_attached_source
@@ -710,20 +711,84 @@ def _stream_turn(
                        "message": "The provider omitted usage. Test the connection before another budgeted request."}
                 return
             turn_charts = state.pop("_turn_charts", None) or []
-            if is_chat_toolbox and transcript and transcript[-1].get("role") == "assistant":
+            turn_clarification = state.pop("_turn_clarification", None)
+            synthesized_text = ""
+            if is_chat_toolbox:
                 start_idx = state.get("_turn_start", 0) or 0
-                refs = []
-                for item in transcript[max(0, start_idx):]:
-                    ref = answer_review.reference(item)
-                    if ref:
-                        refs.append({"tool_result_id": ref["tool_result_id"], "evidence_hash": ref["evidence_hash"]})
-                if refs:
-                    transcript[-1]["_answer_evidence"] = refs[-16:]
-                if turn_charts:
-                    transcript[-1]["charts"] = turn_charts
-                if refs or turn_charts:
+                changed = False
+                if transcript and transcript[-1].get("role") == "assistant":
+                    refs = []
+                    for item in transcript[max(0, start_idx):]:
+                        ref = answer_review.reference(item)
+                        if ref:
+                            refs.append({"tool_result_id": ref["tool_result_id"], "evidence_hash": ref["evidence_hash"]})
+                    if refs:
+                        transcript[-1]["_answer_evidence"] = refs[-16:]
+                        changed = True
+                    if turn_charts:
+                        transcript[-1]["charts"] = turn_charts
+                        changed = True
+                if turn_clarification:
+                    final_has_text = any(
+                        b.get("type") == "text" and isinstance(b.get("text"), str) and b["text"].strip()
+                        for b in response["blocks"]
+                    )
+                    visible_target = None
+                    for item in reversed(transcript[max(0, start_idx):]):
+                        if item.get("role") != "assistant" or item.get("_internal"):
+                            continue
+                        content = item.get("content")
+                        has_text = (
+                            any(b.get("type") == "text" and isinstance(b.get("text"), str) and b["text"].strip()
+                                for b in content)
+                            if isinstance(content, list)
+                            else bool(isinstance(content, str) and content.strip())
+                        )
+                        if has_text:
+                            visible_target = item
+                            break
+                    if visible_target is None:
+                        qs = turn_clarification.get("questions") or []
+                        if len(qs) == 1:
+                            synthesized_text = qs[0]["question"]
+                        elif qs:
+                            synthesized_text = "Could you clarify a few details before I run that?"
+                        else:
+                            synthesized_text = "Which report would you like to use?"
+                        if transcript and transcript[-1].get("role") == "assistant":
+                            visible_target = transcript[-1]
+                            visible_target.pop("_internal", None)
+                            if isinstance(visible_target.get("content"), list):
+                                visible_target["content"].append({"type": "text", "text": synthesized_text})
+                            else:
+                                visible_target["content"] = [{"type": "text", "text": synthesized_text}]
+                        else:
+                            visible_target = {
+                                "role": "assistant",
+                                "content": [{"type": "text", "text": synthesized_text}],
+                                "ts": time.time(),
+                                "stop_reason": response["stop_reason"],
+                                "_response_identity": response_identity,
+                                "_generation": str(getattr(getattr(toolbox, "session", None), "_turn_token", "")),
+                            }
+                            transcript.append(visible_target)
+                    elif not final_has_text:
+                        content = visible_target.get("content")
+                        synthesized_text = (
+                            "\n".join(
+                                b["text"] for b in content
+                                if b.get("type") == "text" and isinstance(b.get("text"), str) and b["text"].strip()
+                            )
+                            if isinstance(content, list)
+                            else str(content).strip()
+                        )
+                    visible_target["clarification"] = turn_clarification
+                    changed = True
+                if changed:
                     checkpoint()
-            if not emitted:
+            if synthesized_text:
+                yield {"type": "text_delta", "text": synthesized_text}
+            elif not emitted:
                 reply_text = "\n".join(
                     b["text"] for b in response["blocks"]
                     if b.get("type") == "text" and b.get("text")
@@ -733,6 +798,8 @@ def _stream_turn(
             done_ev = {"type": "done", "stop_reason": response["stop_reason"]}
             if turn_charts:
                 done_ev["charts"] = turn_charts
+            if turn_clarification:
+                done_ev["clarification"] = turn_clarification
             yield done_ev
             return
         if usage is None and config.budgeted:
@@ -771,6 +838,10 @@ def _stream_turn(
                 charts_list = state.setdefault("_turn_charts", [])
                 if len(charts_list) < 2:
                     charts_list.append(latest_chart)
+            latest_clarification = getattr(toolbox, "latest_clarification", None)
+            if latest_clarification is not None:
+                toolbox.latest_clarification = None
+                state["_turn_clarification"] = latest_clarification
             entry = {"role": "tool", "tool_use_id": block["id"], "name": name,
                      "input": args, "result": framed, "is_error": is_error,
                      "provenance": provenance, "ts": time.time()}

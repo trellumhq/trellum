@@ -91,7 +91,12 @@ def registry_text(toolbox, *, detail=False):
     if detail and not toolbox.share_report_source:
         return SHARING_DISABLED
     try:
-        metrics = _load(toolbox.project_root)
+        raw = _load(toolbox.project_root, document=True)
+        metrics = raw["metrics"]
+        bindings = {}
+        if detail and raw.get("datasets"):
+            from .workspace_knowledge import document_bindings
+            bindings = document_bindings(toolbox, raw)
     except (OSError, ValueError, UnicodeError, yaml.YAMLError):
         # Do not echo parser errors: they may quote private file contents.
         return "Error: " + UNAVAILABLE + " File absent, invalid, unsafe or over the registry limits."
@@ -103,8 +108,11 @@ def registry_text(toolbox, *, detail=False):
     lines = []
     size = 0
     for entry in metrics:
-        line = json.dumps({key: entry.get(key, [] if key == "tags" else "") for key in fields
-                           if key in SUMMARY_FIELDS or key in entry}, ensure_ascii=True)
+        item = {key: entry.get(key, [] if key == "tags" else "") for key in fields
+                if key in SUMMARY_FIELDS or key in entry}
+        if binding := bindings.get(entry["name"]):
+            item["warehouse"] = binding
+        line = json.dumps(item, ensure_ascii=True)
         if size + len(line) + 1 > MAX_OUTPUT_BYTES - 100:
             lines.append("[Registry excerpt truncated; omitted metrics/fields are not known to be absent.]")
             break

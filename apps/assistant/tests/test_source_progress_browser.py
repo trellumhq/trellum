@@ -5,7 +5,10 @@ from pathlib import Path
 import pytest
 from playwright.sync_api import sync_playwright, expect
 from django.conf import settings
+from apps.assistant import llm
 from apps.assistant.views import _widget_bundle
+from apps.assistant.tests.test_message_sse import FakeResponse, TextBlock, ToolUseBlock, fake_llm  # noqa: F401
+from apps.assistant.tests.test_workspace_browser import REAL_STREAM, workspace_browser  # noqa: F401
 
 BASE = "http://reports.test/s/demo/casino"
 JOB = "11111111-1111-1111-1111-111111111111"
@@ -499,3 +502,63 @@ def test_worker_owned_reads_reconcile_saved_answer_without_resume_post(source_br
         assert page.locator(".assistant-msg.user").count() == 1
     finally:
         page.close()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_live_sse_ask_clarification_renders_dock_survives_reload_and_submits_answer(
+    workspace_browser, monkeypatch, fake_llm
+):
+    page, base, _, _, errors = workspace_browser
+    monkeypatch.setattr(llm, "stream_turn", REAL_STREAM)
+    fake_llm(
+        FakeResponse([ToolUseBlock("c1", "ask_clarification", {
+            "fields": ["metric", "period"],
+            "questions": [
+                {
+                    "header": "Metric",
+                    "question": "Which revenue metric should I check?",
+                    "options": [
+                        {"label": "Gross revenue (€)", "description": "Before VAT and refunds"},
+                        {"label": "Net revenue (€)", "description": "After VAT and refunds"},
+                    ],
+                },
+                {
+                    "header": "Period",
+                    "question": "Which date range should I use?",
+                    "options": [
+                        {"label": "Last 7 days"},
+                        {"label": "Last 30 days"},
+                    ],
+                },
+            ],
+        })], "tool_use"),
+        FakeResponse([TextBlock("Which revenue metric and date range would you like to inspect?")]),
+        FakeResponse([TextBlock("Net revenue for the last 30 days was **€42,000.00**.")]),
+    )
+    sent_bodies = []
+    page.on("request", lambda req: sent_bodies.append(req.post_data_json) if req.method == "POST" and req.url.endswith("/message") else None)
+
+    page.goto(base + "/chat")
+    page.locator("#assistantInput").fill("How is the revenue?")
+    page.locator("#assistantSend").click()
+
+    dock = page.locator("#assistantClarify")
+    expect(dock).to_be_visible()
+    expect(dock).to_contain_text("Which revenue metric should I check?")
+    page.wait_for_url("**/chat?conversation=*")
+
+    page.reload()
+    expect(dock).to_be_visible()
+    expect(dock).to_contain_text("Metric")
+    expect(dock).to_contain_text("Period")
+
+    dock.locator(".assistant-clarify-opt", has_text="Net revenue (€)").click()
+    expect(dock).to_contain_text("Which date range should I use?")
+    dock.locator(".assistant-clarify-opt", has_text="Last 30 days").click()
+    page.locator("#assistantSend").click()
+
+    expect(dock).to_be_hidden()
+    expect(page.locator("#assistantMessages")).to_contain_text("€42,000.00")
+    assert len(sent_bodies) == 2
+    assert sent_bodies[1]["message"] == "Metric: Net revenue (€)\nPeriod: Last 30 days"
+    assert errors == []

@@ -161,6 +161,8 @@ def test_history_ignores_unconfirmed_agent_run_and_terminal_source_query(
     from apps.assistant import agent_runs, source_queries, work
     from apps.assistant.models import AgentRun, SourceQuery, SourceReadGrant
     from apps.datasources.models import DataSource
+    from apps.assistant.tests.repository_fixtures import ready_repo
+    ready_repo(studio_tree)
 
     chat = AssistantSession.objects.create(
         user=viewer, org=org, studio=studio_tree, purpose='workspace', title='Stuck candidate',

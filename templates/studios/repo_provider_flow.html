@@ -1,0 +1,133 @@
+{% extends "settings_base.html" %}
+{% load static %}
+{% block title %}{{ provider_label }} repository — {{ studio.name }}{% endblock %}
+{% block settings %}
+<div class="ui-form-rail">
+  <header class="page-head">
+    <h1>{{ provider_label }} repository</h1>
+    <a class="ui-btn ghost" data-console-nav href="{% url 'studio-repo' org.slug studio.slug %}">← Back to Repository settings</a>
+  </header>
+  <div id="repository-provider-status"{% if pending %} data-provider-pending{% endif %}>
+    {% if pending %}
+      <p role="status">{% if flow.status == "queued" %}Waiting for a studio worker…{% else %}Waiting for {{ provider_label }}…{% endif %}</p>
+    {% elif flow.status == "unconfirmed" %}
+      <p role="alert">Trellum could not confirm what completed. Check {{ provider_label }} before starting again.</p>
+      {% if flow.result.review_branch %}<p>Review branch <code>{{ flow.result.review_branch }}</code> may exist.</p>{% endif %}
+    {% elif flow.status != "ready" %}
+      <p role="alert">This connection could not be completed. Return to Repository settings to start again.</p>
+    {% else %}
+      {% if flow.result.error %}<p role="alert">{{ flow.result.error }}</p>{% endif %}
+      {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+      {% if flow.result.created %}
+        <p role="status">Private repository <strong>{{ flow.result.created }}</strong> was created.</p>
+      {% endif %}
+      {% if allow_create and flow.result.create_first and not flow.result.created %}
+        <section class="ui-form-section" aria-labelledby="create-hosted-heading">
+          <h2 id="create-hosted-heading">Name your private repository</h2>
+          {% include "studios/repo_provider_create.html" %}
+        </section>
+      {% else %}
+      <section class="ui-form-section" aria-labelledby="choose-repository-heading">
+        <h2 id="choose-repository-heading">{% if flow.result.created %}Connect your new repository{% else %}Choose an existing repository{% endif %}</h2>
+        {% if flow.result.created and flow.provider == "bitbucket" %}
+          <p>Add a README in Bitbucket before inspecting the repository.</p>
+        {% endif %}
+        {% if installation_url %}
+          <p>Install the Trellum GitHub App on the repositories you want to connect.</p>
+          <a href="{{ installation_url }}" target="_blank" rel="noopener noreferrer">Manage GitHub App access</a>
+        {% endif %}
+        {% if flow.result.choices and not flow.result.created %}
+          <form method="post">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="inspect">
+            <div class="ui-form-row">
+              <div class="ui-field">
+                <label for="provider-repository">Authorized repositories</label>
+                <select id="provider-repository" name="repository" data-choice-picker required>
+                  <option value="">Choose a repository</option>
+                  {% for key in flow.result.choices %}<option value="{{ key }}"{% if key == flow.result.selected.key %} selected{% endif %}>{{ key }}</option>{% endfor %}
+                </select>
+              </div>
+              <div class="ui-field">
+                <label for="provider-choice-reports">Reports directory</label>
+                <input id="provider-choice-reports" name="reports_path" value="{{ flow.result.selected.reports_path|default:'reports' }}" maxlength="200" required>
+              </div>
+            </div>
+            <button type="submit" class="ui-btn">Inspect repository</button>
+          </form>
+        {% endif %}
+        <details{% if not flow.result.choices or flow.result.created %} open{% endif %}>
+          <summary>{% if flow.result.created %}Repository path{% else %}Enter a repository path{% endif %}</summary>
+          <form method="post">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="inspect">
+            <div class="ui-form-row">
+              <div class="ui-field">
+                <label for="provider-repository-path">Repository path</label>
+                <input id="provider-repository-path" name="repository_path" maxlength="190" placeholder="owner/repository" value="{{ flow.result.created|default:'' }}" required>
+              </div>
+              <div class="ui-field">
+                <label for="provider-path-reports">Reports directory</label>
+                <input id="provider-path-reports" name="reports_path" value="{{ flow.result.selected.reports_path|default:'reports' }}" maxlength="200" required>
+              </div>
+            </div>
+            <button type="submit" class="ui-btn">Inspect by path</button>
+          </form>
+        </details>
+      </section>
+      {% if flow.result.selected %}
+        {% with selected=flow.result.selected %}
+        <section class="ui-form-section" aria-labelledby="selected-repository-heading">
+          <h2 id="selected-repository-heading">{{ selected.key }}</h2>
+          {% if selected.head %}
+            <p>Default branch <code>{{ selected.branch }}</code>{% if selected.existing %} already contains <code>trellum.yaml</code>{% endif %}.</p>
+            <form method="post">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="connect">
+              <input type="hidden" name="base_head" value="{{ selected.head }}">
+              <input type="hidden" name="repository" value="{{ selected.key }}">
+              <input type="hidden" name="reports_path" value="{{ selected.reports_path }}">
+              <p>Reports directory <code>{{ selected.reports_path }}</code>.</p>
+              {% if flow.provider == "github" and selected.write and allow_writes %}
+                <label><input type="checkbox" name="confirm_publish" value="yes"> Allow Trellum to propose report changes for review on GitHub</label>
+              {% endif %}
+              <button type="submit" class="ui-btn primary">Connect repository</button>
+            </form>
+            {% if flow.result.review %}
+              <p><a href="{{ flow.result.review }}" target="_blank" rel="noopener noreferrer">Review the Trellum setup change</a></p>
+            {% elif selected.write and allow_writes and not selected.existing %}
+              <details>
+                <summary>Propose adding trellum.yaml</summary>
+                <p>Add <code>{{ selected.manifest }}</code> on a new branch, then open a review targeting <code>{{ selected.branch }}</code>.</p>
+                <pre>+++ b/{{ selected.manifest }}
+{% for line in manifest_lines %}+{{ line }}
+{% endfor %}</pre>
+                <form method="post">
+                  {% csrf_token %}
+                  <input type="hidden" name="action" value="propose">
+                  <input type="hidden" name="base_head" value="{{ selected.head }}">
+                  <input type="hidden" name="repository" value="{{ selected.key }}">
+                  <input type="hidden" name="reports_path" value="{{ selected.reports_path }}">
+                  <label><input type="checkbox" name="confirm_proposal" value="yes" required> Create the branch and open a review</label>
+                  <button type="submit" class="ui-btn">Submit for review</button>
+                </form>
+              </details>
+            {% endif %}
+          {% else %}
+            <p>Add a first commit in {{ provider_label }} before connecting this repository.</p>
+          {% endif %}
+        </section>
+        {% endwith %}
+      {% endif %}
+      {% if allow_create and not flow.result.created %}
+        <details class="ui-form-section"{% if error and request.POST.action == "create" %} open{% endif %}>
+          <summary>Create a private repository</summary>
+          {% include "studios/repo_provider_create.html" %}
+        </details>
+      {% endif %}
+      {% endif %}
+    {% endif %}
+  </div>
+</div>
+<script src="{% static 'repository-provider.js' %}" defer></script>
+{% endblock %}

@@ -1256,11 +1256,12 @@ class TestPublishMode:
         assert repo.last_synced_sha == summary["to"]
         assert Run.objects.count() == 1  # nothing else was enqueued
 
-    def test_a_failed_fetch_spends_the_publish_request(self, studio_repo, make_user):
+    def test_a_failed_fetch_spends_the_publish_request(self, studio_repo, upstream, make_user):
         _sync(studio_repo)
         user = make_user("dev@demo.example")
+        upstream["bare"].rename(upstream["bare"].with_suffix(".moved"))
         _set(
-            studio_repo, repo_url="https://example.invalid/nope.git", sync_requested=True,
+            studio_repo, sync_requested=True,
             publish_requested=True, publish_requested_by=user, publish_rebuild_override=True,
         )
         assert [r.pk for r in due_repos()] == [studio_repo.pk]
@@ -1995,3 +1996,80 @@ def test_context_only_publish_and_deletion_preserve_imported_notes(studio_repo, 
     deleted = StudioGitSync(_fresh_repo(studio_repo)).sync()
     assert not deleted.get('error'), deleted
     assert set(load(studio_repo.studio.project_root)['files']) == {'context/seed.md'}
+
+
+def test_legacy_reports_path_can_have_a_trailing_slash(studio_repo):
+    StudioRepo.objects.filter(pk=studio_repo.pk).update(path="reports/")
+    assert _sync(studio_repo)["ok"]
+    assert _fresh_repo(studio_repo).initialization_state == "legacy"
+
+
+@pytest.mark.parametrize("manifest", [b"schema_version: 1\n", b"schema_version: 1\nreports_path: published\n"])
+def test_monorepo_manifest_without_reports_is_ready(studio_repo, upstream, manifest):
+    from trellum.project_manifest import FILENAME
+    from apps.studios.repository_readiness import repository_ready
+
+    leaf = "published" if b"reports_path" in manifest else "reports"
+    upstream["write_file"](f"analytics/{FILENAME}", manifest)
+    upstream["push"]()
+    StudioRepo.objects.filter(pk=studio_repo.pk).update(path=f"analytics/{leaf}")
+    repo = _fresh_repo(studio_repo)
+    assert StudioGitSync(repo).sync()["ok"]
+    assert repository_ready(_fresh_repo(repo).studio)
+
+
+def test_wrong_path_cannot_author_or_reconcile(studio_repo, upstream, write_report):
+    from apps.studios.repository_readiness import repository_ready
+
+    existing = write_report("seed")
+    upstream["write_file"]("analytics/trellum.yaml", b"schema_version: 1\n")
+    upstream["push"]()
+    StudioRepo.objects.filter(pk=studio_repo.pk).update(path="analytics/wrong")
+    repo = _fresh_repo(studio_repo)
+    assert not StudioGitSync(repo).sync()["ok"]
+    assert existing.is_dir()
+    assert not repository_ready(_fresh_repo(repo).studio)
+
+
+def test_first_publish_preserves_imported_reports_until_sources_match(studio_repo, upstream):
+    import shutil
+    from apps.reports.scan import sync_studio_registry
+    from apps.studios.repository_readiness import repository_ready
+
+    local = studio_repo.studio.reports_dir / "alpha"
+    shutil.copytree(upstream["work"] / "reports" / "alpha", local)
+    sync_studio_registry(studio_repo.studio)
+    upstream["write_report"]("alpha", content="imported conflict")
+    upstream["push"]()
+    StudioGitSync(_fresh_repo(studio_repo)).sync()
+    assert not repository_ready(_fresh_repo(studio_repo).studio)
+    assert (local / "generator.py").read_text() == "print('hi')"
+    assert Report.objects.get(studio=studio_repo.studio, slug="alpha").present_in_scan
+
+    upstream["write_report"]("alpha")
+    upstream["push"]()
+    assert StudioGitSync(_fresh_repo(studio_repo)).sync()["ok"]
+    assert repository_ready(_fresh_repo(studio_repo).studio)
+
+
+def test_direct_target_change_does_not_fetch_with_old_credentials(studio_repo, monkeypatch):
+    from apps.studios.repository_readiness import repository_ready
+
+    assert _sync(studio_repo)["ok"]
+    StudioRepo.objects.filter(pk=studio_repo.pk).update(repo_url="https://other.invalid/new.git")
+    monkeypatch.setattr(StudioGitSync, "_run_git", lambda *a, **k: pytest.fail("stale target used Git"))
+    result = _sync(studio_repo)
+    assert not result["ok"] and "configured destination changed" in result["error"]
+    assert not repository_ready(_fresh_repo(studio_repo).studio)
+
+
+def test_worker_rechecks_configuration_after_selection(studio_repo):
+    from apps.studios.repository_connection import disconnect_repository, lock_configuration
+    from django.db import transaction
+
+    previously_selected = _fresh_repo(studio_repo)
+    with transaction.atomic():
+        lock_configuration(studio_repo.studio)
+        disconnect_repository(_fresh_repo(studio_repo))
+    assert StudioGitSync(previously_selected).sync()["error"] == "no repository configured"
+    assert not studio_repo.studio.repo_dir.exists()

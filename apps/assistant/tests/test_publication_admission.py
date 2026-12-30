@@ -9,6 +9,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import connection, transaction
 from django.utils import timezone
 
+from apps.assistant.tests.repository_fixtures import ready_repo
 from apps.assistant import (
     output_evidence,
     preview_process,
@@ -52,8 +53,8 @@ pytestmark = pytest.mark.django_db(transaction=True)
 @pytest.fixture
 def native(ctx, backend, fast_renderer):
     backend[1].output = export_preview(synthetic_context())
+    repo = ready_repo(studio=ctx['studio'], repo_url='https://github.com/owner/repository.git', branch='main', auth_method='none')
     source, revision, candidate = executed(ctx, backend)
-    repo = StudioRepo.objects.create(studio=ctx['studio'], repo_url='https://github.com/owner/repository.git', branch='main', auth_method='none')
     preparation = private_preview.admit(candidate, idempotency_key='native', **ctx)
     assert private_preview.run_once()
     preparation.refresh_from_db()
@@ -79,6 +80,18 @@ def make_review(native, *, confirm=True, candidate=True, verification=True):
 
 def admit(native, row, identity=None, **ctx):
     return admission.admit(row, displayed_digest=row.digest, identity=identity or uuid.uuid4(), **(native[0] | ctx))
+
+
+def test_disconnect_refuses_publication_admission_and_resumed_permit(native):
+    ctx, _, _, _, repo, _ = native
+    review = make_review(native)
+    intent = admit(native, review)
+    StudioRepo.objects.filter(pk=repo.pk).update(verified_generation=None)
+
+    assert admission.status(intent.pk, **ctx)["state"] == "unavailable"
+    with pytest.raises(work.WorkError, match="Connect and initialize"):
+        admit(native, review)
+    assert PublicationIntent.objects.count() == 1
 
 
 def test_native_contract_and_immutable_encrypted_atomic_admission(native):
@@ -220,7 +233,7 @@ def test_permanent_receipt_fence_cannot_revive_erased_approval(native, event):
     elif event == 'tenant': ctx['studio'].org.delete()
     else:
         repo.delete()
-        StudioRepo.objects.create(studio=ctx['studio'], repo_url='https://github.com/owner/repository.git', branch='main', auth_method='none')
+        ready_repo(studio=ctx['studio'], repo_url='https://github.com/owner/repository.git', branch='main', auth_method='none')
     assert PublicationReceipt.objects.get(pk=intent.pk).intent_digest == receipt.intent_digest
     assert SourceQuarantine.objects.filter(pk=receipt.quarantine_identity).exists()
     assert not any(f.is_relation for f in PublicationReceipt._meta.fields)
@@ -264,8 +277,8 @@ def test_snapshot_assisted_validation_stays_private(source_context, backend, ass
     ctx = {'studio': studio, 'actor': actor, 'session': session}
     query = succeeded_query(ctx, grant)
     backend[1].output = export_preview(synthetic_context())
+    repo = ready_repo(studio=studio, repo_url='https://github.com/owner/repository.git', auth_method='none')
     source, revision, candidate = executed(ctx, backend, queries=[query.pk])
-    repo = StudioRepo.objects.create(studio=studio, repo_url='https://github.com/owner/repository.git', auth_method='none')
     prep = private_preview.admit(candidate, idempotency_key='assisted', **ctx)
     private_preview.run_once()
     native = ctx, source, revision, candidate, repo, prep
@@ -438,7 +451,7 @@ def test_source_only_inherited_report_authority_is_rechecked(ctx, backend, fast_
     run, _ = agent_runs.admit_run(source, revision, kind='report', idempotency_key='inherited', **ctx)
     assert backend[0].run_once(run, **ctx).code == 'succeeded'
     candidate = AnalysisCandidate.objects.get(run=run)
-    repo = StudioRepo.objects.create(studio=ctx['studio'], repo_url='https://github.com/owner/repository.git', auth_method='none')
+    repo = ready_repo(studio=ctx['studio'], repo_url='https://github.com/owner/repository.git', auth_method='none')
     prep = private_preview.admit(candidate, idempotency_key='inherited-native', **ctx)
     private_preview.run_once()
     native = ctx, source, revision, candidate, repo, prep
@@ -615,8 +628,8 @@ def test_review_erasure_preserves_finished_private_preview_after_source_revocati
     ctx = {'studio': studio, 'actor': actor, 'session': session}
     query = succeeded_query(ctx, grant)
     backend[1].output = export_preview(synthetic_context())
+    ready_repo(studio=studio, repo_url='https://github.com/owner/repository.git', auth_method='none')
     source, revision, candidate = executed(ctx, backend, queries=[query.pk])
-    StudioRepo.objects.create(studio=studio, repo_url='https://github.com/owner/repository.git', auth_method='none')
     operation = review_preparation.admit(source, revision, audience='private', identity=uuid.uuid4(), **ctx)
     preview_id = operation.request['preview_preparation']
     assert private_preview.run_once()

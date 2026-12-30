@@ -1,4 +1,4 @@
-"""Scaffold project-level files for the BI report framework.
+"""Scaffold project-level files for Trellum.
 
 Usage:
     python -m trellum.init              # scaffold in the project root
@@ -11,6 +11,7 @@ import argparse
 import os
 import sys
 
+from trellum.project_manifest import FILENAME, INITIAL_MANIFEST
 from trellum.scaffold.reporting import (
     ReportingSetupError,
     collect_reporting,
@@ -105,10 +106,11 @@ def _write_if_missing(path: str, content: str) -> bool:
 
     Returns True if created, False if skipped.
     """
-    if os.path.exists(path):
+    try:
+        with open(path, "x", encoding="utf-8") as f:
+            f.write(content)
+    except FileExistsError:
         return False
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(content)
     return True
 
 
@@ -118,6 +120,15 @@ def init_project(target: str | None = None, *, timezone: str | None = None,
                  prompt: bool = False) -> None:
     root = target or _default_root()
     root = os.path.abspath(root)
+
+    # Reject project links before writing scaffold files.
+    for relative in (
+        "", "reports", "data-sources", "data-sources/uploads", "config.yaml",
+        "AGENTS.md", "CLAUDE.md", ".claude", ".claude/settings.json",
+    ):
+        path = os.path.join(root, relative) if relative else root
+        if os.path.islink(path):
+            raise ReportingSetupError(f"Refusing to initialize through a symbolic link: {path}")
 
     # Gather and validate everything before creating any files. Direct Python
     # calls retain their historical non-interactive behavior.
@@ -171,6 +182,9 @@ def init_project(target: str | None = None, *, timezone: str | None = None,
     if summary:
         print("\n" + "\n".join(summary))
 
+    status = "created" if _write_if_missing(os.path.join(root, FILENAME), INITIAL_MANIFEST) else "exists"
+    print(f"  {status:<8} {FILENAME}")
+
     print("\nDone. Next steps:")
     print("  1. Read context/README.md and analysis/README.md")
     print("  2. Connect a source: python -m trellum datasource add --help")
@@ -183,7 +197,7 @@ def init_project(target: str | None = None, *, timezone: str | None = None,
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Initialize project-level files for the BI report framework",
+        description="Initialize project-level files for Trellum",
     )
     parser.add_argument(
         "target",

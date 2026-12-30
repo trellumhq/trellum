@@ -30,6 +30,7 @@ def owned(identifier, ctx):
 def prepare(identifier, *, candidate, operation_id, **ctx):
     source_review._lock_scope()
     imported, _ = native_source.resolve(identifier, **ctx)
+    work.require_repository(ctx['studio'])
     operation_id = uuid.UUID(str(operation_id))
     old = Preparation.objects.filter(pk=operation_id).first()
     if old:

@@ -37,6 +37,54 @@ def reply_failure(code, provider_kind):
     return f"{cause} {UNCONFIRMED}" if cause else UNCONFIRMED
 
 
+def interrupted_query_id(session, *, actor, studio, in_flight):
+    """Identify the completed SQL evidence to open after a cut-off explanation."""
+    state = session.state
+    if (session.purpose != "workspace" or in_flight
+            or state.get("_source_continuation_error") != reply_failure("cut_off", None)
+            or any(state.get(key) for key in ("_source_pending", "_source_continuing", "_continuation_error",
+                                              "_private_run_pending", "_private_run_continuing"))):
+        return None
+    transcript = session.transcript
+    start = state.get("_turn_start")
+    if type(start) is not int or not max(0, len(transcript) - 200) <= start < len(transcript) - 1:
+        return None
+    turn = transcript[start:]
+    if turn[0].get("role") != "user" or turn[0].get("_internal"):
+        return None
+    entry = turn[-1]
+    if entry.get("_internal"):
+        return None
+    from . import answer_review, context_refs, source_presentation, source_tools
+    ref = source_presentation.complete_reference(entry)
+    if not ref or len(entry["provenance"]["columns"]) > 50:  # Existing chat evidence display limit.
+        return None
+    query_id = ref["context"]["query_id"]
+    for previous in turn[1:-1]:
+        if previous.get("role") == "user" and not previous.get("_internal"):
+            return None
+        if previous.get("role") == "tool" and (
+                previous.get("tool_use_id") == ref["tool_result_id"]
+                or (previous.get("provenance") or {}).get("query_id") == query_id):
+            return None
+
+    ctx = dict(actor=actor, studio=studio, session=session)
+    try:
+        context_refs.resolve(state.get("_turn_context_refs", []), **ctx)
+        job = source_queries._authorized_job(query_id, **ctx)
+        if job.kind != SourceQuery.QUERY or not job.finished_at or job.chat_resume_at is not None:
+            return None
+        payload = source_queries.public_result(job, observe=True, **ctx)
+    except (PermissionDenied, ValueError):
+        return None
+    if payload["state"] != SourceQuery.SUCCEEDED or payload["cancel_requested"]:
+        return None
+    evidence = source_tools.evidence(job, payload)
+    if evidence and answer_review.digest(evidence) == ref["evidence_hash"]:
+        return str(job.pk)
+    return None
+
+
 def arm(session, query_id, provider_identity):
     """Called under the same lock and transaction as the pause checkpoint."""
     pending = session.state.get("_source_pending") or {}

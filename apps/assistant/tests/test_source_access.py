@@ -13,14 +13,26 @@ from apps.studios.models import StudioMembership
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture
-def source_context(studio, org_admin, assistant_config, client):
+def _source_context(studio, org_admin, client):
     source = DataSource.objects.create(studio=studio, name="warehouse", type="postgres", config={"host": "synthetic.invalid"}, credentials={"user": "synthetic", "password": "test-only"})
     grant = SourceReadGrant.objects.create(studio=studio, datasource=source, enabled=True, relations=["analytics.sales"])
     grant.users.add(org_admin)
     client.defaults['HTTP_X_TRELLUM_CHAT_PURPOSE'] = 'workspace'
     session = AssistantSession.objects.create(org=studio.org, studio=studio, user=org_admin, purpose='workspace')
     return studio, org_admin, session, grant
+
+
+@pytest.fixture
+def source_context(studio, org_admin, assistant_config, client):
+    return _source_context(studio, org_admin, client)
+
+
+@pytest.fixture
+def ready_source_context(studio, org_admin, assistant_config, client):
+    from apps.assistant.tests.repository_fixtures import ready_repo
+
+    ready_repo(studio)
+    return _source_context(studio, org_admin, client)
 
 
 def resolve(ctx):

@@ -455,7 +455,7 @@ def test_publish_refuses_ancestor_of_quarantined_source_before_copy(studio, monk
     side_effect = Mock(side_effect=AssertionError('materialization reached'))
     for name in ('_copy_reports', '_copy_root_files', '_ship_declared_files'):
         monkeypatch.setattr(sync, name, side_effect)
-    pending = {'to': 'a' * 40, 'root_files': True,
+    pending = {'to': 'a' * 40, 'root_files': True, 'initialization_state': 'legacy',
                'reports': {'modified': ['queries']} if listing == 'incremental' else {}}
     if listing != 'incremental':
         pending[listing] = True

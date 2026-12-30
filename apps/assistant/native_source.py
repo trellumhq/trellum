@@ -88,6 +88,7 @@ def _audit(row, ctx, event):
 
 def admit(report_id, *, expected_receipt, operation_id, **kwargs):
     ctx = reviews._context(kwargs)
+    work.require_repository(ctx['studio'])
     identifier = uuid.UUID(str(operation_id))
     remote.recover()
     with quarantine.safety_lock(ctx['studio'].pk), transaction.atomic():
@@ -111,7 +112,7 @@ def admit(report_id, *, expected_receipt, operation_id, **kwargs):
         state = 'pending'
         try:
             remote.configuration(repo.repo_url, repo.branch)
-            if repo.auth_method not in ('none', 'https_token'):
+            if not remote.read_auth_supported(repo):
                 raise remote.Refused()
         except remote.Refused:
             state = 'needs_input'
@@ -161,6 +162,14 @@ def run_once(identifier, *, shutdown=None, **kwargs):
     ctx = reviews._context(kwargs)
     # Slots/session locks are shared with ordinary remote verification. Its
     # recovery cannot release a native reader while that reader owns this lock.
+    saved = _owned(identifier, ctx)
+    hosted_token = None
+    if (saved.state == 'pending' and saved.accepted_until > timezone.now()
+            and StudioRepo.objects.filter(studio=ctx['studio'], auth_method='hosted').exists()):
+        work.require_repository(ctx['studio'])
+        repo, _ = _current(saved, ctx)
+        if repo.auth_method == 'hosted' and remote.read_auth_supported(repo):
+            hosted_token = remote.hosted_read_token(repo)
     remote.recover()
     for slot in range(remote.CONCURRENCY):
         if not remote._slot_lock(slot, session=True):
@@ -171,10 +180,13 @@ def run_once(identifier, *, shutdown=None, **kwargs):
                 row = _owned(identifier, ctx)
                 if row.state != 'pending' or row.accepted_until <= timezone.now() or remote.Slot.objects.filter(pk=slot).exists():
                     continue
+                work.require_repository(ctx['studio'])
                 repo, bound = _current(row, ctx, locked=True)
                 remote.configuration(repo.repo_url, repo.branch)
                 token = repo.token if repo.auth_method == 'https_token' else ''
-                if repo.auth_method not in ('none', 'https_token') or repo.auth_method == 'https_token' and not token:
+                if repo.auth_method == 'hosted':
+                    token = hosted_token
+                if not remote.read_auth_supported(repo) or repo.auth_method != 'none' and not token:
                     raise work.WorkError('Native source credentials are unavailable.')
                 attempt, deadline = uuid.uuid4(), timezone.now() + remote.LEASE
                 remote.Slot.objects.create(slot=slot, verification=row.pk, attempt=attempt, deadline=deadline)
@@ -196,6 +208,7 @@ def run_once(identifier, *, shutdown=None, **kwargs):
                 row = _owned(identifier, ctx)
                 if row.state == 'running' and row.attempt == attempt:
                     try:
+                        work.require_repository(ctx['studio'])
                         _, bound = _current(row, ctx, locked=True)
                         if row.lease_until <= timezone.now():
                             raise work.WorkError('Source import timed out before completion.')

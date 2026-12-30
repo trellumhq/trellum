@@ -38,6 +38,7 @@ def stable_repository(repo):
 
 
 def _input(source, revision, paths, slug, ctx):
+    work.require_repository(ctx['studio'])
     current = work._work(source, ctx['studio'], ctx['actor'], ctx['session'])
     rev = work._revision(revision, current)
     from .table_reports import private_only
@@ -81,6 +82,28 @@ def _row(identifier, ctx):
         raise PermissionDenied(work.DENIED) from None
 
 
+def read_auth_supported(repo):
+    from apps.studios.provider_credentials import hosted_read_enabled
+
+    return repo.auth_method in ('none', 'https_token') or hosted_read_enabled(repo)
+
+
+@sensitive_variables()
+def hosted_read_token(repo):
+    from apps.studios import provider_credentials
+    from apps.studios.provider_api import ProviderError
+
+    if repo.auth_method != 'hosted':
+        return None
+    if connection.in_atomic_block:
+        raise work.WorkError('Hosted repository authorization must be resolved outside a transaction.')
+    configuration(repo.repo_url, repo.branch)
+    try:
+        return provider_credentials.clone_credentials(repo)[1]
+    except ProviderError:
+        return None
+
+
 @transaction.atomic
 def admit(source, revision, *, selected_paths, slug, idempotency_key, **kwargs):
     reviews._lock_scope()
@@ -103,7 +126,7 @@ def admit(source, revision, *, selected_paths, slug, idempotency_key, **kwargs):
     state = 'pending'
     try:
         configuration(repo.repo_url, repo.branch)
-        if repo.auth_method not in ('none', 'https_token'):
+        if not read_auth_supported(repo):
             raise Refused('unsupported')
     except Refused:
         state = 'unsupported'
@@ -179,7 +202,7 @@ def recover():
 
 @transaction.atomic
 @sensitive_variables()
-def _claim(identifier, slot, ctx):
+def _claim(identifier, slot, ctx, hosted_token=None):
     reviews._lock_scope()
     row = _row(identifier, ctx)
     if row.state != 'pending' or row.accepted_until <= timezone.now() or Slot.objects.filter(pk=slot).exists():
@@ -187,10 +210,12 @@ def _claim(identifier, slot, ctx):
     try:
         repo, request = _current(row, ctx)
         configuration(repo.repo_url, repo.branch)
-        if repo.auth_method not in ('none', 'https_token'):
+        if not read_auth_supported(repo):
             raise Refused()
         token = repo.token if repo.auth_method == 'https_token' else ''
-        if repo.auth_method == 'https_token' and not token:
+        if repo.auth_method == 'hosted':
+            token = hosted_token
+        if repo.auth_method != 'none' and not token:
             raise Refused()
     except (PermissionDenied, work.WorkError, Refused):
         Verification.objects.filter(pk=row.pk, state='pending').update(state='stale')
@@ -275,12 +300,22 @@ def run_once(identifier, *, shutdown=None, **kwargs):
     if connection.in_atomic_block:
         raise work.WorkError('Remote IO cannot run inside a database transaction.')
     ctx = reviews._context(kwargs)
+    saved = _row(identifier, ctx)
+    hosted_token = None
+    if (saved.state == 'pending' and saved.accepted_until > timezone.now()
+            and StudioRepo.objects.filter(studio=ctx['studio'], auth_method='hosted').exists()):
+        try:
+            repo, _ = _current(saved, ctx)
+            if repo.auth_method == 'hosted' and read_auth_supported(repo):
+                hosted_token = hosted_read_token(repo)
+        except (work.WorkError, Refused, PermissionDenied):
+            pass  # The transactional claim records stale authority.
     recover()
     for slot in range(CONCURRENCY):
         if not _slot_lock(slot, session=True):
             continue
         try:
-            claimed = _claim(identifier, slot, ctx)
+            claimed = _claim(identifier, slot, ctx, hosted_token)
             if claimed is None:
                 continue
             row, request = claimed

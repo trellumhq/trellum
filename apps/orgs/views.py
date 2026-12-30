@@ -148,10 +148,15 @@ def _getting_started(org):
 
     from apps.datasources.models import DataSource
     from apps.studios.models import StudioRepo
+    from apps.studios.repository_readiness import INITIALIZED
 
     first_studio = org.studios.order_by("pk").first()
-    has_repo = StudioRepo.objects.filter(
-        studio__org=org, repo_url__gt=""
+    connections = StudioRepo.objects.filter(studio__org=org, repo_url__gt="")
+    has_repo = connections.exists()
+    ready_repo = connections.filter(
+        initialization_state__in=INITIALIZED, verified_sha__gt="",
+        verified_sha=models.F("last_synced_sha"),
+        verified_generation=models.F("configuration_generation"),
     ).exists()
     has_source = DataSource.objects.filter(
         models.Q(org=org) | models.Q(studio__org=org)
@@ -178,7 +183,7 @@ def _getting_started(org):
     # at the first studio that still has one waiting.
     sources_item = {
         "label": "Add a data source",
-        "help": "Credentials are encrypted and injected only into that studio's builds.",
+        "help": "Portal credentials stay encrypted on the server. Local builds need separate access.",
         "href": sources_url,
         "done": has_source,
     }
@@ -192,7 +197,7 @@ def _getting_started(org):
                 f"{n} data source{'s' if n != 1 else ''} need{'s' if n == 1 else ''} credentials"
                 if n else "Configure data sources"
             ),
-            "help": "Sources are declared in the repository; the portal holds their credentials.",
+            "help": "The repository declares sources. Portal credentials do not carry over to local builds.",
             "href": (
                 reverse("studio-datasources", args=[org.slug, summary.first_waiting_studio_slug])
                 if n else sources_url
@@ -208,10 +213,10 @@ def _getting_started(org):
             "done": first_studio is not None,
         },
         {
-            "label": "Point it at a reports repository",
-            "help": "Reports come from a git repo; pushes sync and rebuild them.",
+            "label": "Set up a reports repository",
+            "help": "Connect an existing Git repository and verify the Trellum project in it.",
             "href": repo_url,
-            "done": has_repo,
+            "done": ready_repo,
         },
         sources_item,
         {

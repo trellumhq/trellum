@@ -232,8 +232,13 @@ def describe(studio, name: str, args: dict, *, actor=None) -> dict | str:
             "required_role": roles.DEVELOPER,
         }
     if name == "publish_repo_changes":
-        if _repo(studio) is None:
+        from apps.studios.repository_readiness import repo_is_ready
+
+        repo = _repo(studio)
+        if repo is None:
             return "Error: this studio is not connected to a git repository."
+        if not repo_is_ready(repo):
+            return "Verify the Trellum project in Studio settings → Repository before publishing through Chat."
         to = str(args.get("to") or "").strip()[:64]
         rebuild = args.get("rebuild")
         summary = "Publish the pending repository changes"
@@ -452,11 +457,15 @@ def execute(request, tool: str, args: dict, secrets: dict, *, receipt_protocol=F
         return f"A build of “{report.name or report.slug}” is already running."
     if tool == "publish_repo_changes":
         from apps.reports.views import request_publish
+        from apps.studios.repository_readiness import repo_is_ready
 
         repo = _repo(studio)
         if repo is None:
             raise ActionFailed("This studio is not connected to a git repository.")
-        request_publish(request, repo, rebuild=args.get("rebuild"), to=args.get("to"), **meta)
+        if not repo_is_ready(repo):
+            raise ActionFailed("Verify the Trellum project in Studio settings → Repository before publishing through Chat.")
+        if not request_publish(request, repo, rebuild=args.get("rebuild"), to=args.get("to"), **meta):
+            raise ActionFailed("The repository connection changed. Review the current repository before publishing.")
         return "Publish scheduled -- the worker publishes within seconds."
     if tool in ("create_alert", "update_alert"):
         from django.db import transaction

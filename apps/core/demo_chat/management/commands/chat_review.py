@@ -44,7 +44,9 @@ class Command(BaseCommand):
             studio = Studio.objects.create(org=org, slug='demo', name='Synthetic Chat review')
             studio.ensure_dirs()
             StudioRepo.objects.create(studio=studio, repo_url='https://github.com/trellum-chat314-synthetic/never-publish.git',
-                branch='main', auth_method='https_token', token=MARKER)
+                branch='main', auth_method='https_token', token=MARKER,
+                last_synced_sha='a' * 40, verified_sha='a' * 40,
+                initialization_state='legacy', verified_generation=1)
             OrgAssistantConfig.objects.create(org=org, enabled=True, provider='openai', api_key=MARKER,
                 model='SIMULATION-fixed-sales-314', actions_enabled=True)
             admin = _persona_user('superuser')

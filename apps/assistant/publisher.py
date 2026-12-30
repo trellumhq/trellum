@@ -57,14 +57,38 @@ def _unlock(slot):
 
 @sensitive_variables()
 def _credential(repo):
+    """Check publishing authority without fetching hosted credentials."""
+    from apps.studios.provider_credentials import github_publishing_enabled
+
     configuration(repo.repo_url, repo.branch)
-    if repo.auth_method != 'https_token' or repo.path != 'reports':
-        raise work.WorkError('Publication requires the configured HTTPS token.')
-    token = repo.token
+    if repo.path != 'reports':
+        raise work.WorkError('Publishing requires a supported GitHub reports directory.')
+    if repo.auth_method == 'hosted':
+        if not github_publishing_enabled(repo):
+            raise work.WorkError('Publishing requires explicit GitHub App write access. Ask a studio administrator to reconnect with publishing allowed.')
+        return None
+    token = repo.token if repo.auth_method == 'https_token' else ''
     if (type(token) is not str or not token or len(token) > 4096
             or not all(33 <= ord(c) < 127 for c in token)):
-        raise work.WorkError('Publication requires the configured HTTPS token.')
+        raise work.WorkError('Publishing requires a configured GitHub HTTPS token or an explicitly authorized GitHub App connection.')
     return token
+
+
+@sensitive_variables()
+def _remote_token(repo, *, write=False):
+    from apps.studios import provider_credentials
+    from apps.studios.provider_api import ProviderError
+
+    token = _credential(repo)
+    if token is not None:
+        return token
+    _outer()
+    try:
+        if write:
+            return provider_credentials.github_publish_token(repo)
+        return provider_credentials.clone_credentials(repo)[1]
+    except ProviderError:
+        raise work.WorkError('GitHub App authorization could not be verified. Ask a studio administrator to check Repository settings.') from None
 
 
 def _current(identifier, ctx, renderer):
@@ -187,6 +211,9 @@ def _alive(identifier, worker, slot, ctx, *, private=True):
         return Attempt.objects.filter(pk=identifier, worker=worker, lease_until__gt=timezone.now()).exists()
     try:
         fresh = reviews._context(ctx)
+        from apps.studios.repository_readiness import repository_ready
+        if not repository_ready(fresh["studio"]):
+            return False
         from .publication_operations import current_for_engine
         current_for_engine(identifier, fresh)
     except PermissionDenied:
@@ -253,12 +280,13 @@ def prepare(identity, **kwargs):
     ctx = reviews._context(kwargs)
     renderer = output_evidence.renderer_identity()
     # Full native bytes/renderer inspection occurs outside DB transactions too.
-    _, initial, _, _ = _current(identifier, ctx, renderer)
+    _, initial, repo, _ = _current(identifier, ctx, renderer)
     from .native_activation import staging_envelope
     staged = staging_envelope(initial)
     old = Attempt.objects.filter(pk=identifier).first()
     if old:
         return old  # No replacement, renewal or disclosure after a spent attempt.
+    read_token = _remote_token(repo)
     for slot in range(CONCURRENCY):
         if not _slot_lock(slot, session=True):
             continue
@@ -268,7 +296,7 @@ def prepare(identity, **kwargs):
                 continue
             intent, result, repo, request, worker, deadline = reserved
             try:
-                proof = _call('observe', request, _credential(repo), deadline,
+                proof = _call('observe', request, read_token, deadline,
                               lambda: _alive(identifier, worker, slot, ctx), (slot, identifier, worker))
                 expected_tree, approved = _observation(proof, request, _git_files(initial, ctx))
                 plan = {k: proof[k] for k in ('repository_node', 'repository_number', 'ref_node', 'qualified_ref', 'expected_parent')}
@@ -312,7 +340,7 @@ def _permit(identifier, worker, slot, renderer, ctx, observed, staged):
     row.state, row.permitted_at = 'dispatching', timezone.now()
     row.save(update_fields=['state', 'permitted_at'])
     _audit(row, 'publication_dispatch_permitted')
-    return content, _credential(repo)
+    return content
 
 
 def _result(proof, row, *, reachable=False):
@@ -372,7 +400,8 @@ def run_once(identity, *, shutdown=None, **kwargs):
     if not Attempt.objects.filter(pk=identifier, state='prepared').exists():
         return None
     renderer = output_evidence.renderer_identity()
-    _current(identifier, ctx, renderer)
+    _, _, repo, _ = _current(identifier, ctx, renderer)
+    token = _remote_token(repo, write=True)
     for slot in range(CONCURRENCY):
         if not _slot_lock(slot, session=True):
             continue
@@ -384,12 +413,12 @@ def run_once(identity, *, shutdown=None, **kwargs):
             result = None
             try:
                 alive = lambda: (shutdown is None or not shutdown.is_set()) and _alive(identifier, worker, slot, ctx)
-                observed = _call('observe', request, _credential(repo), deadline, alive, (slot, identifier, worker))
+                observed = _call('observe', request, token, deadline, alive, (slot, identifier, worker))
                 # Re-read native output bytes outside the permit transaction.
                 _current(identifier, ctx, output_evidence.renderer_identity())
                 from .native_activation import staged_for_permit
                 staged = staged_for_permit(identifier)
-                content, token = _permit(identifier, worker, slot, renderer, ctx, observed, staged)
+                content = _permit(identifier, worker, slot, renderer, ctx, observed, staged)
                 result = _call('publish', content, token, deadline, alive, (slot, identifier, worker))
             except (Refused, OSError, PermissionDenied, work.WorkError, Intent.DoesNotExist, Plan.DoesNotExist,
                     PrivatePublicationOutput.DoesNotExist):
@@ -485,6 +514,7 @@ def reconcile(identity, **kwargs):
     request = {k: getattr(row, k) for k in ('repository_node', 'repository_number', 'ref_node',
                'qualified_ref', 'expected_parent', 'expected_tree', 'observed_commit')}
     request['marker'] = str(row.marker)
+    read_token = _remote_token(repo)
     for slot in range(CONCURRENCY):
         if not _slot_lock(slot, session=True):
             continue
@@ -505,7 +535,7 @@ def reconcile(identity, **kwargs):
                 Attempt.objects.filter(pk=identifier).update(worker=worker, lease_until=deadline)
                 reserved = True
             try:
-                proof = _call('reconcile', request, _credential(repo), deadline,
+                proof = _call('reconcile', request, read_token, deadline,
                     lambda: _alive(identifier, worker, slot, ctx, private=False), (slot, identifier, worker))
                 with transaction.atomic():
                     reviews._lock_scope()

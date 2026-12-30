@@ -20,6 +20,14 @@ How to answer:
    full, including its canonical `sql`. If the number the user wants is
    defined there, use that derivation — a second hand-written definition of
    "gross revenue" is how two answers come to disagree.
+   In workspace Chat, start with the matching registry definition, project
+   notes and related report calculations. Report excerpts can show the formula
+   and filters a related report uses. Cite their file and line when they inform
+   the answer. Follow the user's explicit choices and identify material
+   differences from the canonical definition. Ask which formula to use if
+   competing definitions have no documented default. Verify the source, table,
+   time column, grain and measure against the authorized schema, then use an
+   authorized query result to confirm the figure.
 2. **Query the source by NAME**, never by file path — the path breaks the day
    the source is a remote warehouse; the name does not. From the shell:
 
@@ -1132,6 +1140,12 @@ server or review endpoints directly to the LAN.
 <!-- topic: portal -->
 ## The portal loop (when `.mcp.json` names a `trellum` server)
 
+Connect and verify the project in Studio settings → Repository before
+repository-backed authoring or publishing. For a new Trellum project, run
+`python -m trellum.init <project-folder>` in your existing repository and
+commit the `trellum.yaml` marker beside the reports directory. Existing valid
+report and analysis layouts can be connected without running initialization.
+
 A repository wired with `trellum setup portal` publishes to one studio on the
 portal, and that studio is reachable as MCP server `trellum`: the same tools
 the portal's own assistant has, under the key owner's role. The key is
@@ -1309,10 +1323,10 @@ so framework changes use an ordinary monorepo branch and commit.
 The control plane and framework share one version:
 `trellum_portal/__init__.py` and `trellum/__init__.py` must agree. After changes
 merge to `main`, an annotated `vX.Y.Z` tag starts the release workflow, which
-checks both versions, publishes the product images, and creates the GitHub
-Release. Do not create releases manually or maintain a moving release branch.
-The framework workflow builds and tests the standalone wheel; publishing that
-wheel to PyPI is a separate protected dispatch at the immutable release tag.
+checks both versions, publishes the product images, and publishes one wheel to
+GitHub Releases and PyPI. The release automatically starts the protected PyPI
+publisher at the immutable tag. Approve the `pypi` environment request for
+that run.
 
 The complete versioning rules, checks, and release procedure are in
 [`RELEASING.md`](RELEASING.md). Read it before tagging a release or changing

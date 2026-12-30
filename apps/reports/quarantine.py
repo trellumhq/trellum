@@ -105,6 +105,28 @@ def check_repository_source(studio, source, report_root, *, held=None, recursive
                 raise PermissionDenied(DENIED)
 
 
+def held_report_sources(studio, slugs):
+    """Check both the materialized project path and its configured Git path in bulk."""
+    from apps.studios.models import StudioRepo
+
+    held = held_destinations(studio)
+    if not held:
+        return set()
+    repo_path = StudioRepo.objects.filter(studio_id=studio.pk).values_list('path', flat=True).first() or 'reports'
+    slugs = set(slugs)
+    blocked = slugs.intersection(held)
+    origins = [PurePosixPath(source) for source in held.values()]
+    for root in {PurePosixPath('reports'), PurePosixPath(repo_path)}:
+        for source in origins:
+            if root.is_relative_to(source):
+                return slugs
+            if source.is_relative_to(root):
+                directory = source.relative_to(root).parts[0]
+                if directory in slugs:
+                    blocked.add(directory)
+    return blocked
+
+
 def deny(studio, *slugs):
     from .models import SourceQuarantine
     # Both directory identity and YAML/registry/run alias are independent gates.

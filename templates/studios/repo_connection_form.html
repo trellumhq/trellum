@@ -1,0 +1,44 @@
+{% load docs %}
+  <form method="post" id="repoConnectionForm" class="ui-form-section" data-settings-form data-settings-save>
+    {% csrf_token %}
+    <input type="hidden" name="configuration_generation" value="{{ repo.configuration_generation }}">
+    {{ form.non_field_errors }}
+    {% if repo.repo_url %}<p class="ui-help">To change the URL, branch, or reports directory, disconnect this repository first.</p>{% endif %}
+    {% if not repo.repo_url %}
+    <div class="ui-field"><label for="{{ form.repo_url.id_for_label }}">HTTPS clone URL</label>{{ form.repo_url }}{{ form.repo_url.errors }}</div>
+    <div class="ui-form-row">
+      <div class="ui-field"><label for="{{ form.auth_method.id_for_label }}">Authentication</label>{{ form.auth_method }}{{ form.auth_method.errors }}</div>
+      <div class="ui-field" data-repo-token{% if form.auth_method.value != "https_token" %} hidden{% endif %}><label for="{{ form.token.id_for_label }}">Access token</label>{{ form.token }}{{ form.token.errors }}<span class="ui-help">For a private repository, use a repository-scoped read token.</span></div>
+    </div>
+    <details class="repo-setup-details" data-preserve-key="repo-connection-options"{% if form.errors %} open{% endif %}>
+      <summary>Connection options</summary>
+    {% endif %}
+    <div class="ui-form-row">
+      {% if repo.repo_url %}<div class="ui-field ui-field-wide"><label for="{{ form.repo_url.id_for_label }}">Repository URL (https)</label>{{ form.repo_url }}{{ form.repo_url.errors }}</div>{% endif %}
+      <div class="ui-field"><label for="{{ form.branch.id_for_label }}">Branch</label>{{ form.branch }}{{ form.branch.errors }}</div>
+      <div class="ui-field"><label for="{{ form.path.id_for_label }}">Reports directory in the repo</label>{{ form.path }}{{ form.path.errors }}
+        <span class="ui-help">Use <code>reports</code> for a project at the repository root or <code>analytics/reports</code> for a project in <code>analytics/</code>.</span></div>
+      {% if repo.repo_url %}
+      <div class="ui-field"><label for="{{ form.auth_method.id_for_label }}">Authentication</label>{{ form.auth_method }}{{ form.auth_method.errors }}</div>
+      <div class="ui-field"><label for="{{ form.token.id_for_label }}">Access token</label>{{ form.token }}<span class="helptext">{{ form.token.help_text }}</span></div>
+      {% endif %}
+    </div>
+
+    <h3>Sync behavior</h3>
+    <div class="ui-form-row">
+      <div class="ui-field"><label for="{{ form.sync_interval_minutes.id_for_label }}">Poll interval (minutes, 0 = manual/webhook only)</label>{{ form.sync_interval_minutes }}{{ form.sync_interval_minutes.errors }}</div>
+      <div class="ui-field"><label class="ui-check-row">{{ form.auto_run_changed }} Rebuild reports changed by a push</label>{{ form.auto_run_changed.errors }}</div>
+    </div>
+    {# The mode is set by the Publishing control above; the form still carries it. #}
+    {{ form.publish_mode.as_hidden }}
+
+    <h3>Webhook</h3>
+    <div class="ui-field"><label for="{{ form.webhook_secret.id_for_label }}">Webhook secret</label>{{ form.webhook_secret }}<span class="helptext">{{ form.webhook_secret.help_text }}</span></div>
+
+    {% if not repo.repo_url %}
+      {% include "studios/repo_initialization.html" %}
+      {% if not repository_providers %}<p><a href="{% docs_url 'portal/repository-providers' %}">Hosted provider configuration</a></p>{% endif %}
+    </details>
+    {% endif %}
+    <button class="ui-btn primary" type="submit">{% if repo.repo_url %}Save connection settings{% else %}Connect repository{% endif %}</button>
+  </form>

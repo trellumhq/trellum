@@ -7,6 +7,7 @@ from unittest.mock import patch
 import pytest
 from playwright.sync_api import expect
 
+from apps.assistant.tests.repository_fixtures import ready_repo
 from apps.assistant import remote_verify_process, source_review, work
 from apps.assistant.models import (
     RemoteVerification,
@@ -19,7 +20,7 @@ from apps.assistant.tests.review_preparation_fixtures import (
 from apps.assistant.tests.test_source_review import FILES
 from apps.assistant.tests.test_workspace_browser import open_publication_review, ensure_work_overview, workspace_browser  # noqa: F401
 from apps.core.models import AuditLog
-from apps.studios.models import StudioMembership, StudioRepo
+from apps.studios.models import StudioMembership
 
 
 def seed_legacy_history(source, revision, ctx):
@@ -48,7 +49,7 @@ def test_exact_files_consent_recovery_stale_and_chat_preserved(workspace_browser
     page, base, old, turns, errors = workspace_browser
     StudioMembership.objects.filter(user=old.user, studio=old.studio).update(role='developer')
     assistant_config.actions_enabled = True; assistant_config.save()
-    StudioRepo.objects.create(studio=old.studio, repo_url='https://github.com/owner/repository', auth_method='none')
+    ready_repo(studio=old.studio, repo_url='https://github.com/owner/repository', auth_method='none')
     ctx = dict(studio=old.studio, actor=old.user, session=old)
     files = [FILES[0], FILES[1] | {'content': '# Synthetic exact source\n# </pre><img src=x onerror="window.pwned=true">\n'} ,
              {'path': 'reports/fresh/extra_helper.py', 'content': '# <script>window.pwned=true</script> stays plain text\n'}]
@@ -152,7 +153,7 @@ def test_pending_repository_check_keeps_files_private_until_summary_delivery(
     page, base, session, turns, errors = workspace_browser
     StudioMembership.objects.filter(user=session.user, studio=session.studio).update(role='developer')
     assistant_config.actions_enabled = True; assistant_config.save()
-    StudioRepo.objects.create(studio=session.studio, repo_url='https://github.com/owner/repository', auth_method='none')
+    ready_repo(studio=session.studio, repo_url='https://github.com/owner/repository', auth_method='none')
     work.create_work(files=FILES, studio=session.studio, actor=session.user, session=session)
     page.goto(base + f'/chat?conversation={session.pk}')
     ensure_work_overview(page)
@@ -206,7 +207,7 @@ def test_review_visibility_pause_and_late_file_cannot_cross_chat(workspace_brows
     page, base, old, turns, errors = workspace_browser
     StudioMembership.objects.filter(user=old.user, studio=old.studio).update(role='developer')
     assistant_config.actions_enabled = True; assistant_config.save()
-    StudioRepo.objects.create(studio=old.studio, repo_url='https://github.com/owner/repository', auth_method='none')
+    ready_repo(studio=old.studio, repo_url='https://github.com/owner/repository', auth_method='none')
     ctx = dict(studio=old.studio, actor=old.user, session=old)
     w, r = work.create_work(files=FILES, **ctx)
     source_review.create_review(w, r, selected_paths=[f['path'] for f in FILES],
@@ -243,7 +244,7 @@ def test_lost_creation_and_cancel_responses_reconcile_without_replaying(workspac
     page, base, old, turns, errors = workspace_browser
     StudioMembership.objects.filter(user=old.user, studio=old.studio).update(role='developer')
     assistant_config.actions_enabled = True; assistant_config.save()
-    StudioRepo.objects.create(studio=old.studio, repo_url='https://github.com/owner/repository', auth_method='none')
+    ready_repo(studio=old.studio, repo_url='https://github.com/owner/repository', auth_method='none')
     ctx = dict(studio=old.studio, actor=old.user, session=old)
     w, r = work.create_work(files=FILES, **ctx)
     seed_legacy_history(w, r, ctx)
@@ -282,7 +283,7 @@ def test_renewal_recovery_waits_for_matching_new_review(workspace_browser, assis
     page, base, old, turns, errors = workspace_browser
     StudioMembership.objects.filter(user=old.user, studio=old.studio).update(role='developer')
     assistant_config.actions_enabled = True; assistant_config.save()
-    StudioRepo.objects.create(studio=old.studio, repo_url='https://github.com/owner/repository', auth_method='none')
+    ready_repo(studio=old.studio, repo_url='https://github.com/owner/repository', auth_method='none')
     ctx = dict(studio=old.studio, actor=old.user, session=old)
     w, r = work.create_work(files=FILES, **ctx)
     def private_review():
@@ -326,7 +327,7 @@ def test_expired_file_views_can_be_reread_without_reopening(workspace_browser, a
     page, base, old, turns, errors = workspace_browser
     StudioMembership.objects.filter(user=old.user, studio=old.studio).update(role='developer')
     assistant_config.actions_enabled = True; assistant_config.save()
-    StudioRepo.objects.create(studio=old.studio, repo_url='https://github.com/owner/repository', auth_method='none')
+    ready_repo(studio=old.studio, repo_url='https://github.com/owner/repository', auth_method='none')
     ctx = dict(studio=old.studio, actor=old.user, session=old)
     w, r = work.create_work(files=FILES, **ctx)
     seed_legacy_history(w, r, ctx)
@@ -383,7 +384,7 @@ def test_status_timeout_recovers_without_reopening(workspace_browser, assistant_
     page, base, old, turns, errors = workspace_browser
     StudioMembership.objects.filter(user=old.user, studio=old.studio).update(role='developer')
     assistant_config.actions_enabled = True; assistant_config.save()
-    StudioRepo.objects.create(studio=old.studio, repo_url='https://github.com/owner/repository', auth_method='none')
+    ready_repo(studio=old.studio, repo_url='https://github.com/owner/repository', auth_method='none')
     ctx = dict(studio=old.studio, actor=old.user, session=old)
     w, r = work.create_work(files=FILES, **ctx)
     source_review.create_review(w, r, selected_paths=[f['path'] for f in FILES],

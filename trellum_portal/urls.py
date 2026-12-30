@@ -32,7 +32,7 @@ from apps.reports import jump as report_jump
 from apps.reports import views as report_views
 from apps.reports.overviews import annotations, experiments
 from apps.reports.vendor import vendor_asset
-from apps.studios import views as studio_views
+from apps.studios import provider_views, views as studio_views
 
 handler403 = "apps.core.permissions.permission_denied"
 
@@ -584,6 +584,16 @@ urlpatterns = [
         "s/<slug:org_slug>/<slug:studio_slug>/settings/repo",
         studio_views.repo_settings,
         name="studio-repo",
+    ),
+    path(
+        "s/<slug:org_slug>/<slug:studio_slug>/settings/repo/provider",
+        provider_views.repository_provider,
+        name="studio-repository-provider",
+    ),
+    path(
+        "repository-provider/callback",
+        provider_views.repository_provider_callback,
+        name="repository-provider-callback",
     ),
     path(
         "s/<slug:org_slug>/<slug:studio_slug>/settings/datasources/new",

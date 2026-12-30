@@ -730,6 +730,7 @@ def git_status_payload(studio) -> dict:
     """One studio's git-sync state, as ``api/system/git/status`` answers it
     and the assistant's ``check_repo_changes`` reads it."""
     from apps.studios.models import RepoPublish
+    from apps.studios.repository_readiness import repo_is_ready
     from apps.runner.studio_files import check_studio_files
 
     repo = getattr(studio, "repo", None)
@@ -739,8 +740,11 @@ def git_status_payload(studio) -> dict:
         RepoPublish.objects.filter(studio=studio, status="ok")
         .values_list("published_at", flat=True).first()
     )
+    files = check_studio_files(repo)
     return {
         "configured": True,
+        "repository_ready": repo_is_ready(repo) and files["ready"],
+        "initialization_state": repo.initialization_state,
         "repo": repo.repo_url,
         "branch": repo.branch,
         "interval_minutes": repo.sync_interval_minutes,
@@ -757,7 +761,7 @@ def git_status_payload(studio) -> dict:
         ),
         "pending": repo.pending_changes or None,
         "publishing": repo.publish_requested,
-        "files": check_studio_files(repo),
+        "files": files,
     }
 
 
@@ -780,9 +784,10 @@ def api_git_check(request, org_slug, studio_slug):  # noqa: ARG001
     repo = _configured_repo(request)
     if repo is None:
         return JsonResponse({"ok": False, "error": "Git sync not configured"}, status=400)
-    repo.sync_requested = True
-    repo.sync_reason = "manual"
-    repo.save(update_fields=["sync_requested", "sync_reason"])
+    if not type(repo).objects.filter(pk=repo.pk, configuration_generation=repo.configuration_generation).update(
+        sync_requested=True, sync_reason="manual",
+    ):
+        return JsonResponse({"ok": False, "error": "The repository connection changed"}, status=409)
     audit(request, "git.check", target=request.studio)
     return JsonResponse(
         {"ok": True, "scheduled": True, "message": "Sync scheduled — the worker pulls within seconds"},
@@ -811,27 +816,29 @@ def api_git_publish(request, org_slug, studio_slug):  # noqa: ARG001
             return JsonResponse({"ok": False, "error": "Body must be JSON"}, status=400)
     if not isinstance(body, dict):
         body = {}
-    request_publish(request, repo, rebuild=body.get("rebuild"), to=body.get("to"))
+    if not request_publish(request, repo, rebuild=body.get("rebuild"), to=body.get("to")):
+        return JsonResponse({"ok": False, "error": "The repository connection changed"}, status=409)
     return JsonResponse({"ok": True, "scheduled": True}, status=202)
 
 
-def request_publish(request, repo, *, rebuild=None, to=None, **audit_meta) -> None:
+def request_publish(request, repo, *, rebuild=None, to=None, **audit_meta) -> bool:
     """Flag ``repo`` for the worker's next tick to publish what is pending.
     ``rebuild`` (when not None) overrides auto_run_changed for this publish;
     ``to`` pins the reviewed remote head. Shared by the publish endpoint and
     the assistant's approved proposal."""
-    repo.publish_requested = True
-    repo.publish_requested_by = request.user
-    repo.sync_requested = True
-    repo.sync_reason = "manual"
+    fields = {
+        "publish_requested": True,
+        "publish_requested_by": request.user,
+        "sync_requested": True,
+        "sync_reason": "manual",
+        "publish_requested_to": str(to or "")[:64],
+    }
     if rebuild is not None:
-        repo.publish_rebuild_override = bool(rebuild)
-    repo.publish_requested_to = str(to or "")[:64]
-    repo.save(update_fields=[
-        "publish_requested", "publish_requested_by", "publish_requested_to",
-        "publish_rebuild_override", "sync_requested", "sync_reason",
-    ])
+        fields["publish_rebuild_override"] = bool(rebuild)
+    if not type(repo).objects.filter(pk=repo.pk, configuration_generation=repo.configuration_generation).update(**fields):
+        return False
     audit(request, "git.publish", target=request.studio, to=repo.remote_sha, **audit_meta)
+    return True
 
 
 @require_studio_role(roles.DEVELOPER)
@@ -901,9 +908,10 @@ def api_git_webhook(request, org_slug, studio_slug):
     if not hmac_mod.compare_digest(signature, expected):
         return JsonResponse({"error": "bad signature"}, status=403)
 
-    repo.sync_requested = True
-    repo.sync_reason = "webhook"
-    repo.save(update_fields=["sync_requested", "sync_reason"])
+    if not type(repo).objects.filter(pk=repo.pk, configuration_generation=repo.configuration_generation).update(
+        sync_requested=True, sync_reason="webhook",
+    ):
+        return JsonResponse({"ok": False, "error": "The repository connection changed"}, status=409)
     return JsonResponse({"ok": True})
 
 

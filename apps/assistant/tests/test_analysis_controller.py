@@ -23,7 +23,7 @@ from apps.assistant.analysis_models import AnalysisCandidate as Candidate, Analy
 from apps.assistant.analysis_receipts import ReceiptWriter, decode
 from apps.assistant.models import AgentRun, AssistantSession, AgentExecutionReservation as Reservation
 from apps.assistant.tests.test_private_work import ctx, succeeded_query, expire_query_result  # noqa: F401
-from apps.assistant.tests.test_source_access import source_context  # noqa: F401
+from apps.assistant.tests.test_source_access import ready_source_context as source_context  # noqa: F401
 from apps.core.models import AuditLog
 from apps.core.retention import purge_assistant_sessions
 from apps.orgs import personal_data

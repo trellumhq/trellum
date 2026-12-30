@@ -1,0 +1,59 @@
+<div class="ui-form-rail repo-setup" data-repo-setup{% if form.errors or audience_form.errors %} data-repo-step="url"{% endif %}>
+  <section data-repo-panel="choice" aria-labelledby="repo-ready-heading"{% if form.errors or audience_form.errors %} hidden{% endif %}>
+    {% if repo.last_synced_sha %}
+    <h2 id="repo-ready-heading" tabindex="-1">Reconnect your repository</h2>
+    <p>Use the original repository, branch, and reports directory.</p>
+    <button class="ui-btn primary" type="button" data-repo-next="{% if repository_providers %}provider{% else %}url{% endif %}">Reconnect repository</button>
+    {% else %}
+    <h2 id="repo-ready-heading" tabindex="-1">Do you have a repository ready?</h2>
+    <div class="repo-setup-choices">
+      <button class="ui-btn repo-setup-choice" type="button" data-repo-next="{% if repository_providers %}provider{% else %}url{% endif %}">
+        <span class="repo-setup-icon" aria-hidden="true">
+          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19.5V5a2 2 0 0 1 2-2h12v18H7a2 2 0 0 1 0-4h12M9 10l2 2 4-4"/></svg>
+        </span>
+        <span class="repo-setup-answer"><strong>Yes</strong><span>Use an existing repository</span></span>
+        {% include "studios/repo_setup_arrow.html" %}
+      </button>
+      <button class="ui-btn repo-setup-choice" type="button" data-repo-next="create">
+        <span class="repo-setup-icon" aria-hidden="true">
+          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM12 10v6m-3-3h6"/></svg>
+        </span>
+        <span class="repo-setup-answer"><strong>No</strong><span>Create a repository</span></span>
+        {% include "studios/repo_setup_arrow.html" %}
+      </button>
+    </div>
+    {% endif %}
+  </section>
+  {% if repository_providers %}
+  <section data-repo-panel="provider" class="ui-form-section" hidden>
+    <button class="ui-btn ghost repo-setup-back" type="button" data-repo-back>← Back</button>
+    <h2 tabindex="-1">Connect a repository</h2>
+    {% include repo_provider_template with provider_choices=repository_providers %}
+    <button class="ui-btn ghost" type="button" data-repo-next="url">Use an HTTPS URL</button>
+  </section>
+  {% endif %}
+  {% if not repo.last_synced_sha %}
+  <section data-repo-panel="create" class="ui-form-section" hidden>
+    <button class="ui-btn ghost repo-setup-back" type="button" data-repo-back>← Back</button>
+    <h2 tabindex="-1">Create a private repository</h2>
+    {% if repository_creation_providers %}
+    {% include repo_provider_template with provider_choices=repository_creation_providers create=True %}
+    <details class="repo-setup-details"><summary>Create it on your Git host</summary>
+      {% include "studios/repo_create_links.html" %}
+    </details>
+    {% else %}
+    {% include "studios/repo_create_links.html" %}
+    {% endif %}
+    <button class="ui-btn primary" type="button" data-repo-next="url">Paste HTTPS URL</button>
+  </section>
+  {% endif %}
+  <section data-repo-panel="url" aria-labelledby="repository-connection"{% if not form.errors and not audience_form.errors %} hidden{% endif %}>
+    <button class="ui-btn ghost repo-setup-back" type="button" data-repo-back>← Back</button>
+    <h2 id="repository-connection" tabindex="-1">Connect by HTTPS</h2>
+    {% include "studios/repo_connection_form.html" %}
+    <details class="repo-setup-details" data-preserve-key="repo-studio-settings"{% if audience_form.errors %} open{% endif %}>
+      <summary>Studio settings</summary>
+      {% include "studios/repo_audiences.html" %}
+    </details>
+  </section>
+</div>
