@@ -1317,10 +1317,10 @@ so framework changes use an ordinary monorepo branch and commit.
 The control plane and framework share one version:
 `trellum_portal/__init__.py` and `trellum/__init__.py` must agree. After changes
 merge to `main`, an annotated `vX.Y.Z` tag starts the release workflow, which
-checks both versions, publishes the product images, and creates the GitHub
-Release. Do not create releases manually or maintain a moving release branch.
-The framework workflow builds and tests the standalone wheel; publishing that
-wheel to PyPI is a separate protected dispatch at the immutable release tag.
+checks both versions, publishes the product images, and publishes one wheel to
+GitHub Releases and PyPI. The release automatically starts the protected PyPI
+publisher at the immutable tag. Approve the `pypi` environment request for
+that run.
 
 The complete versioning rules, checks, and release procedure are in
 [`RELEASING.md`](RELEASING.md). Read it before tagging a release or changing
