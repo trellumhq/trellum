@@ -147,6 +147,11 @@ def test_ask_clarification_attaches_widget_with_numbers_dates_and_currencies(sou
 
     offered_names = {t["name"] for t in calls[0]["tools"]}
     assert "ask_clarification" in offered_names
+    schema = next(tool for tool in calls[0]["tools"] if tool["name"] == "ask_clarification")
+    assert schema["description"].startswith("Call before offering selectable options")
+    assert "choose_report=true" in schema["description"]
+    prompt = " ".join(calls[0]["system"][0]["text"].split())
+    assert "Call `ask_clarification` before offering selectable options" in prompt
     text = "".join(data["text"] for name, data in events if name == "text_delta")
     assert "Which revenue definition and period should I check?" in text
 

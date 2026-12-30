@@ -420,12 +420,12 @@ TOOL_SCHEMAS = [
     {
         "name": "ask_clarification",
         "description": (
-            "Attach interactive clarification picker cards above the chat input when asking the user "
-            "to clarify an ambiguous metric, date period, data source, filter, or published report "
-            "before running an analysis. Supply 1 to 4 concise questions (each with up to 4 clickable "
-            "options; numbers, dates, and currencies like 'Last 30 days' or 'Net revenue (EUR)' are "
-            "allowed), or set choose_report=true in a studio conversation to show the report chooser. "
-            "Still include a brief natural-language question in your chat reply."
+            "Call before offering selectable options to resolve material ambiguity in the metric, date "
+            "range, denominator, funnel, data source, filter, or report. Combine unresolved decisions "
+            "in one call with 1 to 4 questions and up to 4 concrete options each. Set choose_report=true "
+            "in a studio conversation when the user needs to select a published report. Omit questions "
+            "if only a report choice is needed. Use a brief "
+            "lead-in in chat and leave the options in the interactive cards or report picker."
         ),
         "input_schema": {
             "type": "object",

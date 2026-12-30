@@ -342,11 +342,12 @@ column and the result includes that date. If the query displays a DATE as
 text, it must still match the requested date in `YYYY-MM-DD` format.
 If rounding would hide the original amount, Chat can request the unrounded
 measure or sum before answering.
-If you ask Chat to clarify the measure and period first, it can ask for both
-before reading the warehouse. When a question is ambiguous (such as metric
-definition, reporting period, data source, or which report to use), Chat can
-also display clickable choice cards or a report picker above the message box so
-you can select options directly or type a custom reply. When you select an
+Chat asks about material ambiguities before calculating. It can group a missing
+metric definition and date range in one set of choices. For conversion, the
+choices may also cover the funnel, starting population, or outcome. Chat uses
+the report picker when you need to choose a published report. Choose an option
+above the message box or type your own reply. If your request or earlier
+answers resolve the choices, Chat can answer directly. When you select an
 offered option in workspace Chat, such as a date, Chat checks the current
 repository definitions and permitted report calculations for the question
 you were clarifying. An explicit metric choice takes precedence, and a request

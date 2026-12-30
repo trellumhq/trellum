@@ -37,10 +37,11 @@ rows.
 
 ## Interactive clarification widgets (`ask_clarification`)
 
-Portal chat sessions also expose an optional `ask_clarification` tool (not
+Portal chat sessions expose an `ask_clarification` tool (not
 exposed over MCP) that attaches interactive clarification choice cards and, in
 studio-wide conversations, an optional `"Choose a report"` picker above the chat
-composer without blocking plain Markdown replies:
+composer. The prompt directs the model to call it before offering selectable
+options. Plain Markdown replies remain supported:
 - Accepts 1–4 short questions (up to 4 clickable options each) within an 8 KiB
   structural payload cap, allowing natural business labels with numbers, dates,
   percentages, and currencies (such as `"Last 30 days"` or `"Gross revenue (EUR)"`).

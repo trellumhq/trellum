@@ -238,6 +238,16 @@ def test_dispatch_and_durable_resume(
     executor.execute_query.assert_not_called()
 
 
+@pytest.mark.parametrize("source_first", [False, True])
+def test_clarification_prompt_is_shared_by_chat_paths(source_context, source_first):
+    box = toolbox(source_context)
+    box.workspace_source_first = source_first
+    header = " ".join(build_system_prompt(box, now=CLOCK)[0]["text"].split())
+    assert header.count("Call `ask_clarification` before offering selectable options") == 1
+    assert "End the turn and wait for the user's reply before querying" in header
+    assert "without any questions" in header
+
+
 def test_ambiguous_workspace_kpi_can_return_clarification(
     project, source_context, executor, login, install_workspace_adapter,
 ):
@@ -257,7 +267,11 @@ def test_ambiguous_workspace_kpi_can_return_clarification(
         metrics = evidence(blocks)["metrics.yaml"]
         assert metrics["match"] == "candidates"
         assert {metric["id"] for metric in metrics["metrics"]} == {"net_revenue", "gross_revenue"}
-        assert "optional `ask_clarification`" in blocks[0]["text"]
+        prompt = " ".join(blocks[0]["text"].split())
+        assert "Call `ask_clarification` before offering selectable options" in prompt
+        assert "Combine the unresolved decisions in one call" in prompt
+        assert "If these are unclear, ask before querying a funnel" in prompt
+        assert "Never ask again for a decision already made" in prompt
         assert "ask_clarification" in {schema["name"] for schema in schemas}
         yield response(reply)
 
