@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.17.0] — 2026-12-31
+
 ### Added
 
 - Studio administrators can connect repositories using optional GitHub App, GitLab, or Bitbucket sign-in. Repository setup uses explicit creation and initialization proposals, recognizes versioned `trellum.yaml` and existing legacy projects, verifies the chosen branch and report directory, and preserves existing portal content when disconnecting.

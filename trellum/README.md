@@ -246,7 +246,8 @@ Use this when you are bootstrapping a **new** BI project or an empty repo that d
 python3 -m trellum.init
 ```
 
-This creates `events.yaml`, `.env.example`, `reports/`, and related scaffolding.
+This creates `trellum.yaml`, `events.yaml`, `data-sources/config.yaml`,
+`.env.example`, `reports/`, `context/`, `analysis/`, and agent guidance files.
 In a terminal it also asks for the project timezone, reporting-day start, and
 daily Metrics build time, stored in `config.yaml`. Commit those files to git
 so teammates receive them when they clone.
@@ -1748,7 +1749,9 @@ Create a new report from a template.
 
 ### `python -m trellum.init`
 
-Initialize project scaffolding (creates `reports/`, `events.yaml`, `.env.example`).
+Initialize project scaffolding (creates `trellum.yaml`, `reports/`,
+`data-sources/config.yaml`, `events.yaml`, `context/`, `analysis/`, `.env.example`,
+and agent guidance).
 
 | Argument | Description |
 |---|---|

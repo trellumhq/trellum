@@ -391,7 +391,7 @@
     [
       'Portal Chat',
       'Which region had the most late deliveries in September? Show the counts by channel and include the query so I can check the calculation.',
-      'Try this with an authorized fulfilment source. With authoring access you can turn eligible results into a private draft.',
+      'Try this with an authorized fulfilment source. With authoring access and a connected repository, you can turn eligible results into a private draft.',
       'Configure Chat',
       'portal/ai-assistant/',
     ],

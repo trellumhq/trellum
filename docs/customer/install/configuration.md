@@ -435,6 +435,31 @@ See [Logs & monitoring](/docs/latest/operations/logs-and-monitoring/).
 | `SESSION_COOKIE_SECURE` | follows `PORTAL_BASE_URL` | Override when TLS terminates in front in a way the URL does not describe |
 | `CSP_REPORT_ONLY` | `true` | The policy covers the management surface; built report pages are tenant-authored and exempt |
 
+## Hosted repository sign-in (optional)
+
+By default, studios connect repositories with HTTPS and an access token. To
+offer **Continue with GitHub**, **Continue with GitLab**, or **Continue with
+Bitbucket** on Studio settings → **Repository**, set the provider callback
+origin and the credentials for each provider you enable. See
+[Hosted repository sign-in](/docs/latest/portal/repository-providers/) for app
+registration, callback URLs, scopes, and read/write permissions.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `TRELLUM_REPO_PROVIDER_ORIGIN` | empty | Public `https://` origin used for provider OAuth/App callbacks (required before any hosted provider button is shown) |
+| `TRELLUM_REPO_GITHUB_CLIENT_ID` | empty | GitHub App OAuth client ID |
+| `TRELLUM_REPO_GITHUB_CLIENT_SECRET` | empty | GitHub App OAuth client secret |
+| `TRELLUM_REPO_GITHUB_APP_ID` | empty | GitHub App numeric ID |
+| `TRELLUM_REPO_GITHUB_APP_SLUG` | empty | GitHub App URL slug |
+| `TRELLUM_REPO_GITHUB_PRIVATE_KEY` | empty | GitHub App PEM private key (use `\n` escapes or a multi-line secret) |
+| `TRELLUM_REPO_GITHUB_WRITE` | `false` | Set `true` to permit repository creation, initialization proposals, and Chat publication via GitHub App |
+| `TRELLUM_REPO_GITLAB_CLIENT_ID` | empty | GitLab OAuth application ID |
+| `TRELLUM_REPO_GITLAB_CLIENT_SECRET` | empty | GitLab OAuth application secret |
+| `TRELLUM_REPO_GITLAB_WRITE` | `false` | Set `true` to permit repository creation and initialization proposals via GitLab |
+| `TRELLUM_REPO_BITBUCKET_CLIENT_ID` | empty | Bitbucket OAuth consumer key |
+| `TRELLUM_REPO_BITBUCKET_CLIENT_SECRET` | empty | Bitbucket OAuth consumer secret |
+| `TRELLUM_REPO_BITBUCKET_WRITE` | `false` | Set `true` to permit repository creation and initialization proposals via Bitbucket |
+
 ## Settings that live in the UI instead
 
 Instance name, the public URL used for outbound links, SMTP, and API email

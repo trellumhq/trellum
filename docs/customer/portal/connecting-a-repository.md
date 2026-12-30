@@ -29,11 +29,13 @@ If the selected directory uses a different final name, include that name in a
 `reports_path` field. The project is still valid when no reports are committed yet.
 
 Use **Preview initialization or repair** to see the marker and the local
-initialization command. Running `python -m trellum.init` in a local clone
-adds missing project files, including the marker. Commit the changes you want
-to share and push them to the selected branch. A pre-existing manifest is
-preserved, so fix an invalid marker explicitly after reviewing it. Keep
-credentials and `.env` out of Git.
+initialization command (`python -m trellum.init <subfolder> --non-interactive`).
+Running `python -m trellum.init` in a local clone adds missing project files,
+including `trellum.yaml`. If the selected reports directory uses a final name
+other than `reports`, add `reports_path: "<name>"` to `trellum.yaml` before
+committing. Commit the changes you want to share and push them to the selected
+branch. A pre-existing manifest is preserved, so fix an invalid marker
+explicitly after reviewing it. Keep credentials and `.env` out of Git.
 
 To change the URL, branch or reports directory, first choose **Disconnect
 repository**. Disconnecting clears the saved repository credentials and pending
@@ -81,7 +83,8 @@ directory**:
 - `trellum.yaml` is read for project verification when present.
 - `config.yaml`, `metrics.yaml` and `events.yaml` are copied into the project
   and included in report builds.
-- `assistant.md` is copied for the AI assistant's project instructions; it is
+- `assistant.md` and eligible `.md`/`.txt` project notes under `context/` are
+  copied for workspace Chat (when report-source sharing is enabled); they are
   not included in report build sandboxes.
 - `data-sources/config.yaml` is read as source declarations. The portal
   generates the build's data-source configuration from those declarations and
@@ -102,10 +105,11 @@ overwrite a source's portal-managed upload. See
 for declarations, uploads and configuration status.
 
 Other sibling directories and arbitrary root files are not copied into the
-studio project. For example, placing instructions in `context/` or
-`.cursor/rules/` does not make them available to the portal assistant; use
-`assistant.md`. The one-time `import_project` command below has its own copy
-rules and does not expand what later Git syncs copy.
+studio project. For example, `.cursor/rules/`, `AGENTS.md`, and `CLAUDE.md`
+stay local to your coding agent and are not copied to the portal assistant; use
+`assistant.md` and `context/` for shared studio notes. The one-time
+`import_project` command below follows the same project-file rules and does not
+expand what later Git syncs copy.
 
 ## Access tokens
 
@@ -130,8 +134,9 @@ on your host unless it was already mounted when the stack came up. `run`
 starts a fresh, throwaway container from the same image with the extra
 mount attached, then exits once the import finishes.
 
-This copies `reports/`, `data-sources/`, `config.yaml`, `events.yaml` and
-`metrics.yaml` from the source directory into the studio, imports any
+This copies `reports/`, `data-sources/`, `config.yaml`, `events.yaml`,
+`metrics.yaml`, `assistant.md`, and eligible `.md`/`.txt` notes in `context/`
+from the source directory into the studio, imports any
 `data-sources/config.yaml` entries as data sources (credentials still need
 to be entered in the portal UI), and re-scans the registry. When you
 later connect a repository to this studio, the first import compares its

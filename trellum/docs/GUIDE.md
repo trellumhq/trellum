@@ -1143,7 +1143,9 @@ server or review endpoints directly to the LAN.
 Connect and verify the project in Studio settings → Repository before
 repository-backed authoring or publishing. For a new Trellum project, run
 `python -m trellum.init <project-folder>` in your existing repository and
-commit the `trellum.yaml` marker beside the reports directory. Existing valid
+commit the `trellum.yaml` marker (`schema_version: 1`) beside the reports
+directory (if the selected reports directory uses a final name other than
+`reports`, also add `reports_path: "<name>"` to `trellum.yaml`). Existing valid
 report and analysis layouts can be connected without running initialization.
 
 A repository wired with `trellum setup portal` publishes to one studio on the
