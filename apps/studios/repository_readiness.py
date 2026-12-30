@@ -14,10 +14,16 @@ def repo_is_ready(repo: StudioRepo | None) -> bool:
     )
 
 
-def repository_ready(studio) -> bool:
+def repository_authoring_state(studio) -> str:
     """Check once per studio. Callers can join Studio.repo with select_related."""
     try:
         repo = studio.repo
     except StudioRepo.DoesNotExist:
-        return False
-    return repo_is_ready(repo)
+        return "missing"
+    if not repo.repo_url:
+        return "missing"
+    return "ready" if repo_is_ready(repo) else "incomplete"
+
+
+def repository_ready(studio) -> bool:
+    return repository_authoring_state(studio) == "ready"

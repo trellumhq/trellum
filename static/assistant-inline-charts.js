@@ -745,7 +745,7 @@
             if (opts.canBuildReport && opts.onBuildReport) {
                 var buildBtn = el('button', 'assistant-inline-chart-link', 'Build full report');
                 buildBtn.type = 'button';
-                buildBtn.addEventListener('click', function () { opts.onBuildReport(chart); });
+                buildBtn.addEventListener('click', function () { opts.onBuildReport(chart, buildBtn); });
                 foot.appendChild(buildBtn);
             }
 

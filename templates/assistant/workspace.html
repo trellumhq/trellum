@@ -4,14 +4,20 @@
 {% block content %}
 {{ native_frame_layout|json_script:"nativeFrameLayout" }}
 <script src="{% static 'actions.js' %}" defer></script>
-<section class="assistant-workspace" data-assistant-workspace data-org-slug="{{ shell_org.slug }}" data-publication-studio="{{ shell_studio.name }}" data-repository-required="{{ repository_required|yesno:'1,0' }}" data-regeneration-author="{{ regeneration_author|yesno:'1,0' }}" data-assistant-user="{{ user.pk }}" aria-label="Chat workspace">
+<section class="assistant-workspace" data-assistant-workspace data-org-slug="{{ shell_org.slug }}" data-publication-studio="{{ shell_studio.name }}" data-repository-state="{{ repository_state }}" data-regeneration-author="{{ regeneration_author|yesno:'1,0' }}" data-assistant-user="{{ user.pk }}" aria-label="Chat workspace">
   <div class="assistant-workspace-main">
     <header class="assistant-workspace-heading"><div class="assistant-workspace-title"><h1 id="chatViewTitle">Conversation</h1><span id="workspaceChatRuntime" class="subtle" hidden></span><details class="assistant-privacy"><summary>Private chat</summary><p>Your conversation and temporary or kept drafts are not listed for other studio members. Keep preserves work in this chat. Repository publication and Portal activation are separate reviewed actions. Requests may be processed by the configured provider; operator access and retention policy still apply.</p></details></div><section id="privateWorkDetail" class="assistant-work-detail-bar" aria-label="Selected work details" aria-live="polite" hidden></section><p id="chatAvailability" role="status"></p><p id="chatStatus" role="status">Checking assistant availability…</p></header>
-    {% if repository_required %}
-    <p class="subtle">Connect and initialize a studio repository to save reports and analyses. You can still ask questions and analyze data in Chat.
-      {% if can_configure_repository %}<a href="{% url 'studio-repo' shell_org.slug shell_studio.slug %}">Repository settings</a>{% else %}Ask a studio administrator to connect the repository.{% endif %}
-    </p>
-    {% endif %}
+    <div class="assistant-repository-action">
+      <button type="button" class="ui-btn ghost" id="chatRepositoryAction" aria-haspopup="dialog"{% if not repository_state or regeneration_author %} hidden{% endif %}>{% if not can_configure_repository %}Repository required{% elif repository_state == "incomplete" %}Finish repository setup{% else %}Connect repository{% endif %}</button>
+    </div>
+    <dialog class="ui-dialog" id="chatRepositoryDialog" aria-labelledby="chatRepositoryHeading" aria-describedby="chatRepositoryDetail">
+      <h2 id="chatRepositoryHeading"></h2>
+      <p id="chatRepositoryDetail"></p>
+      <form method="dialog" class="ui-form-actions">
+        <a class="ui-btn primary" id="chatRepositorySettings" target="_blank" rel="noopener"{% if can_configure_repository %} href="{% url 'studio-repo' shell_org.slug shell_studio.slug %}?from=chat"{% else %} hidden{% endif %}>Connect repository</a>
+        <button class="ui-btn ghost" id="chatRepositoryCancel" autofocus>Maybe later</button>
+      </form>
+    </dialog>
     <div class="assistant-workspace-body">
       <div id="privateReportLoading" class="assistant-report-loading" role="status" aria-live="polite" hidden>
         <div class="assistant-report-loading-card">
@@ -32,7 +38,7 @@
           <button type="button" class="ui-btn ghost" id="privateAnalysisBack">← Back to chat</button>
           <span class="assistant-analysis-toolbar-spacer" aria-hidden="true"></span>
           <button type="button" class="ui-btn ghost" id="privateAnalysisAsk">Ask about this analysis</button>
-          <button type="button" class="ui-btn primary" id="privateAnalysisBuildReport"{% if not regeneration_author %} hidden{% endif %}>Build report from this</button>
+          <button type="button" class="ui-btn primary" id="privateAnalysisBuildReport" hidden>Build report from this</button>
         </div>
         <div id="privateAnalysisContent"></div>
       </section>

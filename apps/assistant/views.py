@@ -266,10 +266,24 @@ def studio_available(request, org_slug, studio_slug):  # noqa: ARG001
         scope="report" if restricted else "full",
         report=report,
     )
-    from apps.studios.repository_readiness import repository_ready
+    from apps.studios.repository_readiness import repository_authoring_state
     can_author = not restricted and roles.at_least(request.studio_role, roles.DEVELOPER)
-    if workspace and can_author:
-        can_author = repository_ready(request.studio)
+    workspace_options = {}
+    if workspace:
+        from django.urls import reverse
+
+        repository_state = repository_authoring_state(request.studio) if can_author else ""
+        can_author = repository_state == "ready"
+        can_offer_draft = bool(ok and repository_state and saved and saved.actions_enabled
+                               and private_runtime.availability()["available"])
+        workspace_options = {
+            "workspace_runtime": saved.effective_workspace_runtime if saved else "trellum",
+            "repository_state": repository_state,
+            "repository_settings_url": reverse("studio-repo", args=(org_slug, studio_slug))
+            if repository_state and roles.at_least(request.studio_role, roles.ADMIN) else None,
+            "can_offer_draft_report": can_offer_draft,
+            "can_draft_report": can_author and can_offer_draft,
+        }
     can_configure = request.org_roles.is_org_admin
     reason = "" if ok else _availability_reason(reason, can_configure=can_configure)
     return JsonResponse({
@@ -278,10 +292,7 @@ def studio_available(request, org_slug, studio_slug):  # noqa: ARG001
         "studio_name": request.studio.name,
         "actor_id": str(request.user.pk),
         "configured": configured,
-        **({"workspace_runtime": saved.effective_workspace_runtime if saved else "trellum",
-            "can_draft_report": bool(ok and saved and saved.actions_enabled and not restricted
-                                     and can_author
-                                     and private_runtime.availability()["available"])} if workspace else {}),
+        **workspace_options,
         "can_configure": can_configure,
         "can_author_workspace": can_author,
         "settings_url": f"/orgs/{request.org.slug}/settings/assistant" if can_configure else None,

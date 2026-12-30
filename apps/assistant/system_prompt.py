@@ -457,12 +457,13 @@ def build_system_prompt(toolbox, now=None) -> list:
     available_tools = {s["name"] for s in toolbox.schemas}
     private_writes = bool(available_tools & PRIVATE_WRITES)
     if toolbox.actor is not None and getattr(toolbox.session, "purpose", None) == "workspace":
-        if not toolbox.repository_ready_for_tools:
+        if roles.at_least(toolbox.role, roles.DEVELOPER) and not toolbox.repository_ready_for_tools:
             header += (
-                "\nSaving or publishing reports and analyses requires a connected and initialized studio "
-                "repository. If the user asks to save work, explain the requirement and offer "
-                "to continue the analysis here using available reads, tables, and inline charts. "
-                "A studio administrator can connect the repository from Repository settings.\n"
+                "\nDrafting, keeping or publishing saved reports or analyses requires a ready studio "
+                "repository. If the user requests one of these actions, explain the requirement and "
+                "point to the repository setup action in Chat. A studio administrator can connect the "
+                "repository or finish its setup. Continue helping with available reads, tables, and "
+                "inline charts. Never claim that a blocked action created a saved draft, version, or publication.\n"
             )
     if toolbox.actor is not None and toolbox.role == roles.VIEWER:
         header += (

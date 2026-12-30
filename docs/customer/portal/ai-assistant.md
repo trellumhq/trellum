@@ -354,10 +354,13 @@ you were clarifying. An explicit metric choice takes precedence, and a request
 to exclude reports still applies.
 
 Saving or publishing a report or analysis from the portal requires a connected,
-initialized studio repository. Studio administrators can connect and initialize
-it in Repository settings. Without one you can still keep your Chat history,
-query permitted data, view inline charts and tables, and read existing private
-work.
+initialized studio repository. If you choose a report draft, Keep, or Publish
+action before setup is ready, Chat explains what is needed. Studio administrators
+can open Repository settings in a new tab and use **Back to Chat** to return to
+the same conversation and unsent draft. Chat checks readiness again when you
+return. Choose the action again when setup is ready. Developers can ask a studio
+administrator for help. You can still revisit your Chat history, query permitted
+data, view inline charts and tables, and read existing private work during setup.
 
 If the model leaves out a required field in a single source read, workspace
 Chat can ask it to correct the request up to twice. The worker receives a

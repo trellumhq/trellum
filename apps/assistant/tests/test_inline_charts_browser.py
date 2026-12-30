@@ -252,12 +252,14 @@ def test_inline_charts_all_types_click_to_reply_and_csp(
 def test_inline_charts_developer_build_full_report_and_modal_a11y(
     live_server, viewer, org, studio_tree, login, assistant_config, settings, monkeypatch
 ):
+    from apps.assistant.tests.repository_fixtures import ready_repo
     from apps.studios.models import StudioMembership
 
     monkeypatch.setenv("DJANGO_ALLOW_ASYNC_UNSAFE", "true")
     monkeypatch.setitem(connection.settings_dict, "CONN_MAX_AGE", 0)
     settings.CSP_REPORT_ONLY = False
 
+    ready_repo(studio_tree)
     StudioMembership.objects.filter(user=viewer, studio=studio_tree).update(role="developer")
     charts = _sample_charts()
     session = AssistantSession.objects.create(
@@ -297,6 +299,7 @@ def test_inline_charts_developer_build_full_report_and_modal_a11y(
             expect(cards).to_have_count(len(charts))
 
             # Studio developer sees Build full report and it pre-fills the composer.
+            expect(page.locator("#assistantSend")).to_be_enabled()
             cards.nth(0).get_by_role("button", name="Build full report", exact=True).click()
             expect(page.locator("#assistantInput")).to_have_value("Build an interactive report from this chart: Records by region")
             page.locator("#assistantInput").fill("")

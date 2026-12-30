@@ -3,6 +3,25 @@
   document.documentElement.setAttribute("data-repo-setup-initialized", "");
   const trails = new WeakMap();
 
+  // Keep the return action available when hosted sign-in returns to this path.
+  const chatReturn = document.querySelector("[data-chat-repository-return]");
+  if (chatReturn) {
+    const key = "trellum-chat-repository-return:" + location.pathname;
+    const fromChat = new URLSearchParams(location.search).get("from") === "chat";
+    let showReturn = fromChat;
+    try {
+      if (fromChat) sessionStorage.setItem(key, "1");
+      showReturn = showReturn || sessionStorage.getItem(key) === "1";
+    } catch (error) {
+      // Storage can be disabled. The initial setup page can still return.
+    }
+    chatReturn.hidden = !showReturn;
+    chatReturn.querySelector("button").addEventListener("click", () => {
+      chatReturn.querySelector("[role=status]").hidden = false;
+      window.close();
+    });
+  }
+
   function show(setup, step) {
     setup.dataset.repoStep = step;
     let current;

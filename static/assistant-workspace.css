@@ -85,11 +85,17 @@ body.mgmt:has([data-assistant-workspace]) > footer { display: none; }
 .assistant-workspace #assistantPanel .assistant-empty { margin: auto; padding: 32px 0; text-align: center; font-size: 24px; color: var(--text); }
 .assistant-workspace #assistantPanel .assistant-input-row { padding: 16px; }
 .assistant-workspace[data-regeneration-author="0"] :is(
-    #assistantAttachEvidence, #privateAnalysisBuildReport, #privateReportKeep, #privateReportPrepare,
-    #publicationReviewOpen, .assistant-inline-chart-foot .assistant-inline-chart-link,
-    [data-work-action="Review publication"], [data-work-action="Publish analysis"],
+    #assistantAttachEvidence, #privateReportPrepare, #privateReportRegenerate,
     [data-work-action="Regenerate / Open in Chat"], [data-work-action^="Prepare latest"]
 ) { display: none !important; }
+.assistant-workspace[data-repository-state=""] :is(
+    #privateAnalysisBuildReport, #privateReportKeep, #publicationReviewOpen,
+    .assistant-inline-chart-foot .assistant-inline-chart-link, .assistant-draft-report,
+    [data-work-action="Review publication"], [data-work-action="Publish report"], [data-work-action="Publish analysis"]
+) { display: none !important; }
+.assistant-repository-action:has(#chatRepositoryAction:not([hidden])) { margin-bottom: 8px; }
+#chatRepositoryDialog { max-width: 440px; box-sizing: border-box; }
+#chatRepositoryDialog .ui-form-actions { justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
 .assistant-workspace #assistantPanel .assistant-empty-capabilities { max-width: 46ch; margin: 8px auto 0; font-size: 14px; }
 .assistant-workspace #assistantPanel .assistant-msg { max-width: 100%; overflow-wrap: anywhere; }
 .assistant-workspace #assistantPanel .assistant-msg.assistant { overflow-x: auto; }

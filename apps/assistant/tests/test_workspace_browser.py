@@ -478,9 +478,11 @@ def test_reply_to_message_attaches_composer_bar_and_renders_quote(workspace_brow
 @pytest.mark.django_db(transaction=True)
 def test_analysis_research_brief_toolbar_tables_and_status_badges(workspace_browser):
     import json
+    from apps.assistant.tests.repository_fixtures import ready_repo
     from apps.studios.models import StudioMembership
 
     page, base, old, turns, errors = workspace_browser
+    ready_repo(old.studio)
     StudioMembership.objects.filter(user=old.user, studio=old.studio).update(role='developer')
     page.goto(base + '/chat')
     work_id = '11111111-1111-1111-1111-111111111111'
@@ -1555,12 +1557,14 @@ def test_open_report_chat_captures_visible_revision_after_a_b_a(
     from apps.assistant.tests.test_private_authoring import FILES
     from apps.assistant.work_models import PrivateWork, WorkRevision
     from apps.orgs.models import OrgAssistantConfig
+    from apps.assistant.tests.repository_fixtures import ready_repo
     from apps.studios.models import StudioMembership
 
     page, base, old, _, errors = workspace_browser
     old.authoring_context = {"version": 1, "pins": []}
     old.state["transcript"] = [{"role": "assistant", "content": [{"type": "text", "text": "Earlier private answer"}]}]
     old.save(update_fields=["authoring_context", "state"])
+    ready_repo(old.studio)
     StudioMembership.objects.filter(user=old.user, studio=old.studio).update(role='developer')
     OrgAssistantConfig.objects.filter(pk=assistant_config.pk).update(actions_enabled=True)
     ctx = dict(studio=old.studio, actor=old.user, session=old)

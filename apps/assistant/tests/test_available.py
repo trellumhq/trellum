@@ -298,12 +298,15 @@ def test_disconnected_workspace_retains_chat_and_links_only_admin(
     admin = login(org_admin)
     page = admin.get(base + "/chat")
     assert page.status_code == 200
-    assert b"Connect and initialize a studio repository" in page.content
+    assert b'data-repository-state="missing"' in page.content
     assert (base + "/settings/repo").encode() in page.content
     available = admin.get(base + "/api/assistant/available?purpose=workspace").json()
     assert available["available"] is True
     assert available["can_author_workspace"] is False
     assert available["can_draft_report"] is False
+    assert available["repository_state"] == "missing"
+    assert available["repository_settings_url"] == base + "/settings/repo"
     page = login(viewer).get(base + "/chat")
     assert page.status_code == 200
-    assert b"Connect and initialize a studio repository" not in page.content
+    assert b'data-repository-state=""' in page.content
+    assert b'id="chatRepositorySettings" target="_blank" rel="noopener" hidden' in page.content

@@ -18,6 +18,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Changed
 
+- Chat explains repository setup when a developer or administrator drafts, keeps, or publishes work. Administrators can open setup in a separate tab and return to the same conversation and unsent draft.
+
 - Repository setup starts with a choice to connect an existing repository or create a private one. Studios without hosted sign-in can create a repository on their Git host and return to connect it by HTTPS.
 
 - Portal authoring requires a connected and initialized studio repository to save or publish reports and analyses. Chat history, permitted reads, inline charts and tables, and existing private work remain accessible.
