@@ -90,14 +90,12 @@ Then:
 ## Workflow
 
 - Do product work in a task branch and git worktree, never directly on `main`.
-- Keep PRs small, with one concern each, and merge to `main` early. Don't
-  build up many long-lived parallel branches. If you run parallel agents,
-  integrate each one as soon as it passes.
+- Keep PRs small and focused on one concern.
 - Build and integrate the complete feature before handing it over for user
   feedback. During development, run `python scripts/test.py local <paths>` for
-  affected behavior and permissions, relevant migration/syntax checks, and the
-  required visual checks. Provide a working local review instance and identify
-  simulated or unavailable integrations.
+  affected behavior, permissions, persistence and recovery. Run relevant
+  migration, syntax and visual checks. Provide a working local review instance
+  and identify simulated or unavailable integrations.
 - Let the user try the feature and address their feedback before full portal
   verification. Do not run the full portal suite or broad test matrices during
   implementation or while awaiting feedback, even in the background, unless
@@ -107,13 +105,6 @@ Then:
   `python scripts/test.py portal` on the integrated candidate before reporting
   final technical readiness. Aim for one final broad run per completed feature;
   repeat only when changes, failures or unresolved concerns justify it.
-- Delegate long test runs, codebase research, and mechanical execution to
-  cheaper or faster models where your tool supports subagents (e.g. Antigravity
-  `Model: "flash"` / `"flash_lite"` instead of `"inherit"`). Give them exact
-  scopes and ask for short reports: commit SHA, what passed, what is still open.
-- **Keep `.png` screenshots out of parent context:** When checking desktop and
-  mobile renders (`.artifacts/*.png`), delegate multi-screenshot visual QA to a
-  `flash` subagent that returns a concise pass/fail verdict and file paths.
 - **Batch independent tool calls in parallel** (file reads, edits, searches)
   rather than one file per turn.
 - Update the relevant framework API, framework guide (including topic and bundle
@@ -129,7 +120,29 @@ Then:
   planning notes, not in this repository or its history. Never reference
   other products as inspiration.
 - Never commit credentials, send real email, or call paid providers in tests.
-  Pushing, releasing and deploying need explicit maintainer approval.
+  Merging to `main`, pushing, releasing and deploying need explicit maintainer
+  approval.
+
+## Delegation
+
+- Where supported, delegate bounded research, mechanical tasks, implementation
+  and test execution. Follow applicable workspace model selection and actual
+  worker capacity. The lead plans, reviews diffs and verification results,
+  and integrates passing changes promptly on the authorized task branch.
+- Give one worker ownership of a small change through implementation, focused
+  checks and follow-up. Pass along findings already available and avoid
+  separate worker stages or duplicate runs without a specific need.
+- Parallelize independent tasks only with disjoint files and separate
+  worktrees. Run overlapping tasks in sequence and serialize tests that
+  share a database.
+- Give each worker a compact, self-contained brief with the objective,
+  acceptance criteria, checkout and allowed files, relevant instructions,
+  implementation constraints, exclusions and exact checks. Ask for the
+  commit SHA where applicable, files changed, commands and results, and
+  remaining issues.
+- For desktop and mobile visual QA, delegate screenshot capture and inspection
+  where supported. Ask for the verdict and screenshot paths only, keeping raw
+  screenshots out of the lead's context.
 
 ## Launching the portal for someone to review
 

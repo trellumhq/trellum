@@ -1,6 +1,6 @@
 ---
 name: verify-change
-description: "Cost-efficient verification workflow for Trellum changes: targeted local pytest with --reuse-db, makemigrations --check, and flash-delegated portal tests + desktop/mobile screenshot QA."
+description: "Trellum verification workflow for focused tests, migration checks, desktop and mobile visual QA, and final portal verification."
 autoInvoke: true
 priority: normal
 triggers:
@@ -10,11 +10,24 @@ triggers:
 
 # Verify Change (Trellum)
 
-1. **Fast local checks (in current thread):**
-   - Targeted tests: `.venv/bin/python scripts/test.py local <touched_test_paths> --reuse-db`
-   - Migration check (if models touched): `.venv/bin/python manage.py makemigrations --check`
+Follow the [repository delegation rules](../../../AGENTS.md#delegation) and
+[verification order](../../../AGENTS.md#workflow). Run commands in the project's
+Python environment.
 
-2. **Broader test & visual QA (offload to `Model: "flash"` subagent):**
-   - Only run `scripts/test.py portal` after user feedback is signed off (per `AGENTS.md`), delegating it to a `flash` subagent that returns pass/fail counts + failing test names only.
-   - For UI changes, delegate desktop + mobile screenshot capture and inspection of `.artifacts/*.png` to a `flash` subagent so raw PNGs never bloat the main thread's context.
-   - Return: commit SHA, exact commands run + pass/fail, visual QA verdict + screenshot paths, and any remaining open items.
+1. **Run focused checks during implementation**
+   - Run `python scripts/test.py local <touched_test_paths> --reuse-db` for
+     affected portal behavior, permissions, persistence and recovery. Add
+     `--create-db` when a schema change requires rebuilding reused databases.
+     Run relevant syntax checks and `python manage.py makemigrations --check`
+     when models change.
+   - For UI changes, compare rendered pages with `main` on desktop and mobile
+     before review. Report the visual QA verdict and screenshot paths.
+2. **Verify the integrated candidate after user feedback**
+   - Provide the working local instance and address feedback with focused
+     rechecks. Run broad checks earlier only when explicitly requested.
+   - After the user tries the feature and agrees the flow works, run
+     `python manage.py makemigrations --check` and, for broad changes,
+     `python scripts/test.py portal` on the integrated candidate. Repeat broad
+     checks only when changes, failures or unresolved concerns justify it.
+   - Report the commit SHA, exact commands and results, failing tests, and
+     any remaining issues.
