@@ -69,10 +69,10 @@ def _checkout_head(cache: Path) -> str:
 def check_studio_files(repo) -> dict:
     """Return ``{state, message, ready}`` without writes or network access.
 
-    All present registry rows count, including disabled and private reports.
-    Read at most one bounded page of slugs; larger registries remain unchecked,
-    never partially verified as ready. Intentionally removed rows do not require
-    files. Messages never contain paths or report identities.
+    All present file-backed registry rows count, including disabled and private
+    reports. Native artifacts are stored independently of the checkout. Read one
+    bounded page of slugs and leave larger registries unchecked. Messages never
+    contain paths or report identities.
     """
     from apps.reports.models import Report
 
@@ -86,7 +86,7 @@ def check_studio_files(repo) -> dict:
                 state = "mismatch"
             else:
                 slugs = list(Report.objects.filter(
-                    studio_id=repo.studio_id, present_in_scan=True,
+                    studio_id=repo.studio_id, present_in_scan=True, native_artifact__isnull=True,
                 ).order_by().values_list("slug", flat=True)[:MAX_REPORTS_PER_INSPECTION + 1])
                 if len(slugs) > MAX_REPORTS_PER_INSPECTION:
                     return {"state": "unchecked", "message": _MESSAGES["unchecked"], "ready": False}
