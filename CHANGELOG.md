@@ -10,22 +10,23 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 ### Added
 
 - Optional `ask_clarification` Chat tool so the model can attach interactive clarification choice cards (1–4 questions with up to 4 clickable options, including natural numbers, dates, percentages, and currencies) and a studio `"Choose a report"` picker above the chat composer without `submit_answer` gates or lexical option bans.
+- The README now links to video chapters for the report and portal tours and
+  includes walkthroughs of local review, interactive reports, presentations
+  and source access settings.
 
 ### Changed
 
 - Workspace Chat checks permitted repository notes and matching metric definitions before choosing a data source in either runtime. It includes authorized warehouse mappings and bounded calculation excerpts from related reports, with source paths and line numbers. Note search now supports case-insensitive text and keyword matching.
+- Added a pre-install guide for coding agents and a static `/llms.txt` index. The README, agent instructions and portal now clarify repository reuse, local installation and separate data access for local and portal builds.
+- Updated Python dependencies and GitHub Actions, with NumPy requirements
+  specific to Python 3.11 and Python 3.12 or later.
+- Stable releases now publish the same standalone wheel to GitHub Releases and PyPI from one tagged release workflow, with the existing PyPI approval and Trusted Publisher.
 
 ### Fixed
 
 - Workspace Chat keeps permitted repository metric and report evidence when you choose an offered clarification option, including when a warehouse read resumes in either runtime.
 - Adjusted mobile `#assistantClarify` max-height in AI Workspace Chat (`static/assistant-workspace.css`) so 44px touch-target choice cards and step navigation remain unclipped above the composer on phone viewports.
 - Workspace Chat opens the authorized SQL evidence after an interrupted model explanation when the completed query result is still available. Chat reports the interruption and preserves the original rows.
-
-### Added
-
-- The README now links to video chapters for the report and portal tours and
-  includes walkthroughs of local review, interactive reports, presentations
-  and source access settings.
 
 ## [0.16.1] — 2026-12-15
 
