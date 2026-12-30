@@ -147,10 +147,16 @@ def test_readonly_transaction_and_restricted_search_path_are_active(source):
 
 def test_errors_never_expose_driver_messages(source):
     reader, _ = source
-    with pytest.raises(QueryExecutionError, match='^PostgreSQL query failed.$'):
+    with pytest.raises(QueryExecutionError) as sql_error:
         execute_query(reader, 'SELECT missing_private_column FROM analytics.sales', ['analytics.sales'])
-    with pytest.raises(QueryExecutionError, match='PostgreSQL authentication failed') as exc_info:
+    # Exact safe messages also rule out appended SQL, identifiers, and credentials.
+    assert str(sql_error.value) == (
+        'PostgreSQL SQL error: a referenced column does not exist. '
+        'Check column names with describe_source.'
+    )
+    with pytest.raises(QueryExecutionError) as exc_info:
         execute_query(dict(reader, password='secret-that-must-not-leak'), 'SELECT 1', ['analytics.sales'])
+    assert str(exc_info.value) == 'PostgreSQL authentication failed. Check the data source credentials.'
     assert 'secret-that-must-not-leak' not in str(exc_info.value)
     assert exc_info.value.confirmed is True
 
