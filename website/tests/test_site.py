@@ -111,10 +111,11 @@ def test_tour_page_has_accessible_self_paced_screenshot_slides(client):
     assert body.count('target="_blank"') == 14
     assert body.count('alt="') >= 14
     assert "JavaScript is off. Scroll through the 14 features below" in body
+    assert 'alt="See recommended built-in connectors above the studio’s synthetic SQLite and CSV sources."' in body
     assert 'id="slide-portal-repository"' in body
-    assert 'alt="Choose whether to connect an existing repository or create a new one, by provider sign-in or HTTPS."' in body
+    assert 'alt="Choose whether to use an existing Git repository or create one."' in body
     assert 'alt="Read the organization-wide rate limit for report live queries."' in body
-    assert 'alt="Review the disabled assistant’s readiness and provider connection settings."' in body
+    assert 'alt="Review the Workspace Chat runtime, AI toggle, and provider connection fields."' in body
     images = re.findall(
         r'<img src="/static/(media/tour/[^"]+\.png)"[^>]*width="(\d+)" height="(\d+)"',
         body,

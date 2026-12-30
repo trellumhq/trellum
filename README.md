@@ -131,9 +131,10 @@ people request access. The demo leaves the permission changes unsaved.
 [▶ Watch the portal tour · 3:00](https://trellum.dev/static/media/portal-tour.mp4) ·
 [Browse the screens at your own pace](https://trellum.dev/tour/)
 
-This earlier tour uses the Nova Play demo. Some labels have changed since
-v0.10.1. The setup screens illustrate the controls with external sharing
-and the assistant disabled.
+This earlier tour uses the Nova Play demo. The 0:10 chapter shows the earlier
+Data sources screen. For the current catalogue and setup steps, see
+[Connecting your data sources](docs/customer/portal/connecting-your-data-sources.md).
+The recorded setup screens have external sharing and the assistant disabled.
 
 | Area | Video chapters |
 | --- | --- |
@@ -321,8 +322,11 @@ claiming an ID does not automatically execute the metric's documented SQL.
 Built-in SQL drivers cover PostgreSQL, MySQL, Amazon Redshift, SQL Server,
 Vertica, ClickHouse, Snowflake, BigQuery, Trino, Databricks SQL, SQLite, and
 DuckDB. File and cloud readers cover Excel, CSV, Parquet, Google Sheets, and
-Excel files in OneDrive or SharePoint. Trellum also includes a read-only HTTP
-API helper.
+Excel files in OneDrive or SharePoint. Report generators can read daily active
+users from one Firebase app stream and use eight Beta connectors for specific
+provider reports or an Amazon S3 CSV object. For other sources, use the HTTPS
+API helper or your own Python reader. See [connector setup](docs/customer/portal/connecting-your-data-sources.md)
+for credentials and supported reads.
 
 Not every source is zero-configuration. Remote services still need the matching
 optional client library, credentials, and service-specific settings. Start by

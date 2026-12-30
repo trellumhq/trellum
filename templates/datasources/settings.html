@@ -1,48 +1,33 @@
 {% extends "settings_base.html" %}
-{% load static %}
+{% load static datasource_labels %}
 {% block title %}Data sources — {% if org_page %}{{ org.name }}{% else %}{{ studio.name }}{% endif %}{% endblock %}
+{% block page_styles %}
+<link rel="stylesheet" href="{% static 'datasources/catalogue.css' %}">
+{% endblock %}
 {% block settings %}
 {% block datasource_content %}
-{% if org_page %}
+{% with create_url=request.path|add:"/new" %}
 <header class="page-head">
-  <div class="ui-label page-kicker scope-org">Organization · {{ org.name }}</div>
+  <div class="ui-label page-kicker {% if org_page %}scope-org{% else %}scope-studio{% endif %}">{% if org_page %}Organization · {{ org.name }}{% else %}Studio · {{ studio.name }}{% endif %}</div>
   <div class="page-head-row">
     <h1>Data sources</h1>
     <span class="spacer"></span>
-    <a class="ui-btn primary" data-console-nav href="/orgs/{{ org.slug }}/settings/datasources/new">Add data source</a>
-  </div>
-  <p class="muted page-sub">Shared credentials and files every studio in {{ org.name }} can use.
-    A studio-level source with the same name shadows the shared one. Upload a data
-    file here and every studio's reports can read it by name — nothing has to be
-    committed to a repository. Portal credentials stay on the server. Local builds need separate access.</p>
-</header>
-{% else %}
-<header class="page-head">
-  <div class="ui-label page-kicker scope-studio">Studio · {{ studio.name }}</div>
-  <div class="page-head-row">
-    <h1>Data sources</h1>
-    <span class="spacer"></span>
-    <a class="ui-btn primary" data-console-nav href="/s/{{ org.slug }}/{{ studio.slug }}/settings/datasources/new">Add data source</a>
-  </div>
-  <p class="muted page-sub">{% if has_repo %}Declared by your repository at
-    <code>data-sources/config.yaml</code>. Add the credentials here.{% else %}Connect a
-    <a data-console-nav href="/s/{{ org.slug }}/{{ studio.slug }}/settings/repo">repository</a> to declare
-    sources from git, or add a portal-only source.{% endif %}
-    New sources added here are studio-owned. Sources marked <span class="scope-chip org mini">Shared by organization</span> use an organization-owned binding. Contact an organization admin to change shared definitions or credentials. AI read access is managed separately below.
-    Credentials are encrypted on the server. To build locally, configure separate access on your computer.</p>
-</header>
-{% endif %}
-
-<section class="ui-panel" aria-labelledby="datasource-ai-title">
-  <div class="page-head-row">
-    <div>
-      <h2 id="datasource-ai-title" style="margin:0 0 4px">AI access to source data</h2>
-      <p class="muted" style="margin:0">{% if org_page %}Approve shared sources and choose who can use them once a studio enables reads.{% else %}Enable AI reads for this studio and choose who can ask questions about each source.{% endif %}</p>
+    <div class="ds-header-actions">
+      <a class="ui-btn ghost" data-console-nav href="{{ create_url }}?custom=1"><img src="{% static 'datasources/icons/custom.svg' %}" width="16" height="16" alt=""> Custom connector</a>
+      <a class="ui-btn primary" data-console-nav href="{{ create_url }}?catalog=1">Add data source</a>
     </div>
-    <span class="spacer"></span>
-    <a class="ui-btn primary" data-console-nav href="{% if org_page %}{% url 'org-ai-sources' org.slug %}{% else %}{% url 'studio-ai-sources' org.slug studio.slug %}{% endif %}">Manage AI access</a>
   </div>
-</section>
+  {% if org_page %}
+  <p class="muted page-sub">Add connections and files to share with studios in {{ org.name }}. A studio source with the same name takes precedence.
+    Portal credentials stay on the server. Local builds need separate access.</p>
+  {% else %}
+  <p class="muted page-sub">Add connections, files, and values for your reports.
+    {% if has_repo %}Manage credentials for sources declared in <code>data-sources/config.yaml</code> here.
+    {% else %}Connect a <a data-console-nav href="/s/{{ org.slug }}/{{ studio.slug }}/settings/repo">repository</a> to declare sources in Git.{% endif %}
+    Credentials are encrypted on the server. To build locally, configure separate access on your computer.</p>
+  {% endif %}
+</header>
+{% endwith %}
 
 {% if banner %}
 <div class="ui-flash warning" role="status">
@@ -64,88 +49,71 @@
 </div>
 {% endif %}
 
+{% with create_url=request.path|add:"/new" %}
+  {% with explore_url=create_url|add:"?catalog=1" %}
+    {% include "datasources/_connector_group.html" with connectors=recommended_connectors group_id="ds-recommended" group_title="Recommended built-ins" %}
+  {% endwith %}
+{% endwith %}
+
+<section class="ds-source-section" aria-labelledby="ds-your-sources">
+<h2 id="ds-your-sources">Your sources</h2>
 {% include "_list_toolbar.html" with q=q placeholder="Search data sources…" total=total %}
-<div data-settings-refresh="source-pending-requests">
-{% if pending_access_requests %}
-<section class="ui-panel" style="margin-bottom:16px" aria-label="Pending AI access requests">
-  <h2 style="margin:0 0 12px">Pending AI access requests</h2>
-  <div class="ui-table-scroll">
-  <table class="ui-table" data-mobile-cards>
-    <thead><tr><th>Requester</th><th>Source</th>{% if org_page %}<th>Studio</th>{% endif %}<th>Reason</th><th>Requested</th><th></th></tr></thead>
-    <tbody>
-    {% for item in pending_access_requests %}
-      <tr>
-        <td data-label="Requester"><strong>{{ item.req.requester.display_name }}</strong>{% if item.req.requester.display_name != item.req.requester.email %}<br><span class="muted">{{ item.req.requester.email }}</span>{% endif %}</td>
-        <td data-label="Source"><code>{{ item.req.datasource.name }}</code></td>
-        {% if org_page %}<td data-label="Studio">{{ item.req.studio.name }}</td>{% endif %}
-        <td data-label="Reason">{{ item.req.reason|default:"No reason entered" }}</td>
-        <td data-label="Requested" class="muted">{{ item.req.created_at|timesince }} ago</td>
-        <td data-label="Actions" class="ui-row-actions">
-          {% if item.can_quick_approve %}
-          <form class="inline" method="post" action="{{ item.decide_url }}" data-settings-form data-settings-save>
-            {% csrf_token %}<input type="hidden" name="action" value="approve"><input type="hidden" name="next" value="{{ request.get_full_path }}">
-            <button class="ui-btn primary" type="submit">Approve</button>
-          </form>
-          {% elif item.blocked_reason %}
-          <span class="ui-badge warn">{{ item.blocked_reason }}</span>
-          {% if item.configure_url %}<a class="ui-btn ghost" data-console-nav href="{{ item.configure_url }}">Review in AI access</a>{% endif %}
-          {% endif %}
-          <form class="inline" method="post" action="{{ item.decide_url }}" data-settings-form data-settings-save>
-            {% csrf_token %}<input type="hidden" name="action" value="deny"><input type="hidden" name="next" value="{{ request.get_full_path }}">
-            <button class="ui-btn ghost" type="submit">Deny</button>
-          </form>
-        </td>
-      </tr>
-    {% endfor %}
-    </tbody>
-  </table>
-  </div>
-</section>
-{% endif %}
-</div>
 <div class="panel">
 <div class="ui-table-scroll" data-settings-refresh="datasources">
 <table class="ui-table ds-table" data-mobile-cards>
   <thead>
-    <tr><th>Source</th><th>Scope</th><th>Type</th><th>Status</th><th>Used by</th><th>AI access</th><th></th></tr>
+    <tr><th>Source</th><th>Scope</th><th>Status</th><th>Used by</th><th>AI access</th><th>Actions</th></tr>
   </thead>
   <tbody>
   {% for row in rows %}
   <tr id="ds-row-{{ row.name }}" data-source-id="{{ row.ds.pk|default:'' }}" data-source-name="{{ row.name }}">
-    <td data-label="Source">{% if row.record_url %}<a data-console-nav data-ds-record href="{{ row.record_url }}">{{ row.name }}</a>{% else %}<strong data-ds-name>{{ row.name }}</strong>{% endif %}
-      {% if row.state.declared %}
-        {% if row.declared_in %}<span class="ui-chip">declared in {{ row.declared_in }}</span>
-        {% else %}<span class="ui-chip acc">from repository</span>{% endif %}
-      {% endif %}
-      <br data-ds-description-break{% if not row.description %} hidden{% endif %}>
-      <span class="muted" data-ds-description{% if not row.description %} hidden{% endif %}>{{ row.description }}</span>
-      {% if row.upload_url %}
-      <div class="ds-file" data-ds-file>
-        <span class="muted" data-ds-filename>{{ row.filename|default:"No file uploaded" }}</span>
-        <div class="ds-file-controls" data-ds-file-controls>
-        <label class="ui-btn ghost"
-               title="{{ row.name }} is stored by the portal — this replaces its file">
-          <input type="file" class="ds-file-input"
-                 data-pk="{{ row.key }}" data-url="{{ row.upload_url }}"
-                 data-name="{{ row.name }}"{% if row.file_accept %} accept="{{ row.file_accept }}"{% endif %}>
-          <span data-ds-upload-label>{% if row.file_available %}Replace{% else %}Upload file{% endif %}</span>
-        </label>
-        <form class="inline" method="post" action="{{ row.upload_url }}" data-ds-remove
-              data-settings-form data-settings-save{% if not row.filename %} hidden{% endif %}>
-          {% csrf_token %}
-          <input type="hidden" name="action" value="remove">
-          <button class="ui-btn ghost ds-remove-file" type="submit">Remove</button>
-        </form>
+    <td data-label="Source">
+      <div class="ds-source-identity">
+        <span class="ds-source-icon"><img data-ds-icon src="{% static row.icon %}" width="22" height="22" alt=""></span>
+        <div class="ds-source-copy" data-ds-source-copy>
+          {% if row.record_url %}<a data-console-nav data-ds-record href="{{ row.record_url }}">{{ row.name }}</a>{% else %}<strong data-ds-name>{{ row.name }}</strong>{% endif %}
+          <span class="muted ds-source-type"><span data-ds-type>{{ row.type_label }}</span>{% if row.beta %} <span class="ui-badge info" data-ds-beta>Beta</span>{% endif %}</span>
+          <details class="ds-source-details" data-ds-source-details{% if not row.state.declared and not row.description and not row.upload_url %} hidden{% endif %}>
+            <summary>
+              <span class="muted ds-source-type"><span data-ds-summary-type>{{ row.type_label }}</span>{% if row.beta %} <span class="ui-badge info" data-ds-beta>Beta</span>{% endif %}</span>
+              <span class="ds-details-label" data-ds-details-label>{% if row.upload_url %}File details{% else %}Details{% endif %}</span>
+            </summary>
+            {% if row.state.declared %}
+            <div class="ds-source-declaration" data-ds-declaration>
+              {% if row.declared_in %}<span class="ui-chip">declared in {{ row.declared_in }}</span>
+              {% else %}<span class="ui-chip acc">from repository</span>{% endif %}
+            </div>
+            {% endif %}
+            <span class="muted" data-ds-description{% if not row.description %} hidden{% endif %}>{{ row.description }}</span>
+            {% if row.upload_url %}
+            <div class="ds-file" data-ds-file>
+              <span class="muted" data-ds-filename>{{ row.filename|default:"No file uploaded" }}</span>
+              <div class="ds-file-controls" data-ds-file-controls>
+                <label class="ui-btn ghost"
+                       title="{{ row.name }} is stored by the portal — this replaces its file">
+                  <input type="file" class="ds-file-input"
+                         data-pk="{{ row.key }}" data-url="{{ row.upload_url }}"
+                         data-name="{{ row.name }}"{% if row.file_accept %} accept="{{ row.file_accept }}"{% endif %}>
+                  <span data-ds-upload-label>{% if row.file_available %}Replace{% else %}Upload file{% endif %}</span>
+                </label>
+                <form class="inline" method="post" action="{{ row.upload_url }}" data-ds-remove
+                      data-settings-form data-settings-save{% if not row.filename %} hidden{% endif %}>
+                  {% csrf_token %}
+                  <input type="hidden" name="action" value="remove">
+                  <button class="ui-btn ghost ds-remove-file" type="submit">Remove</button>
+                </form>
+              </div>
+            </div>
+            {% endif %}
+          </details>
         </div>
       </div>
-      {% endif %}
     </td>
-    <td data-label="Scope">{% if row.ds.scope == "org" %}<span class="scope-chip org">Shared</span><div class="muted">by organization</div>
+    <td data-label="Scope">{% if row.ds.scope == "org" %}<span class="scope-chip org">Shared by organization</span>
         {% elif row.ds %}<span class="scope-chip studio">Studio-owned</span>
-        {% else %}<span class="muted">—</span>{% endif %}</td>
-    <td data-label="Type">{{ row.type_label }}</td>
+        {% else %}<span class="muted">Repository</span>{% endif %}</td>
     <td data-label="Status">
-      <span class="ui-badge {{ row.badge }}" data-ds-badge>{{ row.label }}</span>
+      <span class="ui-badge {{ row.badge }}" data-ds-badge>{{ row.label|datasource_status_label }}</span>
       <span class="muted" data-ds-detail>{{ row.detail }}</span>
       <div class="muted" id="test-result-{{ row.key }}" data-ds-result role="status"></div>
       <div class="ds-progress" id="ds-progress-{{ row.key }}" hidden>
@@ -159,19 +127,21 @@
         {% elif row.used_by %}{{ row.used_by }} report{{ row.used_by|pluralize }}
         {% else %}<span class="muted">0 reports</span>{% endif %}</td>
     <td data-label="AI access">
-      {% if row.ai_supported %}
+      <div class="ds-ai-summary">
+        {% if row.ai_supported %}
         <div class="ds-ai-badges">
-          {% if row.ai_badge %}<span class="ui-badge {{ row.ai_badge }}">{{ row.ai_label }}</span>{% else %}<span class="ui-badge">{{ row.ai_label }}</span>{% endif %}
+          <span class="ui-badge{% if row.ai_badge %} {{ row.ai_badge }}{% endif %}">{{ row.ai_label }}</span>
           {% if row.ai_hidden %}<span class="ui-chip">Hidden</span>{% endif %}
           {% if row.ai_pending %}<span class="ui-badge warn">{{ row.ai_pending }} pending</span>{% endif %}
         </div>
-        {% if row.ai_detail %}<span class="muted ds-ai-detail">{{ row.ai_detail }}</span>{% endif %}
-      {% else %}
+        {% else %}
         <span class="muted">{{ row.ai_label }}</span>
-      {% endif %}
-      {% if row.ai_url %}
-      <div><a class="ui-btn" data-ds-ai-access data-console-nav href="{{ row.ai_url }}" aria-label="Manage AI access for {{ row.name }}">AI access <span aria-hidden="true">→</span></a></div>
-      {% endif %}
+        {% endif %}
+        {% if row.ai_url %}
+        <a class="ds-ai-manage" data-ds-ai-access data-console-nav href="{{ row.ai_url }}" aria-label="Manage AI access for {{ row.name }}">Manage <span aria-hidden="true">→</span></a>
+        {% endif %}
+        {% if row.ai_supported and row.ai_detail %}<span class="muted ds-ai-detail">{{ row.ai_detail }}</span>{% endif %}
+      </div>
     </td>
     <td class="ui-row-actions ds-actions" data-label="Actions">
       {% if row.state.state == "needs_credentials" and row.configurable %}
@@ -218,13 +188,10 @@
     </td>
   </tr>
   {% empty %}
-  <tr><td colspan="7"><div class="ui-empty">
-    {% if org_page %}No shared data sources yet. Add one to make it available to
-      studios that declare a source with the same name.
-    {% elif has_repo %}No data sources declared. Add them to
-      <code>data-sources/config.yaml</code> in your repository and publish.
-    {% else %}No data sources yet. Add one and reference it by name in a
-      report's <code>report.yaml</code>.{% endif %}</div></td></tr>
+  <tr><td colspan="6"><div class="ui-empty">
+    {% if q %}No data sources match your search.
+    {% elif org_page %}No shared data sources yet. Choose <strong>Add data source</strong> to get started.
+    {% else %}No data sources yet. Choose <strong>Add data source</strong> to get started.{% endif %}</div></td></tr>
   {% endfor %}
   </tbody>
 </table>
@@ -236,6 +203,57 @@
   and publish. Uploaded files can be replaced or removed here.</p>
 {% endif %}
 
+</section>
+
+<section class="ui-panel" aria-labelledby="datasource-ai-title">
+  <div class="page-head-row">
+    <div>
+      <h2 id="datasource-ai-title" style="margin:0 0 4px">AI access to source data</h2>
+      <p class="muted" style="margin:0">{% if org_page %}Approve shared sources and choose who can use them once a studio enables reads.{% else %}Enable AI reads for this studio and choose who can ask questions about each source.{% endif %}</p>
+    </div>
+    <span class="spacer"></span>
+    <a class="ui-btn primary" data-console-nav href="{% if org_page %}{% url 'org-ai-sources' org.slug %}{% else %}{% url 'studio-ai-sources' org.slug studio.slug %}{% endif %}">Manage AI access</a>
+  </div>
+</section>
+
+<div data-settings-refresh="source-pending-requests">
+{% if pending_access_requests %}
+<section class="ui-panel" style="margin-bottom:16px" aria-label="Pending AI access requests">
+  <h2 style="margin:0 0 12px">Pending AI access requests</h2>
+  <div class="ui-table-scroll">
+  <table class="ui-table" data-mobile-cards>
+    <thead><tr><th>Requester</th><th>Source</th>{% if org_page %}<th>Studio</th>{% endif %}<th>Reason</th><th>Requested</th><th></th></tr></thead>
+    <tbody>
+    {% for item in pending_access_requests %}
+      <tr>
+        <td data-label="Requester"><strong>{{ item.req.requester.display_name }}</strong>{% if item.req.requester.display_name != item.req.requester.email %}<br><span class="muted">{{ item.req.requester.email }}</span>{% endif %}</td>
+        <td data-label="Source"><code>{{ item.req.datasource.name }}</code></td>
+        {% if org_page %}<td data-label="Studio">{{ item.req.studio.name }}</td>{% endif %}
+        <td data-label="Reason">{{ item.req.reason|default:"No reason entered" }}</td>
+        <td data-label="Requested" class="muted">{{ item.req.created_at|timesince }} ago</td>
+        <td data-label="Actions" class="ui-row-actions">
+          {% if item.can_quick_approve %}
+          <form class="inline" method="post" action="{{ item.decide_url }}" data-settings-form data-settings-save>
+            {% csrf_token %}<input type="hidden" name="action" value="approve"><input type="hidden" name="next" value="{{ request.get_full_path }}">
+            <button class="ui-btn primary" type="submit">Approve</button>
+          </form>
+          {% elif item.blocked_reason %}
+          <span class="ui-badge warn">{{ item.blocked_reason }}</span>
+          {% if item.configure_url %}<a class="ui-btn ghost" data-console-nav href="{{ item.configure_url }}">Review in AI access</a>{% endif %}
+          {% endif %}
+          <form class="inline" method="post" action="{{ item.decide_url }}" data-settings-form data-settings-save>
+            {% csrf_token %}<input type="hidden" name="action" value="deny"><input type="hidden" name="next" value="{{ request.get_full_path }}">
+            <button class="ui-btn ghost" type="submit">Deny</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% endif %}
+</div>
 {% if unknown %}
 <h2>Referenced but not declared</h2>
 <div class="ui-panel">
@@ -252,7 +270,9 @@
 
 {% endblock %}
 
+{% block datasource_editor_assets %}
 {{ type_fields|json_script:"type-fields" }}
 <div id="ds-page-config" hidden data-org-page="{% if org_page %}1{% endif %}" data-max-upload-bytes="{{ max_upload_bytes|default:0 }}" data-test-url-base="{{ test_url_base|default:'' }}"></div>
 <script src="{% static 'datasource-editor.js' %}" defer></script>
+{% endblock %}
 {% endblock %}

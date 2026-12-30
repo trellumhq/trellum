@@ -175,11 +175,14 @@ class ReportContext:
         return conn
 
     def read_source(self, name: str, **kwargs) -> Any:
-        """Read a file-based data source declared in report.yaml or central config.
+        """Read a DataFrame source declared in report.yaml or central config.
 
         Args:
             name: The data source name.
-            **kwargs: Passed to trellum.data.read_source (e.g. sheet_name).
+            **kwargs: Reader-specific options, such as sheet_name for Excel,
+                month for Google Play, or start and end for Firebase Analytics,
+                Google Ads, AppsFlyer, Adjust, Stripe, Vercel, and RevenueCat.
+                Amazon S3 reads one configured CSV object without options.
 
         Returns:
             pandas DataFrame.

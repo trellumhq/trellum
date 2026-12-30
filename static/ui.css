@@ -73,6 +73,7 @@ html[data-theme="dark"] {
     --fs-xs: 12px; --fs-sm: 12px; --fs-md: 13px; --fs-base: 14px;
     --fs-lg: 16px; --fs-xl: 24px;
     --r-sm: 8px; --r-md: 8px; --r-lg: 10px;
+    --r-label: 4px; --label-padding: 2px 8px; --label-line-height: 1.4;
     --r-result: 12px; --r-overlay: 16px;
     --shadow-overlay: 0 8px 24px rgba(0,0,0,.18);
     --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px; --sp-6: 32px;
@@ -389,13 +390,12 @@ a.crumb-link:hover { border-color: var(--scope-org); text-decoration: none; }
 /* The cross-layer jump reads in the TARGET layer's color. */
 .settings-side-foot .foot-scope-org { color: var(--scope-org); font-weight: 600; }
 .scope-chip {
-    display: inline-block; width: fit-content; white-space: nowrap;
     font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase;
-    letter-spacing: 0.06em; padding: 2px 8px; border-radius: var(--r-sm);
+    letter-spacing: 0.06em;
 }
 .scope-chip.org { color: var(--scope-org); background: var(--scope-org-soft); }
 .scope-chip.studio { color: var(--scope-studio); background: var(--scope-studio-soft); }
-.scope-chip.mini { font-size: var(--fs-xs); padding: 1px 6px; margin-left: 4px; }
+.scope-chip.mini { padding-inline: 6px; margin-left: 4px; }
 /* Blast-radius banner: every settings page opens by stating its scope. */
 .scope-banner {
     display: flex; align-items: flex-start; gap: 8px;
@@ -416,8 +416,8 @@ a.crumb-link:hover { border-color: var(--scope-org); text-decoration: none; }
 .layer-map-org span { font-weight: 400; opacity: .75; }
 .layer-map-studios { display: flex; flex-wrap: wrap; gap: 5px; margin: 7px 0 0 14px; }
 .layer-map-studio {
-    border: 1.5px solid var(--border); border-radius: var(--r-md);
-    color: var(--text3); background: var(--bg-card); padding: 2px 8px;
+    border: 1.5px solid var(--border);
+    color: var(--text3); background: var(--bg-card);
 }
 .layer-map-studio.current {
     border-color: var(--scope-studio); color: var(--scope-studio); font-weight: 700;
@@ -852,23 +852,28 @@ body.mgmt main .ui-table.delivery-list tbody tr.delivery-row-detail:has([data-fl
     body.mgmt main form.inline > .ui-btn { flex-shrink: 1; max-width: 100%; }
 }
 
-/* ── Badges (the one system: replaces the legacy four) ───────────────────── */
-/* Soft-fill, per the Metrics-page color canon (ui-style-guide.md §3): a
-   semantic badge is `color: var(--x)` + a 12% tint of that color over the
-   card, no border. The bare/neutral variant is the one exception that keeps
-   a border (bg-hover + --border) — it is the neutral CHIP treatment, not a
-   status word, so it needs the outline to read as a pill at all. Previously
-   every variant was an outlined pill; that "bordered pill" look is what the
-   owner flagged on Experiments, and it is gone everywhere in this one edit. */
+/* Compact, content-sized labels share a shape and balance multiline text. */
+:where(.ui-badge, .ui-chip, .ui-mono-pill, .ui-pill, .scope-chip, .layer-map-studio, .pill) {
+    display: inline-block;
+    box-sizing: border-box;
+    width: fit-content;
+    min-width: 0;
+    max-width: 100%;
+    padding: var(--label-padding);
+    border-radius: var(--r-label);
+    line-height: var(--label-line-height);
+    text-align: center;
+    text-wrap: balance;
+    overflow-wrap: anywhere;
+}
+
+/* Semantic badges use a soft tint. Neutral labels retain their outline. */
 .ui-badge {
-    display: inline-flex; align-items: center; gap: 4px;
+    display: inline-flex; align-items: center; justify-content: center; gap: 4px;
     font-size: var(--fs-sm); font-weight: 500;
-    padding: 1px 8px; border-radius: 99px;
     border: 1px solid var(--border); color: var(--text2);
     background: var(--bg-hover);
-    /* A pill that wraps is not a pill — it becomes a lopsided blob. Let the
-       column scroll (.ui-table-scroll) rather than break the shape. */
-    white-space: nowrap;
+    white-space: normal;
 }
 /* Constrain an optional leading glyph (e.g. the "unseen" badge's eye-off) to
    the text size, so it reads as part of the label rather than blowing up to
@@ -891,6 +896,13 @@ body.mgmt main .ui-table.delivery-list tbody tr.delivery-row-detail:has([data-fl
     background: color-mix(in srgb, var(--blue) 12%, transparent);
 }
 .ui-badge.accent { color: var(--accent-ink); border-color: transparent; background: var(--accent-soft); }
+a.ui-badge[href] { transition: background-color var(--speed), border-color var(--speed); }
+a.ui-badge[href]:hover {
+    border-color: color-mix(in srgb, currentColor 36%, transparent);
+}
+a.ui-badge.accent[href]:hover {
+    background: color-mix(in srgb, var(--accent-soft), var(--accent-ink) 8%);
+}
 
 /* MFA setup QR: the segno SVG carries no large intrinsic size, so it must be
    stretched to fill its box. The white pad is not decorative — QR modules are
@@ -1086,34 +1098,33 @@ a.ui-card { display: block; color: inherit; text-decoration: none; }
    monospace value pill (spec strings, cron expressions, short hashes). */
 .ui-chip {
     font-family: var(--mono); font-size: 9.5px; letter-spacing: .04em;
-    text-transform: uppercase; font-weight: 600; padding: 2px 7px; border-radius: 9px;
+    text-transform: uppercase; font-weight: 600;
     background: var(--bg-hover); color: var(--text2); border: 1px solid var(--border);
-    display: inline-block;
 }
 .ui-chip.acc { background: var(--accent-soft); color: var(--accent-ink); border-color: transparent; }
 .ui-chip.warn { background: color-mix(in srgb, var(--warn) 12%, transparent); color: var(--warn); border-color: transparent; }
 .ui-chip.mute { opacity: .65; }
 .ui-mono-pill {
     font-family: var(--mono); font-size: 11.5px; color: var(--text);
-    background: var(--bg-hover); border-radius: var(--r-sm); padding: 2px 7px;
-    display: inline-block;
+    background: var(--bg-hover);
 }
 
-/* ── Filter pills (toolbar) ────────────────────────────────────────────────
-   Canon replacing five near-duplicate variants (`.fpill`, Analytics'
-   solid-accent range buttons, `.ops-filter-pill`, `.studio-pill`,
-   `.anno-pill` — ui-consistency-punchlist.md item 6): idle is a bordered
-   neutral pill, active is soft-fill (accent-soft + accent-ink text), never
-   solid accent. `.n` is the trailing count. */
+/* Toolbar filters use a neutral outline. The active state uses the
+   accent tint, and .n holds the optional trailing count. */
 .ui-pill {
-    display: inline-flex; align-items: center; gap: 6px;
-    font: 500 var(--fs-md)/1.4 var(--font); padding: 3px 12px; border-radius: 99px;
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    font: 500 var(--fs-md)/var(--label-line-height) var(--font); padding: 3px 12px;
     border: 1px solid var(--border); color: var(--text2); background: var(--bg-card);
     text-decoration: none; cursor: pointer;
+    transition: background-color var(--speed), border-color var(--speed);
 }
-.ui-pill:hover { text-decoration: none; background: var(--bg-hover); }
+.ui-pill:hover { background: var(--bg-hover); }
 .ui-pill.active {
     border-color: transparent; background: var(--accent-soft); color: var(--accent-ink); font-weight: 600;
+}
+.ui-pill.active:hover {
+    background: color-mix(in srgb, var(--accent-soft), var(--accent-ink) 8%);
+    border-color: color-mix(in srgb, currentColor 36%, transparent);
 }
 .ui-pill .n { opacity: .7; font-size: var(--fs-sm); padding-left: 3px; }
 
@@ -1201,41 +1212,6 @@ a.ui-card { display: block; color: inherit; text-decoration: none; }
     padding: 0 !important; border: 0 !important;
     opacity: 0; overflow: hidden; clip: rect(0 0 0 0);
 }
-/* Keep the file and its two frequent actions together; secondary actions
-   use a top-layer popover so table scrolling cannot clip them. */
-/* Reserve space for Status even when the sidebar is expanded. */
-.ui-table-scroll[data-settings-refresh="datasources"] { container: sources / inline-size; }
-.ui-table.ds-table { table-layout: fixed; }
-.ui-table.ds-table th:first-child { width: 23%; }
-.ui-table.ds-table th:nth-child(2) { width: 128px; }
-.ui-table.ds-table th:nth-child(3) { width: min(112px, 9.5cqi); }
-.ui-table.ds-table th:nth-child(5) { width: min(132px, 10.5cqi); }
-.ui-table.ds-table th:nth-child(6) { width: min(175px, 15.5cqi); }
-.ui-table.ds-table th:last-child { width: 108px; }
-@media (min-width: 768px) {
-    @container sources (width < 880px) {
-        .ui-table.ds-table, .ui-table.ds-table tbody { display: block; }
-        .ds-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-        .ds-table tbody tr {
-            display: grid; grid-template-columns: minmax(0, 1.4fr) repeat(3, minmax(0, 1fr));
-            padding-block: 8px; border-bottom: 1px solid var(--border);
-        }
-        .ds-table tbody tr:last-child { border-bottom: 0; }
-        body.mgmt main .ds-table tbody td { min-width: 0; border: 0; }
-        .ds-table tbody td[colspan] { grid-column: 1 / -1; }
-        .ds-table tbody td:first-child { grid-row: span 2; }
-        .ds-table tbody td.ds-actions { align-self: center; text-align: left; }
-        .ds-table td[data-label]:not(.ds-actions)::before {
-            content: attr(data-label); display: block; margin-bottom: 3px;
-            color: var(--text3); font-size: var(--fs-xs); font-weight: 600;
-            text-transform: uppercase; letter-spacing: .05em;
-        }
-    }
-}
-.ds-table td.ds-actions { white-space: normal; }
-.ds-actions > .ui-btn + .ui-btn { margin-top: 6px; }
-.ds-table td { overflow-wrap: anywhere; }
-.ds-table .ui-chip, .ds-table .ui-badge { max-width: 100%; white-space: normal; }
 .ds-table [data-ds-detail] { display: block; margin-top: 4px; }
 .ds-ai-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .ds-ai-detail { display: block; margin-top: 4px; font-size: var(--fs-sm); }
@@ -1308,7 +1284,7 @@ body.mgmt {
 }
 /* Content links only — the shell paints its own brand mark and menu items. */
 body.mgmt main a { color: var(--accent-ink); text-decoration: none; }
-body.mgmt main a:hover { text-decoration: underline; }
+body.mgmt main a:not(:where(.ui-pill, .ui-badge, .ui-btn)):hover { text-decoration: underline; }
 
 /* The page rail — same content edge as .shell-inner and the dashboard bars. */
 body.mgmt main {
@@ -1416,9 +1392,8 @@ body.mgmt a.card:hover {
 .helptext { display: block; color: var(--text3); font-size: var(--fs-md); margin-top: 2px; }
 .errorlist { color: var(--red); list-style: none; padding: 0; margin: 4px 0; font-size: var(--fs-md); }
 .pill {
-    display: inline-block; font-size: var(--fs-sm); padding: 1px 8px;
-    border-radius: 99px; border: 1px solid var(--border); color: var(--text2);
-    white-space: nowrap;
+    font-size: var(--fs-sm);
+    border: 1px solid var(--border); color: var(--text2);
 }
 .pill.admin { color: var(--accent-ink); border-color: var(--accent-ink); }
 code.copy {

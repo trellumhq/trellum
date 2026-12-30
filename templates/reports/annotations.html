@@ -45,7 +45,7 @@ body.mgmt main .view-toggle button.active { background:var(--accent-soft); color
    layout (no gap, mis-centred dot) and its r-md radius squared the pills. The
    id outranks it without touching the global rule. */
 .anno-pills { display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin:0 0 14px; }
-#annoPills .anno-pill { display:inline-flex; align-items:center; gap:6px; font:500 var(--fs-md)/1.5 var(--font); padding:4px 12px; border-radius:99px; border:1px solid var(--border); background:var(--bg-card); color:var(--text2); cursor:pointer; }
+#annoPills .anno-pill { display:inline-flex; align-items:center; gap:6px; font:500 var(--fs-md)/1.5 var(--font); max-width:100%; text-align:center; text-wrap:balance; overflow-wrap:anywhere; padding:4px 12px; border-radius:var(--r-label); border:1px solid var(--border); background:var(--bg-card); color:var(--text2); cursor:pointer; }
 #annoPills .anno-pill .dot { width:9px; height:9px; border-radius:99px; flex:0 0 auto; }
 #annoPills .anno-pill .n { opacity:.7; font-size:var(--fs-sm); }
 #annoPills .anno-pill.off { opacity:.45; }

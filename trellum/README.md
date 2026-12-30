@@ -377,13 +377,17 @@ python3 -m trellum.run --all --serve --port 8060
 ---
 
 <!-- topic: data-sources -->
-## Scalar values and text uploads
+## Report data sources
 
-Declare every source used by a report in `report.yaml`:
+List every source your generator uses in `report.yaml`. Declare named sources
+in `data-sources/config.yaml` for local builds. Portal builds can also use
+portal-only sources by name.
 
 ```yaml
 data_sources: [api_token, threshold, options, notes]
 ```
+
+### Scalar values and text uploads
 
 Configure named sources in `data-sources/config.yaml`. Scalar values use
 `credentials.local` and the existing `.env` loader:
@@ -427,6 +431,150 @@ code, schema fields and navigation identities can contain coincidental matching
 characters; these remain intact so the report can run. Report text and data
 values are filtered. Do not interpolate secrets into custom JavaScript or CSS:
 redaction cannot infer the meaning of arbitrary executable code.
+
+### Firebase Analytics daily active users
+
+For standalone local report builds, configure one Firebase app's linked GA4
+property and app stream in `data-sources/config.yaml`. For a minimal
+standalone Trellum installation, install `google-auth` in the same Python
+environment.
+
+```yaml
+sources:
+  app_analytics:
+    type: firebase_analytics
+    property_id: 123
+    stream_id: 456
+    credentials: {local: APP_ANALYTICS}
+```
+
+Add `app_analytics` to `data_sources` in the report's `report.yaml`. Set
+`APP_ANALYTICS_CREDENTIALS_JSON` to the contents of the Google service
+account JSON key in the environment or an untracked project `.env` file.
+Enable the Google Analytics Data API in the service account's Google Cloud
+project and grant the service account Viewer access on the linked GA4
+property. Trellum requests the
+`https://www.googleapis.com/auth/analytics.readonly` scope and exchanges the
+signed service account assertion with Google at build time. The build uses
+Python's CA trust store for the Google HTTPS requests. Keep the key out of Git
+and report output.
+
+```python
+daily = ctx.read_source("app_analytics", start="2025-03-01", end="2025-03-14")
+```
+
+The optional `start` and `end` are inclusive property-local dates. Supply both
+as `datetime.date` objects or `YYYY-MM-DD` strings for a range of up to 90 days.
+Omit both for the seven days from nine through three days ago. The DataFrame
+has one row per requested day, with a Python date in `date` and a nullable
+integer in `active_users`. Trellum asks GA4 to keep zero-count rows. A zero
+means GA4 returned zero, and `pd.NA` means GA4 returned no row for that day.
+Active users are distinct per day, so a sum of daily counts is not a count of
+unique users across the period.
+
+`daily.attrs` includes `property_timezone`, `requested_days`, `returned_days`
+and `quality_warnings`. Trellum emits warnings during the read for missing
+dates and GA4 quality flags such as thresholding or sampling. Use these
+attributes in the report when readers need that context.
+
+### Beta report sources
+
+Configure these providers in `data-sources/config.yaml`. Add the source name
+to `data_sources` in the report's `report.yaml`.
+
+```yaml
+sources:
+  app_installs:
+    type: appsflyer
+    app_id: com.example.game
+    credentials: {local: APP_INSTALLS}
+```
+
+Set `APP_INSTALLS_ACCESS_TOKEN` to your AppsFlyer API V2 token in the
+environment or an untracked project `.env` file. For each secret field below,
+append its uppercase name to your `credentials.local` prefix with an
+underscore. For Google Play and Google Ads, install `google-auth` alongside Trellum. For
+Amazon S3, install `boto3`. Both packages are included in the `trellum[drivers]`
+extra. For a portal build, enter secrets in **Data sources**, where the portal
+stores them encrypted and supplies them to the build that declares the source.
+
+```python
+installs = ctx.read_source("app_installs", start="2025-03-01", end="2025-03-07")
+```
+
+| Provider type | Configuration | Secret fields | DataFrame columns |
+|---|---|---|---|
+| `google_play` | `bucket` (Play Console reports bucket name or `gs://` URI), `package_name` | `credentials_json` | `date`, `country`, `store_listing_visitors`, `store_listing_acquisitions` |
+| `google_ads` | `customer_id`, optional `login_customer_id` for manager access | `credentials_json` | `date`, `campaign_id`, `campaign_name`, `currency_code`, `cost_micros`, `clicks`, `impressions` |
+| `appsflyer` | `app_id` | `access_token` | `date`, `media_source`, `installs` |
+| `adjust` | `app_token` | `access_token` | `date`, `network`, `installs` |
+| `stripe` | No extra fields | `access_token` | `invoice_id`, `date` (creation), `status`, `currency`, `amount_paid` (minor currency units) |
+| `vercel` | `project_id`, optional `team_id` | `access_token` | `deployment_id`, `date` (creation), `status` (production deployments) |
+| `revenuecat` | `project_id` | `access_token` | `date`, `active_subscriptions` (daily paying-subscription count) |
+| `s3` | `bucket`, `region`, `object_key` ending in `.csv` | `aws_access_key_id`, `aws_secret_access_key`, `aws_session_token` for temporary credentials | CSV header names with string values |
+
+Use Google service account key JSON for `credentials_json`. In Play Console,
+give the Google Play service account **View app information and download bulk
+reports (global)**. For Google Ads, enable the Google Ads API with production
+access for the Cloud project and add the service account as a read-only user
+of the Ads account. Use an
+Adjust API token with Report Service read access to the app. Stripe requires
+a restricted key with invoice read permission. Scope the Vercel token to
+the project or team where possible. RevenueCat requires a v2 secret API key
+with `charts_metrics:charts:read`. For S3, grant `s3:GetObject` on the CSV.
+
+Google Play reads the monthly Store performance country export at
+`stats/store_performance/store_performance_<package>_<YYYYMM>_country.csv`.
+Pass `month="YYYY-MM"` or omit it for the previous UTC month.
+S3 reads one UTF-8 CSV with a unique, non-empty
+header per column and accepts no read options. The other Beta providers
+accept inclusive `start` and `end` dates as `YYYY-MM-DD` strings or
+`datetime.date` objects. Omit both for the last seven completed UTC days.
+For a custom Google Ads window, supply both dates. The five token-based
+providers accept either bound on its own and infer a window of up to seven
+days. The maximum date range is 31 days. Google Ads assigns rows to dates in
+the Ads account's reporting timezone. The `date` column in Beta results
+contains `YYYY-MM-DD` strings. RevenueCat rejects chart points marked
+incomplete. Choose completed days and retain gaps if the provider omits dates.
+
+AppsFlyer collapses campaign rows to installs per media source and date.
+AppsFlyer and Adjust each accept up to 5,000 input rows. Stripe and Vercel
+read up to five pages of 100 rows. Responses from the five token-based
+providers are limited to 2 MiB per request. Google Play, Google Ads and S3
+reads accept up to 10,000 rows and 4 MiB of source data. S3 accepts up to
+128 columns. Reads that exceed a limit fail so reports do not publish partial
+results. The portal's connection test runs the default read from the web
+process. A successful Beta test can return an empty result. The report
+runner also requires outbound HTTPS access to the provider.
+
+### Custom HTTPS APIs and Python readers
+
+Use `type: http_api` for a publicly reachable HTTPS API. For example, declare
+an endpoint that uses a bearer token in `data-sources/config.yaml`:
+
+```yaml
+sources:
+  orders:
+    type: http_api
+    base_url: https://api.example.com
+    auth_mode: bearer
+    credentials: {local: ORDERS}
+```
+
+Set `ORDERS_ACCESS_TOKEN` locally or enter the token in the portal's
+**Custom connector → Set up HTTP API** form. List `orders` in the report's
+`data_sources`. Pass the API path and any query parameters to
+`ctx.read_source`. For nested responses, use `json_path` to select the rows.
+
+```python
+orders = ctx.read_source("orders", path="/orders", query={"limit": 100})
+```
+
+For other protocols or response formats, install the provider's library in
+your build environment and load the data in Python. Declare a separate
+`type: secret` source for the credentials and read it with `ctx.read_text`.
+To integrate a database with `ctx.get_connection`, implement
+[`ConnectionDriver`](#custom-drivers) and register it in Python.
 
 <!-- topic: report-yaml -->
 ## Report Structure

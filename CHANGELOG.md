@@ -7,6 +7,23 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Beta report readers for Google Play, Google Ads, AppsFlyer, Adjust, Stripe, Vercel, RevenueCat, and Amazon S3. Administrators can configure and test these sources from the catalogue, and reports can read them with `ctx.read_source()`.
+- The Firebase Analytics connector reads GA4 daily active users for one app stream in portal and standalone reports. Studio and organization administrators can store an encrypted Google service account key and test the connection from Data sources. The reader preserves returned zeros, missing days and GA4 quality warnings.
+- Searchable data source catalogue with provider icons and recommendations in studio and organization settings. Providers open the source form with the type selected. The Custom connector entry guides users to HTTP API setup or report-side Python and Secret values for sources beyond the out-of-the-box catalogue.
+
+### Changed
+
+- Portal badges, chips, and filters now use compact rectangles. Longer labels, including data source connection timestamps, wrap with centered text and even spacing. Clickable labels highlight the whole box on hover without underlining the text or shifting the layout.
+
+### Fixed
+
+- Connector cards keep Beta badges beside their titles and give configured connector names more room on narrow cards.
+- Data source lists align status, scope and actions across compact rows. Open **Details** for source descriptions or **File details** for the current filename and upload controls. The row’s **Manage** link has a padded hover target.
+- Custom connector options sit side by side where space permits and stack on narrow screens. Connector headings align with their icons and source sections use consistent spacing.
+- Data source pages load their styles before the first paint, and create forms start with the fields for the selected source type.
+
 ## [0.17.0] — 2026-12-31
 
 ### Added

@@ -245,7 +245,7 @@ none infers a forecast. Regression requires explicit `trend_line`; see the
 decision guide before adding context or a fit.
 
 1. Subclass `BaseReport` and implement `generate(self, ctx)`.
-2. Load a DataFrame using the reader for your source. For configured files, use `ctx.read_source("name")`; for databases, use `conn = ctx.get_connection("name")` and `query_df(conn, queries.X, params={...})`. Source names come from `data-sources/config.yaml`.
+2. Load a DataFrame using the reader for your source. For files, Firebase Analytics, Beta providers, and custom HTTPS APIs, use `ctx.read_source("name")` with the options in `trellum guide data-sources`. For databases, use `conn = ctx.get_connection("name")` and `query_df(conn, queries.X, params={...})`. List the source names under `data_sources` in `report.yaml`.
 3. Wrap each DataFrame in a `DataSource` + a `FilterBar` placed together in an **untitled section**: `ctx.add_section("", [DataSource(...), FilterBar(...)])`. Untitled is required for sticky positioning.
 4. Add content sections: `ctx.add_section(title, [...])`.
 5. **Every chart, KPI row, and table intended to follow filters MUST carry `dataset_id="..."`** pointing to its DataSource. A deliberately fixed snapshot must be clearly labeled; for chart families supporting it, omit `dataset_id` and use `static=True` to prevent automatic binding. Ordinary chart paths give explicit `dataset_id` precedence; CohortTable rejects combining it with `static=True`. Standalone `KpiCard` values remain supplied snapshots; a `MiniKpi` needs an explicit supported binding to become reactive.

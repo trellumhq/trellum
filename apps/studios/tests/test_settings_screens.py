@@ -6,6 +6,7 @@ from datetime import timedelta
 
 import pytest
 from django.utils import timezone
+from django.utils.html import strip_tags
 
 from apps.core import roles
 from apps.datasources.models import DataSource, RepoDataSource
@@ -367,7 +368,11 @@ class TestDataSourceScreen:
             ("scratch", "", "Not in repository"),
         ):
             row = re.search(r'<tr\b[^>]*id="ds-row-' + name + r'"[^>]*>(.*?)</tr>', page, re.S).group(1)
-            assert re.search(r'<span\b[^>]*class="ui-badge ' + color + r'"[^>]*>' + label + r'</span>', row)
+            badge = re.search(
+                r'<span\b[^>]*class="ui-badge ' + color + r'"[^>]*>(.*?)</span>\s*<span class="muted" data-ds-detail',
+                row, re.S,
+            )
+            assert badge and strip_tags(badge.group(1)) == label
         assert "user, password" in page
         assert "upload allowed" in page
         assert "checked 4" in page and "minutes ago" in page
@@ -384,7 +389,7 @@ class TestDataSourceScreen:
         assert f'href="{prefix}/settings/datasources/{portal_only.name}/edit"' in page
         assert "Repo-declared connection settings are read-only here" in page
         assert "Uploaded files can be replaced or removed here" in page
-        assert "Declared by your repository" in page
+        assert "Manage credentials for sources declared in <code>data-sources/config.yaml</code> here." in page
 
     def test_banner_counts_sources_and_waiting_reports(self, html, prefix, studio_tree):
         declare(studio_tree, "warehouse", host="db")
@@ -488,7 +493,11 @@ class TestDataSourceScreen:
         )
         page = client.get(f"{prefix}/settings/datasources").content.decode()
         assert "saved but the connection test failed: refused" in page
-        assert re.search(r'<span\b[^>]*class="ui-badge fail"[^>]*>Failed at \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC</span>', page)
+        badge = re.search(
+            r'<span\b[^>]*class="ui-badge fail"[^>]*>(.*?)</span>\s*<span class="muted" data-ds-detail',
+            page, re.S,
+        )
+        assert badge and re.fullmatch(r"Failed at \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC", strip_tags(badge.group(1)))
 
     def test_org_level_checkbox_saves_a_shared_row(self, login, org_admin, org, prefix, studio_tree, monkeypatch):
         from apps.datasources import testing
@@ -551,7 +560,7 @@ class TestDataSourceScreen:
     def test_list_has_no_embedded_form_and_create_page_is_separate(self, html, prefix, studio_tree, repo):
         page = html(f"{prefix}/settings/datasources")
         assert 'id="ds-form"' not in page
-        assert f'href="{prefix}/settings/datasources/new">Add data source</a>' in page
+        assert f'href="{prefix}/settings/datasources/new?catalog=1">Add data source</a>' in page
         create = html(f"{prefix}/settings/datasources/new")
         assert 'id="ds-form"' in create and ">Create source</button>" in create
         repo.delete()
@@ -575,7 +584,7 @@ class TestDataSourceScreen:
         page = html(f"/orgs/{org.slug}/settings/datasources")
         assert "Declared by 2 studios" in page
         assert "Not declared by any studio" in page
-        assert f'href="/orgs/{org.slug}/settings/datasources/new">Add data source</a>' in page
+        assert f'href="/orgs/{org.slug}/settings/datasources/new?catalog=1">Add data source</a>' in page
         create = html(f"/orgs/{org.slug}/settings/datasources/new")
         assert "Studios that declare a source with this name" in create
         assert 'id="ds-form"' in create

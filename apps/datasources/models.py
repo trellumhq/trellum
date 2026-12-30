@@ -5,11 +5,15 @@ that satisfy the framework's existing resolver contract exactly
 (trellum/data/resolvers.py::LocalEnvResolver)."""
 from __future__ import annotations
 
+import re
+
 from django.conf import settings
 from django.core.serializers.json import DjangoJSONEncoder
 from django.core.validators import RegexValidator
 from django.db import models
 from django.utils import timezone
+
+from trellum.data.beta_connectors import BETA_TYPES, CONFIG_FIELDS as BETA_CONFIG_FIELDS, SECRET_FIELDS as BETA_SECRET_FIELDS
 
 from apps.core.crypto import EncryptedJSONField
 
@@ -64,7 +68,27 @@ ENV_SUFFIXES = {
 #: ``credentials``. The materializer merges both into the child env.
 SCALAR_TYPES = ("string", "secret", "text", "number", "boolean", "json")
 
+FIREBASE_ID_FIELDS = ("property_id", "stream_id")
+
+
+RESTRICTED_CREDENTIAL_TYPES = frozenset((*BETA_TYPES, "firebase_analytics"))
+BETA_CONFIG_KEYS = {key for fields in BETA_CONFIG_FIELDS.values() for key in fields}
+BETA_SECRET_KEYS = {key for fields in BETA_SECRET_FIELDS.values() for key in fields}
+BETA_OPTIONAL_FIELDS = {"login_customer_id", "team_id", "aws_session_token"}
+BETA_CHOICES = (
+    ("google_play", "Google Play Console"),
+    ("google_ads", "Google Ads"),
+    ("appsflyer", "AppsFlyer"),
+    ("stripe", "Stripe"),
+    ("adjust", "Adjust"),
+    ("revenuecat", "RevenueCat"),
+    ("vercel", "Vercel"),
+    ("s3", "Amazon S3"),
+)
+
 CONFIG_KEYS = {
+    *BETA_CONFIG_KEYS,
+    *FIREBASE_ID_FIELDS,
     "secret", "secret_reference", "mode",
     "host", "port", "database", "path", "upload", "project", "account",
     "warehouse", "schema", "catalog", "http_path", "secure",
@@ -75,6 +99,7 @@ CONFIG_KEYS = {
     "base_url", "auth_mode", "auth_param", "allow_post", "allowed_post_paths",
 }
 CREDENTIAL_KEYS = {
+    *BETA_SECRET_KEYS,
     "value",
     "user", "password", "client_secret", "credentials_json", "access_token",
     "ssh_private_key", "ssh_password",
@@ -102,6 +127,7 @@ REQUIRED_FIELDS = {
     # Both credentials are optional: without one the framework falls back to
     # Application Default Credentials on the worker.
     "google_sheets": ["path"],
+    "firebase_analytics": [*FIREBASE_ID_FIELDS, "credentials_json"],
     "onedrive": ["tenant_id", "client_id", "client_secret", "site_url"],
     "sqlite": ["path"],
     "duckdb": ["path"],
@@ -140,6 +166,7 @@ TYPE_FIELDS = {
     # account is either stored here (credentials_json) or a file on the
     # worker (credentials_path); the framework prefers the inline one.
     "google_sheets": ["path", "credentials_json", "credentials_path"],
+    "firebase_analytics": REQUIRED_FIELDS["firebase_analytics"],
     "sqlite": ["path", "upload"],
     "duckdb": ["path", "upload"],
     "file": ["path", "upload", "mode"],
@@ -148,6 +175,13 @@ TYPE_FIELDS = {
     "http_api": ["base_url", "auth_mode", "auth_param", "allow_post", "allowed_post_paths", "access_token", "user", "password"],
 }
 
+TYPE_FIELDS.update({
+    kind: [*BETA_CONFIG_FIELDS[kind], *BETA_SECRET_FIELDS[kind]] for kind in BETA_TYPES
+})
+REQUIRED_FIELDS.update({
+    kind: [key for key in TYPE_FIELDS[kind] if key not in BETA_OPTIONAL_FIELDS]
+    for kind in BETA_TYPES
+})
 TYPE_FIELDS.update({kind: ["value", "secret", "secret_reference"] for kind in SCALAR_TYPES})
 REQUIRED_FIELDS.update({kind: [] for kind in SCALAR_TYPES})
 
@@ -168,9 +202,48 @@ GIT_MANAGED_PREFIX = "reports/"
 #: repo-relative path resolves against one studio's project root.
 ORG_ALLOWED_TYPES = (
     "postgres", "mysql", "vertica", "clickhouse", "sqlserver", "redshift",
-    "trino", "databricks", "snowflake", "bigquery", "google_sheets",
-    "onedrive", "sqlite", "duckdb", "file", "image", "http_api", *SCALAR_TYPES,
+    "trino", "databricks", "snowflake", "bigquery", "google_sheets", "firebase_analytics",
+    "onedrive", "sqlite", "duckdb", "file", "image", "http_api", *SCALAR_TYPES, *BETA_TYPES,
 )
+
+
+def valid_firebase_id(value) -> bool:
+    from trellum.data.firebase_analytics import ID_PATTERN
+
+    if type(value) is int and 0 < value < 10**20:
+        value = str(value)
+    return isinstance(value, str) and re.fullmatch(ID_PATTERN, value) is not None
+
+
+def firebase_declared_ids(config: dict) -> dict[str, str]:
+    """Normalize repository IDs and keep explicitly invalid overrides missing."""
+    return {
+        key: str(config[key]) if valid_firebase_id(config[key]) else ""
+        for key in FIREBASE_ID_FIELDS
+        if key in config
+    }
+
+
+def beta_declared_config(kind: str, config: dict) -> dict[str, str]:
+    """Accept only flat provider configuration from a repository."""
+    result = {}
+    for key in BETA_CONFIG_FIELDS[kind]:
+        if key not in config:
+            continue
+        value = config[key]
+        if type(value) is int and key in {"customer_id", "login_customer_id"} and 0 < value < 10**10:
+            value = str(value)
+        if not isinstance(value, str) or len(value) > 4096:
+            value = ""
+        result[key] = value if key == "object_key" else value.strip()
+    return result
+
+
+def beta_resource(kind: str, config: dict, declared_config: dict | None = None) -> dict[str, str]:
+    """The provider identifiers an administrator approves with these credentials."""
+    fields = beta_declared_config(kind, config)
+    fields.update(beta_declared_config(kind, declared_config or {}))
+    return {key: value for key, value in fields.items() if value}
 
 
 def missing_required(type_: str, fields: dict) -> list[str]:
@@ -179,6 +252,7 @@ def missing_required(type_: str, fields: dict) -> list[str]:
         key
         for key in REQUIRED_FIELDS.get(type_, [])
         if not str(fields.get(key) or "").strip()
+        or (type_ == "firebase_analytics" and key in FIREBASE_ID_FIELDS and not valid_firebase_id(fields.get(key)))
     ]
 
 
@@ -220,13 +294,22 @@ def credential_binding_for(fields: dict) -> dict | None:
 
 
 def credential_binding_mismatch(declaration, binding) -> str | None:
-    """Fail-closed check that stored HTTP API credentials match the effective endpoint.
+    """Check that the binding is compatible with the repository declaration.
 
     When a repository declaration overrides ``base_url`` or ``auth_mode`` (or
     a portal source changes them without re-saving credentials), stored bearer
     tokens or Basic passwords must not be silently forwarded to a different
     origin or auth header.
     """
+    if declaration is not None and binding is not None and declaration.type != binding.type and (
+        RESTRICTED_CREDENTIAL_TYPES.intersection((declaration.type, binding.type))
+    ):
+        return "The repository and saved source have different types. Configure credentials for the declared source."
+    if binding is not None and binding.type in BETA_TYPES and binding.credentials:
+        config = binding.config or {}
+        declared_config = declaration.config if declaration is not None else None
+        if config.get("credential_binding") != beta_resource(binding.type, config, declared_config):
+            return "Provider settings changed. Review the identifiers and re-enter credentials to approve this connection."
     if binding is None or getattr(binding, "type", None) != "http_api":
         return None
     creds = getattr(binding, "credentials", None) or {}
@@ -376,12 +459,14 @@ class DataSource(BindingMutationMixin, models.Model):
         ("snowflake", "Snowflake"),
         ("bigquery", "BigQuery"),
         ("google_sheets", "Google Sheets"),
+        ("firebase_analytics", "Firebase Analytics"),
         ("sqlite", "SQLite file"),
         ("duckdb", "DuckDB file"),
         ("file", "Data file (CSV/Excel)"),
         ("image", "Image (logo, background, asset)"),
         ("onedrive", "OneDrive / SharePoint"),
         ("http_api", "HTTP API (read-only)"),
+        *BETA_CHOICES,
     ]
 
     # Exactly one of (studio, org) is set. Studio sources belong to one

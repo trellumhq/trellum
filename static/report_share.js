@@ -70,8 +70,8 @@
         + 'background:var(--bg,var(--bg-main,#fff));color:var(--text,var(--text-main,#1a1a2e));'
         + 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-bottom:8px}'
         + '.rsw-link-actions{display:flex;gap:6px;flex-wrap:wrap;align-items:center}'
-        + '.rsw-badge{display:inline-block;padding:1px 7px;border-radius:10px;font-size:10px;font-weight:600;'
-        + 'letter-spacing:.02em;margin-left:6px}'
+        + '.rsw-badge{display:inline-block;padding:var(--label-padding,2px 8px);border-radius:var(--r-label,4px);font-size:10px;font-weight:600;'
+        + 'letter-spacing:.02em;line-height:var(--label-line-height,1.4);text-align:center;text-wrap:balance;margin-left:6px}'
         + '.rsw-badge.on{color:var(--green,#00b894);background:color-mix(in srgb,var(--green,#00b894) 14%,transparent)}'
         + '.rsw-badge.off{color:var(--text3,var(--text-secondary,#999));background:color-mix(in srgb,var(--text3,#999) 14%,transparent)}'
         // Status chips: one clearly distinct color family per state, so a
@@ -82,8 +82,8 @@
         // natural lifecycle end); blocked = amber (recoverable -- resumes
         // on its own if the org policy relaxes, so it reads as "paused"
         // rather than "dead" like revoked/expired do).
-        + '.rsw-chip{display:inline-flex;align-items:center;padding:1px 8px;border-radius:10px;font-size:10px;'
-        + 'font-weight:700;letter-spacing:.03em;text-transform:uppercase;white-space:nowrap}'
+        + '.rsw-chip{display:inline-flex;align-items:center;padding:var(--label-padding,2px 8px);border-radius:var(--r-label,4px);font-size:10px;'
+        + 'font-weight:700;letter-spacing:.03em;text-transform:uppercase;line-height:var(--label-line-height,1.4);text-align:center;text-wrap:balance}'
         + '.rsw-chip.active{color:var(--green,#00b894);background:color-mix(in srgb,var(--green,#00b894) 16%,transparent)}'
         + '.rsw-chip.revoked{color:var(--red,#dc2626);background:color-mix(in srgb,var(--red,#dc2626) 14%,transparent)}'
         + '.rsw-chip.expired{color:var(--text3,var(--text-secondary,#999));background:color-mix(in srgb,var(--text3,#999) 16%,transparent)}'

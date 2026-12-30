@@ -31,7 +31,7 @@
         + '.mtp-card-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}'
         + '.mtp-name{font-size:13px;font-weight:600}'
         + '.mtp-badge{font-size:10px;font-weight:700;letter-spacing:.03em;text-transform:uppercase;'
-        + 'padding:2px 8px;border-radius:99px;white-space:nowrap}'
+        + 'padding:var(--label-padding,2px 8px);border-radius:var(--r-label,4px);text-align:center;text-wrap:balance}'
         + '.mtp-badge.current{color:var(--green,#00b894);background:color-mix(in srgb,var(--green,#00b894) 14%,transparent)}'
         + '.mtp-badge.stale{color:var(--warn,#d97706);background:color-mix(in srgb,var(--warn,#d97706) 14%,transparent)}'
         + '.mtp-desc{font-size:12px;color:var(--text2,var(--text-secondary,#777));margin-top:5px;line-height:1.5}'

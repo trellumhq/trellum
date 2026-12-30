@@ -6,16 +6,18 @@ import uuid
 from copy import copy
 from dataclasses import replace
 from functools import wraps
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from django import forms
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied, ValidationError
+from django.views.decorators.debug import sensitive_post_parameters
 from django.db import transaction
-from django.db.models import Count, Q
+from django.db.models import Count, Exists, OuterRef, Q
 from django.db.models.functions import Collate
-from django.http import FileResponse, Http404, JsonResponse
+from django.http import FileResponse, Http404, HttpResponseNotAllowed, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.templatetags.static import static
 from django.utils import timezone
 from django.utils.timesince import timesince
 from django.views.decorators.http import require_POST
@@ -26,7 +28,9 @@ from apps.core.audit import audit
 from apps.core.form_responses import is_settings_request, settings_error, settings_success
 from apps.core.permissions import require_org_role, require_studio_role
 from apps.core.report_access import require_full_studio_visibility
-from apps.datasources.forms import DataSourceForm
+from apps.datasources.forms import (
+    DataSourceForm, beta_credentials, confirm_beta_resource, validate_beta_credentials, validate_firebase_credentials,
+)
 from apps.datasources.materialize import (
     file_mutation_problem,
     resolve_path,
@@ -39,6 +43,11 @@ from apps.datasources.models import (
     INLINE_TYPES,
     SSH_FIELDS,
     TYPE_FIELDS,
+    BETA_CONFIG_KEYS,
+    BETA_SECRET_KEYS,
+    BETA_SECRET_FIELDS,
+    BETA_TYPES,
+    beta_resource,
     DataSource,
     RepoDataSource,
     credential_binding_for,
@@ -54,6 +63,7 @@ from apps.datasources.status import (
 )
 from apps.datasources import catalog
 from apps.datasources.catalog import effective_bindings, states_for
+from apps.datasources.connectors import available_for, recommended_for, source_icon
 from apps.datasources.testing import STALE_CHECK, check_binding, check_draft, check_revision, draft_revision, fmt_size, run_state_check
 from apps.datasources.uploads import UploadChange, UploadRecoveryError, file_scope_lock
 from apps.orgs import quotas
@@ -171,6 +181,7 @@ def _whole_number(raw, default: int, low: int, high: int, name: str) -> int:
 def _file_settings_lock(view):
     """Keep path edits, deletion, uploads and repository sync mutually exclusive."""
     @wraps(view)
+    @sensitive_post_parameters()
     def guarded(request, *args, **kwargs):
         if request.method != "POST":
             return view(request, *args, **kwargs)
@@ -620,6 +631,8 @@ def credential_candidate(request, decl, secrets, *, org_level,
     )
     if ds.type != decl.type:
         ds.credentials = None
+        if ds.type in BETA_TYPES or decl.type in BETA_TYPES:
+            ds.config = {}
     ds.type = decl.type
     config = dict(ds.config or {})
     relevant = TYPE_FIELDS.get(decl.type, [])
@@ -641,12 +654,20 @@ def credential_candidate(request, decl, secrets, *, org_level,
             config["allowed_post_paths"] = list(allowed_post_paths)
     else:
         config.pop("allowed_post_paths", None)
-    stored = dict(ds.credentials or {})
-    for key in _credential_keys(decl.type):
-        value = str(secrets.get(key) or "").strip()
-        if value:
-            stored[key] = value  # blank = keep current
-    fields = {**config, **(decl.config or {}), **stored}
+    if decl.type in BETA_TYPES:
+        supplied = {key: str(secrets.get(key) or "").strip() for key in BETA_SECRET_FIELDS[decl.type]}
+        resource = beta_resource(decl.type, config, decl.config)
+        confirm_beta_resource(decl.type, resource, config, ds.credentials, supplied)
+        stored = beta_credentials(decl.type, ds.credentials or {}, supplied)
+        config = {**resource, "credential_binding": resource}
+        fields = {**resource, **stored}
+    else:
+        stored = dict(ds.credentials or {})
+        for key in _credential_keys(decl.type):
+            value = str(secrets.get(key) or "").strip()
+            if value:
+                stored[key] = value  # blank = keep current
+        fields = {**config, **(decl.config or {}), **stored}
     from apps.datasources.models import missing_required
     missing = [k for k in missing_required(decl.type, stored) if k in CREDENTIAL_KEYS]
     if decl.type == "http_api":
@@ -659,6 +680,10 @@ def credential_candidate(request, decl, secrets, *, org_level,
             raise ValidationError("Supply new credentials for the changed endpoint or authentication mode.")
     if missing:
         raise ValidationError("Supply credentials for this owner: " + ", ".join(sorted(set(missing))) + ".")
+    if decl.type == "firebase_analytics":
+        validate_firebase_credentials(stored["credentials_json"])
+    if decl.type in BETA_TYPES:
+        validate_beta_credentials(decl.type, fields)
     if decl.type == "http_api":
         if has_http_api_credentials(stored):
             binding_snap = credential_binding_for({**config, **(decl.config or {}), **stored})
@@ -666,7 +691,7 @@ def credential_candidate(request, decl, secrets, *, org_level,
                 config["credential_binding"] = binding_snap
         else:
             config.pop("credential_binding", None)
-    else:
+    elif decl.type not in BETA_TYPES:
         config.pop("credential_binding", None)
     ds.config = config
     ds.credentials = stored or None
@@ -752,6 +777,8 @@ def _row(request, st: SourceState, *, studio) -> dict:
         # Element-id suffix: the row's pk where a binding exists (the tested JS
         # contract), else the name.
         "key": ds.pk if ds is not None else f"n-{st.name}",
+        "icon": source_icon(st.type),
+        "beta": st.type in BETA_TYPES,
         "type_label": _type_label(st.type, effective_fields(st.declaration, ds)),
         "badge": badge,
         "label": label,
@@ -862,6 +889,10 @@ def _saved_response(request, ds, studio=None, *, configured=False, redirect_to=N
         else f"/s/{request.org.slug}/{ds.studio.slug}/settings/datasources"
     )
     values = {"id": ds.pk}
+    if ds.type == "firebase_analytics":
+        values["credentials_json"] = ""
+    if ds.type in BETA_TYPES:
+        values.update(dict.fromkeys(BETA_SECRET_FIELDS[ds.type], ""))
     if ds.type in SCALAR_TYPES:
         values.update(clear_value=False, secret_reference=(ds.config or {}).get("secret_reference", ""))
         if ds.type == "secret" or (ds.config or {}).get("secret") or (ds.config or {}).get("secret_reference"):
@@ -873,7 +904,8 @@ def _saved_response(request, ds, studio=None, *, configured=False, redirect_to=N
         request, "Saved." if scalar else ("Saved. Use Test to verify the connection." if redirect_to else "Saved. Testing connection…"),
         source_id=ds.pk, source_name=ds.name,
         test_url="" if scalar else base + ds.name + "/test", revision=check_revision(ds, test_studio),
-        source_type=ds.type, type_label=_type_label(ds.type, effective_fields(state.declaration, ds)),
+        source_type=ds.type, source_beta=ds.type in BETA_TYPES, type_label=_type_label(ds.type, effective_fields(state.declaration, ds)),
+        source_icon_url=static(source_icon(ds.type)),
         source_scope=ds.scope, description=ds.description,
         upload_url=base + ds.name + "/upload" if (ds.config or {}).get("upload") else "",
         values=values, redirect_url=redirect_to,
@@ -997,7 +1029,7 @@ def _ai_access_summaries(request, rows, *, studio) -> list[dict]:
                 r.update(
                     ai_badge="warn" if (g and g.enabled) else "",
                     ai_label="Org approval required",
-                    ai_detail="Needs Org Admin approval",
+                    ai_detail="",
                 )
             elif g and g.enabled:
                 r.update(
@@ -1117,6 +1149,23 @@ def _ai_access_summaries(request, rows, *, studio) -> list[dict]:
     return out
 
 
+def _added_connector_types(org, studio, available):
+    if studio is None:
+        return set(DataSource.objects.filter(org=org, type__in=available).order_by().values_list("type", flat=True).distinct())
+    declarations = RepoDataSource.objects.filter(studio=studio, present=True)
+    bindings = effective_bindings(studio).exclude(Exists(declarations.filter(name=OuterRef("name"))))
+    return set(
+        bindings.filter(type__in=available).order_by().values_list("type", flat=True).union(
+            declarations.filter(type__in=available).order_by().values_list("type", flat=True),
+        ).order_by()
+    )
+
+
+def _source_recommendations(org, studio):
+    available = available_for(studio is None)
+    return recommended_for(available, _added_connector_types(org, studio, available))
+
+
 @require_studio_role(roles.ADMIN)
 @_file_settings_lock
 def settings_page(request, org_slug, studio_slug):  # noqa: ARG001
@@ -1206,6 +1255,7 @@ def settings_page(request, org_slug, studio_slug):  # noqa: ARG001
             "org": request.org,
             "studio": request.studio,
             "rows": rows,
+            "recommended_connectors": _source_recommendations(request.org, request.studio) if not q and page.number == 1 else [],
             "pending_access_requests": pending_access_requests,
             "unknown": unknown,
             "unknown_more": unknown_more,
@@ -1287,6 +1337,7 @@ def org_settings_page(request, org_slug):  # noqa: ARG001
             "org": request.org,
             "studio": None,
             "rows": rows,
+            "recommended_connectors": _source_recommendations(request.org, None) if not q and page.number == 1 else [],
             "pending_access_requests": pending_access_requests,
             "form": form,
             "editing": editing,
@@ -1303,18 +1354,61 @@ def org_settings_page(request, org_slug):  # noqa: ARG001
 
 def _create_page(request, studio=None):
     org_page = studio is None
+    list_url = (
+        f"/orgs/{request.org.slug}/settings/datasources" if org_page
+        else f"/s/{request.org.slug}/{studio.slug}/settings/datasources"
+    )
+    create_url = f"{list_url}/new"
+    available = available_for(org_page)
+    context = {"org": request.org, "studio": studio, "org_page": org_page, "list_url": list_url,
+               "create_url": create_url}
+    query = request.GET.get("q", "").strip()[:120]
+    search_suffix = "&" + urlencode({"q": query}) if query else ""
+    context["catalogue_url"] = f"{create_url}?catalog=1{search_suffix}"
+    context["custom_url"] = f"{create_url}?custom=1{search_suffix}"
+    if any(mode in request.GET for mode in ("catalog", "preview", "custom")):
+        if request.method not in ("GET", "HEAD"):
+            return HttpResponseNotAllowed(["GET", "HEAD"])
+        if "custom" in request.GET:
+            return render(request, "datasources/custom_connector.html", {
+                **context,
+                "http_api_url": f"{create_url}?type=http_api&from=custom{search_suffix}",
+                "secret_url": f"{create_url}?type=secret&from=custom{search_suffix}",
+            })
+        if "preview" in request.GET:
+            kind = request.GET["preview"]
+            if kind == "firebase":
+                kind = "firebase_analytics"
+            if kind not in available or (kind not in BETA_TYPES and kind != "firebase_analytics"):
+                raise Http404
+            return redirect(f"{create_url}?type={kind}{search_suffix}")
+        added = _added_connector_types(request.org, studio, available)
+        recommended = recommended_for(available, added)
+        recommended_kinds = {connector.kind for connector in recommended}
+        return render(request, "datasources/connector_catalogue.html", {
+            **context,
+            "connector_query": query,
+            "added_connector_types": added,
+            "recommended_connectors": recommended,
+            "available_connectors": [connector for kind, connector in available.items()
+                                     if kind not in recommended_kinds and kind not in SCALAR_TYPES],
+            "value_connectors": [connector for kind, connector in available.items()
+                                 if kind not in recommended_kinds and kind in SCALAR_TYPES],
+        })
+    selected = available.get(request.GET.get("type"))
+    if request.method in ("GET", "HEAD") and "type" in request.GET and selected is None:
+        raise Http404
+    initial = {"name": request.GET.get("name", "")}
+    if selected is not None:
+        initial["type"] = selected.kind
     form_kwargs = dict(allow_secret_reference=request.org_roles.is_org_admin,
         studio=studio, org=request.org,
         fixed_scope="org" if org_page else "studio",
     )
     form = DataSourceForm(
         request.POST if request.method == "POST" else None,
-        initial={"name": request.GET.get("name", "")} if request.method == "GET" else None,
+        initial=initial if request.method != "POST" else None,
         **form_kwargs,
-    )
-    list_url = (
-        f"/orgs/{request.org.slug}/settings/datasources" if org_page
-        else f"/s/{request.org.slug}/{studio.slug}/settings/datasources"
     )
     if request.method == "POST":
         if form.is_valid():
@@ -1327,9 +1421,18 @@ def _create_page(request, studio=None):
         if is_settings_request(request):
             return settings_error(request, form=form)
     _prepare_form_errors(form)
+    guidance = {
+        kind: {"icon": static(connector.icon),
+               "name": connector.name,
+               "text": connector.guidance,
+               "beta": connector.beta}
+        for kind, connector in available.items()
+    } if selected else {}
     return render(request, "datasources/create.html", {
-        "org": request.org, "studio": studio, "org_page": org_page,
-        "form": form, "type_fields": TYPE_FIELDS, "list_url": list_url,
+        **context, "form": form, "type_fields": TYPE_FIELDS,
+        "selected_connector": available.get(form["type"].value()) if selected else None,
+        "connector_guidance": guidance,
+        "from_custom": request.GET.get("from") == "custom",
         "max_upload_bytes": instance_config.max_upload_bytes(),
     })
 
@@ -1367,10 +1470,11 @@ _EDITOR_FIELD_GROUPS = (
         "warehouse", "schema", "catalog", "http_path", "secure",
         "new_connection_per_query", "tenant_id", "client_id", "site_url",
         "credentials_path", "base_url", "auth_mode", "auth_param", "allow_post",
-        "allowed_post_paths",
+        "allowed_post_paths", "property_id", "stream_id", *sorted(BETA_CONFIG_KEYS),
     )),
     ("Credentials", (
         "user", "password", "credentials_json", "access_token", "client_secret",
+        *sorted(BETA_SECRET_KEYS - {"credentials_json", "access_token"}),
     )),
     ("SSH tunnel", (
         "ssh_host", "ssh_port", "ssh_user", "ssh_private_key", "ssh_password",
@@ -1382,6 +1486,7 @@ _WIDE_EDITOR_FIELDS = {
     "base_url", "allowed_post_paths", "ssh_private_key", "ssh_host_key",
 }
 _SECRET_EDITOR_FIELDS = {
+    *BETA_SECRET_KEYS,
     "password", "client_secret", "credentials_json", "access_token",
     "ssh_password", "ssh_private_key",
 }
@@ -1630,7 +1735,7 @@ def _editor(request, name, studio=None, *, ai_access_form_override=None):
     render_status = 400 if (ai_access_form_override is not None and ai_access_form_override.errors) else 200
     return render(request, "datasources/edit.html", {
         "org": request.org, "studio": studio, "org_page": org_page, "state": state,
-        "form": form, "credentials_only": credentials_only, "scalar": scalar,
+        "form": form, "credentials_only": credentials_only, "scalar": scalar, "beta": state.type in BETA_TYPES,
         "field_groups": _editor_field_groups(form),
         "wide_fields": _WIDE_EDITOR_FIELDS,
         "secret_fields": _SECRET_EDITOR_FIELDS,
@@ -1643,6 +1748,10 @@ def _editor(request, name, studio=None, *, ai_access_form_override=None):
             for k, v in eff_state_fields.items()
             if k not in CREDENTIAL_KEYS and k != "credential_binding"
         ],
+        "approved_beta_config": (
+            beta_resource(state.binding.type, (state.binding.config or {}).get("credential_binding") or {})
+            if binding_mismatch and state.binding and state.binding.type in BETA_TYPES else {}
+        ),
         "credential_binding_mismatch": binding_mismatch,
         "badge": badge, "label": label, "detail": _status_detail(state),
         "revision": draft_revision(state),

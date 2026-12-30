@@ -60,7 +60,7 @@
         + '.rdw-field-error{color:var(--red,#b91c1c);font-size:13px;margin:4px 0}.rdw-form [aria-invalid=true]{border-color:var(--red,#b91c1c)}'
         + '.rdw-schedule-row{border:1px solid var(--border,var(--border-color,#e2e6ea));border-radius:10px;padding:16px;margin-bottom:16px}'
         + '.rdw-schedule-summary{font-weight:600;overflow-wrap:anywhere}.rdw-schedule-meta{color:var(--text2,var(--text-secondary,#475569));font-size:12px;margin:6px 0 12px;overflow-wrap:anywhere}'
-        + '.rdw-schedule-actions{display:flex;gap:8px;flex-wrap:wrap}.rdw-badge{display:inline-block;padding:2px 8px;border-radius:8px;font-size:12px;margin-left:8px}'
+        + '.rdw-schedule-actions{display:flex;gap:8px;flex-wrap:wrap}.rdw-badge{display:inline-block;padding:var(--label-padding,2px 8px);border-radius:var(--r-label,4px);font-size:12px;text-align:center;text-wrap:balance;margin-left:8px}'
         + '.rdw-badge.on{color:var(--green,#15803d);background:color-mix(in srgb,var(--green,#15803d) 12%,transparent)}'
         + '.rdw-badge.off{color:var(--text2,var(--text-secondary,#475569));background:var(--bg-hover,var(--bg-main,#eef1f3))}'
         + '.rdw-empty{color:var(--text2,var(--text-secondary,#475569));padding:12px 0}.rdw-flash{padding:12px;border-radius:8px;display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:16px}'

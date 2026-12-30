@@ -123,8 +123,9 @@ class _Stream:
 
 
 def environment_secrets():
-    """Host-registered scalar values, without importing report or project code."""
+    """Host-registered secrets, without importing report or project code."""
     values = []
+    service_accounts = []
     try:
         supplied = json.loads(os.environ.get('TRELLUM_SCALAR_SECRETS', '[]'))
     except ValueError:
@@ -136,7 +137,7 @@ def environment_secrets():
     except ValueError:
         raise ValueError('TRELLUM_SCALAR_SECRET_NAMES must be a JSON list of environment names') from None
     if (not isinstance(names, list) or any(not isinstance(name, str)
-            or not name.startswith('TRELLUM_DS_') or not name.endswith('_VALUE')
+            or not name.startswith('TRELLUM_DS_') or not name.endswith(('_VALUE', '_CREDENTIALS_JSON'))
             for name in names)):
         raise ValueError('TRELLUM_SCALAR_SECRET_NAMES must be a JSON list of environment names')
     # The host passes names so a group of multiline secrets does not exceed
@@ -144,7 +145,10 @@ def environment_secrets():
     for name in names:
         value = os.environ.get(name, '')
         if value:
-            values.extend([value, value.strip()])
+            if name.endswith('_CREDENTIALS_JSON'):
+                service_accounts.extend(_service_account_secrets(value))
+            else:
+                values.extend([value, value.strip()])
     values.extend(supplied)
     # A JSON secret can be consumed as separate fields by native/child code.
     # The host registration contains the original object; retain its leaves
@@ -168,6 +172,20 @@ def environment_secrets():
                 values.extend(leaves(obj))
         except (ValueError, RecursionError):
             pass
+    return values + service_accounts
+
+
+def _service_account_secrets(value):
+    values = [value, value.strip()]
+    try:
+        info = json.loads(value)
+    except (ValueError, RecursionError):
+        return values
+    if isinstance(info, dict):
+        for field in ('private_key', 'private_key_id'):
+            secret = info.get(field)
+            if isinstance(secret, str):
+                values.extend([secret, secret.strip()])
     return values
 
 

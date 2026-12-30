@@ -21,7 +21,7 @@ BUNDLES = {
     "all": list(agentdoc.TOPICS),
     "skills": ["analyst", "design"],
     "report": ["queries", "format", "generator", "ai", "header", "filters", "metrics",
-               "validation"],
+               "validation", "data-sources"],
     "charts": ["components", "format", "filters", "rawhtml"],
 }
 

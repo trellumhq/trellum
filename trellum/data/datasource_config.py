@@ -77,18 +77,25 @@ def resolve_declared_source(sources: list, name: str, *, allow_legacy: bool = Fa
 
     Declarations are checked in order. An inline dict supplies its own
     configuration; a string refers to the central configuration by name.
-    Scalar readers require membership. Existing dataframe readers may retain
-    their central-config fallback for non-scalar sources.
+    Managed native reader bindings take precedence over inline settings.
+    Scalar and native readers require membership. Existing readers may retain
+    their central-config fallback.
     """
+    from trellum.data.beta_connectors import BETA_TYPES
+
+    explicit_readers = BETA_TYPES | {"firebase_analytics"}
     for source in sources:
         if isinstance(source, dict) and source.get("name") == name:
+            source_type = source.get("type")
+            central = get_datasource(name) if source_type in explicit_readers | {"file", None} else None
+            if (central is not None and central.get("type") in explicit_readers
+                    and central.get("runtime_binding") is True):
+                return central
             # Portal-managed uploads can move or be cleared independently of
             # the report's committed path, including text-mode files.
-            if source.get("type") == "file":
-                central = get_datasource(name)
-                if (central is not None and central.get("type") == "file"
-                        and central.get("upload")):
-                    return {**source, "path": central.get("path", "")}
+            if (source_type == "file" and central is not None
+                    and central.get("type") == "file" and central.get("upload")):
+                return {**source, "path": central.get("path", "")}
             return source
         if isinstance(source, str) and source == name:
             central = get_datasource(source)
@@ -98,7 +105,7 @@ def resolve_declared_source(sources: list, name: str, *, allow_legacy: bool = Fa
     if allow_legacy:
         from trellum.data.scalar import SCALAR_TYPES
         central = get_datasource(name)
-        if central is not None and central.get('type') not in SCALAR_TYPES:
+        if central is not None and central.get('type') not in SCALAR_TYPES | explicit_readers:
             return central
 
     raise ValueError(f"Data source '{name}' not found: not declared in report.yaml or not configured")

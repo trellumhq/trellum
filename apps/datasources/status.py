@@ -12,6 +12,10 @@ from django.db.models import Q
 from django.utils.timesince import timesince
 
 from apps.datasources.models import (
+    BETA_SECRET_FIELDS,
+    BETA_TYPES,
+    RESTRICTED_CREDENTIAL_TYPES,
+    beta_declared_config,
     SCALAR_TYPES,
     CREDENTIAL_KEYS,
     INLINE_TYPES,
@@ -144,6 +148,14 @@ def effective_fields(declaration, binding) -> dict:
     the binding's, the binding supplies the credentials -- except a file
     source's ``path``, which follows the binding when the portal holds the
     upload."""
+    kind = declaration.type if declaration is not None else binding.type
+    if kind in BETA_TYPES:
+        stored = binding if binding is not None and binding.type == kind else None
+        config = beta_declared_config(kind, stored.config or {}) if stored else {}
+        if declaration is not None:
+            config.update(beta_declared_config(kind, declaration.config or {}))
+        creds = (stored.credentials or {}) if stored else {}
+        return {**config, **{key: creds[key] for key in BETA_SECRET_FIELDS[kind] if key in creds}}
     if declaration is None:
         fields = binding.all_fields()
         fields.pop("credential_binding", None)
@@ -198,6 +210,13 @@ def _state(name, declaration, binding, used_by) -> SourceState:
         st.last_check_ok = binding.last_check_ok
         st.last_check_error = binding.last_check_error
 
+    mismatch = credential_binding_mismatch(declaration, binding)
+    if mismatch and binding is not None and RESTRICTED_CREDENTIAL_TYPES.intersection((st.type, binding.type)):
+        st.state, st.detail = SourceState.NEEDS_CREDENTIALS, mismatch
+        st.last_check_at = st.last_check_ok = None
+        st.last_check_error = ""
+        return st
+
     if st.type in SCALAR_TYPES:
         if binding and (binding.config or {}).get("secret_reference"):
             st.state = SourceState.REFERENCED
@@ -243,13 +262,12 @@ def _state(name, declaration, binding, used_by) -> SourceState:
     fields = effective_fields(declaration, binding)
     st.missing = missing_required(st.type, fields)
     # An undeclared binding is the portal's own: a gap is shown, not enforced.
-    if st.missing and declaration is not None:
+    if st.missing and (declaration is not None or st.type in RESTRICTED_CREDENTIAL_TYPES):
         if st.type in INLINE_TYPES and fields.get("upload"):
             st.state, st.detail = SourceState.NEEDS_UPLOAD, "no file uploaded yet"
         else:
             st.state, st.detail = SourceState.NEEDS_CREDENTIALS, "missing: " + ", ".join(st.missing)
         return st
-    mismatch = credential_binding_mismatch(declaration, binding)
     if mismatch:
         st.state, st.detail = SourceState.NEEDS_CREDENTIALS, mismatch
         return st

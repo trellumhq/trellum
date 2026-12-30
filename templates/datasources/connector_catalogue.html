@@ -1,0 +1,25 @@
+{% extends "datasources/settings.html" %}
+{% load static %}
+{% block title %}Add data source — {% if org_page %}{{ org.name }}{% else %}{{ studio.name }}{% endif %}{% endblock %}
+{% block datasource_content %}
+<div data-connector-catalogue>
+  <a class="ds-text-link ds-back-link" data-console-nav href="{{ list_url }}"><span aria-hidden="true">←</span> Data sources</a>
+  <header class="page-head">
+    <div class="ui-label page-kicker">{% if org_page %}Organization · {{ org.name }}{% else %}Studio · {{ studio.name }}{% endif %}</div>
+    <h1>Add data source</h1>
+    <p class="muted page-sub">Pick an out-of-the-box connector or use a custom connector for a source of your own.</p>
+  </header>
+  {% include "datasources/_custom_connector_link.html" with custom_help="Connect a service or data source that isn’t listed below." %}
+  <div class="ds-catalogue-search" role="search">
+    <label class="ui-field-label" for="connector-search">Search connectors</label>
+    <input class="ui-input" type="search" id="connector-search" data-connector-search value="{{ connector_query }}"
+           maxlength="120" placeholder="Name, provider, or source type" autocomplete="off">
+  </div>
+  {% include "datasources/_connector_group.html" with connectors=recommended_connectors group_id="ds-catalogue-recommended" group_title="Recommended built-ins" %}
+  {% include "datasources/_connector_group.html" with connectors=available_connectors group_id="ds-available" group_title="Built-in connectors" %}
+  {% include "datasources/_connector_group.html" with connectors=value_connectors group_id="ds-values" group_title="Values" %}
+  <p class="ui-panel ui-empty" data-connector-no-results role="status" hidden>No matching providers or source types. Use the Custom connector for an unlisted source.</p>
+</div>
+<script src="{% static 'datasources/catalogue.js' %}" defer></script>
+{% endblock %}
+{% block datasource_editor_assets %}{% endblock %}

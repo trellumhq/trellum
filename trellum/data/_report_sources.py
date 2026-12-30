@@ -1,4 +1,4 @@
-"""External report data source readers for ReportContext (http_api and tabular)."""
+"""External report data source readers for ReportContext."""
 from __future__ import annotations
 
 from typing import Any
@@ -9,8 +9,17 @@ def read_declared_source(source: dict, source_type: str, name: str, kwargs: dict
     import pandas as pd
 
     from trellum.data import assistant_http_api
+    from trellum.data.beta_connectors import BETA_TYPES, read_beta
     from trellum.data.query import read_source as _read_source
     from trellum.data.resolvers import resolve_credentials
+
+    if source_type == "firebase_analytics":
+        from trellum.data.firebase_analytics import read_daily_active_users
+
+        return read_daily_active_users(source, kwargs)
+
+    if source_type in BETA_TYPES:
+        return read_beta(source, kwargs)
 
     cred_info = resolve_credentials(source) or {}
 

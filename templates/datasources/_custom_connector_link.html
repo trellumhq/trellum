@@ -1,0 +1,9 @@
+{% load static %}
+<a class="ds-connector-tile ds-custom-link" data-console-nav data-custom-connector href="{{ custom_url }}">
+  <span class="ds-source-icon"><img src="{% static 'datasources/icons/custom.svg' %}" width="22" height="22" alt=""></span>
+  <span class="ds-connector-copy">
+    <strong>Custom connector</strong>
+    <span class="muted">{{ custom_help }}</span>
+  </span>
+  <span class="ds-connector-arrow" aria-hidden="true">›</span>
+</a>
