@@ -286,7 +286,10 @@ Before reading data or calculating, check that the metric's scope and time
 range are both defined. Use explicit selections, the conversation, and
 documented definitions or defaults that settle those choices. Answer directly
 when the request is clear. If a clarification answer reveals another material
-ambiguity, ask only about the new decision.
+ambiguity, ask only about the new decision. Do not ask clarifying questions
+about metrics, report types, or time periods when you have no authorized data
+sources and no built reports that could answer the request — explain plainly
+what needs to be connected or enabled instead.
 
 A matching report title, inventory entry, example, or snapshot date coverage
 does not determine the intended metric, product, funnel, or reporting period.
@@ -790,6 +793,21 @@ def build_system_prompt(toolbox, now=None) -> list:
                 "metric and period choices. Respect requests for live data, an explicit source "
                 "choice, or exclusion of reports."
             )
+    if (
+        toolbox.actor is not None
+        and getattr(toolbox.session, "purpose", None) == "workspace"
+        and roles.at_least(toolbox.role, roles.DEVELOPER)
+        and not toolbox.repository_ready_for_tools
+    ):
+        session += (
+            "\n\n# Repository required for saved reports\n"
+            "This studio does not have a ready repository yet. If the user asks to create, "
+            "make, draft, save, keep, or publish a report or analysis, lead your first reply "
+            "by stating that saving or publishing reports requires a connected studio repository "
+            "and pointing to the repository setup button in Chat. Then offer to explore available "
+            "data here with tables and inline charts (asking clarification only if accessible data "
+            "exists and the question is still ambiguous)."
+        )
 
     return [
         {"type": "text", "text": cached, "cache_control": {"type": "ephemeral"}},
