@@ -69,7 +69,7 @@ def test_onboarding_repository_completion_requires_verified_current_generation(o
     assert not _getting_started(org)["items"][1]["done"]
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True)
 def test_disconnect_waits_for_studio_sync_without_changing_configuration(login, org_admin, studio):
     from django.db import connections
     from apps.runner.gitsync import GITSYNC_LOCK_NAMESPACE
