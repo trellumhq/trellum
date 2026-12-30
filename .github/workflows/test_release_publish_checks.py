@@ -1,8 +1,13 @@
 """Verify release provenance and publication recovery without external writes."""
 
+import hashlib
 import io
 import json
+import os
+import subprocess
+import sys
 import tempfile
+import textwrap
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -35,6 +40,101 @@ class WorkflowGateTests(unittest.TestCase):
         self.assertIn("needs: release", pypi_job)
         self.assertIn("needs: [release, pypi-release]", github_job)
         self.assertIn("needs: [github-release, pypi-release]", pages_job)
+
+    def test_only_publication_dispatch_can_reach_protected_publisher(self):
+        workflow = Path(__file__).with_name("framework.yml").read_text()
+        source_job, publish_job = workflow.split("\n  publication-source:\n", 1)[1].split("\n  publish:\n", 1)
+        self.assertIn("if: github.event_name == 'workflow_dispatch' && inputs.publish", source_job)
+        self.assertIn("needs: publication-source", publish_job)
+        self.assertIn("environment: pypi", publish_job)
+        self.assertIn("id-token: write", publish_job)
+
+
+class GitHubReleaseTests(unittest.TestCase):
+    def run_release(self, *, draft=None, attached=None, related=True):
+        workflow = Path(__file__).with_name("release.yml").read_text()
+        step = workflow.split("      - name: Publish the Release with its standalone wheel\n", 1)[1]
+        step = step.split("\n  pages:\n", 1)[0].split("        run: |\n", 1)[1]
+        script = textwrap.dedent(step)
+        contents = b"release wheel bytes"
+        digest = hashlib.sha256(contents).hexdigest()
+        marker = f"<!-- Release run {RUN_ID} commit {SHA} wheel {digest} -->"
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            (directory / "dist").mkdir()
+            (directory / "dist" / WHEEL).write_bytes(contents)
+            (directory / "CHANGELOG.md").write_text("## [1.2.3] — 2026-12-30\n\n- Release notes.\n")
+            mock = directory / "gh"
+            calls = directory / "calls.jsonl"
+            mock.write_text(f"#!{sys.executable}\n" + textwrap.dedent('''                import json
+                import os
+                import sys
+                from pathlib import Path
+
+                args = sys.argv[1:]
+                with Path(os.environ["MOCK_CALLS"]).open("a") as stream:
+                    print(json.dumps(args), file=stream)
+                state = json.loads(os.environ["MOCK_RELEASE"])
+                if args[:2] == ["release", "view"]:
+                    if state["draft"] is None:
+                        sys.exit(1)
+                    field = args[4] if len(args) > 3 else None
+                    if field == "isDraft":
+                        print(json.dumps(state["draft"]))
+                    elif field == "body":
+                        print(state["body"])
+                    elif field == "assets" and state["attached"] is not None:
+                        print(state["wheel"])
+                elif args[:2] == ["release", "download"]:
+                    directory = Path(args[args.index("--dir") + 1])
+                    (directory / state["wheel"]).write_text(state["attached"])
+                elif args[:2] not in (["release", "create"], ["release", "upload"], ["release", "edit"]):
+                    sys.exit(99)
+                '''))
+            mock.chmod(0o755)
+            result = subprocess.run(
+                ["bash", "-e", "-c", script], cwd=directory, text=True, capture_output=True, timeout=10,
+                env={
+                    **os.environ,
+                    "PATH": f"{directory}{os.pathsep}{os.environ['PATH']}",
+                    "MOCK_CALLS": str(calls),
+                    "MOCK_RELEASE": json.dumps({
+                        "draft": draft, "attached": attached, "wheel": WHEEL,
+                        "body": marker if related else "Unrelated draft",
+                    }),
+                    "TAG": TAG,
+                    "SOURCE_SHA": SHA,
+                    "WHEEL_DIGEST": digest,
+                    "GITHUB_RUN_ID": RUN_ID,
+                },
+                check=False,
+            )
+            invoked = [json.loads(line) for line in calls.read_text().splitlines()]
+            return result, invoked
+
+    def test_new_release_includes_the_wheel_in_its_creation(self):
+        result, calls = self.run_release()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls[-1][:5], ["release", "create", TAG, f"dist/{WHEEL}", "--verify-tag"])
+
+    def test_retries_accept_exact_existing_public_wheel_or_resume_own_draft(self):
+        for draft, expected in ((False, "download"), (True, "edit")):
+            with self.subTest(draft=draft):
+                result, calls = self.run_release(draft=draft, attached="release wheel bytes")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(calls[-1][1], expected)
+                self.assertFalse(any(call[1] in ("create", "upload") for call in calls))
+
+    def test_different_wheel_or_unrelated_draft_prevents_any_github_write(self):
+        for draft, related, message in (
+            (False, True, "already exists with different bytes"),
+            (True, False, "draft was not created by this release run"),
+        ):
+            with self.subTest(draft=draft):
+                result, calls = self.run_release(draft=draft, attached="different bytes", related=related)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stdout)
+                self.assertFalse(any(call[1] in ("create", "upload", "edit") for call in calls))
 
 
 class ReleaseSourceTests(unittest.TestCase):
