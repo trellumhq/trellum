@@ -65,6 +65,9 @@ def _authorized(run, *, studio, actor, session):
 
 
 def _input(run, current, user, conversation):
+    from apps.studios.repository_readiness import repository_ready
+    if not repository_ready(current):
+        raise PermissionDenied("The studio repository is unavailable for saved work.")
     work = sources._work(run.work_id, current, user, conversation)
     revision = sources._revision(run.input_revision_id, work)
     if revision.source_hash != run.input_hash:
@@ -128,6 +131,7 @@ def _admit_run(work, revision, *, kind, idempotency_key, studio, actor, session)
     from .purposes import require_workspace
     require_workspace(session)
     current, user, conversation = sources.context(studio=studio, actor=actor, session=session)
+    sources.require_repository(current)
     if not isinstance(kind, str) or kind not in KINDS or not isinstance(idempotency_key, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,80}", idempotency_key):
         raise RunError("Provide a supported run kind and a valid request key.")
     fresh_work = sources._work(work, current, user, conversation)

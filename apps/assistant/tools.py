@@ -26,6 +26,7 @@ from __future__ import annotations
 import json
 import re
 from collections import OrderedDict
+from functools import cached_property
 from pathlib import Path
 from typing import Callable
 from urllib.parse import urlencode
@@ -672,6 +673,11 @@ class AssistantToolbox:
                 return r.get("name") or slug
         return slug
 
+    @cached_property
+    def repository_ready_for_tools(self):
+        from apps.studios.repository_readiness import repository_ready
+        return repository_ready(self.studio)
+
     def allowed(self, schema: dict) -> bool:
         """May this caller see and call the tool? Every tool needs its role
         (viewer for all reads but ``check_repo_changes``); a mutating one also
@@ -682,8 +688,11 @@ class AssistantToolbox:
             return False
         from apps.assistant.authoring_tools import AUTHORING_NAMES, PRIVATE_WRITES, available as authoring_available
         from . import table_reports
-        if schema.get("name") in AUTHORING_NAMES and not authoring_available(self):
-            return False
+        if schema.get("name") in AUTHORING_NAMES:
+            if not authoring_available(self):
+                return False
+            if schema.get("mutates") and not self.repository_ready_for_tools:
+                return False
         if schema.get("name") in PRIVATE_WRITES and getattr(self, "private_edit_needs_target", False):
             return False
         if schema.get("name") == "create_private_source" and getattr(self, "private_edit_work_id", None):

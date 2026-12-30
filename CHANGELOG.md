@@ -16,6 +16,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Changed
 
+- Portal authoring requires a connected and initialized studio repository to save or publish reports and analyses. Chat history, permitted reads, inline charts and tables, and existing private work remain accessible.
+
 - Workspace Chat checks permitted repository notes and matching metric definitions before choosing a data source in either runtime. It includes authorized warehouse mappings and bounded calculation excerpts from related reports, with source paths and line numbers. Note search now supports case-insensitive text and keyword matching.
 - Added a pre-install guide for coding agents and a static `/llms.txt` index. The README, agent instructions and portal now clarify repository reuse, local installation and separate data access for local and portal builds.
 - Updated Python dependencies and GitHub Actions, with NumPy requirements

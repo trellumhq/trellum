@@ -45,6 +45,7 @@ def _intent(identifier, ctx):
 
 
 def _eligible(review, digest, renderer, ctx, approval=None, *, validate=True):
+    work.require_repository(ctx["studio"])
     result = reviews.read_review(review, renderer=renderer, **ctx)
     snap = result['snapshot']
     schema = snap.get('schema')

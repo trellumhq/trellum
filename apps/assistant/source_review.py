@@ -194,6 +194,7 @@ def create_review(source, revision, *, selected_paths, slug, audience, candidate
 def _create_review(source, revision, *, selected_paths, slug, audience, candidate=None, verification=None, renderer=None, preparation=None, native_output=None, document_output=None, replacement=None, audience_grant_bindings=None, **kwargs):
     _lock_scope()
     ctx = _context(kwargs)
+    work.require_repository(ctx['studio'])
     from . import publication_access
     audience = _audience(audience)
     audience_bindings = publication_access.bindings(audience, ctx, lock=True)

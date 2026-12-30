@@ -36,6 +36,13 @@ class WorkError(ValueError):
     pass
 
 
+def require_repository(studio):
+    from apps.studios.repository_readiness import repository_ready
+
+    if not repository_ready(Studio(pk=studio.pk)):
+        raise WorkError("Connect and initialize a studio repository before saving or publishing reports or analyses.")
+
+
 class WorkLimitReached(WorkError):
     pass
 
@@ -282,6 +289,7 @@ def create_work(*, studio, actor, session, files, source_query_ids=None, depende
     from .purposes import require_workspace
     require_workspace(session)
     current, user, conversation = context(studio=studio, actor=actor, session=session)
+    require_repository(current)
     normalized, size, source_hash = validate_files(files)
     pins = provenance_for(source_query_ids or (), inherited=dependencies, studio=current, actor=user, session=conversation)
     from .query_recipes import selection
@@ -308,6 +316,7 @@ def append_revision(work, *, parent_revision, files, source_query_ids=None, depe
     from .purposes import require_workspace
     require_workspace(session)
     current, user, conversation = context(studio=studio, actor=actor, session=session)
+    require_repository(current)
     fresh = _work(work, current, user, conversation)
     parent = _revision(parent_revision, fresh)
     if WorkRevision.objects.filter(work=fresh, number__gt=parent.number).exists():
@@ -336,6 +345,7 @@ def append_revision(work, *, parent_revision, files, source_query_ids=None, depe
 def keep_revision(work, revision, *, studio, actor, session):
     lock_scope()
     current, user, conversation = context(studio=studio, actor=actor, session=session)
+    require_repository(current)
     fresh = _work(work, current, user, conversation)
     revision = _revision(revision, fresh)
     provenance_for((), inherited=revision.provenance, studio=current, actor=user, session=conversation)

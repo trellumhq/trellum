@@ -38,6 +38,7 @@ def stable_repository(repo):
 
 
 def _input(source, revision, paths, slug, ctx):
+    work.require_repository(ctx['studio'])
     current = work._work(source, ctx['studio'], ctx['actor'], ctx['session'])
     rev = work._revision(revision, current)
     from .table_reports import private_only

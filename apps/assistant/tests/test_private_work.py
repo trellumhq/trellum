@@ -15,6 +15,7 @@ from apps.assistant.tests.test_source_access import source_context  # noqa: F401
 from apps.core.retention import purge_assistant_sessions
 from apps.orgs import personal_data
 from apps.orgs.models import OrgMembership
+from apps.studios.models import StudioRepo
 
 pytestmark = pytest.mark.django_db
 FILES = [{"path": "reports/example/report.py", "content": "print('synthetic')\n"}]
@@ -27,8 +28,34 @@ def ctx(studio, org_admin, client):
     return {"studio": studio, "actor": org_admin, "session": session}
 
 
+def connect_repository(studio):
+    StudioRepo.objects.get_or_create(studio=studio, defaults={
+        "repo_url": "https://example.invalid/reports.git",
+        "last_synced_sha": "a" * 40,
+    })
+
+
 def create(ctx, **kwargs):
+    connect_repository(ctx["studio"])
     return work.create_work(**ctx, files=kwargs.pop("files", FILES), **kwargs)
+
+
+def test_disconnected_repository_blocks_mutations_but_preserves_work(ctx):
+    with pytest.raises(work.WorkError, match="Connect and initialize"):
+        work.create_work(**ctx, files=FILES)
+    source, revision = create(ctx)
+    repo = StudioRepo.objects.get(studio=ctx["studio"])
+    repo.last_synced_sha = ""
+    repo.save(update_fields=["last_synced_sha"])
+
+    assert work.read_revision(source, revision, **ctx)["files"] == FILES
+    with pytest.raises(work.WorkError, match="Connect and initialize"):
+        work.append_revision(source, parent_revision=revision, files=FILES, **ctx)
+    with pytest.raises(work.WorkError, match="Connect and initialize"):
+        work.keep_revision(source, revision, **ctx)
+    assert WorkRevision.objects.filter(work=source).count() == 1
+    work.discard_work(source, **ctx)
+    assert not PrivateWork.objects.filter(pk=source.pk).exists()
 
 
 def test_plain_source_survives_provider_unavailability(ctx, assistant_config):

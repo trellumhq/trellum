@@ -88,6 +88,7 @@ def _audit(row, ctx, event):
 
 def admit(report_id, *, expected_receipt, operation_id, **kwargs):
     ctx = reviews._context(kwargs)
+    work.require_repository(ctx['studio'])
     identifier = uuid.UUID(str(operation_id))
     remote.recover()
     with quarantine.safety_lock(ctx['studio'].pk), transaction.atomic():
@@ -171,6 +172,7 @@ def run_once(identifier, *, shutdown=None, **kwargs):
                 row = _owned(identifier, ctx)
                 if row.state != 'pending' or row.accepted_until <= timezone.now() or remote.Slot.objects.filter(pk=slot).exists():
                     continue
+                work.require_repository(ctx['studio'])
                 repo, bound = _current(row, ctx, locked=True)
                 remote.configuration(repo.repo_url, repo.branch)
                 token = repo.token if repo.auth_method == 'https_token' else ''
@@ -196,6 +198,7 @@ def run_once(identifier, *, shutdown=None, **kwargs):
                 row = _owned(identifier, ctx)
                 if row.state == 'running' and row.attempt == attempt:
                     try:
+                        work.require_repository(ctx['studio'])
                         _, bound = _current(row, ctx, locked=True)
                         if row.lease_until <= timezone.now():
                             raise work.WorkError('Source import timed out before completion.')

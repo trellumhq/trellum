@@ -187,6 +187,9 @@ def _alive(identifier, worker, slot, ctx, *, private=True):
         return Attempt.objects.filter(pk=identifier, worker=worker, lease_until__gt=timezone.now()).exists()
     try:
         fresh = reviews._context(ctx)
+        from apps.studios.repository_readiness import repository_ready
+        if not repository_ready(fresh["studio"]):
+            return False
         from .publication_operations import current_for_engine
         current_for_engine(identifier, fresh)
     except PermissionDenied:

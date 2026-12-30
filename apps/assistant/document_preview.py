@@ -134,6 +134,7 @@ def _admit(work_id, revision_id, *, idempotency_key, renderer, studio, actor, se
     revision, source, _, _, binding, _, _ = _doc_revision(
         work_id, revision_id, studio=studio, actor=actor, session=session
     )
+    work.require_repository(studio)
     existing = DocumentPreviewPreparation.objects.filter(revision=revision, idempotency_key=idempotency_key).first()
     if existing is not None:
         _check(existing.binding == binding and existing.renderer == renderer)
@@ -194,6 +195,9 @@ def _claim(identifier):
 
 
 def _live(job, context):
+    from apps.studios.repository_readiness import repository_ready
+    if not repository_ready(context["studio"]):
+        return False
     fresh = DocumentPreviewPreparation.objects.select_related('revision__work').filter(
         pk=job.pk, state='running', lease_token=job.lease_token, lease_expires_at__gt=timezone.now()
     ).first()
@@ -428,6 +432,7 @@ def keep(identifier, **context):
 def _keep(identifier, renderer, context):
     work.lock_scope()
     job = _job(identifier, context)
+    work.require_repository(context["studio"])
     _check(job.state == 'ready' and job.renderer == renderer)
     row = PreparedDocumentPreview.objects.defer('content').get(preparation=job)
     if row.data_expired_at is not None:

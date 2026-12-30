@@ -35,6 +35,7 @@ def _audit(row, ctx):
 
 
 def _checked(identifier, ctx, renderer):
+    work.require_repository(ctx['studio'])
     result = reviews.read_review(identifier, renderer=renderer, **ctx)
     snap = result['snapshot']
     if (snap.get('schema') != 4 or result['status'] == 'stale' or not result['confirmed']

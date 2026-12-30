@@ -1044,7 +1044,7 @@
         if (workspace) {
             if (!canAuthorWorkspace) {
                 hint.textContent = intro || 'Ask about reports and data you can access.';
-                hint.appendChild(el('p', 'assistant-empty-capabilities',
+                if (workspace.dataset.repositoryRequired !== '1') hint.appendChild(el('p', 'assistant-empty-capabilities',
                     'Chat can show tables and charts. Creating, editing, and publishing saved reports requires developer access.'));
                 messages().appendChild(hint);
                 return;

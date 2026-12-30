@@ -266,6 +266,10 @@ def studio_available(request, org_slug, studio_slug):  # noqa: ARG001
         scope="report" if restricted else "full",
         report=report,
     )
+    from apps.studios.repository_readiness import repository_ready
+    can_author = not restricted and roles.at_least(request.studio_role, roles.DEVELOPER)
+    if workspace and can_author:
+        can_author = repository_ready(request.studio)
     can_configure = request.org_roles.is_org_admin
     reason = "" if ok else _availability_reason(reason, can_configure=can_configure)
     return JsonResponse({
@@ -276,10 +280,10 @@ def studio_available(request, org_slug, studio_slug):  # noqa: ARG001
         "configured": configured,
         **({"workspace_runtime": saved.effective_workspace_runtime if saved else "trellum",
             "can_draft_report": bool(ok and saved and saved.actions_enabled and not restricted
-                                     and roles.at_least(request.studio_role, roles.DEVELOPER)
+                                     and can_author
                                      and private_runtime.availability()["available"])} if workspace else {}),
         "can_configure": can_configure,
-        "can_author_workspace": bool(not restricted and roles.at_least(request.studio_role, roles.DEVELOPER)),
+        "can_author_workspace": can_author,
         "settings_url": f"/orgs/{request.org.slug}/settings/assistant" if can_configure else None,
         "suggestions": _suggestions(toolbox, request.GET.get("path") or "") if ok else [],
         "deadline_s": settings.ASSISTANT_TURN_DEADLINE_S,

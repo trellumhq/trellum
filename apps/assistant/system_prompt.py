@@ -456,6 +456,14 @@ def build_system_prompt(toolbox, now=None) -> list:
     from . import private_runtime
     available_tools = {s["name"] for s in toolbox.schemas}
     private_writes = bool(available_tools & PRIVATE_WRITES)
+    if toolbox.actor is not None and getattr(toolbox.session, "purpose", None) == "workspace":
+        if not toolbox.repository_ready_for_tools:
+            header += (
+                "\nSaving or publishing reports and analyses requires a connected and initialized studio "
+                "repository. If the user asks to save work, explain the requirement and offer "
+                "to continue the analysis here using available reads, tables, and inline charts. "
+                "A studio administrator can connect the repository from Repository settings.\n"
+            )
     if toolbox.actor is not None and toolbox.role == roles.VIEWER:
         header += (
             "\nFor a request to create, edit, copy, build, keep, or publish a saved report, explain that "

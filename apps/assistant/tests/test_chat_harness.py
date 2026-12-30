@@ -54,6 +54,8 @@ def test_direct_harness_streams_markdown_and_attaches_render_chart(source_contex
 
     resumed = frames(client.post(url, data=json.dumps({"resume_source_query": pending["id"]}), content_type="application/json"))
     offered_names = {t["name"] for t in calls[0]["tools"]}
+    assert "create_private_source" not in offered_names
+    assert "connected and initialized" in calls[0]["system"][0]["text"]
     assert "submit_answer" not in offered_names
     assert "render_chart" in offered_names
     assert "query_source" in offered_names

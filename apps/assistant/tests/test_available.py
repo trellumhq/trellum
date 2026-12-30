@@ -289,3 +289,21 @@ def test_changed_configuration_at_message_admission_uses_safe_copy(
     assert "secret-value" not in response.content.decode()
     session.refresh_from_db()
     assert session.transcript == []
+
+@pytest.mark.django_db
+def test_disconnected_workspace_retains_chat_and_links_only_admin(
+    login, org_admin, viewer, studio_tree, assistant_config,
+):
+    base = f"/s/{studio_tree.org.slug}/{studio_tree.slug}"
+    admin = login(org_admin)
+    page = admin.get(base + "/chat")
+    assert page.status_code == 200
+    assert b"Connect and initialize a studio repository" in page.content
+    assert (base + "/settings/repo").encode() in page.content
+    available = admin.get(base + "/api/assistant/available?purpose=workspace").json()
+    assert available["available"] is True
+    assert available["can_author_workspace"] is False
+    assert available["can_draft_report"] is False
+    page = login(viewer).get(base + "/chat")
+    assert page.status_code == 200
+    assert b"Connect and initialize a studio repository" not in page.content

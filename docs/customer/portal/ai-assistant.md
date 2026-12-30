@@ -353,6 +353,12 @@ repository definitions and permitted report calculations for the question
 you were clarifying. An explicit metric choice takes precedence, and a request
 to exclude reports still applies.
 
+Saving or publishing a report or analysis from the portal requires a connected,
+initialized studio repository. Studio administrators can connect and initialize
+it in Repository settings. Without one you can still keep your Chat history,
+query permitted data, view inline charts and tables, and read existing private
+work.
+
 If the model leaves out a required field in a single source read, workspace
 Chat can ask it to correct the request up to twice. The worker receives a
 read only after its required fields are present.
