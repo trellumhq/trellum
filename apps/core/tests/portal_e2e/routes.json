@@ -9597,9 +9597,9 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "d91dc670b0153ac3095fc407ad0f1541e051de3381fe37f5e99b9c5dac0457cc",
+      "source_sha256": "7654985c69fc89b2e2bc2d55ce0f0932c13d00f2aff5bcb839566663fa1341b8",
       "request_conditions": [],
-      "adapter_sha256": "10daf4696f897994e84ab728a625305b39c384b07f783da527630ad56e38bd6e",
+      "adapter_sha256": "50ca4f89bc8587796820b83aca40d3f20d9ddb5f8a85fddea65bc9aa60fd76ca",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -9667,9 +9667,9 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "d91dc670b0153ac3095fc407ad0f1541e051de3381fe37f5e99b9c5dac0457cc",
+      "source_sha256": "7654985c69fc89b2e2bc2d55ce0f0932c13d00f2aff5bcb839566663fa1341b8",
       "request_conditions": [],
-      "adapter_sha256": "10daf4696f897994e84ab728a625305b39c384b07f783da527630ad56e38bd6e",
+      "adapter_sha256": "50ca4f89bc8587796820b83aca40d3f20d9ddb5f8a85fddea65bc9aa60fd76ca",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -9737,9 +9737,9 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "a5f4d5678037e4a781d15078468138bc0acd509aeae8b632552088ee3f5a5ceb",
+      "source_sha256": "366ea8b5d33c63890a7c883af3fb55631b6658b5f39e0b93874cedc1a63a27cd",
       "request_conditions": [],
-      "adapter_sha256": "4ee3148e0cf7b105a6be24b16cfbb27ac3c375c5de7500d1c5d9fdfadef45f48",
+      "adapter_sha256": "094717f6b3917a5bf6198d6884153da52b14d52a61f835385164d7a6d37b6dbb",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -9869,12 +9869,12 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "58922f38ecb1015b22ef1a1d3a7a91b8e0df6e199cd2c4a4d7b47c88542fb4d0",
+      "source_sha256": "bd966a9cab8e7fc26517699b635c6f856be4356cb3ad7e45281d89d7df51a100",
       "request_conditions": [
         "valid-webhook-hmac",
         "missing-or-invalid-hmac"
       ],
-      "adapter_sha256": "58922f38ecb1015b22ef1a1d3a7a91b8e0df6e199cd2c4a4d7b47c88542fb4d0",
+      "adapter_sha256": "bd966a9cab8e7fc26517699b635c6f856be4356cb3ad7e45281d89d7df51a100",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -11750,9 +11750,9 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "4574033183db15d3fc61961a3a9c923919e6c45be43cebbd93c79646055f88bd",
+      "source_sha256": "0607d9e79951b3a4e843f9fda3f0b81143d35e529af6f49586558fbe87c2de40",
       "request_conditions": [],
-      "adapter_sha256": "747867e72098b832c79f077a4b85d116ab8e529e11b088a3872356f31dbbc145",
+      "adapter_sha256": "883e6c450ecfeae27eaab7814c3aa753b414ec1050691844cb23435412391876",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -15419,7 +15419,7 @@
       "verified_node_ids": [],
       "source_sha256": "43974430e8c2a898baaaa762fab62b84233340be1478dcc4ef07354b95b5c33d",
       "request_conditions": [],
-      "adapter_sha256": "ae4b1ef86a5f6bb73a444cf0d6b569e176de6da315a20e669cedbc61b70cc2a7"
+      "adapter_sha256": "085bbd589741669406e6e018d975868321cfc6fb57cf2ff6711f511f0a6a9ef3"
     },
     {
       "id": "route-245",
@@ -21297,11 +21297,11 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "dd39c1965aaad7a800f3c47c7933864fc34722003353b668ae3a14057d894626",
+      "source_sha256": "81e12622fb3f180bf9cd93ed281a49033d2c15a0c5142bea155703e9b913c6a1",
       "request_conditions": [
         "Include current studio-file health in the rendered page without changing the existing viewer/developer/admin route gate or adding a mutation action."
       ],
-      "adapter_sha256": "dd39c1965aaad7a800f3c47c7933864fc34722003353b668ae3a14057d894626",
+      "adapter_sha256": "81e12622fb3f180bf9cd93ed281a49033d2c15a0c5142bea155703e9b913c6a1",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -23605,11 +23605,11 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "439afc3b8fd7fe3a9cd0b45df4be798e852340dca980a9fb04b29b29c336f994",
+      "source_sha256": "33ff87df05a50ee611b05aba4e80a4e2e9bfb5a2abc893ca1c7cea0dc16049ff",
       "request_conditions": [
         "Session authentication only; existing full studio visibility required; private to current user."
       ],
-      "adapter_sha256": "1948153a70ac1ce19ac51cecdcf3325a5139f491617bb257ba0fe75181e003b3",
+      "adapter_sha256": "e7339ba184620e8ccd6ee09fd2e139609f594290ca9e972038922cc27d79395b",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -27084,14 +27084,14 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "199abfb15a3248d1298f275a8f319858dd77d863e28291e005f3577c5702827a",
+      "source_sha256": "786d1206f0115e09776c06884c3f500d517f889b48b681244a98d71c72e48548",
       "request_conditions": [
         "Cookie session, current full-studio access and owned private workspace; no API key or impersonation. CSRF on writes.",
         "Developer role for disclosure and publication admission; full-access owners may read or cancel their existing operation.",
         "Explicit report and repository disclosure approves exact source, native output, audience, destination, original browser and deadline. Legacy file-inspection consent is separate.",
         "HTTP adapters perform no external Git IO. Unknown outcomes recover by read only. Published requires an accessible activated artifact; saved alone is not published."
       ],
-      "adapter_sha256": "2d5430e120dc0e3773f6f52bac9bc96cab19f78b8a84eda94086f367ffa45bf7",
+      "adapter_sha256": "a0a4a0f6ea54b5845084a24497604b60e0ae0380eca67e4cccb3366c0c7540e9",
       "principal_parameter_overrides": {},
       "conditional_roles": {}
     },

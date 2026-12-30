@@ -118,7 +118,7 @@ def test_success_new_snapshot_and_legacy_consent_unchanged(prepared, transport):
     assert reviews.read_review(legacy, **ctx)['snapshot'] == old['snapshot']
     assert reviews.read_review(legacy, **ctx)['confirmed']
     assert reviews.confirm_disclosure(current, displayed_digest=current.digest, **ctx)['confirmed']
-    StudioRepo.objects.filter(pk=repo.pk).update(remote_sha='d' * 40, remote_checked_at=timezone.now(), last_synced_sha='e' * 40)
+    StudioRepo.objects.filter(pk=repo.pk).update(remote_sha='d' * 40, remote_checked_at=timezone.now(), last_synced_sha='e' * 40, verified_sha='e' * 40)
     assert reviews.read_review(current, **ctx)['confirmed']  # Cached sync observations are independent.
     assert reviews.read_review(legacy, **ctx)['status'] == 'stale'
     verify.cancel(row, **ctx)
