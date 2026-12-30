@@ -349,7 +349,8 @@ def test_analysis_authoring_upload_preview_and_publish_journey(
                 page.wait_for_function(
                     "() => { const d = document.getElementById('fwOptionsDropdown'); "
                     "return d && d.classList.contains('open') "
-                    "&& getComputedStyle(d).transform === 'matrix(1, 0, 0, 1, 0, 0)'; }"
+                    "&& getComputedStyle(d).visibility === 'visible' "
+                    "&& parseFloat(getComputedStyle(d).opacity) === 1; }"
                 )
                 cap_item = page.locator('#fwOptionsDropdown [data-item-id="capture-analysis"]')
                 expect(cap_item).to_be_visible(timeout=5000)
