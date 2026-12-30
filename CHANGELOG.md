@@ -32,6 +32,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed
 
+- Chat notes the studio repository requirement upfront when asked to create, save, or publish a report without a ready repository, avoids asking dead-end clarification questions in studios with no data sources or reports, and explains `schema.table` qualification and allowed SQL aggregations when `query_source` rejects a query.
 - Chat asks for unresolved metric, time range, and conversion choices together using interactive clarification cards and uses the report picker when a report choice is needed.
 - Workspace Chat keeps permitted repository metric and report evidence when you choose an offered clarification option, including when a warehouse read resumes in either runtime.
 - Adjusted mobile `#assistantClarify` max-height in AI Workspace Chat (`static/assistant-workspace.css`) so 44px touch-target choice cards and step navigation remain unclipped above the composer on phone viewports.
