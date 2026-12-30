@@ -28,7 +28,11 @@ class TestVisibility:
         assert b"Getting started" not in hub(login(member)).content
 
     def test_it_disappears_once_every_step_is_done(self, login, org_admin, org, studio):
-        StudioRepo.objects.create(studio=studio, repo_url="https://git.example.com/r.git")
+        StudioRepo.objects.create(
+            studio=studio, repo_url="https://git.example.com/r.git",
+            initialization_state="manifest", last_synced_sha="a" * 40,
+            verified_sha="a" * 40, verified_generation=1,
+        )
         DataSource.objects.create(studio=studio, name="warehouse", type="postgres")
         Invitation.objects.create(org=org, email="new@demo.example")
         assert b"Getting started" not in hub(login(org_admin)).content
@@ -45,11 +49,15 @@ class TestSteps:
         Studio.objects.create(org=org, slug="casino", name="Casino")
         assert b"3 left" in hub(login(org_admin)).content
 
-    def test_repo_step_needs_a_url_not_just_a_row(self, login, org_admin, studio):
-        StudioRepo.objects.create(studio=studio, repo_url="")
+    def test_repo_step_requires_verified_project(self, login, org_admin, studio):
+        repo = StudioRepo.objects.create(studio=studio, repo_url="")
         assert b"3 left" in hub(login(org_admin)).content
-        StudioRepo.objects.filter(studio=studio).update(
-            repo_url="https://git.example.com/r.git"
+        StudioRepo.objects.filter(pk=repo.pk).update(repo_url="https://git.example.com/r.git")
+        assert b"3 left" in hub(login(org_admin)).content
+        repo.refresh_from_db()
+        StudioRepo.objects.filter(pk=repo.pk).update(
+            initialization_state="legacy", last_synced_sha="a" * 40,
+            verified_sha="a" * 40, verified_generation=repo.configuration_generation,
         )
         assert b"2 left" in hub(login(org_admin)).content
 
@@ -112,7 +120,11 @@ class TestDataSourceStep:
 
     @pytest.fixture
     def repo_studio(self, studio):
-        StudioRepo.objects.create(studio=studio, repo_url="https://git.example.com/r.git")
+        StudioRepo.objects.create(
+            studio=studio, repo_url="https://git.example.com/r.git",
+            initialization_state="manifest", last_synced_sha="a" * 40,
+            verified_sha="a" * 40, verified_generation=1,
+        )
         return studio
 
     def declare(self, studio, name="warehouse"):
