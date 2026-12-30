@@ -42,7 +42,7 @@ SOURCE_SCHEMAS = [
             ["source_id", "relation", "date_column", "value_column", "days"]),
     _schema("query_source", "Run ONE read-only analytical SELECT or CTE per turn against an authorized SQL database source, using that source's dialect and exact qualified table names discovered via describe_source (never call multiple source read tools in parallel — wait for the result first). Return scalar columns only: JSON/array aggregators such as jsonb_agg, json_agg, array_agg, string_agg, and jsonb_build_array are not allowed. Each query fetches up to 5,000 rows (2 MiB) into the full sandbox snapshot (snapshots/<query UUID>.json) while returning a compact 50-row preview in chat. The application handles waiting; do not repeatedly submit the same query.",
             {"source_id": {"type": "integer"},
-             "sql": {"type": "string", "description": "Read-only SQL SELECT or CTE query in the source's dialect."},
+             "sql": {"type": "string", "description": "Read-only SQL SELECT or CTE query in the source's dialect. Always qualify every table as schema.table using the exact schema from describe_source (e.g. main.table_name for SQLite)."},
              "day_lookup": DAY_LOOKUP_SCHEMA}, ["source_id"]),
     _schema("fetch_api_source", "Run ONE read-only HTTPS request per turn against an authorized HTTP API data source (never call multiple source read tools in parallel — wait for the result first). Credentials are injected securely by the worker and never exposed to the model or sandbox. Specify a path starting with '/', optional scalar query params, optional json_path (dot-separated path such as 'rates', 'daily', 'data.results', or '1' to select a nested array/object), and optional method='POST' + JSON body only when allow_post is true. Results are normalized into up to 5,000 scalar rows (2 MiB) saved as a full sandbox snapshot (snapshots/<query UUID>.json) with a 50-row chat preview.",
             {"source_id": {"type": "integer"}, "path": {"type": "string"},
@@ -597,9 +597,11 @@ def execute(toolbox, name, args):
     except ValueError as exc:
         if name in ("fetch_api_source", "read_tabular_source", "compare_source_periods"):
             return "Error: " + (str(exc) or "Invalid source read request.")
-        return ("Error: This source query is not supported. Use one read-only SELECT/CTE in the source dialect returning "
-                "scalar columns only (no jsonb_agg, json_agg, array_agg, string_agg, or JSON/array types) "
-                "over the qualified tables discovered with describe_source.")
+        return ("Error: This source query is not supported. Qualify every table as schema.table "
+                "(for example main.table_name in SQLite) using the exact names from describe_source, "
+                "and use one read-only SELECT/CTE in the source dialect. Standard SQL aggregations "
+                "like SUM, COUNT, AVG, MIN, and MAX are allowed; only JSON/array aggregators "
+                "(jsonb_agg, json_agg, array_agg, string_agg) and JSON/array types are disallowed.")
     except Exception:
         return "Error: Source reads are temporarily unavailable."
 
