@@ -65,7 +65,11 @@ def read_reference(path, start):
     expected = {first + timedelta(days=offset) for offset in range(DAYS)}
     reference = {}
     try:
-        with path.open("rb") as source:
+        # Open without waiting for a writer if the path names a FIFO.
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as source:
+            if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+                raise ValueError
             data = source.read(MAX_REFERENCE + 1)
         if len(data) > MAX_REFERENCE:
             raise ValueError

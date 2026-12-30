@@ -1,5 +1,8 @@
 import json
+import os
 import ssl
+import subprocess
+import sys
 from datetime import datetime, timezone
 from unittest.mock import patch
 
@@ -256,6 +259,26 @@ def test_reference_requires_explicit_dates(comparison, transport, capsys):
     assert check_daily.main(argv[:6] + argv[-2:]) == 1
     factory.assert_not_called()
     assert "explicit --start and --end" in capsys.readouterr().err
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="requires POSIX named pipes")
+def test_reference_rejects_named_pipe_without_waiting(tmp_path):
+    reference = tmp_path / "reference.csv"
+    os.mkfifo(reference)
+    missing = str(tmp_path / "unused-provider-input")
+    result = subprocess.run(
+        [
+            sys.executable, check_daily.__file__,
+            "--credentials-file", missing, "--property-file", missing, "--stream-file", missing,
+            "--start", START, "--end", END, "--reference-csv", str(reference),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert result.stderr == "Invalid reference CSV. Supply one count for each requested date.\n"
 
 
 @pytest.mark.parametrize("change", ["missing", "extra", "zero", "threshold", "sample", "truncate", "restricted"])
