@@ -109,7 +109,8 @@ def test_create_edit_and_test_saved_service_account(
     source.refresh_from_db()
     assert source.credentials == {"credentials_json": account_json}
     assert source.description == "Android app"
-    assert KIND in client.get(f"{base}/new?catalog=1").context["added_connector_types"]
+    catalogue = client.get(f"{base}/new?catalog=1")
+    assert KIND in {entry.kind for entry in catalogue.context["available_connectors"]}
 
     def report(credentials, property_id, stream_id, start, end, days):
         assert (credentials, property_id, stream_id, start, end, days) == (

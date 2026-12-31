@@ -31,7 +31,7 @@ def test_catalogue_uses_visible_source_types_and_local_icons(login, org_admin, o
     assert not client.get(listing + "?q=postgres").context["recommended_connectors"]
 
     response = client.get(listing + "/new?catalog=1")
-    assert response.context["added_connector_types"] == {"number", "postgres"}
+    assert [entry.kind for entry in response.context["recommended_connectors"]] == ["google_sheets", "file"]
     groups = [response.context[key] for key in (
         "recommended_connectors", "available_connectors", "value_connectors",
     )]
@@ -39,10 +39,10 @@ def test_catalogue_uses_visible_source_types_and_local_icons(login, org_admin, o
     assert len({connector.kind for connector in connectors}) == len(connectors)
     assert {connector.kind for connector in connectors} == set(dict(DataSource.TYPES))
     assert all(finders.find(connector.icon) for connector in connectors)
-    assert b"Add another" in response.content
+    assert b"Add another" not in response.content
 
     org_response = client.get(f"/orgs/{org.slug}/settings/datasources/new?catalog=1")
-    assert org_response.context["added_connector_types"] == {"google_sheets"}
+    assert b"Add another" not in org_response.content
     assert [entry.kind for entry in org_response.context["recommended_connectors"]] == ["postgres", "file"]
 
 
@@ -61,7 +61,6 @@ def test_supported_tiles_preselect_native_create_and_previews_never_save(login, 
     assert firebase.query == "type=firebase_analytics"
     assert firebase.icon == "datasources/icons/firebase.svg"
     assert "ga4" in firebase.keywords.split()
-    assert "firebase_analytics" in catalogue.context["added_connector_types"]
     assert {entry.kind for entry in catalogue.context["available_connectors"] if entry.beta} == BETA_TYPES
     response = client.get(create + "?type=number")
     assert response.status_code == 200
@@ -160,7 +159,6 @@ def test_catalogue_search_preview_return_and_guided_form(login, org_admin, org, 
             const lastLine = title.at(-1);
             const center = box => box.y + box.height / 2;
             const tileBox = tile.getBoundingClientRect();
-            const added = tile.querySelector(".ds-connector-added");
             return {
                 width: tileBox.width,
                 overflows: tile.scrollWidth > tile.clientWidth,
@@ -171,7 +169,6 @@ def test_catalogue_search_preview_return_and_guided_form(login, org_admin, org, 
                 badgeAboveSummary: badge.bottom <= summary[0].top,
                 iconOffset: center(rect(".ds-source-icon")) - center(tileBox),
                 arrowOffset: center(rect(".ds-connector-arrow")) - center(tileBox),
-                statusBelowSummary: added ? added.getBoundingClientRect().top >= summary.at(-1).bottom : null,
             };
         }""")
         assert layout["width"] == pytest.approx(width, abs=1)
@@ -182,7 +179,6 @@ def test_catalogue_search_preview_return_and_guided_form(login, org_admin, org, 
         assert layout["arrowOffset"] == pytest.approx(0, abs=1)
         if width >= 250:
             assert layout["titleLines"] == layout["summaryLines"] == 1
-        return layout["statusBelowSummary"]
 
     def respond(route):
         url = urlsplit(route.request.url)
@@ -214,10 +210,31 @@ def test_catalogue_search_preview_return_and_guided_form(login, org_admin, org, 
         page.get_by_role("link", name="Add data source", exact=True).press("Enter")
         beta_tile = page.locator('[data-connector="google_play"]')
         expect(beta_tile.get_by_text("Beta", exact=True)).to_be_visible()
-        expect(beta_tile.get_by_text("Added", exact=False)).to_be_visible()
-        expect(beta_tile.get_by_text("Add another", exact=True)).to_be_visible()
-        assert check_play_tile(beta_tile, 265) is True
-        assert check_play_tile(beta_tile, 330) is False
+        expect(beta_tile).to_have_attribute("href", "http://portal.test" + create + "?type=google_play")
+        expect(page.locator("[data-connector]").get_by_text("Added", exact=False)).to_have_count(0)
+        expect(page.locator("[data-connector]").get_by_text("Add another", exact=True)).to_have_count(0)
+        for width in (250, 265):
+            check_play_tile(beta_tile, width)
+        beta_tile.evaluate("tile => { tile.style.width = ''; }")
+        for viewport_width in (1366, 1440, 390):
+            layout_page = browser.new_page(viewport={"width": viewport_width, "height": 950})
+            layout_page.route("**/*", respond)
+            layout_page.goto("http://portal.test" + catalogue)
+            layout_page.evaluate("document.fonts.ready")
+            layout = layout_page.locator(".ds-connector-tile:visible").evaluate_all("""tiles => {
+                const boxes = tiles.map(tile => tile.getBoundingClientRect());
+                return {
+                    rows: new Set(boxes.map(box => box.top)).size,
+                    heights: boxes.map(box => box.height),
+                    fits: tiles.every(tile => tile.scrollWidth <= tile.clientWidth
+                        && tile.scrollHeight <= tile.clientHeight),
+                };
+            }""")
+            assert layout["rows"] > 1
+            heights = layout["heights"]
+            assert max(heights) == pytest.approx(min(heights), abs=0.1), f"{viewport_width}px: card heights {sorted(set(heights))}"
+            assert layout["fits"]
+            layout_page.close()
         preview_tile = page.locator('[data-connector="vercel"]')
         before_hover = preview_tile.evaluate("tile => getComputedStyle(tile).borderColor")
         preview_tile.hover()
@@ -230,8 +247,6 @@ def test_catalogue_search_preview_return_and_guided_form(login, org_admin, org, 
             return element.matches('[data-connector]:focus-visible') && getComputedStyle(element).outlineStyle !== 'none';
         }""")
         existing_tile = page.locator('[data-connector="postgres"]')
-        expect(existing_tile.get_by_text("Added", exact=False)).to_be_visible()
-        expect(existing_tile.get_by_text("Add another", exact=True)).to_be_visible()
         existing_tile.evaluate("tile => { tile.style.width = '260px'; }")
         assert existing_tile.locator("strong").evaluate("""title => {
             const text = document.createRange();

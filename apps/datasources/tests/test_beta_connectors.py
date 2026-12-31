@@ -95,7 +95,8 @@ def test_configure_probe_replace_and_read_beta(
     assert all(response.json()["values"][key] == "" for key in credentials)
     source.refresh_from_db()
     assert source.credentials == edited_credentials
-    assert kind in client.get(base + "/new?catalog=1").context["added_connector_types"]
+    catalogue = client.get(base + "/new?catalog=1")
+    assert kind in {entry.kind for entry in catalogue.context["available_connectors"]}
 
     def provider_read(provider, info, options):
         assert provider == kind

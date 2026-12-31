@@ -9,7 +9,7 @@
     <h1>Add data source</h1>
     <p class="muted page-sub">Pick an out-of-the-box connector or use a custom connector for a source of your own.</p>
   </header>
-  {% include "datasources/_custom_connector_link.html" with custom_help="Connect a service or data source that isn’t listed below." %}
+  {% include "datasources/_custom_connector_link.html" with custom_help="Connect an unlisted data source." %}
   <div class="ds-catalogue-search" role="search">
     <label class="ui-field-label" for="connector-search">Search connectors</label>
     <input class="ui-input" type="search" id="connector-search" data-connector-search value="{{ connector_query }}"

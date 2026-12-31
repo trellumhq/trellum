@@ -19,7 +19,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed
 
-- Connector cards keep Beta badges beside their titles and give configured connector names more room on narrow cards.
+- Connector cards keep Beta badges beside their titles and use consistent heights across catalogue rows. Select any connector to create a data source, including types already in use.
 - Data source lists align status, scope and actions across compact rows. Open **Details** for source descriptions or **File details** for the current filename and upload controls. The row’s **Manage** link has a padded hover target.
 - Custom connector options sit side by side where space permits and stack on narrow screens. Connector headings align with their icons and source sections use consistent spacing.
 - Data source pages load their styles before the first paint, and create forms start with the fields for the selected source type.

@@ -1149,7 +1149,7 @@ def _ai_access_summaries(request, rows, *, studio) -> list[dict]:
     return out
 
 
-def _added_connector_types(org, studio, available):
+def _used_connector_types(org, studio, available):
     if studio is None:
         return set(DataSource.objects.filter(org=org, type__in=available).order_by().values_list("type", flat=True).distinct())
     declarations = RepoDataSource.objects.filter(studio=studio, present=True)
@@ -1161,9 +1161,10 @@ def _added_connector_types(org, studio, available):
     )
 
 
-def _source_recommendations(org, studio):
-    available = available_for(studio is None)
-    return recommended_for(available, _added_connector_types(org, studio, available))
+def _source_recommendations(org, studio, available=None):
+    if available is None:
+        available = available_for(studio is None)
+    return recommended_for(available, _used_connector_types(org, studio, available))
 
 
 @require_studio_role(roles.ADMIN)
@@ -1382,13 +1383,11 @@ def _create_page(request, studio=None):
             if kind not in available or (kind not in BETA_TYPES and kind != "firebase_analytics"):
                 raise Http404
             return redirect(f"{create_url}?type={kind}{search_suffix}")
-        added = _added_connector_types(request.org, studio, available)
-        recommended = recommended_for(available, added)
+        recommended = _source_recommendations(request.org, studio, available)
         recommended_kinds = {connector.kind for connector in recommended}
         return render(request, "datasources/connector_catalogue.html", {
             **context,
             "connector_query": query,
-            "added_connector_types": added,
             "recommended_connectors": recommended,
             "available_connectors": [connector for kind, connector in available.items()
                                      if kind not in recommended_kinds and kind not in SCALAR_TYPES],

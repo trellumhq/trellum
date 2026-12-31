@@ -131,11 +131,15 @@ body.mgmt .ds-section-head h2, .ds-section-help { margin: 0; }
 .ds-section-help { margin-bottom: var(--sp-2); }
 .ds-text-link { display: inline-flex; align-items: center; gap: var(--sp-1); font-weight: 600; }
 .ds-back-link { margin: 0 0 var(--sp-2); padding-block: var(--sp-1); }
-.ds-connector-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: var(--sp-2); }
+.ds-connector-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));
+    grid-auto-rows: 1fr;
+    gap: var(--sp-2);
+}
 body.mgmt main .ds-connector-tile {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
-    container: ds-tile / inline-size;
     min-width: 0;
     align-items: center;
     gap: var(--sp-2);
@@ -156,28 +160,10 @@ body.mgmt main .ds-connector-tile[data-connector] { gap: var(--sp-1); padding-in
 .ds-connector-tile[data-connector] > .ds-source-icon { margin-inline-end: var(--sp-1); }
 .ds-connector-copy { min-width: 0; overflow-wrap: break-word; }
 .ds-connector-copy .muted { display: block; font-size: var(--fs-sm); }
-.ds-connector-action { display: flex; align-items: center; gap: var(--sp-1); }
 .ds-connector-heading { display: block; }
 .ds-connector-heading .ui-badge { display: inline; padding-inline: var(--sp-1); white-space: nowrap; }
 [data-ds-guide-beta][hidden], [data-ds-editor-beta][hidden] { display: none; }
-.ds-connector-added { display: grid; justify-items: end; gap: 2px; }
-.ds-connector-added .ui-badge { gap: var(--sp-1); }
-.ds-add-another { font-size: var(--fs-sm); color: var(--accent-ink); }
 .ds-connector-arrow { color: var(--text3); font-size: var(--fs-lg); }
-@container ds-tile (width < 312px) {
-    /* Give the title the space used by the status on wider tiles. */
-    .ds-connector-action:has(.ds-connector-added) { display: contents; }
-    .ds-connector-tile:has(.ds-connector-added) > .ds-source-icon,
-    .ds-connector-action:has(.ds-connector-added) > .ds-connector-arrow { grid-row: 1 / span 2; }
-    .ds-connector-action:has(.ds-connector-added) > .ds-connector-arrow { grid-column: 3; }
-    .ds-connector-added {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        gap: 2px var(--sp-1);
-        grid-area: 2 / 2;
-    }
-}
 body.mgmt main .ds-custom-link {
     max-width: 580px;
     background: var(--accent-soft);

@@ -6,13 +6,5 @@
     <span class="ds-connector-heading"><strong>{{ connector.name }}</strong>{% if connector.beta %}&nbsp;<span class="ui-badge info">Beta</span>{% endif %}</span>
     <span class="muted">{{ connector.summary }}</span>
   </span>
-  <span class="ds-connector-action">
-    {% if connector.kind in added_connector_types %}
-      <span class="ds-connector-added">
-        <span class="ui-badge"><span aria-hidden="true">✓</span> Added</span>
-        <span class="ds-add-another">Add another</span>
-      </span>
-    {% endif %}
-    <span class="ds-connector-arrow" aria-hidden="true">›</span>
-  </span>
+  <span class="ds-connector-arrow" aria-hidden="true">›</span>
 </a>
