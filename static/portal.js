@@ -3519,6 +3519,8 @@ var _opsStopsPending = new Set();
 function opsStop(slug) {
     if (_opsStopsPending.has(slug)) return;
     _opsStopsPending.add(slug);
+    var label = document.querySelector('[data-ops-row="' + CSS.escape(slug) + '"] .ops-status-text');
+    if (label) label.textContent = 'Stopping...';
     _opsLiveRequests[slug] = (_opsLiveRequests[slug] || 0) + 1;
     _opsAbortHistory(slug);
     /* Keep the active row until status confirms the stop. An idle response
@@ -4121,7 +4123,7 @@ function _opsApplyStatus(status, revision, cycle) {
                 }
                 if (_opsExpandedSlugs[slug]) _opsUpdateHealthStrip(slug, status);
                 var el = Math.round(running[slug].elapsed_seconds || 0);
-                statusTd.innerHTML = '<div class="ops-status running"><span class="ops-status-dot"></span><span class="ops-status-text">Running</span></div>'
+                statusTd.innerHTML = '<div class="ops-status running"><span class="ops-status-dot"></span><span class="ops-status-text">' + (_opsStopsPending.has(slug) ? 'Stopping...' : 'Running') + '</span></div>'
                     + _opsStatusDetailHTML(el + 's elapsed');
             } else if (isQueued) {
                 if (_opsExpandedSlugs[slug] && !_opsSelectedRunIds[slug]) {
@@ -4130,7 +4132,7 @@ function _opsApplyStatus(status, revision, cycle) {
                     _opsSetTerminalState(slug, 'Queued', false, '(queued...)');
                 }
                 if (_opsExpandedSlugs[slug]) _opsUpdateHealthStrip(slug, status);
-                statusTd.innerHTML = '<div class="ops-status queued"><span class="ops-status-dot"></span><span class="ops-status-text">Queued</span></div>'
+                statusTd.innerHTML = '<div class="ops-status queued"><span class="ops-status-dot"></span><span class="ops-status-text">' + (_opsStopsPending.has(slug) ? 'Stopping...' : 'Queued') + '</span></div>'
                     + _opsStatusDetailHTML('');
             } else if (wasRunning || wasQueued || wasFinishing) {
                 /* Just finished — defer until we get the real outcome from

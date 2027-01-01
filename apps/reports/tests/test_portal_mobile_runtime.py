@@ -1465,7 +1465,22 @@ def test_operations_stop_settles_expanded_run_without_reload(mobile_browser, ini
         terminal = page.locator(f"#opsTerm_{slug}")
         terminal.wait_for()
         stop.focus()
+        page.evaluate("""() => {
+            const original = window.fetch.bind(window);
+            window.fetch = (input, init) => {
+                const url = typeof input === 'string' ? input : input.url;
+                if (!url.endsWith('/stop')) return original(input, init);
+                return new Promise(resolve => {
+                    window.__sendStop = () => resolve(original(input, init));
+                });
+            };
+        }""")
         stop.press("Enter")
+        assert row.locator(".ops-status-text").inner_text() == "Stopping..."
+        page.wait_for_function("typeof window.__sendStop === 'function'")
+        page.evaluate("""initial => _opsApplyStatus(initial, _opsStatusRevision, _opsStatusCycle)""", status)
+        assert row.locator(".ops-status-text").inner_text() == "Stopping..."
+        page.evaluate("window.__sendStop()")
         if not ack.get("stopped"):
             page.get_by_text("Stop request could not be confirmed:", exact=False).wait_for()
             assert stop.evaluate("el => el === document.activeElement")
@@ -1473,6 +1488,7 @@ def test_operations_stop_settles_expanded_run_without_reload(mobile_browser, ini
             status.update(running={}, queue=[])
             reports[0] = {**REPORT, "last_status": "stopped", "build_status": "stopped"}
         row.locator(".ops-status-text").get_by_text("Stopped", exact=True).wait_for(timeout=4000)
+        page.locator(f"#opsHealth_{slug} .ops-health-text").get_by_text("Last run was stopped", exact=True).wait_for()
         assert "Last run" in terminal.locator(".ops-terminal-title").inner_text()
         assert terminal.locator(".ops-terminal-body").evaluate("el => !el.classList.contains('live')")
         assert not page.evaluate("(slug) => !!_opsLivePollers[slug]", slug)
