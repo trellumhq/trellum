@@ -306,6 +306,15 @@ def test_stop_verification_holds_no_database_transaction(ctx, admitted):
     pending, _ = runs.admit_run(w, r, kind="analysis", idempotency_key="stop", **ctx)
     run = runs.claim_run(pending, **ctx)
     runs.request_cancel(run, **ctx)
+    assert not runs.reconcile_stopped(run.pk, lease_token=uuid.uuid4(), verify_stopped=verify)
+
+    def verify_after_replacement(execution_id):
+        assert verify(execution_id)
+        Reservation.objects.filter(pk=run.pk).update(lease_token=uuid.uuid4())
+        return True
+
+    assert not runs.reconcile_stopped(run.pk, lease_token=run.lease_token, verify_stopped=verify_after_replacement)
+    assert Reservation.objects.filter(pk=run.pk).exists()
     assert runs.reconcile_stopped(run.pk, verify_stopped=verify)
 
 

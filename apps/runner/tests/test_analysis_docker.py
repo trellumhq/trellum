@@ -1,11 +1,13 @@
 """Tests for the Docker-sandboxed private analysis/report runtime."""
 import json
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import docker.errors
 import pytest
+from django.utils import timezone
 
 from apps.assistant import build_evidence, private_runs, private_runtime, turns, work
 from apps.assistant.analysis_models import AnalysisCandidate, AnalysisExecutionReceipt
@@ -37,7 +39,10 @@ class _FakeContainer:
 
 
 class _FakeDockerClient:
-    def __init__(self, *, exit_code=0, output_bytes=b'{"version":1,"kind":"report"}', create_symlink=False):
+    def __init__(
+        self, *, exit_code=0, output_bytes=b'{"version":1,"kind":"report"}', create_symlink=False, daemon_id="fake-daemon",
+    ):
+        self.daemon_id = daemon_id
         self.exit_code = exit_code
         self.output_bytes = output_bytes
         self.create_symlink = create_symlink
@@ -46,6 +51,9 @@ class _FakeDockerClient:
         self.images = MagicMock()
         self.images.get.return_value = SimpleNamespace(id="sha256:" + "a" * 64)
         self.containers = self
+
+    def info(self):
+        return {"ID": self.daemon_id}
 
     def create(self, **kwargs):
         self.created_kwargs = kwargs
@@ -104,6 +112,52 @@ def test_read_regular_file_rejects_symlink(tmp_path):
         _read_regular_file(link, 1024)
 
 
+def test_staging_cleanup_refuses_symlinked_execution_directory(settings, tmp_path):
+    import uuid
+
+    from apps.runner.analysis_docker import STAGING_ROOT_NAME, _remove_staging
+
+    settings.DATA_DIR = tmp_path
+    execution_id, lease_token = uuid.uuid4(), uuid.uuid4()
+    external = tmp_path / "external"
+    attempt = external / str(lease_token)
+    attempt.mkdir(parents=True)
+    (attempt / "keep").write_text("keep")
+    root = tmp_path / STAGING_ROOT_NAME
+    root.mkdir()
+    (root / str(execution_id)).symlink_to(external, target_is_directory=True)
+
+    with pytest.raises(OSError):
+        _remove_staging(execution_id, lease_token)
+
+    assert (attempt / "keep").read_text() == "keep"
+
+
+def test_staging_cleanup_removes_writable_directory_without_chmod_rights(settings, tmp_path, monkeypatch):
+    import os
+    import uuid
+
+    from apps.runner.analysis_docker import STAGING_ROOT_NAME, _remove_staging
+
+    settings.DATA_DIR = tmp_path
+    execution_id, lease_token = uuid.uuid4(), uuid.uuid4()
+    attempt = tmp_path / STAGING_ROOT_NAME / str(execution_id) / str(lease_token)
+    guest_directory = attempt / "out" / "guest-files"
+    guest_directory.mkdir(parents=True)
+    (guest_directory / "proof.txt").write_text("guest-owned")
+    guest_inode = guest_directory.stat().st_ino
+    fchmod = os.fchmod
+
+    def restrict_guest_directory(fd, mode):
+        if os.fstat(fd).st_ino == guest_inode:
+            raise PermissionError("worker does not own the writable guest directory")
+        fchmod(fd, mode)
+
+    monkeypatch.setattr(os, "fchmod", restrict_guest_directory)
+    _remove_staging(execution_id, lease_token)
+    assert not attempt.exists()
+
+
 @pytest.fixture
 def dev_user(make_user, org, studio, grant_studio):
     user = make_user("dev@demo.example", org=org)
@@ -146,7 +200,10 @@ def _setup_workspace_session(studio, user):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_docker_runtime_executes_report_and_stores_verified_candidate(studio, dev_user, settings, tmp_path):
+@pytest.mark.parametrize("event", ["success", "worker-lost", "timeout", "cancel", "pre-create-failure"])
+def test_docker_runtime_executes_report_and_stores_verified_candidate(
+    studio, dev_user, settings, tmp_path, monkeypatch, event,
+):
     settings.DATA_DIR = tmp_path
     settings.TRELLUM_DATA_VOLUME = ""
     session = _setup_workspace_session(studio, dev_user)
@@ -183,7 +240,89 @@ def test_docker_runtime_executes_report_and_stores_verified_candidate(studio, de
     assert ack["accepted"] is True
     assert AgentRun.objects.count() == 1
 
+    from apps.assistant import agent_runs
+
+    class WorkerLost(BaseException):
+        pass
+
+    if event == "worker-lost":
+        def interrupt(container_id, **kwargs):
+            # The guest output exists, but termination and handoff have not
+            # been confirmed and no candidate has committed.
+            assert (out_dir() / "result.json").exists()
+            raise WorkerLost
+
+        def out_dir():
+            mounts = fake_docker.created_kwargs["mounts"]
+            return Path(next(m["Source"] for m in mounts if m["Target"] == "/analysis/output"))
+
+        monkeypatch.setattr(runtime, "_destroy_and_confirm", interrupt)
+        with pytest.raises(WorkerLost):
+            private_runs.process_next(runtime=runtime)
+        run = AgentRun.objects.get()
+        assert out_dir().exists()
+        assert not AnalysisCandidate.objects.exists()
+        AgentRun.objects.filter(pk=run.pk).update(lease_expires_at=timezone.now() - timedelta(seconds=1))
+        other_daemon = DockerAnalysisRuntime(image=runtime.image, client=_FakeDockerClient(daemon_id="other-daemon"))
+        assert other_daemon._installation_label == runtime._installation_label
+        assert other_daemon.recover()["confirmed"] == 0
+        assert private_runs.status(run.pk, **ctx)["state"] == AgentRun.UNCONFIRMED
+        assert AgentExecutionReservation.objects.get(pk=run.pk).stop_requested
+        assert out_dir().exists()
+        restarted = DockerAnalysisRuntime(image=runtime.image, client=fake_docker)
+        assert restarted.recover()["confirmed"] == 1
+        assert not out_dir().exists()
+        run.refresh_from_db()
+        assert run.state == AgentRun.FAILED
+        assert not agent_runs.finish_run(
+            run, lease_token=AnalysisExecutionReceipt.objects.get(pk=run.pk).lease_token,
+            state=AgentRun.SUCCEEDED, verify_stopped=lambda _: True, **ctx,
+        )
+        assert not AnalysisCandidate.objects.exists()
+        assert private_runs.process_next(runtime=restarted) is None
+        return
+
+    if event in ("timeout", "cancel"):
+        create = fake_docker.create
+
+        def create_interrupted(**kwargs):
+            container = create(**kwargs)
+
+            def leave_running():
+                container._on_start()  # A partial output exists before stop.
+                if event == "cancel":
+                    agent_runs.request_cancel(ack["run_id"], **ctx)
+
+            monkeypatch.setattr(container, "start", leave_running)
+            return container
+
+        monkeypatch.setattr(fake_docker, "create", create_interrupted)
+        if event == "timeout":
+            # Use a private clock override without sleeping or changing the
+            # clock used by PostgreSQL leases and request guards.
+            from apps.runner import analysis_docker
+            times = iter((1, 1 + runtime.timeout_s))
+            monkeypatch.setattr(analysis_docker, "time", SimpleNamespace(monotonic=lambda: next(times)))
+
+    if event == "pre-create-failure":
+        def fail_staging(staging_dir, request):
+            staging_dir.mkdir(parents=True)
+            raise OSError("synthetic staging failure")
+
+        monkeypatch.setattr(runtime, "_stage_inputs", fail_staging)
+
     completed = private_runs.process_next(runtime=runtime)
+    if event != "success":
+        run = AgentRun.objects.get()
+        expected = AgentRun.FAILED if event == "timeout" else AgentRun.CANCELLED
+        assert run.state == expected
+        assert completed is (event == "timeout")
+        assert not AgentExecutionReservation.objects.exists()
+        assert not AnalysisCandidate.objects.exists()
+        assert all(container.removed for container in fake_docker.containers_by_id.values())
+        assert not list((tmp_path / "_private_runs" / str(run.pk)).iterdir())
+        return
+
     assert completed is True
 
     # Verify container hardening flags
@@ -331,11 +470,13 @@ def test_docker_runtime_handles_large_2_to_8_mib_report_end_to_end(studio, dev_u
 
 
 @pytest.mark.django_db(transaction=True)
-def test_docker_recovery_sweeps_prepared_receipt_and_orphan_containers(studio, dev_user, settings, tmp_path):
-    from datetime import timedelta
+@pytest.mark.parametrize("startup", ["started", "create-unacknowledged", "no-receipt"])
+def test_docker_recovery_sweeps_prepared_receipt_and_orphan_containers(
+    studio, dev_user, settings, tmp_path, monkeypatch, startup,
+):
     import uuid
-    from django.utils import timezone
     from apps.assistant.analysis_receipts import encode
+    from apps.assistant import agent_runs
     from apps.runner.analysis_backend import Identity, Phase, Receipt
     from apps.runner.analysis_docker import PRIVATE_ATTEMPT_LABEL, PRIVATE_EXECUTION_LABEL, PRIVATE_SANDBOX_LABEL
 
@@ -372,6 +513,22 @@ def test_docker_recovery_sweeps_prepared_receipt_and_orphan_containers(studio, d
     AgentRun.objects.filter(pk=run.pk).update(state=AgentRun.RUNNING, lease_token=lease, cancel_requested=True)
     AgentExecutionReservation.objects.filter(pk=run.pk).update(started=True, stop_requested=True, lease_token=lease)
 
+    if startup == "no-receipt":
+        claimed = AgentRun.objects.get(pk=run.pk)
+        reservation = AgentExecutionReservation.objects.get(pk=run.pk)
+        reservation.stop_requested = False
+        reservation.save(update_fields=["stop_requested"])
+        claimed.cancel_requested = False
+        claimed.lease_expires_at = timezone.now() - timedelta(seconds=1)
+        claimed.save(update_fields=["cancel_requested", "lease_expires_at"])
+        stage = tmp_path / "_private_runs" / str(run.pk) / str(lease)
+        stage.mkdir(parents=True)
+        assert runtime.recover()["confirmed"] == 1
+        assert not stage.exists() and not AgentExecutionReservation.objects.exists()
+        assert AgentRun.objects.get(pk=run.pk).state == AgentRun.FAILED
+        assert agent_runs.claim_run(run, **ctx) is None
+        return
+
     now = timezone.now()
     rec = Receipt(
         identity=Identity(run.pk, lease, 1),
@@ -381,7 +538,7 @@ def test_docker_recovery_sweeps_prepared_receipt_and_orphan_containers(studio, d
         backend="docker",
         deployment_id="local-docker-sandbox",
         profile_sha256="c" * 64,
-        conformance_sha256="d" * 64,
+        conformance_sha256=runtime._conformance_sha("c" * 64, legacy=startup == "started"),
         deadline=now + timedelta(seconds=60),
         issued_at=now,
         phase=Phase.PREPARED,
@@ -393,7 +550,24 @@ def test_docker_recovery_sweeps_prepared_receipt_and_orphan_containers(studio, d
     leaked = _FakeContainer("l" * 64, lambda: None)
     leaked.labels = {PRIVATE_SANDBOX_LABEL: "1", PRIVATE_EXECUTION_LABEL: str(run.pk), PRIVATE_ATTEMPT_LABEL: str(lease)}
     orphan = _FakeContainer("o" * 64, lambda: None)
-    orphan.labels = {PRIVATE_SANDBOX_LABEL: runtime._installation_label, PRIVATE_EXECUTION_LABEL: str(uuid.uuid4())}
+    orphan.labels = {
+        PRIVATE_SANDBOX_LABEL: runtime._installation_label,
+        PRIVATE_EXECUTION_LABEL: str(uuid.uuid4()),
+        PRIVATE_ATTEMPT_LABEL: str(uuid.uuid4()),
+    }
+    malformed_orphans = [
+        _FakeContainer("i" * 64, lambda: None),
+        _FakeContainer("j" * 64, lambda: None),
+        _FakeContainer("k" * 64, lambda: None),
+    ]
+    identities = [
+        {PRIVATE_EXECUTION_LABEL: "invalid", PRIVATE_ATTEMPT_LABEL: str(uuid.uuid4())},
+        {PRIVATE_EXECUTION_LABEL: str(uuid.uuid4()), PRIVATE_ATTEMPT_LABEL: "invalid"},
+        {PRIVATE_EXECUTION_LABEL: str(uuid.uuid4())},
+    ]
+    for container, identity in zip(malformed_orphans, identities, strict=True):
+        container.labels = {PRIVATE_SANDBOX_LABEL: runtime._installation_label, **identity}
+        fake_docker.containers_by_id[container.id] = container
     other_data = tmp_path / "another-deployment"
     other_data.mkdir()
     from django.test import override_settings
@@ -406,14 +580,72 @@ def test_docker_recovery_sweeps_prepared_receipt_and_orphan_containers(studio, d
     legacy_orphan.labels = {PRIVATE_SANDBOX_LABEL: "1", PRIVATE_EXECUTION_LABEL: str(uuid.uuid4())}
     fake_docker.containers_by_id[foreign.id] = foreign
     fake_docker.containers_by_id[legacy_orphan.id] = legacy_orphan
-    fake_docker.containers_by_id[leaked.id] = leaked
+    stage = tmp_path / "_private_runs" / str(run.pk)
+    original_attempt = stage / str(lease)
+    original_attempt.mkdir(parents=True)
+    (original_attempt / "partial.json").write_text('{"partial":true}')
+    external = tmp_path / "external"
+    external.write_text("keep")
+    external.chmod(0o644)
+    (original_attempt / "link").symlink_to(external)
+    later_attempt = stage / str(uuid.uuid4())
+    later_attempt.mkdir()
+    (later_attempt / "keep.json").write_text('{}')
+    later_guest = _FakeContainer("n" * 64, lambda: None)
+    later_guest.labels = {
+        PRIVATE_SANDBOX_LABEL: runtime._installation_label,
+        PRIVATE_EXECUTION_LABEL: str(run.pk),
+        PRIVATE_ATTEMPT_LABEL: later_attempt.name,
+    }
+    if startup == "started":
+        fake_docker.containers_by_id[leaked.id] = leaked
     fake_docker.containers_by_id[orphan.id] = orphan
 
-    result = runtime.recover()
+    if startup == "create-unacknowledged":
+        # Docker has not returned a create acknowledgement and may still create
+        # the guest. The missing list entry cannot confirm termination.
+        AgentRun.objects.filter(pk=run.pk).update(
+            cancel_requested=False, lease_expires_at=timezone.now() - timedelta(seconds=1),
+        )
+        assert runtime.recover()["confirmed"] == 0
+        assert private_runs.status(run.pk, **ctx)["state"] == AgentRun.UNCONFIRMED
+        assert AgentExecutionReservation.objects.get(pk=run.pk).stop_requested
+        assert original_attempt.exists() and not later_guest.removed
+        fake_docker.containers_by_id[leaked.id] = leaked
+
+    fake_docker.containers_by_id[later_guest.id] = later_guest
+    if startup == "started":
+        different_deployment = DockerAnalysisRuntime(
+            image=runtime.image, client=fake_docker, deployment_id="other-deployment",
+        )
+        assert different_deployment.recover()["confirmed"] == 0
+        assert not leaked.removed and AgentExecutionReservation.objects.get(pk=run.pk).stop_requested
+
+    # Restart with a fresh recovery cursor and no request-local state.
+    restarted = DockerAnalysisRuntime(image=runtime.image, client=fake_docker)
+    if startup == "create-unacknowledged":
+        remove = restarted._destroy_and_confirm
+
+        def interrupted_remove(container_id, **kwargs):
+            remove(container_id, **kwargs)
+            if container_id == leaked.id:
+                raise RuntimeError("synthetic disconnect after removal")
+
+        monkeypatch.setattr(restarted, "_destroy_and_confirm", interrupted_remove)
+        assert restarted.recover()["confirmed"] == 0
+        assert leaked.removed and AgentExecutionReservation.objects.get(pk=run.pk).stop_requested
+        assert original_attempt.exists()
+        restarted = DockerAnalysisRuntime(image=runtime.image, client=fake_docker)
+    result = restarted.recover()
     assert result["confirmed"] == 1
     assert leaked.removed is True
     assert orphan.removed is True
+    assert all(not container.removed for container in malformed_orphans)
     assert not foreign.removed and not legacy_orphan.removed
+    assert not later_guest.removed and (later_attempt / "keep.json").exists()
+    assert not original_attempt.exists()
+    assert external.read_text() == "keep" and external.stat().st_mode & 0o777 == 0o644
+    assert not AnalysisCandidate.objects.filter(run=run).exists()
     assert not AgentExecutionReservation.objects.filter(pk=run.pk).exists()
 
 

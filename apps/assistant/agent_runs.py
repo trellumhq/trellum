@@ -324,13 +324,16 @@ def _finish_run(run, *, lease_token, state, studio, actor, session,
     return True
 
 
-def reconcile_stopped(execution_id, *, verify_stopped):
+def reconcile_stopped(execution_id, *, verify_stopped, lease_token=None):
     """Trusted controller-only cleanup, including reservations with no content.
 
     No actor exists after erasure. This interface has no user-facing route and
     returns no private content. Do not expose verifier selection to clients.
     """
-    reservation = Reservation.objects.filter(pk=execution_id, started=True).first()
+    reservations = Reservation.objects.filter(pk=execution_id, started=True)
+    if lease_token is not None:
+        reservations = reservations.filter(lease_token=lease_token)
+    reservation = reservations.first()
     if reservation is None or not _confirmed(reservation.pk, verify_stopped):
         return False
     return _reconcile_stopped(reservation.pk, reservation.lease_token)
