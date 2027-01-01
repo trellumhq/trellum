@@ -332,7 +332,7 @@ class DockerSandbox:
             "`docker compose build sandbox-image` (or set TRELLUM_SANDBOX_IMAGE)."
         )
 
-    def data_volume(self) -> tuple[str, str]:
+    def data_volume(self, *, client=None) -> tuple[str, str]:
         """Resolve what backs ``/data`` so a run's directories can be mounted
         into the sibling container by subpath. Returns ``("volume", name)`` or
         ``("bind", host_path)``."""
@@ -340,13 +340,15 @@ class DockerSandbox:
         if override:
             return ("volume", override)
         try:
-            me = self.client.containers.get(socket.gethostname())
-            for m in me.attrs.get("Mounts", []):
-                if m.get("Destination") == "/data":
-                    if m.get("Type") == "volume":
-                        return ("volume", m["Name"])
-                    if m.get("Type") == "bind":
-                        return ("bind", m["Source"])
+            client = self.client if client is None else client
+            me = client.containers.get(socket.gethostname())
+            mounts = [mount for mount in me.attrs.get("Mounts", []) if mount.get("Destination") == "/data"]
+            if len(mounts) == 1:
+                mount = mounts[0]
+                if mount.get("Type") == "volume":
+                    return ("volume", mount["Name"])
+                if mount.get("Type") == "bind":
+                    return ("bind", mount["Source"])
         except Exception as exc:  # noqa: BLE001 - fail closed with context
             raise SandboxError(
                 "[SANDBOX] could not inspect the worker's /data mount "
@@ -549,6 +551,9 @@ class DockerSandbox:
             container = client.containers.get(run.container_id or f"trellum-run-{run.pk}")
             if (_sandbox_run_id(container.labels) != str(run.pk)
                     or (run.container_id and container.id != run.container_id)):
+                return False
+            kind, source = self.data_volume(client=client)
+            if not self._owns_run_mount(container.attrs, str(run.pk), kind, source):
                 return False
             if container.attrs.get("State", {}).get("Running") is not False:
                 try:
