@@ -44,9 +44,7 @@ def cap_model_choices(field, selected=(), limit=None):
 
 
 def recipient_snapshot(studio, report=None, *, include_inactive=False):
-    memberships = OrgMembership.objects.filter(org_id=studio.org_id)
-    if not include_inactive:
-        memberships = memberships.filter(user__is_active=True)
+    memberships = OrgMembership.objects.filter(org_id=studio.org_id, user__is_active=True)
     users = [row.user for row in memberships.select_related('user')]
     group_memberships = list(PermissionGroupMembership.objects.filter(
         group__org_id=studio.org_id).select_related('user'))
@@ -57,7 +55,7 @@ def recipient_snapshot(studio, report=None, *, include_inactive=False):
     effective = bulk_role_for_studio(candidates.values(), studio)
     access = ReportAccessBatch(candidates.values(), studio.org) if report is not None else None
     eligible = {uid: user for uid, user in candidates.items() if effective.get(uid)
-                and (access is None or access.can_view(user, report))}
+                and (report is None or (report.studio_id == studio.pk and access.can_view(user, report)))}
     org_ids = {user.pk for user in users}
     role_counts = {'admins': 0, 'developers': 0, 'everyone': 0}
     for uid, role in StudioMembership.objects.filter(studio=studio, user__is_active=True).values_list('user_id', 'role'):
@@ -76,10 +74,16 @@ def recipient_snapshot(studio, report=None, *, include_inactive=False):
     groups = [{'id': group.pk, 'name': group.name, 'count': counts.get(group.pk, 0)}
               for group in PermissionGroup.objects.filter(org_id=studio.org_id).order_by('name', 'pk')
               if report is None or counts.get(group.pk, 0)]
+    people = [user for uid, user in eligible.items() if uid in org_ids]
+    active_people_count = len(people)
+    if include_inactive:
+        # Keep saved editor selections visible without treating them as recipients.
+        inactive = _members(studio, _eligibility(studio, report), include_inactive=True).filter(user__is_active=False)
+        people.extend(row.user for row in inactive)
     members = [{'id': user.pk, 'email': user.email, 'name': user.display_name or user.email}
-               for user in sorted((user for uid, user in eligible.items() if uid in org_ids), key=lambda user: (user.email, user.pk))]
+               for user in sorted(people, key=lambda user: (user.email, user.pk))]
     return {'members': members, 'groups': groups, 'roles': role_counts, 'studio_name': studio.name,
-            'active_people_count': sum(user.is_active for uid, user in eligible.items() if uid in org_ids)}
+            'active_people_count': active_people_count}
 
 
 def cap_choices(field, selected=(), limit=None):
@@ -124,8 +128,13 @@ def _eligibility(studio, report):
     Instance superusers count even without membership."""
     org = studio.org
     blocked = bool(report_access.selected_report_access_block_reason())
-    if not org.is_active or (report is not None and blocked and report.audience == Report.AUDIENCE_PRIVATE):
+    if not org.is_active or (report is not None and (
+        report.studio_id != studio.pk
+        or (blocked and report.audience == Report.AUDIENCE_PRIVATE)
+        or (report.expires_at is not None and report_access.expiry_enforcement_block_reason())
+    )):
         return lambda user_ref: Q(pk__in=[])
+    admin_only = report is not None and (report.is_hidden or report.is_expired)
 
     def eligible(user_ref):
         ref = OuterRef(user_ref)
@@ -142,6 +151,12 @@ def _eligibility(studio, report):
                     | Exists(grants.filter(role__in=_ALL_ROLES)) | default_role)
         if report is None:
             return Q(superuser | (Exists(org_member) & any_role))
+
+        if admin_only:
+            studio_admin = (org_admin | Exists(direct.filter(role=roles.ADMIN))
+                            | Exists(grants.filter(role=roles.ADMIN))
+                            | Exists(groups.filter(group__default_studio_role=roles.ADMIN)))
+            return Q(superuser | (Exists(org_member) & studio_admin))
 
         manager = (org_admin | Exists(direct.filter(role__in=_MANAGER_ROLES))
                    | Exists(grants.filter(role__in=_MANAGER_ROLES))
@@ -186,6 +201,12 @@ def _members(studio, eligible, include_inactive):
     if not include_inactive:
         rows = rows.filter(user__is_active=True)
     return rows.filter(eligible('user_id')).select_related('user').order_by('user__email', 'user_id')
+
+
+def recipient_editor_users(studio):
+    """Studio recipient choices for editors that retain inactive selections."""
+    members = _members(studio, _eligibility(studio, None), include_inactive=True)
+    return get_user_model().objects.filter(pk__in=members.values("user_id")).order_by("email", "pk")
 
 
 def _member_row(membership):
