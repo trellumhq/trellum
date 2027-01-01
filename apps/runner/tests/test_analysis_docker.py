@@ -1,5 +1,6 @@
 """Tests for the Docker-sandboxed private analysis/report runtime."""
 import json
+import os
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -112,20 +113,23 @@ def test_read_regular_file_rejects_symlink(tmp_path):
         _read_regular_file(link, 1024)
 
 
-def test_staging_cleanup_refuses_symlinked_execution_directory(settings, tmp_path):
+@pytest.mark.parametrize("boundary", ["root", "execution", "attempt"])
+def test_staging_cleanup_refuses_symlinked_boundary(settings, tmp_path, boundary):
     import uuid
 
     from apps.runner.analysis_docker import STAGING_ROOT_NAME, _remove_staging
 
     settings.DATA_DIR = tmp_path
     execution_id, lease_token = uuid.uuid4(), uuid.uuid4()
+    relative = Path(STAGING_ROOT_NAME) / str(execution_id) / str(lease_token)
+    depth = ("root", "execution", "attempt").index(boundary)
+    link = tmp_path.joinpath(*relative.parts[:depth + 1])
     external = tmp_path / "external"
-    attempt = external / str(lease_token)
+    attempt = external.joinpath(*relative.parts[depth + 1:])
     attempt.mkdir(parents=True)
     (attempt / "keep").write_text("keep")
-    root = tmp_path / STAGING_ROOT_NAME
-    root.mkdir()
-    (root / str(execution_id)).symlink_to(external, target_is_directory=True)
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(external, target_is_directory=True)
 
     with pytest.raises(OSError):
         _remove_staging(execution_id, lease_token)
@@ -133,8 +137,7 @@ def test_staging_cleanup_refuses_symlinked_execution_directory(settings, tmp_pat
     assert (attempt / "keep").read_text() == "keep"
 
 
-def test_staging_cleanup_removes_writable_directory_without_chmod_rights(settings, tmp_path, monkeypatch):
-    import os
+def test_staging_cleanup_recovers_unreadable_directory_and_unlinks_guest_symlink(settings, tmp_path):
     import uuid
 
     from apps.runner.analysis_docker import STAGING_ROOT_NAME, _remove_staging
@@ -142,20 +145,47 @@ def test_staging_cleanup_removes_writable_directory_without_chmod_rights(setting
     settings.DATA_DIR = tmp_path
     execution_id, lease_token = uuid.uuid4(), uuid.uuid4()
     attempt = tmp_path / STAGING_ROOT_NAME / str(execution_id) / str(lease_token)
-    guest_directory = attempt / "out" / "guest-files"
-    guest_directory.mkdir(parents=True)
-    (guest_directory / "proof.txt").write_text("guest-owned")
-    guest_inode = guest_directory.stat().st_ino
-    fchmod = os.fchmod
+    external = tmp_path / "external"
+    external.mkdir()
+    external.chmod(0o755)
+    (external / "keep").write_text("outside")
+    hidden = attempt / "out" / "hidden"
+    hidden.mkdir(parents=True)
+    (hidden / "external-link").symlink_to(external, target_is_directory=True)
+    (hidden / "file").write_text("inside")
+    hidden.chmod(0)
+    try:
+        _remove_staging(execution_id, lease_token)
+        assert not attempt.exists()
+        assert (external / "keep").read_text() == "outside"
+        assert external.stat().st_mode & 0o777 == 0o755
+    finally:
+        if hidden.exists():
+            hidden.chmod(0o700)
 
-    def restrict_guest_directory(fd, mode):
-        if os.fstat(fd).st_ino == guest_inode:
-            raise PermissionError("worker does not own the writable guest directory")
-        fchmod(fd, mode)
 
-    monkeypatch.setattr(os, "fchmod", restrict_guest_directory)
+def test_staging_cleanup_leaves_deep_output_and_removes_inputs(settings, tmp_path, caplog):
+    import uuid
+
+    from apps.runner.analysis_docker import STAGING_ROOT_NAME, _MAX_STAGING_CLEANUP_DEPTH, _remove_staging
+
+    settings.DATA_DIR = tmp_path
+    execution_id, lease_token = uuid.uuid4(), uuid.uuid4()
+    attempt = tmp_path / STAGING_ROOT_NAME / str(execution_id) / str(lease_token)
+    deep = (attempt / "out").joinpath(*["nested"] * _MAX_STAGING_CLEANUP_DEPTH)
+    deep.mkdir(parents=True)
+    (deep / "outside-cleanup-depth").write_text("output")
+    secret = attempt / "in" / "source.py"
+    secret.parent.mkdir()
+    secret.write_text("synthetic private input")
+
     _remove_staging(execution_id, lease_token)
-    assert not attempt.exists()
+
+    assert not secret.parent.exists()
+    assert (deep / "outside-cleanup-depth").exists()
+    assert str(execution_id) in caplog.text
+    assert str(lease_token) not in caplog.text
+    assert "outside-cleanup-depth" not in caplog.text
 
 
 @pytest.fixture
@@ -200,9 +230,10 @@ def _setup_workspace_session(studio, user):
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("event", ["success", "worker-lost", "timeout", "cancel", "pre-create-failure"])
+@pytest.mark.parametrize("event", ["success", "worker-lost", "timeout", "cancel", "pre-create-failure",
+    "guest-denial", "worker-lost-guest-denial",])
 def test_docker_runtime_executes_report_and_stores_verified_candidate(
-    studio, dev_user, settings, tmp_path, monkeypatch, event,
+    studio, dev_user, settings, tmp_path, monkeypatch, event, caplog,
 ):
     settings.DATA_DIR = tmp_path
     settings.TRELLUM_DATA_VOLUME = ""
@@ -245,16 +276,51 @@ def test_docker_runtime_executes_report_and_stores_verified_candidate(
     class WorkerLost(BaseException):
         pass
 
-    if event == "worker-lost":
+    def out_dir():
+        mounts = fake_docker.created_kwargs["mounts"]
+        return Path(next(m["Source"] for m in mounts if m["Target"] == "/analysis/output"))
+
+    guest_denial = event.endswith("guest-denial")
+    if guest_denial:
+        unlink = os.unlink
+        create = fake_docker.create
+
+        def create_with_foreign_output(**kwargs):
+            container = create(**kwargs)
+            original_start = container.start
+
+            def write_guest_output():
+                original_start()
+                guest_dir = out_dir() / "guest-controlled-name"
+                guest_dir.mkdir()
+                (guest_dir / "denied.txt").write_text("foreign output")
+
+            monkeypatch.setattr(container, "start", write_guest_output)
+            return container
+
+        def refuse_guest_unlink(path, *, dir_fd=None):
+            if path == "denied.txt":
+                raise PermissionError("guest-controlled-name/denied.txt")
+            return unlink(path, dir_fd=dir_fd)
+
+        monkeypatch.setattr(fake_docker, "create", create_with_foreign_output)
+        monkeypatch.setattr(os, "unlink", refuse_guest_unlink)
+
+    def check_staging():
+        assert not (out_dir().parent / "in").exists()
+        if guest_denial:
+            assert (out_dir() / "guest-controlled-name" / "denied.txt").exists()
+            assert "staging requires manual cleanup" in caplog.text
+            assert "guest-controlled-name" not in caplog.text
+        else:
+            assert not out_dir().parent.exists()
+
+    if event in ("worker-lost", "worker-lost-guest-denial"):
         def interrupt(container_id, **kwargs):
             # The guest output exists, but termination and handoff have not
             # been confirmed and no candidate has committed.
             assert (out_dir() / "result.json").exists()
             raise WorkerLost
-
-        def out_dir():
-            mounts = fake_docker.created_kwargs["mounts"]
-            return Path(next(m["Source"] for m in mounts if m["Target"] == "/analysis/output"))
 
         monkeypatch.setattr(runtime, "_destroy_and_confirm", interrupt)
         with pytest.raises(WorkerLost):
@@ -271,7 +337,8 @@ def test_docker_runtime_executes_report_and_stores_verified_candidate(
         assert out_dir().exists()
         restarted = DockerAnalysisRuntime(image=runtime.image, client=fake_docker)
         assert restarted.recover()["confirmed"] == 1
-        assert not out_dir().exists()
+        check_staging()
+        assert not AgentExecutionReservation.objects.exists()
         run.refresh_from_db()
         assert run.state == AgentRun.FAILED
         assert not agent_runs.finish_run(
@@ -312,7 +379,7 @@ def test_docker_runtime_executes_report_and_stores_verified_candidate(
         monkeypatch.setattr(runtime, "_stage_inputs", fail_staging)
 
     completed = private_runs.process_next(runtime=runtime)
-    if event != "success":
+    if event not in ("success", "guest-denial"):
         run = AgentRun.objects.get()
         expected = AgentRun.FAILED if event == "timeout" else AgentRun.CANCELLED
         assert run.state == expected
@@ -349,8 +416,7 @@ def test_docker_runtime_executes_report_and_stores_verified_candidate(
     assert ev["layout"] == "preserved_report_directory_v1"
     assert ev["source_path"] == "reports/sales-demo"
 
-    # Staging directory must be cleaned up
-    assert not (tmp_path / "_private_runs" / str(run.pk) / str(receipt_row.lease_token)).exists()
+    check_staging()
 
 
 @pytest.mark.django_db(transaction=True)

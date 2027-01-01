@@ -18,7 +18,6 @@ import logging
 import os
 from pathlib import Path, PurePosixPath
 import re
-import shutil
 import socket
 import stat
 import threading
@@ -119,29 +118,79 @@ def _safe_diagnostic(tail: str) -> str:
     return ""
 
 
-def _remove_staging(execution_id, lease_token) -> None:
-    """Remove only the attempt directory without following guest-created links."""
-    root = Path(settings.DATA_DIR) / STAGING_ROOT_NAME
-    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+_MAX_STAGING_CLEANUP_DEPTH = 64
+
+
+def _clear_staging_directory(directory_fd, depth, *, guest_output=False):
+    """Clear children in a pinned directory, leaving inaccessible branches."""
+    if depth >= _MAX_STAGING_CLEANUP_DEPTH:
+        require(guest_output, Code.UNCONFIRMED)
+        return False
+    info = os.fstat(directory_fd)
+    if info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) != 0o700:
+        # A Linux O_PATH descriptor pins even a mode-000 directory. Resolve
+        # only this worker's descriptor, never a guest-controlled pathname.
+        os.chmod(f"/proc/self/fd/{directory_fd}", 0o700)
+    flags = os.O_DIRECTORY | os.O_NOFOLLOW
+    read_fd = os.open(".", os.O_RDONLY | flags, dir_fd=directory_fd)
+    complete = True
     try:
-        root_fd = os.open(root, flags)
+        with os.scandir(read_fd) as entries:
+            for entry in entries:
+                may_leave_entry = guest_output or (depth == 0 and entry.name == "out")
+                try:
+                    if entry.is_dir(follow_symlinks=False):
+                        child_fd = os.open(entry.name, os.O_PATH | flags, dir_fd=read_fd)
+                        try:
+                            cleared = _clear_staging_directory(child_fd, depth + 1, guest_output=may_leave_entry)
+                        finally:
+                            os.close(child_fd)
+                        if cleared:
+                            os.rmdir(entry.name, dir_fd=read_fd)
+                        else:
+                            complete = False
+                    else:
+                        os.unlink(entry.name, dir_fd=read_fd)
+                except FileNotFoundError:
+                    continue  # Another recovery pass already removed this entry.
+                except PermissionError:
+                    if not may_leave_entry:
+                        raise
+                    complete = False
+    finally:
+        os.close(read_fd)
+    return complete
+
+
+def _remove_staging(execution_id, lease_token) -> None:
+    """Remove only a worker-owned attempt after its exact stop or no-launch proof."""
+    root = Path(settings.DATA_DIR) / STAGING_ROOT_NAME
+    flags = os.O_DIRECTORY | os.O_NOFOLLOW
+    try:
+        root_fd = os.open(root, os.O_RDONLY | flags)
     except FileNotFoundError:
         return
     try:
         try:
-            execution_fd = os.open(str(execution_id), flags, dir_fd=root_fd)
+            execution_fd = os.open(str(execution_id), os.O_RDONLY | flags, dir_fd=root_fd)
         except FileNotFoundError:
             return
         try:
             attempt = str(lease_token)
-            for _, _, _, directory_fd in os.fwalk(attempt, dir_fd=execution_fd):
-                try:
-                    os.fchmod(directory_fd, 0o700)
-                except PermissionError:
-                    # A writable guest-owned directory can be removed without
-                    # ownership. Let rmtree check the actual removal rights.
-                    pass
-            shutil.rmtree(attempt, dir_fd=execution_fd)
+            attempt_fd = os.open(attempt, os.O_PATH | flags, dir_fd=execution_fd)
+            try:
+                require(os.fstat(attempt_fd).st_uid == os.geteuid(), Code.UNCONFIRMED)
+                complete = _clear_staging_directory(attempt_fd, 0)
+            finally:
+                os.close(attempt_fd)
+            if complete:
+                os.rmdir(attempt, dir_fd=execution_fd)
+            else:
+                logger.warning(
+                    "Private Docker staging requires manual cleanup after confirmed termination or no launch (execution=%s).",
+                    execution_id,
+                    extra={"execution_id": str(execution_id)},
+                )
         except FileNotFoundError:
             pass
         finally:

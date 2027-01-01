@@ -1081,8 +1081,10 @@ Docker recovery retains the reservation if a container create could still
 complete and the exact container cannot be identified. An absent container
 confirms termination only on the Docker daemon recorded for that attempt.
 Older receipts without a daemon identity require an exact container match
-or an already recorded termination. Once termination is confirmed, recovery
-removes the stopped attempt's staged inputs and outputs.
+or an already recorded termination. Once termination is confirmed, the worker
+removes the private build inputs. If guest-owned output prevents full cleanup,
+the run can still finish. The worker logs the execution ID so the operator can
+locate and remove the remaining staging files.
 A build interrupted before candidate admission produces no candidate. Chat
 rechecks access before using a saved candidate after restart.
 Claims check their own admission deadline even when fleet recovery is backlogged.

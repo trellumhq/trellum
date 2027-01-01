@@ -15,7 +15,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 - Local review opens saved reports with custom HTML filenames without rebuilding and routes their feedback to the correct report.
 - Operations shows the Stop button on queued and running builds and updates without a reload when a build stops quickly. A build canceled before publication keeps the last successful report.
-- Interrupted private Chat builds show when a stop is unconfirmed and clean up their own workspace after termination is confirmed.
+- Interrupted private Chat builds show when a stop is unconfirmed. After a confirmed stop, the worker removes private inputs and warns the operator if guest files require manual cleanup.
 - Docker recovery checks that a report container belongs to this installation before stopping it.
 - Studio access checks deny inactive accounts and roles from a different organization.
 - Proxied report pages, shared links, and downloads bypass browser and intermediary caches so each request checks current access.
