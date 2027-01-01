@@ -21,7 +21,7 @@ from trellum.components import (
 from trellum.preview import PreviewError, export_preview, render_preview, validate_preview
 from trellum.preview.native import reconstruct
 from trellum.report import ReportContext
-from trellum.validation.private_preview import MAX_CELLS
+from trellum.validation.private_preview import MAX_BYTES, MAX_CELLS
 
 HOSTILE = '</script><img src="https://invalid.example/leak" onerror="window.pwned=1"> & "\' <style>*{background:url(https://invalid.example/css)}</style>'
 
@@ -299,6 +299,8 @@ def test_native_preview_json_byte_limit():
 
 
 def test_limits_and_no_silent_sampling():
+    with pytest.raises(PreviewError, match='bytes'):
+        validate_preview(b' ' * (MAX_BYTES + 1))
     doc = document()
     doc['datasets'] = [{'id':f'd{i+1}', 'columns':[{'name':'v','type':'number'}], 'rows':[]} for i in range(9)]
     with pytest.raises(PreviewError):
