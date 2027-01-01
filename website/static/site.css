@@ -450,6 +450,7 @@ code,pre{font-family:var(--mono)}
 .docs-main .admonition.tip{border-left-color:var(--accent)}
 
 /* ---------- documentation figures ---------- */
+.docs-main img{max-width:100%;height:auto}
 .dgm{margin:22px 0;background:var(--bg-card);border:1px solid var(--border);border-radius:var(--r-lg);padding:18px;overflow-x:auto}
 .dgm svg{display:block;width:100%;min-width:700px;height:auto}
 .dgm figcaption{margin-top:12px;color:var(--text3);font-size:var(--fs-sm);text-align:center}
@@ -627,6 +628,10 @@ code,pre{font-family:var(--mono)}
 }
 @media (max-width:520px){
   .foot .rail{grid-template-columns:minmax(0,1fr)}
+}
+@media (max-width:360px){
+  .shell-in{gap:8px;padding-inline:16px}
+  .shell .actions{gap:6px}
 }
 
 /* ==========================================================================

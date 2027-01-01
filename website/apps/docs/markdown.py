@@ -34,6 +34,11 @@ DOC_LINK_RE = re.compile(r"\[(?P<text>[^\]]+)\]\(/docs/(?P<version>[\w.-]+)/(?P<
 RELATIVE_DOC_LINK_RE = re.compile(
     r"(?P<open>\]\()(?P<target>(?![a-z]+:|/|#|\{\{)[^)#]+\.md)(?P<fragment>#[^)]*)?\)"
 )
+RELATIVE_MEDIA_LINK_RE = re.compile(
+    r"\]\((?P<target>(?:\.\./)+website/static/media/(?:[\w-]+/)*[\w-]+\.png)\)"
+)
+
+
 def agent_prompt() -> str:
     return (
         f"Read {settings.FRAMEWORK_REPO_URL}#readme. In this existing folder, "
@@ -118,7 +123,20 @@ def _rewrite_relative_doc_links(text: str, source: Path) -> str:
             return f"]({url}{match.group('fragment') or ''})" if url else match.group(0)
         return f"](/docs/{version}/{slug}/{match.group('fragment') or ''})"
 
-    return RELATIVE_DOC_LINK_RE.sub(replace, text)
+    def replace_media(match: re.Match) -> str:
+        # GitHub resolves the image relative to the Markdown file. The
+        # exported site serves the same website media from its static root.
+        repository_path = posixpath.normpath(posixpath.join(
+            "docs/customer", source.relative_to(version_root).parent.as_posix(),
+            match.group("target"),
+        ))
+        static_path = repository_path.removeprefix("website/static/")
+        if static_path == repository_path:
+            return match.group(0)
+        return f"]({settings.STATIC_URL}{static_path})"
+
+    text = RELATIVE_DOC_LINK_RE.sub(replace, text)
+    return RELATIVE_MEDIA_LINK_RE.sub(replace_media, text)
 
 
 @lru_cache(maxsize=256)

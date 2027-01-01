@@ -22,7 +22,7 @@ content legible.
 | Step | Feature | User and coding agent |
 |---|---|---|
 | 1 | A shared home for reports | **User:** Can my team explore the data themselves? **Agent:** Build reports in a repository, then use the optional portal as your team's shared home. |
-| 2 | Connect your sources | **User:** Use our database and acquisition budget. **Agent:** Declare source names in the project. In the portal, an admin can browse connectors and configure sources. Local builds use separate credentials. |
+| 2 | Connect your sources | **User:** Use our database and acquisition budget. **Agent:** Declare source names in the project. Reference each source by name in report code. A portal admin can choose a connector and save credentials for builds. Local builds use separate credentials. |
 | 3 | Build with your coding agent | **User:** Create a revenue and retention report. **Agent:** Use Codex, Claude Code, or your preferred agent to edit the report code and configuration, build locally, and validate the output. |
 | 4 | Define metrics once | **User:** Keep revenue consistent across reports. **Agent:** Define it in metrics.yaml. Reports claim metric IDs; the catalog shows their definitions, versions and usage. |
 | 5 | Review and publish with Git | **User:** Show me the changes before publishing. **Agent:** Review the diff and commit history, then publish the reviewed revision. This demo shows the initial choice to use an existing repository or create one. |
@@ -48,10 +48,10 @@ content legible.
   [Publish an analysis](https://trellum.dev/docs/latest/workflow/published-analyses/).
 - The portal screens use the Nova Play organization and Product Insights
   studio. Demo sources are synthetic local SQLite (`demo_db`) and CSV
-  (`ua_budget`). The Data sources page shows recommended built-ins above the
-  studio’s saved sources. **Add data source** opens the full connector catalog.
-  Portal credentials stay on the server, and local builds use separate
-  credentials.
+  (`ua_budget`). The Data sources screenshot shows report counts for
+  each saved source in the **Used by** column. **Add data source** opens the
+  [connector catalogue](https://trellum.dev/#sources). Portal credentials stay
+  on the server, and local builds use separate credentials.
 - The assistant is shown in its actual unconfigured state; no AI responses
   are staged. The demo has no Buddy provider. It also has no remote Git
   repository or email configuration. The repository screen is setup, not a

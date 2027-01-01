@@ -5,7 +5,7 @@ In studio settings, open **Data sources → Add data source** to browse
 secrets. Choose a provider to see the settings it needs. Organization admins
 can also configure supported shared sources in organization settings.
 
-![Add data source catalogue with cards for databases, cloud services and files](../../../website/static/media/connector-catalogue.png)
+[![Add data source catalogue with cards for databases, cloud services and files](../../../website/static/media/connector-catalogue.png)](../../../website/static/media/connector-catalogue.png)
 
 The catalogue includes:
 
@@ -41,7 +41,7 @@ Your generator can then work with the `date` and `active_users` columns in
 pandas. The report can run without a separate data aggregation service or
 MCP server.
 
-![Saved studio sources with connection status and a Used by column](../../../website/static/media/tour/portal-datasources.png)
+[![Saved studio sources with connection status and a Used by column](../../../website/static/media/tour/portal-datasources.png)](../../../website/static/media/tour/portal-datasources.png)
 
 The screenshots use synthetic data. In the studio's **Data sources** table,
 **Used by** shows how many reports reference each source.

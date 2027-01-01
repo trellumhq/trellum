@@ -2,7 +2,7 @@
 {% load static %}
 
 {% block title %}{{ BRAND }}: Build data reports with AI, keep everything in Git{% endblock %}
-{% block description %}Build interactive reports, slide decks, scheduled emails, and alerts from any data source with AI. Review everything in Git and self-host it free on your own servers.{% endblock %}
+{% block description %}Build interactive reports in Python with data from databases, files, and APIs. Review the code in Git and use the optional self-hosted Trellum portal to publish reports and schedule builds.{% endblock %}
 
 {% block styles %}
 <link rel="stylesheet" href="{% static 'home.css' %}?v={{ ASSET_V }}">
@@ -69,8 +69,8 @@
       trellum
     </a>
     <nav id="site-nav" aria-label="Main">
-      <a href="#cinema">Tour</a>
-      <a href="#sources">Framework</a>
+      <a href="/tour/">Tour</a>
+      <a href="#sources">Data sources</a>
       <a href="#features">Portal</a>
       <a class="wide" href="#governance">Security</a>
       <a href="#examples">Demos</a>
@@ -123,8 +123,9 @@
         <span>published report.</span>
       </h1>
       <p>
-        Write Python or ask your AI agent. Trellum builds interactive HTML reports from the code you
-        review in Git.
+        Trellum turns Python and your data into interactive HTML reports. Write the code yourself or
+        work with a coding agent, review changes in Git, and use the optional self-hosted portal to
+        publish reports and schedule builds.
       </p>
       <div class="actions">
         <a href="{{ demo_href }}" class="btn primary">
@@ -217,13 +218,41 @@
       <span class="gradient">Python can read.</span>
     </h2>
     <p class="lead">
-      Orders live in your warehouse. Delivery targets sit in a spreadsheet. Your carrier has an API. Join
-      them in Python and build one interactive report.
+      Report code reads databases, files, and services directly when it builds. Use a built-in
+      connector, configure your own HTTP API, or use a custom Python reader.
     </p>
+    <div class="source-gallery">
+      <figure class="source-shot">
+        <a class="source-image" href="{% static 'media/connector-catalogue.png' %}">
+          <img src="{% static 'media/connector-catalogue.png' %}"
+            alt="Trellum’s Add data source catalogue with cards for databases, cloud services, files, and custom connectors."
+            width="1440" height="1276" loading="lazy">
+          <span><svg class="icon" aria-hidden="true"><use href="#expand"/></svg> View full-size catalogue</span>
+        </a>
+        <figcaption><strong>Browse built-in connectors.</strong> Find PostgreSQL, Snowflake, Google Sheets, Stripe, Amazon S3, and more.</figcaption>
+      </figure>
+      <div class="source-setup">
+        <figure class="source-shot">
+          <a class="source-image" href="{% static 'media/tour/portal-datasources.png' %}">
+            <img src="{% static 'media/tour/portal-datasources.png' %}"
+              alt="Two saved demo sources, demo_db and ua_budget, with their report counts in the Used by column."
+              width="1280" height="720" loading="lazy">
+            <span><svg class="icon" aria-hidden="true"><use href="#expand"/></svg> View full-size saved sources</span>
+          </a>
+          <figcaption><strong>See where sources are used.</strong> In this demo, the database feeds 11 reports and the budget CSV feeds two.</figcaption>
+        </figure>
+        <p>Reference a source by name in your report. Portal builds use saved credentials, and local builds use your local environment.</p>
+        <a class="section-link" href="/docs/latest/portal/connecting-your-data-sources/">
+          See supported data and setup
+          <svg class="icon arrow" aria-hidden="true"><use href="#arrow"/></svg>
+        </a>
+      </div>
+    </div>
+    <h3 class="source-example">Join orders, delivery targets, and carrier events</h3>
     <div class="sourcebox">
       <div class="connectors" role="group" aria-label="Explore a source">
         <button data-source="0" aria-pressed="true">
-          <svg class="icon" viewBox="0 0 24 24">
+          <svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
             <ellipse cx="12" cy="5" rx="8" ry="3" />
             <path d="M4 5v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0" />
           </svg>
@@ -233,7 +262,7 @@
           </span>
         </button>
         <button data-source="1" aria-pressed="false">
-          <svg class="icon" viewBox="0 0 24 24">
+          <svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
             <rect x="3" y="3" width="18" height="18" rx="2" />
             <path d="M3 9h18M3 15h18M9 9v12" />
           </svg>
@@ -243,7 +272,7 @@
           </span>
         </button>
         <button data-source="2" aria-pressed="false">
-          <svg class="icon" viewBox="0 0 24 24"><path d="m7 6-5 6 5 6m10-12 5 6-5 6M14 3l-4 18" /></svg>
+          <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m7 6-5 6 5 6m10-12 5 6-5 6M14 3l-4 18" /></svg>
           <span>
             <b>APIs &amp; SDKs</b>
             <small>Carrier events · Internal tools</small>
@@ -317,10 +346,6 @@
         <span>See the join</span>
         <svg class="icon arrow" aria-hidden="true"><use href="#arrow"/></svg>
       </button>
-      <a class="section-link" href="/docs/latest/portal/connecting-your-data-sources/">
-        Browse data connectors and setup
-        <svg class="icon arrow" aria-hidden="true"><use href="#arrow"/></svg>
-      </a>
     </div>
     <div id="joined" hidden>
       <pre>

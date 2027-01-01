@@ -2,7 +2,14 @@
 
 > For “set up Trellum”, start with local report authoring unless the user needs portal administration or access is server-only. Prefer a suitable existing repository. Ask before creating one or granting portal access. Never copy portal data-source credentials to a local machine.
 
+Trellum is an open-source Python framework for building interactive HTML reports. Report code reads databases, files, and services at build time. The optional self-hosted portal publishes reports, schedules builds, and manages saved data-source credentials.
+
 ## Start here
 
 - [Pre-install setup guide for coding agents](https://raw.githubusercontent.com/trellumhq/trellum/main/docs/customer/workflow/set-up-with-an-agent.md): Choose the workspace, install locally, verify data access and open a validated first report.
 - [Portal deployment options](https://trellum.dev/docs/latest/install/overview/): For administrators.
+
+## Data sources
+
+- [Connector catalogue and saved sources](https://trellum.dev/#sources). See both screens and a Python example that joins multiple sources.
+- [Connect data sources](https://trellum.dev/docs/latest/portal/connecting-your-data-sources/). Find supported readers, credential setup, and options for custom APIs and Python readers.
