@@ -84,6 +84,7 @@ def materialize(studio, *, report=None) -> dict[str, str]:
     allowed = set(referenced_names(report.config)) if report is not None else set()
     beta_references = _beta_references(report)
     secrets = []
+    connection_secrets = []
     assistant_value = None
     for state in source_states(studio):
         if state.state in _OMITTED and (
@@ -198,12 +199,19 @@ def materialize(studio, *, report=None) -> dict[str, str]:
                             env[f"{ds.env_prefix}_{suffix}"] = value.strip()
                         continue
                     if key == "new_connection_per_query" or str(value or "").strip() != "":
-                        env[f"{ds.env_prefix}_{suffix}"] = str(value)
+                        env_name = f"{ds.env_prefix}_{suffix}"
+                        env[env_name] = str(value)
+                        # Avoid starting log capture for short values it would skip.
+                        if (key in CREDENTIAL_KEYS and key != "user"
+                                and len(env[env_name].strip()) >= 4):
+                            connection_secrets.append(env_name)
 
         sources[state.name] = entry
 
     if secrets:
         env["TRELLUM_SCALAR_SECRET_NAMES"] = json.dumps(list(dict.fromkeys(secrets)))
+    if connection_secrets:
+        env["TRELLUM_CONNECTION_SECRET_NAMES"] = json.dumps(connection_secrets)
     config_path = studio.datasources_dir / "config.yaml"
     config_path.parent.mkdir(parents=True, exist_ok=True)
     try:

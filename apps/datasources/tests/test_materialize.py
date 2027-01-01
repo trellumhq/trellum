@@ -1,6 +1,7 @@
 """THE contract test: what the materializer writes + injects must satisfy
 the bundled framework's LocalEnvResolver field-for-field."""
 from concurrent.futures import ThreadPoolExecutor
+import json
 import os
 from pathlib import Path
 import stat
@@ -637,12 +638,34 @@ class TestFrameworkLockstep:
 
 
 class TestExecutorInjection:
-    def test_spawn_gets_ds_env_and_fresh_yaml(
-        self, studio_tree, pg_source, report_row, monkeypatch
+    @pytest.mark.parametrize(("trigger", "source_removed"), [
+        pytest.param("manual", False, id="manual"),
+        pytest.param("schedule", False, id="scheduled"),
+        pytest.param("schedule", True, id="source-removed-before-scheduled-build"),
+    ])
+    def test_spawn_checks_current_sources_and_receives_safe_configuration(
+        self, studio_tree, pg_source, report_row, monkeypatch, trigger, source_removed
     ):
         import apps.runner.executor as executor_mod
         from apps.runner.executor import Executor
+        from apps.runner.management.commands import runworker
         from apps.runner.models import Run
+        from apps.runner.services import enqueue
+
+        shared_file = DataSource.objects.create(
+            org=studio_tree.org, name="shared_snapshot", type="file",
+            config={"path": "files/snapshot.csv", "upload": True},
+        )
+        file_path = shared_file.org.datasources_dir / shared_file.config["path"]
+        file_path.parent.mkdir(parents=True, exist_ok=True)
+        file_path.write_text("metric,value\norders,3\n", encoding="utf-8")
+        shared_api = DataSource.objects.create(
+            org=studio_tree.org, name="shared_orders", type="http_api",
+            config={"base_url": "https://api.example.test/v1", "auth_mode": "bearer"},
+            credentials={"access_token": "synthetic-api-token"},
+        )
+        report_row.config = {**report_row.config, "data_sources": ["warehouse", shared_file.name, shared_api.name]}
+        report_row.save(update_fields=["config"])
 
         captured = {}
 
@@ -657,14 +680,37 @@ class TestExecutorInjection:
                 return None
 
         monkeypatch.setattr(executor_mod.subprocess, "Popen", FakeProc)
-        run = Run.objects.create(
-            report=report_row, studio=studio_tree, slug=report_row.slug, status=Run.STARTING
-        )
+        if trigger == "schedule":
+            # The scheduler's thread connection is independent in production.
+            monkeypatch.setattr(runworker, "close_old_connections", lambda: None)
+            runworker._enqueue_scheduled(report_row.pk)
+        else:
+            assert enqueue(report_row) == "queued"
+        run = Run.objects.get(report=report_row, trigger=trigger)
+        run.status = Run.STARTING
+        run.save(update_fields=["status"])
+        if source_removed:
+            shared_api.delete()
+            assert Executor("w1").start_run(run) is False
+            assert not captured
+            run.refresh_from_db()
+            assert run.status == Run.ERROR
+            assert f"'{shared_api.name}'" in run.stderr_tail
+            assert "synthetic-api-token" not in run.stderr_tail
+            return
         assert Executor("w1").start_run(run) is True
         env = captured["env"]
         assert env[f"{pg_source.env_prefix}_HOST"] == "db.demo.internal"
-        assert env[f"{pg_source.env_prefix}_PASS"] == "s3cret-pw"
-        assert (studio_tree.datasources_dir / "config.yaml").is_file()
+        password_name = f"{pg_source.env_prefix}_PASS"
+        assert env[password_name] == "s3cret-pw"
+        api_token = f"{shared_api.env_prefix}_ACCESS_TOKEN"
+        assert env[api_token] == "synthetic-api-token"
+        assert env[f"{shared_api.env_prefix}_BASE_URL"] == "https://api.example.test/v1"
+        assert set(json.loads(env["TRELLUM_CONNECTION_SECRET_NAMES"])) == {password_name, api_token}
+        raw_config = (studio_tree.datasources_dir / "config.yaml").read_text(encoding="utf-8")
+        assert "s3cret-pw" not in raw_config and "synthetic-api-token" not in raw_config
+        sources = _read_yaml(studio_tree)["sources"]
+        assert sources[shared_file.name]["path"] == str(file_path)
         # And the scrub still holds.
         assert "DATABASE_URL" not in env
 
@@ -734,6 +780,37 @@ class TestDeclaredSources:
         assert env[f"{ds.env_prefix}_USER"] == "svc"
         assert env[f"{ds.env_prefix}_PASS"] == "pw"
         assert env[f"{ds.env_prefix}_HOST"] == "db.repo.internal"
+
+    @pytest.mark.parametrize(("tls_config", "expected"), [
+        ({"sslmode": "require"}, "require"),
+        ({"tlsmode": "verify-full"}, "verify-full"),
+        ({"sslmode": "require", "tlsmode": "verify-full", "tls_mode": "disable"}, "disable"),
+    ])
+    def test_repository_tls_modes_reach_report_and_local_resolution(
+        self, studio_tree, monkeypatch, tls_config, expected
+    ):
+        from apps.datasources.repo_sync import sync_repo_datasources
+        from trellum.data._tls import resolve_tls_mode
+        from trellum.data.resolvers import LocalEnvResolver
+
+        host = "warehouse.vpn.example"
+        local = {"host": host, "local_env": "LOCAL_WAREHOUSE", **tls_config}
+        local_info = LocalEnvResolver().resolve(local)
+        assert local_info["host"] == host
+        assert resolve_tls_mode(local_info) == expected
+
+        declaration = {"type": "postgres", "host": host, **tls_config}
+        sync_repo_datasources(studio_tree, yaml_lib.safe_dump({"sources": {"warehouse": declaration}}))
+        ds = DataSource.objects.create(
+            studio=studio_tree, name="warehouse", type="postgres",
+            credentials={"user": "synthetic-reader", "password": "synthetic-password"},
+        )
+        for key, value in materialize(studio_tree).items():
+            monkeypatch.setenv(key, value)
+        entry = _read_yaml(studio_tree)["sources"]["warehouse"]
+        info = LocalEnvResolver().resolve({**entry, "local_env": ds.env_prefix})
+        assert info["host"] == host
+        assert resolve_tls_mode(info) == expected
 
     def test_binding_lifecycle_override_reaches_env_ahead_of_repository_yaml(
         self, studio_tree

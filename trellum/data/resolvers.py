@@ -129,7 +129,7 @@ _ENV_SUFFIXES: dict[str, str] = {
 #: Keys a source entry may contribute to a connection. An allowlist rather
 #: than "everything except a few", so descriptive fields (name, type,
 #: description, upload, credentials) can never leak into a driver's conn_info.
-_SOURCE_CONN_KEYS: frozenset[str] = frozenset(_ENV_SUFFIXES.values())
+_SOURCE_CONN_KEYS: frozenset[str] = frozenset(_ENV_SUFFIXES.values()) | {"sslmode", "tlsmode"}
 
 
 def _truthy(value: object) -> bool:
