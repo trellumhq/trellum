@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.18.0] — 2027-01-01
+
 ### Added
 
 - Beta report readers for Google Play, Google Ads, AppsFlyer, Adjust, Stripe, Vercel, RevenueCat, and Amazon S3. Administrators can configure and test these sources from the catalogue, and reports can read them with `ctx.read_source()`.
