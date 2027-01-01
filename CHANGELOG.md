@@ -7,18 +7,18 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
-### Fixed
-
-- Local review opens saved reports with custom HTML filenames without rebuilding and routes their feedback to the correct report.
-
 ### Changed
 
 - In repositories connected to a studio portal, local commands (`trellum`, report builds, `review start`, and `trellum doctor`) now check that portal's version once per day instead of the public release feed and show the exact `pip install` command whenever the local package is behind or ahead of the portal.
 
 ### Fixed
 
-- Operations shows the Stop button once a report build is queued or running. A report canceled before publication keeps its last successful output, even if the build process exits cleanly.
-- Private Chat builds keep uncertain stops visible and clean up their own workspace after termination is confirmed.
+- Local review opens saved reports with custom HTML filenames without rebuilding and routes their feedback to the correct report.
+- Operations shows the Stop button on queued and running builds and updates without a reload when a build stops quickly. A build canceled before publication keeps the last successful report.
+- Interrupted private Chat builds show when a stop is unconfirmed and clean up their own workspace after termination is confirmed.
+- Studio access checks deny inactive accounts and roles from a different organization.
+- Proxied report pages, shared links, and downloads bypass browser and intermediary caches so each request checks current access.
+- Report builds and PostgreSQL Chat reads honor supported legacy TLS settings. Chat source grants require matching connector types, and portal build logs filter registered connection secrets.
 
 ## [0.18.0] — 2027-01-01
 

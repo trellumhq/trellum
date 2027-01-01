@@ -91,10 +91,10 @@ reachable from the process that uses it. For example, a database on a VPN may
 be reachable from the report runner but unavailable to the web process or a
 different worker. Chat SQL reads require a direct connection.
 
-Portal build logs filter registered credential values and common escaped forms.
-Connection secrets shorter than four characters can match ordinary log text
-and are excluded from this filter. Use distinct passwords and tokens, and
-keep credentials out of report text, exported data, custom logs and Git. A custom generator controls what goes into
+The portal launcher filters registered connection secrets and common escaped
+forms from build stdout and stderr. It excludes usernames and connection
+secrets shorter than four characters. Keep credentials out of report text,
+exported data, custom logs and Git. A custom generator controls what goes into
 its report output.
 
 ## Connect Firebase Analytics

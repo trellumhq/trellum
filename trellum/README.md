@@ -387,6 +387,14 @@ portal-only sources by name.
 data_sources: [api_token, threshold, options, notes]
 ```
 
+### Database TLS settings
+
+For drivers that support `tls_mode`, use `disable`, `require`, or
+`verify-full` to match your database. An explicit `tls_mode` takes
+precedence over the older `tlsmode` and `sslmode` declaration keys. These
+settings also apply when the source uses `credentials.local`. Keep credentials
+in your environment or untracked project `.env`.
+
 ### Scalar values and text uploads
 
 Configure named sources in `data-sources/config.yaml`. Scalar values use
