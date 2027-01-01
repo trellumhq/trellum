@@ -2506,6 +2506,16 @@ function _opsDetailsCell(r) {
 function _opsStopButton(slug) {
     return '<button type="button" class="ops-row-btn stop" data-ops-stop="' + escAttr(slug) + '">Stop</button>';
 }
+function _opsRefreshActions(cell, report, isRunning, isQueued) {
+    var active = document.activeElement;
+    var focused = cell.contains(active);
+    var focusId = focused && active.id;
+    var primary = focused && (active.hasAttribute('data-ops-stop') || active.hasAttribute('data-ops-run-menu'));
+    cell.innerHTML = _opsActionsCell(report, isRunning, isQueued);
+    var next = focusId && cell.querySelector('#' + CSS.escape(focusId));
+    if (!next && primary) next = cell.querySelector('[data-ops-stop], [data-ops-run-menu]');
+    if (next) next.focus({preventScroll:true});
+}
 function _opsActionsCell(r, isRunning, isQueued) {
     if (r.native) return '<span class="muted">Frozen version · rebuild and delivery unavailable</span>';
     if (!opsHasRole('developer', 'admin')) return '';
@@ -3505,28 +3515,26 @@ function opsResumeRefresh(slug) {
         showToast('Could not resume auto-refresh: ' + (error.message || 'network error'), 'error');
     });
 }
+var _opsStopsPending = new Set();
 function opsStop(slug) {
-    /* Optimistic UI update — swap buttons immediately, don't wait for server */
-    var tr = document.querySelector('[data-ops-row="' + CSS.escape(slug) + '"]');
-    if (tr) {
-        var tds = tr.querySelectorAll('td');
-        if (tds.length >= 7) {
-            tds[3].innerHTML = '<div class="ops-status not_run"><span class="ops-status-dot"></span><span class="ops-status-text">Stopping...</span></div>'
-                + _opsStatusDetailHTML('');
-            var r = null;
-            reports.forEach(function(rep) { if (rep.slug === slug) r = rep; });
-            if (r) tds[7].innerHTML = _opsActionsCell(r, false, false);
-        }
-    }
+    if (_opsStopsPending.has(slug)) return;
+    _opsStopsPending.add(slug);
+    var label = document.querySelector('[data-ops-row="' + CSS.escape(slug) + '"] .ops-status-text');
+    if (label) label.textContent = 'Stopping...';
+    _opsLiveRequests[slug] = (_opsLiveRequests[slug] || 0) + 1;
+    _opsAbortHistory(slug);
+    /* Keep the active row until status confirms the stop. An idle response
+       must still reconcile the expanded terminal, history and live poller. */
+    _opsRefreshAfterAction(slug, false);
     studioFetch('/api/reports/' + encodeURIComponent(slug) + '/stop', {method:'POST'}).then(function(resp) {
         if (!resp.ok) throw new Error('HTTP ' + resp.status);
-        return resp.json().catch(function() { return {}; });
+        return resp.json();
     }).then(function(data) {
-        if (data && data.ok === false) throw new Error(data.message || data.error || 'Stop was not accepted');
-        /* Confirm with server after 500ms */
-        setTimeout(function() { _opsRefreshAfterAction(slug, false); }, 500);
+        if (!data || data.stopped !== true) throw new Error(data && data.error || 'Stop was not accepted');
     }).catch(function(error) {
         showToast('Stop request could not be confirmed: ' + (error.message || 'network error'), 'error');
+    }).finally(function() {
+        _opsStopsPending.delete(slug);
         _opsRefreshAfterAction(slug, false);
     });
 }
@@ -4115,7 +4123,7 @@ function _opsApplyStatus(status, revision, cycle) {
                 }
                 if (_opsExpandedSlugs[slug]) _opsUpdateHealthStrip(slug, status);
                 var el = Math.round(running[slug].elapsed_seconds || 0);
-                statusTd.innerHTML = '<div class="ops-status running"><span class="ops-status-dot"></span><span class="ops-status-text">Running</span></div>'
+                statusTd.innerHTML = '<div class="ops-status running"><span class="ops-status-dot"></span><span class="ops-status-text">' + (_opsStopsPending.has(slug) ? 'Stopping...' : 'Running') + '</span></div>'
                     + _opsStatusDetailHTML(el + 's elapsed');
             } else if (isQueued) {
                 if (_opsExpandedSlugs[slug] && !_opsSelectedRunIds[slug]) {
@@ -4124,7 +4132,7 @@ function _opsApplyStatus(status, revision, cycle) {
                     _opsSetTerminalState(slug, 'Queued', false, '(queued...)');
                 }
                 if (_opsExpandedSlugs[slug]) _opsUpdateHealthStrip(slug, status);
-                statusTd.innerHTML = '<div class="ops-status queued"><span class="ops-status-dot"></span><span class="ops-status-text">Queued</span></div>'
+                statusTd.innerHTML = '<div class="ops-status queued"><span class="ops-status-dot"></span><span class="ops-status-text">' + (_opsStopsPending.has(slug) ? 'Stopping...' : 'Queued') + '</span></div>'
                     + _opsStatusDetailHTML('');
             } else if (wasRunning || wasQueued || wasFinishing) {
                 /* Just finished — defer until we get the real outcome from
@@ -4142,7 +4150,7 @@ function _opsApplyStatus(status, revision, cycle) {
             if (starting && r && !r.native && opsHasRole('developer', 'admin')) {
                 starting.outerHTML = _opsStopButton(slug);
             } else if ((isRunning || isQueued) !== (wasRunning || wasQueued)) {
-                if (r) actionsTd.innerHTML = _opsActionsCell(r, isRunning, isQueued);
+                if (r && actionsTd) _opsRefreshActions(actionsTd, r, isRunning, isQueued);
             }
     });
 
@@ -4160,7 +4168,7 @@ function _opsApplyStatus(status, revision, cycle) {
                         if (r && row) {
                             var cells = row.querySelectorAll('td');
                             if (cells[3]) cells[3].innerHTML = _opsStatusCell(r, {}, false);
-                            if (cells[7]) cells[7].innerHTML = _opsActionsCell(r, false, false);
+                            if (cells[7]) _opsRefreshActions(cells[7], r, false, false);
                             if (_opsExpandedSlugs[slug]) {
                                 _opsUpdateHealthStrip(slug, {});
                                 if (!_opsSelectedRunIds[slug]) {
