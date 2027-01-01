@@ -7,6 +7,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed
+
+- Local review opens saved reports with custom HTML filenames without rebuilding and routes their feedback to the correct report.
+
 ### Changed
 
 - In repositories connected to a studio portal, local commands (`trellum`, report builds, `review start`, and `trellum doctor`) now check that portal's version once per day instead of the public release feed and show the exact `pip install` command whenever the local package is behind or ahead of the portal.

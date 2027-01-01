@@ -366,9 +366,8 @@ def _http(method, url, body=None, timeout=10):
 @pytest.fixture(scope="module")
 def review_server(tmp_path_factory):
     """The REAL runner._serve_all wiring on a temp output tree."""
-    import threading as _threading
-
     from trellum import runner
+    from trellum.runner import serve
 
     out = tmp_path_factory.mktemp("review_output")
     report = out / "alpha"
@@ -379,22 +378,27 @@ def review_server(tmp_path_factory):
     # over file serving, and must never be injected.
     (out / "index.html").write_text("<html><body>disk gallery</body></html>", encoding="utf-8")
 
-    port = _free_port()
-    t = _threading.Thread(target=runner._serve_all, args=(str(out), port), daemon=True)
-    t.start()
+    ready = threading.Event()
+    servers = []
 
-    base = f"http://127.0.0.1:{port}"
-    for _ in range(100):
-        try:
-            _http("GET", base + "/_fw/server.json", timeout=2)
-            break
-        except OSError:
-            time.sleep(0.1)
-    else:
-        pytest.fail("review test server did not come up")
+    class LoopbackServer(serve._ReuseHTTPServer):
+        def __init__(self, _address, handler):
+            super().__init__(("127.0.0.1", 0), handler)
+            servers.append(self)
+            ready.set()
 
-    yield {"base": base, "out": out}
-    # daemon thread; dies with the test process
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setattr(serve, "_ReuseHTTPServer", LoopbackServer)
+        thread = threading.Thread(target=runner._serve_all, args=(str(out), 0), daemon=True)
+        thread.start()
+        assert ready.wait(5), "review test server did not come up"
+    server, = servers
+    try:
+        yield {"base": f"http://127.0.0.1:{server.server_port}", "out": out}
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
 
 
 @pytest.fixture(autouse=True)
@@ -683,6 +687,35 @@ class TestLoopbackOnly:
 # way every other Playwright suite does.
 
 class TestOverlayInRealBrowser:
+    def test_custom_page_feedback_uses_report_slug(self, review_server, monkeypatch, capsys):
+        playwright = pytest.importorskip("playwright.sync_api")
+
+        slug = "warehouse # 5%"
+        folder = review_server["out"] / slug
+        folder.mkdir()
+        page_file = folder / "orders # 10%.htm"
+        page_file.write_text("<html><body><h1>Orders</h1></body></html>", encoding="utf-8")
+        base = review_server["base"]
+        monkeypatch.setattr(review_cmd, "_find_our_server", lambda *a, **k: _server_port(review_server))
+        _http("POST", base + "/_fw/review/start", {})
+        with playwright.sync_playwright() as pw:
+            browser = pw.chromium.launch(args=["--disable-background-networking"])
+            page = browser.new_page()
+            response = page.goto(base + "/warehouse%20%23%205%25/orders%20%23%2010%25.htm")
+            assert response.status == 200
+            page.get_by_role("button", name="Chat", exact=True).click()
+            page.locator("#fwrvNote").fill("Update warehouse orders")
+            with page.expect_response("**/_fw/review/feedback") as posted:
+                page.get_by_role("button", name="Send to agent", exact=True).click()
+            assert posted.value.status == 200
+            browser.close()
+
+        assert cli_mod.main(["review", "poll", "--report", slug, "--timeout", "1", "--json"]) == 0
+        result = _json.loads(capsys.readouterr().out)
+        assert result["batches"][0]["slug"] == slug
+        assert result["batches"][0]["note"] == "Update warehouse orders"
+        assert page_file.read_text(encoding="utf-8") == "<html><body><h1>Orders</h1></body></html>"
+
     def test_select_queue_send_arrives_at_poll(self, review_server):
         try:
             from playwright.sync_api import sync_playwright
@@ -841,8 +874,14 @@ class TestReviewCli:
         monkeypatch.setattr(project_mod, "get_project_root",
                             lambda *a, **k: str(tmp_path))
         built = []
-        monkeypatch.setattr(runner_mod, "run_report",
-                            lambda d, *a, **k: built.append(d))
+        outdir = tmp_path / "output" / "alpha"
+
+        def fake_build(report_dir):
+            built.append(report_dir)
+            outdir.mkdir(parents=True, exist_ok=True)
+            (outdir / "index.html").write_text("<html></html>", encoding="utf-8")
+
+        monkeypatch.setattr(runner_mod, "run_report", fake_build)
         monkeypatch.setattr(review_cmd, "_ensure_background_server",
                             lambda *a, **k: (8050, True))
         calls = []
@@ -863,12 +902,142 @@ class TestReviewCli:
         assert "/alpha/index.html" in out
 
         # second start with output present: no rebuild without --rebuild
-        outdir = tmp_path / "output" / "alpha"
-        outdir.mkdir(parents=True)
-        (outdir / "index.html").write_text("<html></html>", encoding="utf-8")
         built.clear()
         assert cli_mod.main(["review", "start", str(rdir), "--no-browser"]) == 0
         assert built == []
+
+    def test_saved_custom_page_is_reused_and_rebuild_can_rename_it(self, tmp_path, monkeypatch, capsys):
+        from trellum import project, runner
+
+        monkeypatch.setattr(project, "_project_root_override", str(tmp_path))
+        monkeypatch.setattr(review_cmd, "_ensure_background_server", lambda *_: (8050, True))
+        monkeypatch.setattr(review_cmd, "_review_http", lambda *_: (200, {"session": 1}))
+        opened = []
+        monkeypatch.setattr("webbrowser.open", opened.append)
+        source = tmp_path / "reports" / "orders"
+        source.mkdir(parents=True)
+        slug = "warehouse # 5%"
+        (source / "report.yaml").write_text(f"name: Orders\nslug: {slug!r}\n", encoding="utf-8")
+        generator = source / "generator.py"
+
+        def use_filename(filename):
+            generator.write_text(
+                "from trellum import BaseReport\n"
+                "class Orders(BaseReport):\n"
+                "    def generate(self, ctx):\n"
+                f"        ctx.set_custom_output('<html><body>Orders</body></html>', "
+                f"{{'orders': 18}}, html_filename={filename!r}, data_filename='orders-data.json')\n",
+                encoding="utf-8",
+            )
+
+        use_filename("orders # 10%.htm")
+        output = tmp_path / "output" / slug
+        runner.run_report(str(source))
+        capsys.readouterr()
+        command = ["review", "start", str(source)]
+        (output / "unrelated.html").write_text("<html>Another page</html>", encoding="utf-8")
+        before = {p.name: (p.stat().st_mtime_ns, p.read_bytes()) for p in output.iterdir()}
+        assert cli_mod.main(command) == 0
+        assert opened == ["http://localhost:8050/warehouse%20%23%205%25/orders%20%23%2010%25.htm"]
+        assert opened[-1] in capsys.readouterr().out
+        assert {p.name: (p.stat().st_mtime_ns, p.read_bytes()) for p in output.iterdir()} == before
+
+        use_filename("latest.html")
+        (output / "index.html").write_text("<html>Previous default page</html>", encoding="utf-8")
+        assert cli_mod.main([*command, "--rebuild"]) == 0
+        assert opened[-1].endswith("/warehouse%20%23%205%25/latest.html")
+        assert opened[-1] in capsys.readouterr().out
+        assert (output / "index.html").read_bytes() == b"<html>Previous default page</html>"
+        assert _json.loads((output / "orders-data.json").read_bytes()) == {"orders": 18}
+        assert _json.loads((output / "_meta.json").read_bytes())["html_filename"] == "latest.html"
+        assert cli_mod.main(command) == 0
+        assert opened[-1].endswith("/warehouse%20%23%205%25/latest.html")
+
+        generator.write_text(
+            "from trellum import BaseReport\n"
+            "class Orders(BaseReport):\n"
+            "    def generate(self, ctx):\n"
+            "        ctx.add_section('Orders', [])\n",
+            encoding="utf-8",
+        )
+        assert cli_mod.main([*command, "--rebuild"]) == 0
+        assert "html_filename" not in _json.loads((output / "_meta.json").read_bytes())
+        assert cli_mod.main(command) == 0
+        assert opened[-1].endswith("/warehouse%20%23%205%25/index.html")
+
+    def test_start_reuses_legacy_custom_page_without_rewriting_output(self, tmp_path, monkeypatch, capsys):
+        from trellum import project, runner
+        from trellum.licensing import inject_source_notice
+
+        monkeypatch.setattr(project, "_project_root_override", str(tmp_path))
+        monkeypatch.setattr(runner, "run_report", lambda *_: pytest.fail("Rebuilt a saved report"))
+        monkeypatch.setattr(review_cmd, "_ensure_background_server", lambda *_: (8050, True))
+        monkeypatch.setattr(review_cmd, "_review_http", lambda *_: (200, {"session": 1}))
+        source = tmp_path / "reports" / "orders"
+        source.mkdir(parents=True)
+        (source / "report.yaml").write_text("name: Orders\nslug: orders\n", encoding="utf-8")
+        output = tmp_path / "output" / "orders"
+        output.mkdir(parents=True)
+        (output / "_meta.json").write_text(
+            '{"slug": "orders", "schema_version": 2, "framework_version": "0.17.0"}',
+            encoding="utf-8",
+        )
+        (output / "dashboard.html").write_text(
+            inject_source_notice("<html><body>Orders</body></html>"), encoding="utf-8"
+        )
+        (output / "dashboard-data.json").write_text('{"orders": 18}', encoding="utf-8")
+        before = {p.name: (p.stat().st_mtime_ns, p.read_bytes()) for p in output.iterdir()}
+
+        assert cli_mod.main(["review", "start", str(source), "--no-browser"]) == 0
+        assert "/orders/dashboard.html" in capsys.readouterr().out
+        assert {p.name: (p.stat().st_mtime_ns, p.read_bytes()) for p in output.iterdir()} == before
+
+    @pytest.mark.parametrize("obstacle", [
+        "ambiguous", "stray", "symlink", "unsafe-slug", "unsafe-entry", "disabled",
+    ])
+    def test_start_rejects_non_reviewable_output(self, tmp_path, monkeypatch, capsys, obstacle):
+        from trellum import project, runner
+        from trellum.licensing import inject_source_notice
+
+        monkeypatch.setattr(project, "_project_root_override", str(tmp_path))
+        monkeypatch.setattr(review_cmd, "_ensure_background_server",
+                            lambda *_: pytest.fail("Started a server without a report page"))
+        source = tmp_path / "reports" / "orders"
+        source.mkdir(parents=True)
+        slug = "../elsewhere" if obstacle == "unsafe-slug" else "orders"
+        config = f"name: Orders\nslug: {slug!r}\n"
+        if obstacle == "disabled":
+            config += "disabled: true\n"
+        (source / "report.yaml").write_text(config, encoding="utf-8")
+        output = tmp_path / "output" / "orders"
+        output.mkdir(parents=True)
+        calls = []
+        monkeypatch.setattr(runner, "run_report", calls.append)
+
+        if obstacle in ("ambiguous", "stray"):
+            (output / "_meta.json").write_text('{"slug": "orders"}', encoding="utf-8")
+            (output / "other.html").write_text("<html>Unrelated</html>", encoding="utf-8")
+        if obstacle == "ambiguous":
+            for name in ("first.html", "second.htm"):
+                (output / name).write_text(inject_source_notice("<html>Orders</html>"), encoding="utf-8")
+        if obstacle == "symlink":
+            target = tmp_path / "elsewhere.html"
+            target.write_bytes(b"untouched")
+            try:
+                (output / "index.html").symlink_to(target)
+            except OSError:
+                pytest.skip("Temporary filesystem does not permit symlinks")
+        if obstacle == "unsafe-entry":
+            (output / "index.html").write_text("<html>Another page</html>", encoding="utf-8")
+            (output / "_meta.json").write_text(
+                '{"slug": "orders", "html_filename": "../other.html"}', encoding="utf-8"
+            )
+
+        assert cli_mod.main(["review", "start", str(source), "--no-browser"]) == 1
+        assert "could not select report output" in capsys.readouterr().err
+        assert calls == ([str(source)] if obstacle == "stray" else [])
+        if obstacle == "symlink":
+            assert target.read_bytes() == b"untouched"
 
     def test_review_bare_prints_overview(self, capsys):
         assert cli_mod.main(["review"]) == 0

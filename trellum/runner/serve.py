@@ -7,6 +7,7 @@ import threading
 import time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import quote
 
 from trellum.artifacts import is_private_artifact
 from trellum.runner.ports import (
@@ -19,7 +20,9 @@ _COMPRESSIBLE = {".json", ".html", ".js", ".css", ".svg"}
 
 class _PublicReportHandler(SimpleHTTPRequestHandler):
     def _deny_private(self) -> bool:
-        if is_private_artifact(self.path) or is_private_artifact(os.path.realpath(self.translate_path(self.path))):
+        resolved = quote(os.path.realpath(self.translate_path(self.path)), errors="surrogatepass")
+        if (is_private_artifact(self.path, allow_encoded_percent=True)
+                or is_private_artifact(resolved, allow_encoded_percent=True)):
             self.send_error(404)
             return True
         return False

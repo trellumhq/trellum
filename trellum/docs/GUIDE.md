@@ -970,9 +970,11 @@ The loop, from your seat:
 
 1. `python -m trellum review start reports/<slug>` — builds if output is
    missing (`--rebuild` to force), starts or reuses the background server,
-   enables review mode, and attempts to open the host browser. Build changed
-   source first with `--no-serve`, or pass `--rebuild`, so existing output
-   cannot hide your edits. On a remote/headless host, use `--no-browser` and
+   enables review mode, and attempts to open the host browser. It opens saved
+   output, including a saved custom HTML page, without rebuilding. If several
+   legacy HTML files remain and the entry page is unclear, use `--rebuild`.
+   Build changed source first with `--no-serve`, or pass `--rebuild`, so existing
+   output cannot hide your edits. On a remote/headless host, use `--no-browser` and
    open the printed report URL through the agent's browser integration.
    Verify the intended report loads in the browser available to the user,
    and share a clickable link before waiting for feedback. If browser access

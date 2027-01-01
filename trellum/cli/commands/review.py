@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import argparse
+import stat
 import sys
 from pathlib import Path
 
@@ -59,25 +60,107 @@ def _resolve_report_dir(report: str) -> Path | None:
           f"(reports/<slug> with a report.yaml) or a bare slug", file=sys.stderr)
     return None
 
+def _review_html_files(output_dir: Path, *, for_build: bool = False) -> set[str]:
+    """Find portable HTML names without following links in the output tree."""
+    from trellum.report import _validate_output_filename
+
+    if output_dir.is_symlink() or (output_dir.exists() and not output_dir.is_dir()):
+        raise ValueError(f"{output_dir} must be a regular report directory")
+    if not output_dir.is_dir():
+        return set()
+    pages = set()
+    for path in output_dir.iterdir():
+        html = path.suffix.lower() in (".html", ".htm")
+        if not (html or for_build):
+            continue
+        info = path.lstat()
+        if for_build and not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
+            raise ValueError(f"{path} is unsafe to rebuild over")
+        if html and stat.S_ISREG(info.st_mode):
+            try:
+                _validate_output_filename(path.name)
+            except ValueError:
+                continue
+            pages.add(path.name)
+    return pages
+
+def _saved_review_page(output_dir: Path, pages: set[str]) -> str | None:
+    if not pages:
+        return None
+
+    from trellum.meta import read_meta
+    from trellum.report import _validate_output_filename
+
+    meta_path = output_dir / "_meta.json"
+    meta = {}
+    try:
+        if not meta_path.is_symlink() and meta_path.is_file():
+            saved = read_meta(output_dir)
+            if isinstance(saved, dict) and saved.get("slug") == output_dir.name:
+                meta = saved
+    except (OSError, ValueError, EOFError):
+        pass
+
+    if "html_filename" in meta:
+        name = _validate_output_filename(meta["html_filename"])
+        return name if name in pages else None
+    if "index.html" in pages:
+        return "index.html"
+    if not meta:
+        return None
+    if len(pages) > 1:
+        raise ValueError("Several legacy HTML pages were found. Run review start with --rebuild to select the new page")
+
+    # Older custom builds did not record the filename. Check the renderer's
+    # source notice so a stray HTML file cannot stand in for the report.
+    name = next(iter(pages))
+    marker = b'<footer class="trellum-source"'
+    with (output_dir / name).open("rb") as stream:
+        tail = b""
+        while chunk := stream.read(64 * 1024):
+            window = tail + chunk
+            if marker in window:
+                return name
+            tail = window[-(len(marker) - 1):]
+    return None
+
 def _cmd_review_start(args: argparse.Namespace) -> int:
     import webbrowser
+    from urllib.parse import quote
 
     from trellum import runner, update_check
     from trellum.project import get_project_root
     from trellum.report import BaseReport
+    from trellum.runner.execute import _validate_report_slug
 
     report_dir = _resolve_report_dir(args.report)
     if report_dir is None:
         return 1
     config = BaseReport.load_config(str(report_dir))
-    slug = config.get("slug", report_dir.name)
-
     root = Path(get_project_root())
-    update_handle = update_check.start(root)
     output_base = (root / "output").resolve()
-    built = output_base / slug / "index.html"
-    if args.rebuild or not built.exists():
-        runner.run_report(str(report_dir))
+    try:
+        slug = _validate_report_slug(config.get("slug", report_dir.name))
+        output_dir = output_base / slug
+        pages = _review_html_files(output_dir)
+        name = None if args.rebuild else _saved_review_page(output_dir, pages)
+    except (OSError, ValueError) as exc:
+        print(f"could not select report output: {exc}", file=sys.stderr)
+        return 1
+
+    update_handle = update_check.start(root)
+    if name is None:
+        try:
+            if config.get("disabled"):
+                raise ValueError(f"{slug} is disabled in report.yaml")
+            _review_html_files(output_dir, for_build=True)
+            runner.run_report(str(report_dir))
+            name = _saved_review_page(output_dir, _review_html_files(output_dir))
+            if name is None:
+                raise ValueError("The build produced no reviewable HTML page")
+        except (OSError, ValueError) as exc:
+            print(f"could not select report output: {exc}", file=sys.stderr)
+            return 1
 
     port, _reused = _ensure_background_server(output_base, args.port)
     if port is None:
@@ -104,7 +187,7 @@ def _cmd_review_start(args: argparse.Namespace) -> int:
         print(f"could not start review mode: HTTP {code} {resp}", file=sys.stderr)
         return 1
 
-    url = f"http://localhost:{port}/{slug}/index.html"
+    url = f"http://localhost:{port}/{quote(slug, safe='')}/{quote(name, safe='')}"
     if not args.no_browser:
         webbrowser.open(url)
     print(f"Review session #{resp.get('session')} is live: {url}")

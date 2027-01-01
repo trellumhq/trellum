@@ -37,6 +37,7 @@ def preview(request, tmp_path, monkeypatch):
     report = output / "sales" if request.param else output
     report.mkdir(parents=True)
     (report / "index.html").write_text("<html><head></head><body>public</body></html>")
+    (report / "orders # 10%.htm").write_text("<html><body>Named output</body></html>")
     (report / "data.json").write_text("{}")
     (report / "_live_queries.json").write_text('{"version":1,"queries":{}}')
     (report / "_live_queries.json.gz").write_bytes(b"private sibling")
@@ -65,7 +66,7 @@ def test_preview_denies_private_but_serves_public(preview, method):
         with pytest.raises(urllib.error.HTTPError) as error:
             urllib.request.urlopen(req, timeout=5)
         assert error.value.code == 404, path
-    for path in ("index.html", "data.json"):
+    for path in ("index.html", "data.json", "orders%20%23%2010%25.htm"):
         with urllib.request.urlopen(urllib.request.Request(preview + path, method=method), timeout=5) as response:
             assert response.status == 200
 

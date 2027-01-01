@@ -451,6 +451,10 @@ reductions and explicit favorable-direction overrides remain. See
 
 ## Stability Tiers
 
+Local review reads the optional `_meta.json.html_filename` for newly built
+custom reports. It is a single portable filename. Default reports omit the
+field, and older saved reports can still be opened without it.
+
 Upgrading a Trellum portal cuts every connected studio repository over to the
 bundled framework version at once. Report-authoring and host contracts must
 therefore remain backward-compatible across releases: do not introduce breaking
