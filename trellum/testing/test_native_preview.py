@@ -282,6 +282,22 @@ def test_chart_options_are_exactly_audited(options):
         validate_preview(doc)
 
 
+@pytest.mark.heavy
+def test_native_preview_json_byte_limit():
+    limit = 8 * 1024 * 1024
+    payload = export_preview(synthetic_context())
+    at_limit = payload + b' ' * (limit - len(payload))
+    assert validate_preview(at_limit) == validate_preview(payload)
+    assert 'Native synthetic preview' in render_preview(at_limit)
+
+    above_limit = at_limit + b' '
+    for read_preview in (validate_preview, render_preview):
+        with pytest.raises(PreviewError, match=f'JSON exceeds {limit} bytes') as exc:
+            read_preview(above_limit)
+        assert exc.value.code == 'resource-limit'
+        assert exc.value.path == '$'
+
+
 def test_limits_and_no_silent_sampling():
     with pytest.raises(PreviewError, match='bytes'):
         validate_preview(b' ' * (MAX_BYTES + 1))

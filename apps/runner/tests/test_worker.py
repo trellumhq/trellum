@@ -829,6 +829,10 @@ class TestOrphanSandboxRecovery:
         )
         run.recovery = chain
         run.save(update_fields=["recovery"])
+        staging = run.studio.output_dir / f".build-{run.pk}"
+        sibling = run.studio.output_dir / ".build-other-attempt"
+        staging.mkdir(parents=True)
+        sibling.mkdir()
         Command()._recover_stale_runs(self_worker_id="replacement")
         run.refresh_from_db()
         chain.refresh_from_db()
@@ -837,6 +841,8 @@ class TestOrphanSandboxRecovery:
         assert run.finished_at is not None
         assert run.termination_confirmed is True
         assert run.diagnostics["unknown_write_outcome"] is True
+        assert not staging.exists()
+        assert sibling.is_dir()
         assert chain.state == ("cancelled" if cancelled else "ineligible")
         assert chain.due_at is None
         dispatch_due()

@@ -451,6 +451,13 @@ reductions and explicit favorable-direction overrides remain. See
 
 ## Stability Tiers
 
+Local review reads the optional `_meta.json.html_filename` for newly built
+custom reports, including custom reports built as `index.html`. It is a
+single portable filename. Reports using the standard renderer omit the field.
+Older saved reports can still be opened without it when the entry page is
+clear. If a legacy output contains an index and another possible report page,
+use `trellum review start <report> --rebuild` to resolve the ambiguity.
+
 Upgrading a Trellum portal cuts every connected studio repository over to the
 bundled framework version at once. Report-authoring and host contracts must
 therefore remain backward-compatible across releases: do not introduce breaking
@@ -498,6 +505,7 @@ is internal and may change in a patch release without warning.
 | `trellum.repository_context` | Optional version-1 UTF-8 note snapshots: `materialize`, `load`, `note_path` and the module's size/path bounds. POSIX materialization replaces a host-owned snapshot atomically; file/revision hashes identify evidence, not access. Hosts enforce disclosure permissions and result budgets. Notes never execute or become report build inputs. |
 | Native preview interaction v1 | The fixed renderer includes a passive message-channel adapter for bounded selection and control/scroll state. Hosts retain origin/sandbox/CSP and authorization ownership. See [adapter protocol](native-private-preview.md#native-interaction-adapter). |
 | `trellum.preview` | Versioned restricted native preview: `export_preview(ctx)` returns JSON bytes; `validate_preview(document)` returns a detached validated object; `render_preview(document)` revalidates and returns self-contained native HTML; `PreviewError` identifies rejected content. See [v1 options and limits](native-private-preview.md). |
+| Portal build log filtering | Hosts can set `TRELLUM_CONNECTION_SECRET_NAMES` to a JSON list of `TRELLUM_DS_*` environment names ending in `_PASS`, `_ACCESS_TOKEN`, `_CREDENTIALS_JSON`, `_CLIENT_SECRET`, `_SSH_PRIVATE_KEY`, or `_SSH_PASSWORD`. The built-in launch command filters registered connection values of at least four characters and common escaped forms from captured stdout and stderr. This registration applies only to captured logs. |
 | `trellum.meta.read_meta` / `write_meta` | Read and write a report's `_meta.json` |
 | `trellum.meta.META_SCHEMA_VERSION` | Schema version of that artifact |
 | `trellum.meta.normalize_metrics_used` | A report's claimed metrics as `[{"id", "definition_hash", "version"}]`, regardless of which `metrics_used` schema version wrote the file — the way to read that key without hand-rolling a v1/v2 branch |

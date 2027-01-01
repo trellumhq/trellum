@@ -121,18 +121,25 @@ container boundary for untrusted process trees. Direct Windows builds use a
 kill-on-close Job Object and do not start report code until the process is
 assigned to it. The runner checks that no job processes remain before
 publishing output or admitting recovery. Code that deliberately starts work
-outside the process group or job must set `recovery: {replay_safe: false}`. Missing
-Docker containers cannot provide termination confirmation here and stay
-unconfirmed. An operator must investigate a lost worker; do not
-clear its run fence before independently confirming termination. Boot catch-up
+outside the process group or job must set `recovery: {replay_safe: false}`.
+Docker recovery confirms termination only when the container can be inspected
+and its per-run log mount belongs to the current installation. After restoring
+a backup to a different data directory or volume, an old run can stay
+unconfirmed. An operator must investigate a lost worker and independently
+confirm termination before clearing its run fence. Boot catch-up
 only starts reports with no run history, so coordinator restarts cannot become
 an unbounded replay mechanism.
 
 Failed builds retain the previous successful artifact and freshness timestamp.
-New output is staged separately and promoted on success (an atomic directory
-exchange on Linux; a rollback-protected rename on other hosts, which can briefly
-leave the path absent). A storage publication failure has an unknown outcome and
-is not automatically retried. Existing failure/recovery transition notifications
-are retained; failed retry attempts do not invoke success alert evaluation.
+Cancellation keeps that artifact even if the build process exits cleanly. The
+worker can accept cancellation until it starts replacing the served output.
+With object storage, this point follows the upload to the build's separate
+storage location. New output is promoted by atomic directory exchange on Linux
+or a rollback-protected rename on other hosts, which can briefly leave the path
+absent. A lost worker during the final publication step leaves the outcome
+unconfirmed and holds the report's run slot. A storage publication failure can
+have an unknown outcome and is not automatically retried. Existing
+failure/recovery transition notifications are retained; failed retry attempts
+do not invoke success alert evaluation.
 Notification execution remains best effort after the terminal database commit;
 a crash there can omit a notification rather than replay an uncertain delivery.

@@ -8,12 +8,11 @@ from datetime import time
 from zoneinfo import available_timezones
 
 from django import forms
-from django.contrib.auth import get_user_model
 
 from apps.alerts.models import AlertRule
-from apps.orgs.models import OrgMembership, PermissionGroup
+from apps.orgs.models import PermissionGroup
 from apps.reports.models import Report
-from apps.reports.recipient_choices import cap_model_choices
+from apps.reports.recipient_choices import cap_model_choices, recipient_editor_users
 
 
 class RecipientCheckboxSelectMultiple(forms.CheckboxSelectMultiple):
@@ -100,17 +99,9 @@ class AlertRuleForm(forms.ModelForm):
                              else self.instance.report_id):
             self.fields["report"].widget.attrs["data-choice-source"] = (
                 f"/s/{studio.org.slug}/{studio.slug}/alerts/report-choices")
-        # Same eligibility as the delivery drawer's picker (reports.views.
-        # api_studio_members): anyone with an effective role on this studio.
-        from apps.core.permissions import bulk_role_for_studio
-
-        org_users = [om.user for om in OrgMembership.objects.filter(org=studio.org).select_related("user")]
-        role_by_id = bulk_role_for_studio(org_users, studio)
         people = self.fields["recipients"]
         people.widget = RecipientCheckboxSelectMultiple()
-        people.queryset = get_user_model().objects.filter(
-            pk__in=[u.pk for u in org_users if role_by_id.get(u.pk)]
-        ).order_by("email")
+        people.queryset = recipient_editor_users(studio)
         people.label_from_instance = lambda u: f"{u.name} ({u.email})" if u.name else u.email
         self.fields["recipient_roles"].choices = [
             ("admins", "All admins"), ("developers", "All developers"),

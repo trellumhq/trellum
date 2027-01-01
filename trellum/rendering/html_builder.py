@@ -189,7 +189,8 @@ def _render_custom_html(ctx, out, data, name, extensions, live_registry, validat
             option=orjson.OPT_SERIALIZE_NUMPY | orjson.OPT_NON_STR_KEYS,
         ))
 
-    _write_meta(out, ctx.slug, name, ctx.config, validation=validation, details=details)
+    _write_meta(out, ctx.slug, name, ctx.config, validation=validation, details=details,
+                html_filename=ctx.custom_html_filename)
     _write_live_queries(out, live_registry)
     return html_path, json_path
 

@@ -525,7 +525,7 @@ def entry_for(names: list[str]) -> str:
     return names[0] if names else "index.html"
 
 
-def publish_build(studio, slug: str, output_dir: str, run_id) -> None:
+def publish_build(studio, slug: str, output_dir: str, run_id, *, before_activate=None) -> None:
     """Push a finished build's output to the remote store and make it live.
 
     No-op on the local backend, where the build already wrote where the web
@@ -544,6 +544,9 @@ def publish_build(studio, slug: str, output_dir: str, run_id) -> None:
        as far as serving is concerned, and it is complete by construction;
     4. superseded builds are pruned, keeping the one just replaced so a reader
        mid-pull of it never loses objects under its feet.
+
+    The runner can supply ``before_activate`` to recheck authority between
+    staging immutable objects and changing shared metadata or the pointer.
     """
     if not is_remote():
         return
@@ -560,6 +563,8 @@ def publish_build(studio, slug: str, output_dir: str, run_id) -> None:
             ContentType="application/json",
             CacheControl="no-store",
         )
+    if before_activate is not None:
+        before_activate()
     _publish_meta_file(output_dir, prefix)
     _put_pointer(prefix, build)
     # This node should serve what it just made live, not a memoised "5 seconds

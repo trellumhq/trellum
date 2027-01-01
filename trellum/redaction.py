@@ -26,6 +26,17 @@ _users = 0
 _active = {}
 _thread_secrets = ()
 
+_BUILD_SECRET_SUFFIXES = (
+    '_VALUE', '_CREDENTIALS_JSON', '_ACCESS_TOKEN', '_AWS_ACCESS_KEY_ID',
+    '_AWS_SECRET_ACCESS_KEY', '_AWS_SESSION_TOKEN',
+)
+_CONNECTION_SECRET_SUFFIXES = (
+    '_PASS', '_CREDENTIALS_JSON', '_ACCESS_TOKEN', '_CLIENT_SECRET',
+    '_SSH_PRIVATE_KEY', '_SSH_PASSWORD',
+)
+_MIN_CONNECTION_LOG_SECRET_LENGTH = 4
+
+
 _NUMERIC_EXCEPTION_CONTROLS = (
     (BaseException, {'__suppress_context__'}),
     (SystemExit, {'code'}),
@@ -125,30 +136,25 @@ class _Stream:
 def environment_secrets():
     """Host-registered secrets, without importing report or project code."""
     values = []
-    service_accounts = []
+    connector_secrets = []
     try:
         supplied = json.loads(os.environ.get('TRELLUM_SCALAR_SECRETS', '[]'))
     except ValueError:
         raise ValueError('TRELLUM_SCALAR_SECRETS must be a JSON list of strings') from None
     if not isinstance(supplied, list) or any(not isinstance(v, str) for v in supplied):
         raise ValueError('TRELLUM_SCALAR_SECRETS must be a JSON list of strings')
-    try:
-        names = json.loads(os.environ.get('TRELLUM_SCALAR_SECRET_NAMES', '[]'))
-    except ValueError:
-        raise ValueError('TRELLUM_SCALAR_SECRET_NAMES must be a JSON list of environment names') from None
-    if (not isinstance(names, list) or any(not isinstance(name, str)
-            or not name.startswith('TRELLUM_DS_') or not name.endswith(('_VALUE', '_CREDENTIALS_JSON'))
-            for name in names)):
-        raise ValueError('TRELLUM_SCALAR_SECRET_NAMES must be a JSON list of environment names')
+    names = _secret_names('TRELLUM_SCALAR_SECRET_NAMES', _BUILD_SECRET_SUFFIXES)
     # The host passes names so a group of multiline secrets does not exceed
     # the operating system's limit on one environment variable.
     for name in names:
         value = os.environ.get(name, '')
         if value:
             if name.endswith('_CREDENTIALS_JSON'):
-                service_accounts.extend(_service_account_secrets(value))
-            else:
+                connector_secrets.extend(_service_account_secrets(value))
+            elif name.endswith('_VALUE'):
                 values.extend([value, value.strip()])
+            else:
+                connector_secrets.extend([value, value.strip()])
     values.extend(supplied)
     # A JSON secret can be consumed as separate fields by native/child code.
     # The host registration contains the original object; retain its leaves
@@ -172,7 +178,27 @@ def environment_secrets():
                 values.extend(leaves(obj))
         except (ValueError, RecursionError):
             pass
-    return values + service_accounts
+    return values + connector_secrets
+
+
+def _secret_names(variable, suffixes):
+    try:
+        names = json.loads(os.environ.get(variable, '[]'))
+    except ValueError:
+        names = None
+    if (not isinstance(names, list) or any(not isinstance(name, str)
+            or not name.startswith('TRELLUM_DS_') or not name.endswith(suffixes)
+            for name in names)):
+        raise ValueError(f'{variable} must be a JSON list of environment names')
+    return names
+
+
+def connection_log_secrets():
+    """Filter connection credentials only in the captured output streams."""
+    for name in _secret_names('TRELLUM_CONNECTION_SECRET_NAMES', _CONNECTION_SECRET_SUFFIXES):
+        value = os.environ.get(name, '')
+        variants = _service_account_secrets(value) if name.endswith('_CREDENTIALS_JSON') else [value, value.strip()]
+        yield from (part for part in variants if len(part) >= _MIN_CONNECTION_LOG_SECRET_LENGTH)
 
 
 def _service_account_secrets(value):

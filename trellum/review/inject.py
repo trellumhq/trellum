@@ -6,6 +6,7 @@ property of the dev server, not of the artifact.
 
 from __future__ import annotations
 
+import json
 import os
 
 from trellum.assets import load_css, load_js
@@ -80,7 +81,11 @@ def overlay_js() -> str:
         "(function () {\n"
         "    'use strict';\n"
         "    if (window._fwReviewInit) return;\n"
-        "    window._fwReviewInit = true;\n\n"
+        "    window._fwReviewInit = true;\n"
+        "    var reportSlug = (window._fwReviewSession || {}).reportSlug;\n"
+        "    if (reportSlug && document.body && !document.body.getAttribute('data-report-slug')) {\n"
+        "        document.body.setAttribute('data-report-slug', reportSlug);\n"
+        "    }\n\n"
         f"{body}\n"
         "})();\n"
     )
@@ -120,12 +125,16 @@ def _js_string(text: str) -> str:
     )
     return f"'{escaped}'"
 
-def inject_overlay(body: bytes, *, session: int | None = None, ended: bool = False) -> bytes:
+def inject_overlay(body: bytes, *, session: int | None = None, ended: bool = False,
+                   report_slug: str | None = None) -> bytes:
     """Insert the overlay script tag before the last </body> (or append)."""
     tag = _OVERLAY_TAG
     if session is not None:
-        tag = (f'<script>window._fwReviewSession={{"session":{session},'
-               f'"ended":{str(ended).lower()}}};</script>').encode() + tag
+        context = {"session": session, "ended": ended}
+        if report_slug is not None:
+            context["reportSlug"] = report_slug
+        payload = json.dumps(context, separators=(",", ":")).replace("<", "\\u003c")
+        tag = f'<script>window._fwReviewSession={payload};</script>'.encode() + tag
     idx = body.rfind(b"</body>")
     if idx == -1:
         idx = body.rfind(b"</BODY>")
@@ -210,8 +219,10 @@ def maybe_serve_injected_html(handler, served_dir: str) -> bool:
         # Review takes over the HTML response before the live-query handler can
         # run, so compose both dev-only additions into this served copy.
         from trellum.runner.live_query_dev import inject_dev_live_query_flags
+        relative = os.path.relpath(fs_path, served_dir).split(os.sep)
+        report_slug = relative[0] if len(relative) == 2 else None
         body = inject_overlay(inject_dev_live_query_flags(body, handler),
-                              session=session, ended=ended)
+                              session=session, ended=ended, report_slug=report_slug)
     handler.send_response(200)
     handler.send_header("Content-Type", "text/html; charset=utf-8")
     handler.send_header("Content-Length", str(len(body)))

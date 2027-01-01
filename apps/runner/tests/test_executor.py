@@ -307,7 +307,11 @@ class TestPublishToRemoteStorage:
 
         settings.TRELLUM_STORAGE_BACKEND = "s3"
         calls = []
-        monkeypatch.setattr(storage, "publish_build", lambda *a: calls.append(a))
+        def publish(*args, before_activate):
+            before_activate()
+            calls.append(args)
+
+        monkeypatch.setattr(storage, "publish_build", publish)
         ex, proc = self._start(fake_popen, queued_run)
         proc.finish(0)
         ex.tick()
@@ -326,7 +330,7 @@ class TestPublishToRemoteStorage:
 
         settings.TRELLUM_STORAGE_BACKEND = "s3"
 
-        def boom(*_args):
+        def boom(*_args, **_kwargs):
             raise RuntimeError("AccessDenied")
 
         monkeypatch.setattr(storage, "publish_build", boom)
@@ -369,7 +373,7 @@ class TestPublishToRemoteStorage:
         from apps.core import storage
 
         settings.TRELLUM_STORAGE_BACKEND = "s3"
-        monkeypatch.setattr(storage, "publish_build", lambda *a: None)
+        monkeypatch.setattr(storage, "publish_build", lambda *a, before_activate: before_activate())
         # This report's output was expired by retention at some point.
         Report.objects.filter(pk=queued_run.report_id).update(
             data_expired_at=timezone.now() - timedelta(days=1)
@@ -416,7 +420,7 @@ class TestPublishToRemoteStorage:
 
         settings.TRELLUM_STORAGE_BACKEND = "s3"
 
-        def boom(*_args):
+        def boom(*_args, **_kwargs):
             raise RuntimeError("AccessDenied")
 
         monkeypatch.setattr(storage, "publish_build", boom)
@@ -1406,6 +1410,255 @@ class TestRecoveryIntegration:
         assert (destination / "index.html").read_text() == "last success"
         assert not Path(proc.output_dir).exists()
 
+    @pytest.mark.parametrize("quarantine_busy", [False, True])
+    def test_stop_after_worker_claim_finishes_before_spawn(
+        self, queued_run, fake_popen, monkeypatch, quarantine_busy,
+    ):
+        from apps.orgs import quotas
+        from apps.reports import quarantine
+        from apps.runner.management.commands.runworker import Command
+        from apps.runner.services import enqueue, request_stop
+
+        queued_run.status = Run.QUEUED
+        queued_run.save(update_fields=["status"])
+        ex = Executor("claiming-worker")
+        launch = ex.start_run
+        safety = quarantine.admission_lock
+
+        def busy(_studio_id):
+            raise quarantine.QuarantineBusy
+
+        def stop_after_claim(run):
+            assert run.status == Run.STARTING
+            assert request_stop(run.report)
+            if quarantine_busy:
+                monkeypatch.setattr(quarantine, "admission_lock", busy)
+            return launch(run)
+
+        monkeypatch.setattr(ex, "start_run", stop_after_claim)
+        Command()._try_claim(ex, queued_run.pk, quotas)
+
+        queued_run.refresh_from_db()
+        assert queued_run.status == Run.STOPPED
+        assert queued_run.termination_confirmed is True
+        assert queued_run.finished_at is not None
+        assert queued_run.diagnostics["recovery"]["reason"] == "cancelled"
+        assert not fake_popen.get("procs")
+
+        monkeypatch.setattr(quarantine, "admission_lock", safety)
+        monkeypatch.setattr(ex, "start_run", launch)
+        assert enqueue(queued_run.report) == "queued"
+        next_run = Run.objects.get(report=queued_run.report, status=Run.QUEUED)
+        assert Command()._try_claim(ex, next_run.pk, quotas)
+        proc = ex._procs[next_run.pk]
+        assert not Path(proc.output_dir, "index.html").exists()
+        Path(proc.output_dir, "index.html").write_text("new report")
+        fake_popen["procs"][-1].finish(0)
+        ex.tick()
+        next_run.refresh_from_db()
+        assert next_run.status == Run.SUCCESS
+
+    @pytest.mark.parametrize("change", ["different_owner", "different_slug", "fenced"])
+    def test_stale_worker_claim_has_no_spawn_authority(self, queued_run, fake_popen, change):
+        ex = Executor("original")
+        queued_run.status = Run.STARTING
+        queued_run.worker_id = ex.worker_id
+        queued_run.save(update_fields=["status", "worker_id"])
+        changes = {
+            "different_owner": {"worker_id": "replacement"},
+            "different_slug": {"slug": "replacement"},
+            "fenced": {"diagnostics": {"cause": "worker_outcome_unconfirmed"}},
+        }
+        Run.objects.filter(pk=queued_run.pk).update(**changes[change])
+
+        assert not ex.start_run(queued_run)
+        assert not fake_popen.get("procs")
+        queued_run.refresh_from_db()
+        assert queued_run.status == Run.STARTING
+        for key, value in changes[change].items():
+            assert getattr(queued_run, key) == value
+
+    def test_stop_during_setup_cleans_staging_without_spawning(self, queued_run, fake_popen, monkeypatch):
+        from apps.datasources import materialize
+        from apps.runner.services import request_stop
+
+        prepare = materialize.materialize
+
+        def stop_during_setup(*args, **kwargs):
+            assert request_stop(queued_run.report)
+            return prepare(*args, **kwargs)
+
+        monkeypatch.setattr(materialize, "materialize", stop_during_setup)
+        assert not Executor("setup-worker").start_run(queued_run)
+        queued_run.refresh_from_db()
+        assert queued_run.status == Run.STOPPED
+        assert queued_run.termination_confirmed is True
+        assert not fake_popen.get("procs")
+        assert not executor_mod.live_log_dir(queued_run.pk).exists()
+        assert not (queued_run.studio.output_dir / f".build-{queued_run.pk}").exists()
+
+    @pytest.mark.parametrize("stop", ["database", "local"])
+    def test_cancelled_clean_exit_keeps_previous_build(self, queued_run, fake_popen, stop):
+        from apps.runner.services import enqueue, request_stop
+
+        destination = queued_run.studio.output_dir / queued_run.slug
+        destination.mkdir(parents=True)
+        (destination / "index.html").write_text("last success")
+        ex, proc, child = self._start(queued_run, fake_popen)
+        Path(proc.output_dir, "index.html").write_text("cancelled output")
+        if stop == "database":
+            assert request_stop(queued_run.report)
+        else:
+            ex.stop_all()
+        child.finish(0)
+        ex.tick()
+
+        queued_run.refresh_from_db()
+        assert queued_run.status == Run.STOPPED
+        assert queued_run.termination_confirmed is True
+        assert (destination / "index.html").read_text() == "last success"
+        assert not Path(proc.output_dir).exists()
+        assert not Path(proc.run_dir).exists()
+
+        assert enqueue(queued_run.report) == "queued"
+        next_run = Run.objects.get(report=queued_run.report, status=Run.QUEUED)
+        next_executor, next_proc, next_child = self._start(next_run, fake_popen)
+        assert next_proc.output_dir != proc.output_dir
+        assert not Path(next_proc.output_dir, "index.html").exists()
+        Path(next_proc.output_dir, "index.html").write_text("next successful build")
+        next_child.finish(0)
+        next_executor.tick()
+
+        next_run.refresh_from_db()
+        assert next_run.status == Run.SUCCESS
+        assert (destination / "index.html").read_text() == "next successful build"
+
+    @pytest.mark.parametrize("lost", ["missing", "different_worker", "fenced", "newer_success"])
+    def test_lost_attempt_does_not_replace_published_files(self, queued_run, fake_popen, lost):
+        destination = queued_run.studio.output_dir / queued_run.slug
+        destination.mkdir(parents=True)
+        (destination / "index.html").write_text("last success")
+        ex, proc, child = self._start(queued_run, fake_popen)
+        Path(proc.output_dir, "index.html").write_text("old output")
+        if lost == "missing":
+            Run.objects.filter(pk=queued_run.pk).delete()
+        elif lost == "different_worker":
+            Run.objects.filter(pk=queued_run.pk).update(worker_id="replacement")
+        elif lost == "fenced":
+            from apps.runner.management.commands.runworker import Command
+
+            Command()._recover_stale_runs(recover_sandboxes=False)
+        elif lost == "newer_success":
+            Run.objects.create(
+                report=queued_run.report, studio=queued_run.studio, slug=queued_run.slug,
+                status=Run.SUCCESS,
+            )
+        child.finish(0)
+        ex.tick()
+
+        assert (destination / "index.html").read_text() == "last success"
+        assert not Path(proc.output_dir).exists()
+        assert ex.running_count == 0
+        if lost != "missing":
+            queued_run.refresh_from_db()
+            assert queued_run.status != Run.SUCCESS
+
+    @pytest.mark.parametrize("interrupt", ["stop", "quarantine", "worker_loss", "missing"])
+    def test_remote_upload_rechecks_before_changing_served_output(
+        self, queued_run, fake_popen, monkeypatch, interrupt,
+    ):
+        from apps.core import storage
+        from apps.reports.models import SourceQuarantine
+        from apps.runner.management.commands.runworker import Command
+        from apps.runner.services import request_stop
+
+        ex, proc, child = self._start(queued_run, fake_popen)
+        shared = {"metadata": "last success", "pointer": "last success"}
+        uploads = []
+
+        def upload(output, prefix):
+            uploads.append(prefix)
+            if interrupt == "stop":
+                assert request_stop(queued_run.report)
+            elif interrupt == "quarantine":
+                SourceQuarantine.objects.create(
+                    studio_identity=queued_run.studio_id, slug=queued_run.slug,
+                    repository_identity="demo", configuration_generation=1,
+                    source_path=f"reports/{queued_run.slug}", attempt_identity=uuid4(),
+                )
+            elif interrupt == "worker_loss":
+                Command()._recover_stale_runs(recover_sandboxes=False)
+            else:
+                Run.objects.filter(pk=queued_run.pk).delete()
+
+        monkeypatch.setattr(storage, "is_remote", lambda: True)
+        monkeypatch.setattr(storage, "_s3", lambda: SimpleNamespace(publish=upload))
+        monkeypatch.setattr(storage, "_publish_meta_file", lambda *args: shared.update(metadata="late"))
+        monkeypatch.setattr(storage, "_put_pointer", lambda *args: shared.update(pointer="late"))
+        monkeypatch.setattr(storage, "_prune_remote_builds", lambda *args, **kwargs: None)
+
+        child.finish(0)
+        ex.tick()
+
+        assert len(uploads) == 1
+        assert shared == {"metadata": "last success", "pointer": "last success"}
+        assert not Path(proc.output_dir).exists()
+        assert ex.running_count == 0
+        if interrupt != "missing":
+            queued_run.refresh_from_db()
+            assert queued_run.status == (Run.ERROR if interrupt == "worker_loss" else Run.STOPPED)
+
+    def test_committing_report_keeps_its_admission_fence_during_worker_loss(
+        self, queued_run, fake_popen, monkeypatch,
+    ):
+        from apps.core import storage
+        from apps.runner.management.commands.runworker import Command
+        from apps.runner.services import enqueue, request_stop
+
+        ex, proc, child = self._start(queued_run, fake_popen)
+        checked = []
+
+        def publish(*args, before_activate):
+            before_activate()
+            assert not request_stop(queued_run.report)
+            Command()._recover_stale_runs()
+            queued_run.refresh_from_db()
+            assert queued_run.status == Run.RUNNING
+            assert queued_run.diagnostics["recovery"]["reason"] == "publication_outcome_unconfirmed"
+            assert enqueue(queued_run.report) == "already_running"
+            checked.append(True)
+
+        monkeypatch.setattr(storage, "is_remote", lambda: True)
+        monkeypatch.setattr(storage, "publish_build", publish)
+        monkeypatch.setattr("apps.runner.sandbox.sandbox_mode", lambda: "docker")
+        monkeypatch.setattr(
+            "apps.runner.sandbox.DockerSandbox.stop_orphan",
+            lambda *args: pytest.fail("child inspection cannot establish publication outcome"),
+        )
+        child.finish(0)
+        ex.tick()
+
+        assert checked == [True]
+        queued_run.refresh_from_db()
+        assert queued_run.status == Run.SUCCESS
+        assert not queued_run.stop_requested
+        assert not Path(proc.output_dir).exists()
+
+    def test_child_diagnostics_cannot_claim_publication_handoff(self, queued_run, fake_popen):
+        from apps.runner.services import request_stop
+
+        ex, proc, child = self._start(queued_run, fake_popen)
+        Path(proc.diagnostics_path).write_text(json.dumps({
+            "version": 1, "stage": "publish", "state": "active",
+            "portal_publication": "committing", "unknown_write_outcome": True,
+        }))
+        ex.tick()
+        assert request_stop(queued_run.report)
+        child.finish(0)
+        ex.tick()
+        queued_run.refresh_from_db()
+        assert queued_run.status == Run.STOPPED
+
     def test_success_publishes_complete_replacement(self, queued_run, fake_popen):
         destination = queued_run.studio.output_dir / queued_run.slug
         destination.mkdir(parents=True)
@@ -1484,6 +1737,10 @@ class TestRecoveryIntegration:
         assert queued_run.status == Run.RUNNING
         assert ex.running_count == 1
         assert proc.output_published
+        assert queued_run.diagnostics["portal_publication"] == "committing"
+        ex._persist_diagnostics(proc)
+        queued_run.refresh_from_db()
+        assert queued_run.diagnostics["portal_publication"] == "committing"
         def must_not_publish(*args):
             raise AssertionError("published twice")
         monkeypatch.setattr(executor_mod, "_promote_output", must_not_publish)
@@ -1502,7 +1759,8 @@ class TestRecoveryIntegration:
         child.finish(0)
         calls = []
         monkeypatch.setattr(storage, "is_remote", lambda: True)
-        def unknown_write(*args):
+        def unknown_write(*args, before_activate):
+            before_activate()
             calls.append(1)
             raise TimeoutError("unknown write outcome")
         monkeypatch.setattr(storage, "publish_build", unknown_write)
@@ -1814,9 +2072,10 @@ def test_real_timeout_terminates_group_and_confirms_exit(queued_run, tmp_path):
         process=child, started_at=timezone.now() - timedelta(seconds=2),
         stdout_path=str(stdout), stderr_path=str(stderr), run_dir="",
         output_dir=str(tmp_path / "output"), timeout_seconds=1, process_group_id=child.pid,
+        report_id=queued_run.report_id, run_created_at=queued_run.created_at,
     )
     ex._procs[queued_run.pk] = proc
-    Run.objects.filter(pk=queued_run.pk).update(status=Run.RUNNING, started_at=proc.started_at)
+    Run.objects.filter(pk=queued_run.pk).update(status=Run.RUNNING, started_at=proc.started_at, worker_id=ex.worker_id)
     try:
         deadline = time.monotonic() + 5
         while not marker.exists() and time.monotonic() < deadline:

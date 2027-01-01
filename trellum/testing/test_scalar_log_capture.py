@@ -164,3 +164,33 @@ def test_secret_registry_rejects_unrecognized_names(monkeypatch, name):
     monkeypatch.setenv('TRELLUM_SCALAR_SECRET_NAMES', json.dumps([name]))
     with pytest.raises(ValueError, match='environment names'):
         environment_secrets()
+
+
+def test_connection_credentials_are_registered_only_for_logs(monkeypatch):
+    from trellum.log_capture import host_registered_secrets
+    from trellum.redaction import connection_log_secrets, environment_secrets
+
+    monkeypatch.setenv('TRELLUM_CONNECTION_SECRET_NAMES', json.dumps([
+        'TRELLUM_DS_1_PASS', 'TRELLUM_DS_2_ACCESS_TOKEN', 'TRELLUM_DS_3_PASS',
+    ]))
+    monkeypatch.setenv('TRELLUM_DS_1_PASS', 'synthetic-connection-password')
+    monkeypatch.setenv('TRELLUM_DS_2_ACCESS_TOKEN', 'synthetic-api-token')
+    monkeypatch.setenv('TRELLUM_DS_3_PASS', 'fre')
+    assert host_registered_secrets()
+    assert environment_secrets() == []
+    scrubber = SecretFilter(connection_log_secrets())
+    data = b'refresh succeeded: synthetic-connection-password and synthetic-api-token'
+    assert scrubber.feed(data, final=True) == b'refresh succeeded: [REDACTED] and [REDACTED]'
+
+
+@pytest.mark.heavy
+def test_connection_log_capture_keeps_exit_status():
+    env = {**os.environ,
+           'TRELLUM_DS_1_PASS': 'synthetic-log-password',
+           'TRELLUM_CONNECTION_SECRET_NAMES': json.dumps(['TRELLUM_DS_1_PASS'])}
+    code = "import os,sys; print(os.environ['TRELLUM_DS_1_PASS'], file=sys.stderr); sys.exit(7)"
+    program = ("from trellum.log_capture import run_filtered; import sys; "
+               "sys.exit(run_filtered([sys.executable, '-c', sys.argv[1]]))")
+    result = subprocess.run([sys.executable, '-c', program, code], env=env, capture_output=True, timeout=10)
+    assert result.returncode == 7
+    assert result.stderr == b'[REDACTED]\n'

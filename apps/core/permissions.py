@@ -38,14 +38,17 @@ class EffectiveRoles:
     studio_report_ids: dict[int, set[int]] = field(default_factory=dict)
     private_report_ids: dict[int, set[int]] = field(default_factory=dict)
     studio_audience_studios: set[int] = field(default_factory=set)
+    org_id: int | None = None
 
     @property
     def is_member(self) -> bool:
         return self.org_role is not None
 
     def role_for(self, studio) -> str | None:
-        """Effective role on one studio (studio must belong to the org)."""
+        """Effective role on a studio in the resolved organization."""
         if not self.is_member:
+            return None
+        if self.org_id is not None and getattr(studio, "org_id", None) != self.org_id:
             return None
         if self.is_org_admin:
             return roles.ADMIN
@@ -101,7 +104,7 @@ def _bulk_effective_roles(users, org) -> dict[int, EffectiveRoles]:
     for uid, role in OrgMembership.objects.filter(org=org, user_id__in=ids).values_list(
         "user_id", "role"
     ):
-        result[uid] = EffectiveRoles(org_role=role, is_org_admin=role == roles.ORG_ADMIN)
+        result[uid] = EffectiveRoles(org_role=role, is_org_admin=role == roles.ORG_ADMIN, org_id=org.pk)
     if not result:
         return result
 
@@ -183,10 +186,10 @@ def bulk_effective_roles(users, org) -> dict[int, EffectiveRoles]:
     result = {user.pk: EffectiveRoles() for user in users}
     if not org.is_active:
         return result
-    authenticated = [user for user in users if user.is_authenticated]
+    authenticated = [user for user in users if user.is_authenticated and user.is_active]
     for user in authenticated:
         if user.is_superuser:
-            result[user.pk] = EffectiveRoles(org_role=roles.ORG_ADMIN, is_org_admin=True)
+            result[user.pk] = EffectiveRoles(org_role=roles.ORG_ADMIN, is_org_admin=True, org_id=org.pk)
     result.update(_bulk_effective_roles(
         [user for user in authenticated if not user.is_superuser], org
     ))

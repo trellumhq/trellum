@@ -27,6 +27,7 @@ import shlex
 import socket
 import time
 from pathlib import Path, PurePosixPath
+from uuid import UUID
 
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
@@ -39,11 +40,30 @@ logger = logging.getLogger("trellum.sandbox")
 SANDBOX_LABEL = "trellum.sandbox"
 RUN_ID_LABEL = "trellum.run-id"
 
-#: What the previous release wrote. Only the orphan sweep reads these: a
-#: container that outlived the upgrade still wears the old label, and nothing
-#: else will ever come looking for it.
+#: A container that outlived the upgrade can still wear the old labels.
 LEGACY_SANDBOX_LABEL = "bi.sandbox"
 LEGACY_RUN_ID_LABEL = "bi.run-id"
+
+
+def _sandbox_run_id(labels: dict) -> str | None:
+    """Read a complete label pair, with agreement if both versions are present."""
+    run_id = None
+    for sandbox_label, run_label in (
+        (SANDBOX_LABEL, RUN_ID_LABEL), (LEGACY_SANDBOX_LABEL, LEGACY_RUN_ID_LABEL),
+    ):
+        if sandbox_label not in labels and run_label not in labels:
+            continue
+        value = labels.get(run_label)
+        if labels.get(sandbox_label) != "1" or not isinstance(value, str):
+            return None
+        try:
+            if str(UUID(value)) != value or (run_id is not None and run_id != value):
+                return None
+        except ValueError:
+            return None
+        run_id = value
+    return run_id
+
 
 #: Minimum Docker Engine API for `volume-subpath` mounts (Engine 26 / 1.45).
 _MIN_VOLUME_API = (1, 45)
@@ -312,7 +332,7 @@ class DockerSandbox:
             "`docker compose build sandbox-image` (or set TRELLUM_SANDBOX_IMAGE)."
         )
 
-    def data_volume(self) -> tuple[str, str]:
+    def data_volume(self, *, client=None) -> tuple[str, str]:
         """Resolve what backs ``/data`` so a run's directories can be mounted
         into the sibling container by subpath. Returns ``("volume", name)`` or
         ``("bind", host_path)``."""
@@ -320,13 +340,15 @@ class DockerSandbox:
         if override:
             return ("volume", override)
         try:
-            me = self.client.containers.get(socket.gethostname())
-            for m in me.attrs.get("Mounts", []):
-                if m.get("Destination") == "/data":
-                    if m.get("Type") == "volume":
-                        return ("volume", m["Name"])
-                    if m.get("Type") == "bind":
-                        return ("bind", m["Source"])
+            client = self.client if client is None else client
+            me = client.containers.get(socket.gethostname())
+            mounts = [mount for mount in me.attrs.get("Mounts", []) if mount.get("Destination") == "/data"]
+            if len(mounts) == 1:
+                mount = mounts[0]
+                if mount.get("Type") == "volume":
+                    return ("volume", mount["Name"])
+                if mount.get("Type") == "bind":
+                    return ("bind", mount["Source"])
         except Exception as exc:  # noqa: BLE001 - fail closed with context
             raise SandboxError(
                 "[SANDBOX] could not inspect the worker's /data mount "
@@ -527,14 +549,11 @@ class DockerSandbox:
                 client = docker.from_env(timeout=2)
             # Docker get() already inspects the exact container.
             container = client.containers.get(run.container_id or f"trellum-run-{run.pk}")
-            labels = container.labels
-            matches = any(
-                labels.get(sandbox_label) == "1" and labels.get(run_label) == str(run.pk)
-                for sandbox_label, run_label in (
-                    (SANDBOX_LABEL, RUN_ID_LABEL), (LEGACY_SANDBOX_LABEL, LEGACY_RUN_ID_LABEL)
-                )
-            )
-            if not matches or (run.container_id and container.id != run.container_id):
+            if (_sandbox_run_id(container.labels) != str(run.pk)
+                    or (run.container_id and container.id != run.container_id)):
+                return False
+            kind, source = self.data_volume(client=client)
+            if not self._owns_run_mount(container.attrs, str(run.pk), kind, source):
                 return False
             if container.attrs.get("State", {}).get("Running") is not False:
                 try:
@@ -555,10 +574,35 @@ class DockerSandbox:
                 except Exception:  # noqa: BLE001 - cleanup must not lose stop evidence
                     pass
 
+    @staticmethod
+    def _owns_run_mount(attrs: dict, run_id: str, kind: str, source: str) -> bool:
+        # The writable log directory is mounted per attempt in both the
+        # legacy and current sandbox layouts.
+        relative = PurePosixPath("tmp", "runs", run_id)
+        target = str(Path(settings.DATA_DIR) / relative)
+        mounts = [m for m in attrs.get("Mounts") or [] if m.get("Destination") == target]
+        if len(mounts) != 1 or mounts[0].get("Type") != kind or mounts[0].get("RW") is not True:
+            return False
+        mount = mounts[0]
+        if kind == "bind":
+            root = PurePosixPath(source)
+            return root.is_absolute() and ".." not in root.parts and mount.get("Source") == str(root / relative)
+        if not source or mount.get("Name") != source:
+            return False
+        # Docker's resolved volume mount omits the subpath. The inspected
+        # request in HostConfig identifies the exact directory it mounted.
+        configured = [
+            m for m in (attrs.get("HostConfig") or {}).get("Mounts") or []
+            if m.get("Target") == target
+        ]
+        if len(configured) != 1:
+            return False
+        config = configured[0]
+        return (config.get("Type") == "volume" and config.get("Source") == source
+                and (config.get("VolumeOptions") or {}).get("Subpath") == str(relative))
+
     def sweep_orphans(self) -> int:
-        """Remove sandbox containers with no live Run. Several runners share
-        one daemon, so an unconditional sweep would kill another runner's
-        in-flight builds — only containers whose run is no longer ACTIVE go."""
+        """Remove inactive sandboxes whose per-run mount belongs to this deployment."""
         from apps.runner.models import Run
 
         removed = 0
@@ -579,29 +623,37 @@ class DockerSandbox:
                 if c.id not in seen:
                     seen.add(c.id)
                     containers.append(c)
-        # Check liveness after listing: a build may have started during the list.
-        active = {
-            str(pk)
-            for pk in Run.objects.filter(status__in=Run.ACTIVE_STATUSES).values_list(
-                "pk", flat=True
-            )
-        }
+        if not containers:
+            return 0
+        kind, source = self.data_volume()
+        candidates = []
         for c in containers:
-            run_id = c.labels.get(RUN_ID_LABEL) or c.labels.get(LEGACY_RUN_ID_LABEL)
-            if run_id in active:
+            run_id = _sandbox_run_id(c.labels)
+            if run_id is not None and self._owns_run_mount(c.attrs, run_id, kind, source):
+                candidates.append((c, run_id))
+        # Check liveness after listing: a build may have started during the list.
+        runs = {
+            str(pk): (status, container_id)
+            for pk, status, container_id in Run.objects.filter(
+                pk__in=[run_id for _, run_id in candidates],
+            ).values_list("pk", "status", "container_id")
+        }
+        for c, run_id in candidates:
+            status, container_id = runs.get(run_id, (None, ""))
+            if status in Run.ACTIVE_STATUSES or (container_id and c.id != container_id):
                 continue
             try:
                 c.remove(force=True)
                 removed += 1
                 logger.warning(
                     "Removed orphan sandbox: its run is no longer active",
-                    extra={"run_id": run_id or "", "container_id": c.id,
+                    extra={"run_id": run_id, "container_id": c.id,
                            "reason": "orphan_cleanup"},
                 )
             except Exception:  # noqa: BLE001
                 logger.exception(
                     "Could not remove orphan sandbox",
-                    extra={"run_id": run_id or "", "container_id": c.id,
+                    extra={"run_id": run_id, "container_id": c.id,
                            "reason": "orphan_cleanup"},
                 )
         return removed

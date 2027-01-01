@@ -137,7 +137,7 @@ def next_run_ids(pools=None, limit: int = 8) -> list:
 
 
 def request_stop(report) -> bool:
-    """Stop a queued run outright; flag a running one for the worker."""
+    """Stop a queued run outright or request stop before publication commits."""
     logger.info(
         "Stop requested for report",
         extra={"report_slug": report.slug, "studio": str(report.studio),
@@ -148,13 +148,14 @@ def request_stop(report) -> bool:
         from apps.runner.recovery import cancel_pending
 
         report = Report.objects.select_for_update().get(pk=report.pk)
+        running = Run.objects.filter(report=report, status__in=(Run.STARTING, Run.RUNNING))
+        if running.filter(diagnostics__contains={"portal_publication": "committing"}).exists():
+            return False
         cancelled = cancel_pending(report)
         stopped_queued = Run.objects.filter(report=report, status=Run.QUEUED).update(
             status=Run.STOPPED, stop_requested=True
         )
-        flagged_running = Run.objects.filter(
-            report=report, status__in=(Run.STARTING, Run.RUNNING)
-        ).update(stop_requested=True)
+        flagged_running = running.update(stop_requested=True)
     return bool(cancelled or stopped_queued or flagged_running)
 
 

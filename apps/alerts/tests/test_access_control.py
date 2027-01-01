@@ -60,3 +60,42 @@ def test_admin_rejects_cross_org_recipient_users_and_groups(
     assert not form.is_valid()
     assert "recipients" in form.errors
     assert "recipient_groups" in form.errors
+
+
+@pytest.mark.parametrize("bounded", [False, True])
+def test_alert_editor_preserves_inactive_recipient_selection(
+    rule, make_user, grant_studio, other_org, login, monkeypatch, bounded,
+):
+    from apps.alerts.forms import AlertRuleForm
+    from apps.reports.notify import resolve_recipients
+
+    active = make_user("a-active@example.test", org=rule.org)
+    inactive = make_user("z-inactive@example.test", org=rule.org)
+    foreign = make_user("foreign@example.test", org=other_org)
+    for user in (active, inactive):
+        grant_studio(user, rule.studio, "viewer")
+    inactive.is_active = False
+    inactive.save(update_fields=["is_active"])
+    rule.recipients.set([inactive, active])
+    if bounded:
+        monkeypatch.setattr("apps.reports.recipient_choices.CHOICE_LIMIT", 1)
+
+    editor = AlertRuleForm(studio=rule.studio, instance=rule)
+    rendered = {str(value) for value, _ in editor.fields["recipients"].widget.choices}
+    assert str(inactive.pk) in rendered
+    assert bool(editor.recipient_source) == bounded
+    assert set(editor.fields["recipients"].queryset.values_list("pk", flat=True)) >= {active.pk, inactive.pk}
+
+    client = login(rule.created_by)
+    url = f"/s/{rule.org.slug}/{rule.studio.slug}/alerts/recipient-choices"
+    result = client.get(url, {"q": "no search match", "selected_people": f"{inactive.pk},{foreign.pk}"}).json()
+    assert [row["id"] for row in result["selected"]["members"]] == [inactive.pk]
+    assert result["pagination"]["members"]["audience_total"] == (result["pagination"]["members"]["choice_total"] - 1)
+
+    data = model_to_dict(rule)
+    data.update(report=rule.report_id, recipients=[active.pk, inactive.pk], recipient_groups=[])
+    form = AlertRuleForm(data, studio=rule.studio, instance=rule)
+    assert form.is_valid(), form.errors
+    saved = form.save()
+    assert set(saved.recipients.all()) == {active, inactive}
+    assert inactive not in resolve_recipients(saved)

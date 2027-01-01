@@ -236,3 +236,42 @@ def test_search_is_a_fixed_number_of_queries_whatever_the_org_size(
         page = recipient_page(studio, query='many', page=2)
     assert len(small) == len(large) <= 16
     assert page['pagination']['members']['total'] == 120 and len(page['members']) == 25
+
+
+@pytest.mark.parametrize('state', ['shared', 'hidden', 'expired', 'other-org'])
+def test_inactive_editor_selection_respects_report_scope(
+    state, studio, org, other_studio, make_user, grant_studio,
+):
+    from django.utils import timezone
+
+    from apps.core.report_access import can_view_report
+    from apps.reports.models import Report
+
+    viewer = make_user('inactive-viewer@example.test', org=org)
+    admin = make_user('inactive-admin@example.test', org=org, org_role='admin')
+    grant_studio(viewer, studio, 'viewer')
+    for user in (viewer, admin):
+        user.is_active = False
+        user.save(update_fields=['is_active'])
+
+    report = Report.objects.create(
+        studio=other_studio if state == 'other-org' else studio,
+        slug='scoped-recipients',
+        archived_in_scan=state == 'hidden',
+        expires_at=timezone.now() if state == 'expired' else None,
+    )
+    expected = {
+        'shared': {viewer.pk, admin.pk},
+        'hidden': {admin.pk},
+        'expired': {admin.pk},
+        'other-org': set(),
+    }[state]
+    selected = [str(viewer.pk), str(admin.pk)]
+    snapshot = recipient_snapshot(studio, report, include_inactive=True)
+    page = recipient_page(studio, report, include_inactive=True, selected_people=selected)
+    assert {row['id'] for row in snapshot['members']} == expected
+    assert {row['id'] for row in page['selected']['members']} == expected
+    assert snapshot['active_people_count'] == 0
+    assert page['pagination']['members']['audience_total'] == 0
+    assert not can_view_report(viewer, report)
+    assert not can_view_report(admin, report)

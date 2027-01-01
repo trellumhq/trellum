@@ -116,6 +116,7 @@ def _write_meta(
     *, validation=None, timings: dict | None = None,
     details: dict | None = None,
     metrics_used: list[dict] | list[str] | None = None,
+    html_filename: str | None = None,
 ) -> None:
     # Card metadata for whatever lists these reports -- icon, colour, sort
     # order. The framework reads none of it; it only carries it through.
@@ -149,6 +150,8 @@ def _write_meta(
         # see trellum.meta.normalize_metrics_used and docs/COMPATIBILITY.md.
         "metrics_used": normalize_metrics_used(metrics_used),
     }
+    if html_filename is not None:
+        meta["html_filename"] = html_filename
     if timings:
         meta["generation_timings"] = timings
     if validation is not None:

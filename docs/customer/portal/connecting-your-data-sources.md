@@ -52,6 +52,51 @@ untracked project `.env`. When you publish the repository, the portal mirrors
 its declarations and uses its own encrypted credentials. You can also create a
 portal-only source and reference it by name in a portal build.
 
+## Which sources a report or Chat can use
+
+A studio source takes precedence over an organization source with the same
+name. Use a studio source when a connection belongs to one studio. An
+organization source is shared with the organization's studios. Removing a
+studio binding can make the shared connection effective again.
+
+Manual and scheduled report builds use the studio's effective sources.
+For new reports, list each source under `data_sources`. This declares which
+sources a report uses and lets the portal show missing connections.
+Existing report readers can still use some database, file, and API sources
+implicitly. A report's declaration is therefore not a general isolation
+boundary for Python code. Give each integration only the upstream read
+permissions it needs and allow trusted authors to publish report code.
+
+Repository declarations supply connection settings for report builds.
+When changing the connector type or destination of an existing source, review
+the effective connection and its saved credentials before publishing.
+Use a new source name and credential when the new destination needs a
+different account. For standalone work, local declarations, environment
+credentials and file permissions determine access.
+
+Chat requires a current studio source grant, plus an organization source
+policy for shared connections. A repository declaration used by Chat must
+match the saved connection's type. A source access change can prevent a
+queued or running Chat read from delivering its result, including after the
+result was cached. A report build runs on behalf of the studio and uses its
+current source configuration when it starts. A running build may already
+have opened a connection or read data. Use the provider's controls when you
+need to cut off an active connection, and review previously published outputs
+separately.
+
+For supported database drivers, choose the TLS mode that matches the
+connection. An explicit `tls_mode` takes precedence over the older
+`tlsmode` and `sslmode` declaration keys. A private endpoint must be
+reachable from the process that uses it. For example, a database on a VPN may
+be reachable from the report runner but unavailable to the web process or a
+different worker. Chat SQL reads require a direct connection.
+
+The portal launcher filters registered connection secrets and common escaped
+forms from build stdout and stderr. It excludes usernames and connection
+secrets shorter than four characters. Keep credentials out of report text,
+exported data, custom logs and Git. A custom generator controls what goes into
+its report output.
+
 ## Connect Firebase Analytics
 
 A studio or organization administrator can open **Settings → Data sources →

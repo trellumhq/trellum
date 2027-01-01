@@ -1340,7 +1340,8 @@ def test_operations_rerun_replaces_terminal_only_with_current_run(mobile_browser
         page.evaluate("window.__holdOldStatus = true; _opsScheduleStatusPoll(0)")
         page.wait_for_function("typeof window.__releaseOldStatus === 'function'")
         page.evaluate("window.__holdRun = true")
-        page.evaluate("opsRun('revenue-overview', 'normal')")
+        row.locator("[data-ops-run-menu]").click()
+        row.locator('[data-ops-run-mode="normal"]').click()
         assert "Starting" in terminal.locator(".ops-terminal-title").inner_text()
         assert "error" not in (terminal.get_attribute("class") or "")
         page.evaluate("window.__releaseOldStatus()")
@@ -1357,6 +1358,7 @@ def test_operations_rerun_replaces_terminal_only_with_current_run(mobile_browser
         assert "error" not in (terminal.get_attribute("class") or "")
         assert "Starting" in row.locator('[data-label="Status"]').inner_text()
         assert row.locator(".ops-run-dropdown").count() == 0
+        assert row.locator("[data-ops-stop]").count() == 0
         page.wait_for_function("!_opsStatusInFlight")
         page.evaluate("window.__holdOldStatus = true; delete window.__releaseOldStatus; _opsScheduleStatusPoll(0)")
         page.wait_for_function("typeof window.__releaseOldStatus === 'function'")
@@ -1369,11 +1371,19 @@ def test_operations_rerun_replaces_terminal_only_with_current_run(mobile_browser
         assert "previous failure" not in terminal.inner_text()
         assert row.locator(".ops-status.error").count() == 0
 
+        more = row.locator(".ops-secondary > summary")
+        more.focus()
         page.evaluate("_opsApplyStatus({running:{},queue:[{slug:'revenue-overview'}]},_opsStatusRevision,_opsStatusCycle)")
+        stop = row.locator("[data-ops-stop]")
+        assert stop.is_visible()
+        assert stop.is_enabled()
+        assert more.evaluate("el => el === document.activeElement")
+        stop.focus()
         assert "Queued" in terminal.locator(".ops-terminal-title").inner_text()
         assert "error" not in (terminal.get_attribute("class") or "")
         ops_status = {"running": {REPORT["slug"]: {"elapsed_seconds": 12}}, "queue": []}
         page.evaluate("_opsApplyStatus({running:{'revenue-overview':{elapsed_seconds:12}},queue:[]},_opsStatusRevision,_opsStatusCycle)")
+        assert stop.evaluate("el => el === document.activeElement")
         page.evaluate("Date.now = window.__advanceRunClock; _opsFetchLive('revenue-overview')")
         page.wait_for_timeout(50)
         assert "Running" in terminal.locator(".ops-terminal-title").inner_text()
@@ -1395,6 +1405,7 @@ def test_operations_rerun_replaces_terminal_only_with_current_run(mobile_browser
         assert "error" not in (terminal.get_attribute("class") or "")
         ops_status = {"running": {REPORT["slug"]: {"elapsed_seconds": 2}}, "queue": []}
         page.evaluate("_opsApplyStatus({running:{'revenue-overview':{elapsed_seconds:2}},queue:[]},_opsStatusRevision,_opsStatusCycle)")
+        assert stop.is_enabled()
         ops_reports[0] = {**REPORT, "last_status": "error", "last_error": "new failure"}
         latest_log = _ops_log("error", stderr="new failure")
         ops_status = {"running": {}, "queue": []}
@@ -1410,5 +1421,134 @@ def test_operations_rerun_replaces_terminal_only_with_current_run(mobile_browser
         page.evaluate("opsRun('revenue-overview', 'normal')")
         page.wait_for_function("document.querySelector('#opsTerm_revenue-overview .ops-terminal-title')?.textContent.includes('Run request unconfirmed')")
         assert "error" not in (terminal.get_attribute("class") or "")
+        row.locator("[data-ops-run-menu]").wait_for()
+        assert row.locator("[data-ops-stop]").count() == 0
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize("initial,ack", [
+    ("running", {"stopped": True}),
+    ("queued", {"stopped": True}),
+    ("running", {"stopped": False}),
+    ("running", {}),
+])
+def test_operations_stop_settles_expanded_run_without_reload(mobile_browser, initial, ack):
+    context = mobile_browser.new_context()
+    page = context.new_page()
+    slug = REPORT["slug"]
+    reports = [{**REPORT, "last_status": "success"}]
+    status = {
+        "running": {slug: {"elapsed_seconds": 1}} if initial == "running" else {},
+        "queue": [{"slug": slug}] if initial == "queued" else [],
+    }
+
+    def extra(route, path, query, reply):
+        if not path.endswith("/stop"):
+            return False
+        if ack.get("stopped"):
+            status.update(running={}, queue=[])
+            reports[0] = {**REPORT, "last_status": "stopped", "build_status": "stopped"}
+        reply(ack)
+        return True
+
+    page.route("**/*", _ops_respond(
+        lambda: reports, lambda: status, extra=extra,
+        log=lambda: _ops_log(reports[0]["last_status"], stdout="confirmed log"),
+    ))
+    try:
+        page.goto("http://portal.test/s/acme/analytics/operations")
+        row = page.locator(f'[data-ops-row="{slug}"]')
+        stop = row.locator("[data-ops-stop]")
+        stop.wait_for()
+        page.evaluate("opsToggleExpand", slug)
+        terminal = page.locator(f"#opsTerm_{slug}")
+        terminal.wait_for()
+        stop.focus()
+        page.evaluate("""() => {
+            const original = window.fetch.bind(window);
+            window.fetch = (input, init) => {
+                const url = typeof input === 'string' ? input : input.url;
+                if (!url.endsWith('/stop')) return original(input, init);
+                return new Promise(resolve => {
+                    window.__sendStop = () => resolve(original(input, init));
+                });
+            };
+        }""")
+        stop.press("Enter")
+        assert row.locator(".ops-status-text").inner_text() == "Stopping..."
+        page.wait_for_function("typeof window.__sendStop === 'function'")
+        page.evaluate("""initial => _opsApplyStatus(initial, _opsStatusRevision, _opsStatusCycle)""", status)
+        assert row.locator(".ops-status-text").inner_text() == "Stopping..."
+        page.evaluate("window.__sendStop()")
+        if not ack.get("stopped"):
+            page.get_by_text("Stop request could not be confirmed:", exact=False).wait_for()
+            assert stop.evaluate("el => el === document.activeElement")
+            assert row.locator(".ops-status.running").count() == 1
+            status.update(running={}, queue=[])
+            reports[0] = {**REPORT, "last_status": "stopped", "build_status": "stopped"}
+        row.locator(".ops-status-text").get_by_text("Stopped", exact=True).wait_for(timeout=4000)
+        page.locator(f"#opsHealth_{slug} .ops-health-text").get_by_text("Last run was stopped", exact=True).wait_for()
+        assert "Last run" in terminal.locator(".ops-terminal-title").inner_text()
+        assert terminal.locator(".ops-terminal-body").evaluate("el => !el.classList.contains('live')")
+        assert not page.evaluate("(slug) => !!_opsLivePollers[slug]", slug)
+        assert row.locator("[data-ops-run-menu]").evaluate("el => el === document.activeElement")
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize("action", ["stop", "run"])
+@pytest.mark.parametrize("width", [1440, pytest.param(390, marks=pytest.mark.heavy)])
+def test_operations_releases_unanswered_actions(mobile_browser, action, width):
+    context = mobile_browser.new_context(viewport={"width": width, "height": 844})
+    page = context.new_page()
+    slug = REPORT["slug"]
+    running = {slug: {"elapsed_seconds": 1}}
+    status = {"running": running if action == "stop" else {}, "queue": []}
+    reports = [{**REPORT, "last_status": "success"}]
+    calls = []
+
+    def extra(route, path, query, reply):
+        if route.request.method != "POST" or not path.endswith(("/stop", "/run")):
+            return False
+        return True  # Simulate a request sent to the server whose response never arrives.
+
+    page.on("request", lambda request: calls.append(request.url.rsplit("/", 1)[-1])
+            if request.method == "POST" and request.url.endswith(("/stop", "/run")) else None)
+    page.route("**/*", _ops_respond(lambda: reports, lambda: status, extra=extra))
+    try:
+        page.goto("http://portal.test/s/acme/analytics/operations")
+        row = page.locator(f'[data-ops-row="{slug}"]')
+        stop = row.locator("[data-ops-stop]")
+        def update(active, outcome):
+            status.update(running=running if active else {}, queue=[])
+            reports[0] = {**REPORT, "last_status": outcome, "build_status": outcome}
+            page.evaluate("status => _opsApplyStatus(status, _opsStatusRevision, _opsStatusCycle)", status)
+
+        if action == "stop":
+            stop.wait_for()
+            with page.expect_request(lambda request: request.method == "POST" and request.url.endswith("/stop")):
+                stop.click()
+            stop.click()
+            assert calls == ["stop"]
+            update(False, "stopped")
+            update(True, "running")
+            with page.expect_request(lambda request: request.method == "POST" and request.url.endswith("/stop")):
+                stop.click()
+            assert calls == ["stop", "stop"]
+            return
+
+        page.evaluate("""() => {
+            const schedule = window.setTimeout.bind(window);
+            window.setTimeout = (fn, delay, ...args) => schedule(fn, delay === 8000 ? 150 : delay, ...args);
+        }""")
+        row.locator("[data-ops-run-menu]").click()
+        with page.expect_request(lambda request: request.method == "POST" and request.url.endswith("/run")):
+            row.locator('[data-ops-run-mode="normal"]').click()
+        status.update(running=running, queue=[])
+        reports[0] = {**REPORT, "build_status": "running"}
+        page.get_by_text("Run request could not be confirmed:", exact=False).wait_for(timeout=3000)
+        stop.wait_for(timeout=4000)
+        assert calls == ["run"]
     finally:
         context.close()

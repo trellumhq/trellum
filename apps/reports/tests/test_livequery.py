@@ -485,6 +485,28 @@ class TestCaps:
 # ── Result cache ────────────────────────────────────────────────────────────
 
 class TestResultCache:
+    def test_cached_result_requires_current_report_access(
+        self, login, viewer, url, write_manifest, sqlite_source, studio, org_admin, monkeypatch,
+    ):
+        from apps.studios.models import StudioMembership
+
+        write_manifest(BASIC)
+        payload = {"query_id": "top", "params": {"min_id": 2}}
+        client = login(viewer)
+        first = _post(client, url, payload)
+        assert first.status_code == 200
+
+        def unexpected_execution(*args):
+            pytest.fail("The authorized repeat should use the existing result")
+
+        monkeypatch.setattr(livequery, "_execute_sql", unexpected_execution)
+        StudioMembership.objects.filter(user=viewer, studio=studio).delete()
+        assert _post(client, url, payload).status_code == 404
+
+        permitted = _post(login(org_admin), url, payload)
+        assert permitted.status_code == 200
+        assert permitted.json()["rows"] == first.json()["rows"]
+
     def test_second_identical_call_skips_execution(
         self, login, viewer, url, write_manifest, sqlite_source, monkeypatch
     ):
