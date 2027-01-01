@@ -40,10 +40,13 @@ and BigQuery, spreadsheets and files, Firebase Analytics, or one of eight
 Beta providers such as Google Play, Stripe, and Amazon S3. For other systems,
 use the **Custom connector** for HTTPS APIs or bring your own Python reader.
 
-<p>
-  <a href="website/static/media/connector-catalogue.png"><img src="website/static/media/connector-catalogue.png" alt="Add data source catalogue with cards for databases, cloud services and files" width="48%"></a>
-  <a href="website/static/media/tour/portal-datasources.png"><img src="website/static/media/tour/portal-datasources.png" alt="Saved studio sources with connection status and a Used by column" width="48%"></a>
-</p>
+[![Add data source catalogue with cards for databases, cloud services and files](website/static/media/connector-catalogue.png)](website/static/media/connector-catalogue.png)
+
+After setup, the **Used by** column shows how many reports reference each
+source. In this synthetic demo, 11 reports use `demo_db` and two use
+`ua_budget`.
+
+[![Saved studio sources with connection status and a Used by column](website/static/media/tour/portal-datasources.png)](website/static/media/tour/portal-datasources.png)
 
 For example, choose **Firebase Analytics**, enter the GA4 property and app
 stream IDs, and save a key for a service account with GA4 Viewer access. Name the source
