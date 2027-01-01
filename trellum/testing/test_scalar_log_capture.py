@@ -132,3 +132,35 @@ def test_capture_preserves_failure_code_and_filters_json_leaves(tmp_path):
     result = subprocess.run([sys.executable, '-c', program, code], env=env, capture_output=True, timeout=10)
     assert result.returncode == 7
     assert result.stderr == b'[REDACTED]'
+
+
+def test_registered_service_account_filters_credentials_without_masking_json_labels(monkeypatch):
+    from trellum.redaction import environment_secrets
+
+    key = 'synthetic-private-key\nsecond-line\n'
+    key_id = 'synthetic-private-key-id'
+    account = json.dumps({
+        'type': 'service_account',
+        'private_key': key,
+        'private_key_id': key_id,
+        'universe_domain': 'googleapis.com',
+    }, indent=2)
+    name = 'TRELLUM_DS_1_CREDENTIALS_JSON'
+    monkeypatch.setenv('TRELLUM_SCALAR_SECRET_NAMES', json.dumps([name]))
+    monkeypatch.setenv(name, f' {account}\n')
+    scrubber = SecretFilter(environment_secrets())
+    data = '|'.join((f' {account}\n', account, key, key.strip(), json.dumps(key)[1:-1],
+                     key_id, 'type', 'service_account', 'private_key', 'googleapis.com'))
+    output = scrubber.feed(data.encode(), final=True).decode()
+    assert output == '|'.join(['[REDACTED]'] * 6 + [
+        'type', 'service_account', 'private_key', 'googleapis.com',
+    ])
+
+
+@pytest.mark.parametrize('name', ['UNREGISTERED_CREDENTIALS_JSON', 'TRELLUM_DS_1_TOKEN'])
+def test_secret_registry_rejects_unrecognized_names(monkeypatch, name):
+    from trellum.redaction import environment_secrets
+
+    monkeypatch.setenv('TRELLUM_SCALAR_SECRET_NAMES', json.dumps([name]))
+    with pytest.raises(ValueError, match='environment names'):
+        environment_secrets()

@@ -14,9 +14,13 @@ import apps.datasources.materialize as materialize_module
 from apps.datasources.materialize import materialize
 from apps.datasources.materialize import stored_file
 from apps.datasources.models import (
+    BETA_CONFIG_FIELDS,
+    BETA_SECRET_FIELDS,
+    BETA_TYPES,
     CONFIG_KEYS,
     CREDENTIAL_KEYS,
     ENV_SUFFIXES,
+    FIREBASE_ID_FIELDS,
     INLINE_TYPES,
     SCALAR_TYPES,
     ORG_ALLOWED_TYPES,
@@ -622,6 +626,11 @@ class TestFrameworkLockstep:
             assert set(fields) <= CONFIG_KEYS | CREDENTIAL_KEYS, type_
             if type_ in SCALAR_TYPES:
                 assert set(fields) == {"value", "secret", "secret_reference"}
+            elif type_ == "firebase_analytics":
+                assert set(fields) == {*FIREBASE_ID_FIELDS, "credentials_json"}
+                assert set(FIREBASE_ID_FIELDS).isdisjoint(ENV_SUFFIXES)
+            elif type_ in BETA_TYPES:
+                assert set(fields) == set(BETA_CONFIG_FIELDS[type_]) | set(BETA_SECRET_FIELDS[type_])
             elif type_ not in INLINE_TYPES:
                 # Anything else the materializer would silently drop.
                 assert set(fields) <= set(ENV_SUFFIXES), type_

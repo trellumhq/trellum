@@ -1,0 +1,41 @@
+{% extends "datasources/settings.html" %}
+{% load static %}
+{% block title %}Custom connector — {% if org_page %}{{ org.name }}{% else %}{{ studio.name }}{% endif %}{% endblock %}
+{% block datasource_content %}
+<div class="ui-form-rail ds-custom">
+  <a class="ds-text-link ds-back-link" data-console-nav href="{{ catalogue_url }}"><span aria-hidden="true">←</span> All source types</a>
+  <header class="page-head">
+    <div class="ui-label page-kicker">{% if org_page %}Organization · {{ org.name }}{% else %}Studio · {{ studio.name }}{% endif %}</div>
+    <h1>Custom connector</h1>
+    <p class="muted page-sub">Connect a source beyond the built-in catalogue. Choose the option that fits how you access your data.</p>
+  </header>
+  <div class="ds-custom-options">
+    <section class="ds-custom-option ui-panel" aria-labelledby="ds-custom-http">
+      <header class="ds-custom-option-head">
+        <span class="ds-source-icon"><img src="{% static 'datasources/icons/http_api.svg' %}" width="22" height="22" alt=""></span>
+        <h2 id="ds-custom-http">Connect an HTTPS API</h2>
+      </header>
+      <p class="muted">For a publicly reachable HTTPS API that returns JSON. Set up its base URL and any required authentication.</p>
+      <a class="ui-btn primary" data-console-nav href="{{ http_api_url }}">Set up HTTP API</a>
+      <details>
+        <summary>How to use it in a report</summary>
+        <p>List the source under <code>data_sources</code> in <code>report.yaml</code>. For an API source named <code>orders</code>, read its orders endpoint with <code>ctx.read_source("orders", path="/orders")</code>.</p>
+      </details>
+    </section>
+    <section class="ds-custom-option ui-panel" aria-labelledby="ds-custom-python">
+      <header class="ds-custom-option-head">
+        <span class="ds-source-icon"><img src="{% static 'datasources/icons/custom.svg' %}" width="22" height="22" alt=""></span>
+        <h2 id="ds-custom-python">Use your own Python code</h2>
+      </header>
+      <p class="muted">Use your provider’s Python library or a database driver in your report project. You can store its credentials in Trellum.</p>
+      <a class="ui-btn ghost" data-console-nav href="{{ secret_url }}">Add a Secret value</a>
+      <details>
+        <summary>How to use it in a report</summary>
+        <p>List the secret’s name under <code>data_sources</code> in <code>report.yaml</code>. Read a secret named <code>my_token</code> at build time with <code>ctx.read_text("my_token")</code>.</p>
+        <p>To add a database driver, implement <code>ConnectionDriver</code> and register it in Python with <code>trellum.data.register_driver</code>.</p>
+      </details>
+    </section>
+  </div>
+</div>
+{% endblock %}
+{% block datasource_editor_assets %}{% endblock %}

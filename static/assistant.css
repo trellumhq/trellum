@@ -498,8 +498,11 @@ body.console-dashboard:has(> [aria-modal="true"].open) > :is(#assistantPill, #as
     align-items: center;
     gap: 6px;
     margin-bottom: 8px;
-    padding: 2px 8px;
-    border-radius: 999px;
+    padding: var(--label-padding, 2px 8px);
+    border-radius: var(--r-label, 4px);
+    line-height: var(--label-line-height, 1.4);
+    text-align: center;
+    text-wrap: balance;
     font-size: 11px;
     font-weight: 600;
     letter-spacing: 0.01em;
@@ -526,7 +529,8 @@ body.console-dashboard:has(> [aria-modal="true"].open) > :is(#assistantPill, #as
 .assistant-prov-open { display: inline-block; margin-top: 6px; }
 .assistant-badges { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
 .assistant-badge {
-    padding: 1px 7px; border-radius: 4px; font-size: 10px; font-weight: 600;
+    padding: var(--label-padding, 2px 8px); border-radius: var(--r-label, 4px); font-size: 10px;
+    text-align: center; text-wrap: balance; line-height: var(--label-line-height, 1.4); font-weight: 600;
 }
 .assistant-badge.warn {
     color: var(--warn, var(--accent-yellow, #b88b00));
@@ -634,8 +638,11 @@ body.console-dashboard:has(> [aria-modal="true"].open) > :is(#assistantPill, #as
 .assistant-source-access-chip {
     font-size: 11px;
     font-weight: 500;
-    padding: 2px 7px;
-    border-radius: 999px;
+    padding: var(--label-padding, 2px 8px);
+    border-radius: var(--r-label, 4px);
+    line-height: var(--label-line-height, 1.4);
+    text-align: center;
+    text-wrap: balance;
     border: 1px solid var(--assistant-border);
     color: var(--assistant-text-muted);
     background: var(--assistant-bg);
@@ -819,9 +826,10 @@ body.console-dashboard:has(> [aria-modal="true"].open) > :is(#assistantPill, #as
 .assistant-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 14px; }
 .assistant-chip {
     min-height: 28px; padding: 4px 10px;
-    border: 1px solid var(--assistant-border); border-radius: 10px;
+    border: 1px solid var(--assistant-border); border-radius: var(--r-label, 4px);
     background: var(--assistant-card); color: var(--assistant-text);
-    font: 500 12px/1.3 inherit; text-align: left; cursor: pointer;
+    font-size: 12px; font-weight: 500; line-height: var(--label-line-height, 1.4);
+    text-align: center; text-wrap: balance; cursor: pointer;
     transition: background var(--assistant-speed);
 }
 .assistant-chip:hover { background: var(--assistant-hover); }
@@ -1095,7 +1103,7 @@ body:not(.tl-report-console):not(.tl-report-focus) .fw-container > .fw-filter-ba
 .assistant-context-chips:empty { display: none; }
 #assistantPanel .assistant-input-row .assistant-context-chip {
     display: inline-flex; align-items: center; gap: 6px; height: 28px; max-width: 260px; min-width: 0;
-    padding: 0 6px 0 9px; border: 1px solid var(--assistant-border); border-radius: 999px;
+    padding: var(--label-padding, 2px 8px); border: 1px solid var(--assistant-border); border-radius: var(--r-label, 4px);
     background: color-mix(in srgb, var(--assistant-accent) 6%, var(--assistant-card));
     color: var(--assistant-text); font: inherit; font-size: 12px; font-weight: 500; line-height: 1;
     white-space: nowrap; flex-wrap: nowrap; overflow: hidden; cursor: pointer;
@@ -1151,7 +1159,7 @@ body:not(.tl-report-console):not(.tl-report-focus) .fw-container > .fw-filter-ba
     #assistantPanel #assistantAddContext, #assistantPanel .assistant-context-tab, #assistantPanel .assistant-context-choice, #assistantPanel #assistantContextSearch, #assistantPanel .assistant-composer-actions button { min-height: 44px; }
     #assistantPanel #assistantContextSearch { font-size: 16px; }
     #assistantPanel .assistant-context-close { width: 44px; height: 44px; }
-    #assistantPanel .assistant-input-row .assistant-context-chip { height: auto; min-height: 44px; padding: 6px 8px 6px 10px; max-width: 100%; }
+    #assistantPanel .assistant-input-row .assistant-context-chip { height: auto; min-height: 44px; padding: 6px 8px; max-width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) {
     .assistant-context-picker, #assistantAddContext .assistant-context-plus, .assistant-context-chip, .assistant-context-chip-x,
@@ -1237,7 +1245,7 @@ body:not(.tl-report-console):not(.tl-report-focus) .fw-container > .fw-filter-ba
 #assistantPanel .assistant-clarify-step {
     min-height: 26px;
     padding: 3px 10px;
-    border-radius: 999px;
+    border-radius: var(--r-label, 4px);
     border: 1px solid var(--assistant-border);
     background: var(--assistant-card);
     color: var(--assistant-text-muted);

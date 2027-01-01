@@ -216,7 +216,7 @@
     ],
     [
       'Browse the reports available to your team.',
-      'Connect a database and a file to a studio.',
+      'See a studio’s saved sources and the reports that use them.',
       'Explore revenue and retention in a report.',
       'Share metric definitions across reports.',
       'Connect a Git repository for publishing.',

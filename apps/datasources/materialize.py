@@ -26,12 +26,30 @@ from pathlib import Path
 import yaml
 
 from apps.datasources.models import (
+    BETA_CONFIG_FIELDS,
+    BETA_SECRET_FIELDS,
+    BETA_TYPES,
+    RESTRICTED_CREDENTIAL_TYPES,
     CREDENTIAL_KEYS,
     ENV_SUFFIXES,
+    FIREBASE_ID_FIELDS,
     INLINE_TYPES,
     SCALAR_TYPES,
 )
 from apps.datasources.status import SourceState, effective_fields, source_states
+
+
+def _beta_references(report):
+    """Identify the names and optional explicit types declared by this report."""
+    references = {}
+    if report is not None:
+        for entry in (report.config or {}).get("data_sources") or []:
+            if isinstance(entry, str):
+                references.setdefault(entry, set()).add(None)
+            elif isinstance(entry, dict) and isinstance(entry.get("name"), str):
+                kind = entry.get("type")
+                references.setdefault(entry["name"], set()).add(kind if kind is None or isinstance(kind, str) else "")
+    return references
 
 #: Incomplete sources are omitted, except explicitly cleared upload entries.
 _OMITTED = (SourceState.NEEDS_CREDENTIALS, SourceState.NEEDS_UPLOAD, SourceState.UNKNOWN)
@@ -56,18 +74,21 @@ def materialize(studio, *, report=None) -> dict[str, str]:
     non-secret config -- with credentials from its binding; one whose binding
     is incomplete is left out. A binding with no declaration is written as it
     always was. Includes the organization's shared sources; a studio source
-    with the same name wins (see sources_for_studio). Without a report, no scalar
-    values are injected."""
+    with the same name wins (see sources_for_studio). Scalar values and Firebase
+    credentials are injected only for the report requesting those sources."""
     sources: dict[str, dict] = {}
     env: dict[str, str] = {}
 
     from apps.datasources.status import referenced_names
 
     allowed = set(referenced_names(report.config)) if report is not None else set()
+    beta_references = _beta_references(report)
     secrets = []
     assistant_value = None
     for state in source_states(studio):
-        if state.state in _OMITTED and state.type not in SCALAR_TYPES:
+        if state.state in _OMITTED and (
+            state.type not in SCALAR_TYPES or (state.binding and state.binding.type in RESTRICTED_CREDENTIAL_TYPES)
+        ):
             # Keep an explicit cleared upload as a pathless entry. Inline
             # report declarations must not fall back to the removed path.
             binding = state.binding
@@ -130,6 +151,29 @@ def materialize(studio, *, report=None) -> dict[str, str]:
             if state.type == "file" and fields.get("mode"):
                 entry["mode"] = fields["mode"]
                 entry["runtime_binding"] = True
+        elif state.type in BETA_TYPES:
+            if ds is None or ds.type != state.type or state.missing:
+                continue
+            entry.update({key: fields[key] for key in BETA_CONFIG_FIELDS[state.type] if key in fields})
+            entry["runtime_binding"] = True
+            entry["credentials"] = {"local": ds.env_prefix}
+            types = beta_references.get(state.name, set())
+            if types and types <= {None, state.type}:
+                for key in BETA_SECRET_FIELDS[state.type]:
+                    if fields.get(key):
+                        env_name = f"{ds.env_prefix}_{key.upper()}"
+                        env[env_name] = fields[key]
+                        secrets.append(env_name)
+        elif state.type == "firebase_analytics":
+            if ds is None or state.missing:
+                continue
+            entry.update({key: str(fields[key]) for key in FIREBASE_ID_FIELDS})
+            entry["runtime_binding"] = True
+            entry["credentials"] = {"local": ds.env_prefix}
+            if state.name in allowed:
+                env_name = f"{ds.env_prefix}_CREDENTIALS_JSON"
+                env[env_name] = fields["credentials_json"]
+                secrets.append(env_name)
         else:
             if declaration is not None:
                 entry.update(

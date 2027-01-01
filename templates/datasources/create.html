@@ -1,12 +1,25 @@
 {% extends "datasources/settings.html" %}
+{% load static %}
 {% block title %}Add data source — {% if org_page %}{{ org.name }}{% else %}{{ studio.name }}{% endif %}{% endblock %}
 {% block datasource_content %}
 <div class="ui-form-rail">
+{% if connector_guidance %}<a class="ds-text-link ds-back-link" data-console-nav data-settings-leave href="{% if from_custom %}{{ custom_url }}{% else %}{{ catalogue_url }}{% endif %}"><span aria-hidden="true">←</span> {% if from_custom %}Custom connector{% else %}All source types{% endif %}</a>{% endif %}
 <header class="page-head">
   <div class="ui-label page-kicker">{% if org_page %}Organization · {{ org.name }}{% else %}Studio · {{ studio.name }}{% endif %}</div>
   <h1>Add data source</h1>
   <p class="muted page-sub">{% if org_page %}Studios that declare a source with this name can use these shared credentials and files.{% else %}Configure a connection, file, or other source for this studio.{% endif %}</p>
 </header>
+  {% if connector_guidance %}
+  <aside class="ui-panel ds-setup-guidance" data-ds-guide{% if not selected_connector %} hidden{% endif %}>
+    <div class="ds-setup-guide-head">
+      <span class="ds-source-icon"><img data-ds-guide-icon{% if selected_connector %} src="{% static selected_connector.icon %}"{% endif %} width="22" height="22" alt=""></span>
+      <strong data-ds-guide-name>{{ selected_connector.name }}</strong>
+      <span class="ui-badge info" data-ds-guide-beta{% if not selected_connector.beta %} hidden{% endif %}>Beta</span>
+    </div>
+    <p class="muted" data-ds-guide-text>{{ selected_connector.guidance }}</p>
+  </aside>
+  {{ connector_guidance|json_script:"ds-connector-guidance" }}
+  {% endif %}
   {% include "datasources/_form.html" %}
 </div>
 {% endblock %}

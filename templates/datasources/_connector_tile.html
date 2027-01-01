@@ -1,0 +1,10 @@
+{% load static %}
+<a class="ds-connector-tile" data-console-nav data-connector="{{ connector.kind }}" data-connector-keywords="{{ connector.keywords }}"
+   href="{{ create_url }}?{{ connector.query }}">
+  <span class="ds-source-icon"><img src="{% static connector.icon %}" width="22" height="22" alt=""></span>
+  <span class="ds-connector-copy">
+    <span class="ds-connector-heading"><strong>{{ connector.name }}</strong>{% if connector.beta %}&nbsp;<span class="ui-badge info">Beta</span>{% endif %}</span>
+    <span class="muted">{{ connector.summary }}</span>
+  </span>
+  <span class="ds-connector-arrow" aria-hidden="true">›</span>
+</a>

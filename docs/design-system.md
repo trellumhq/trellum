@@ -147,6 +147,14 @@ Use the shared `.ui-*` components from `static/ui.css`. Primary actions use
 use `.ui-btn.danger`. Filter pills use `.ui-pill` and status uses `.ui-badge`.
 Bare buttons are neutral. A form has at most one primary action.
 
+Badges, scope and role labels, selected chips and filter pills use compact
+rectangles with a 4px corner radius (`--r-label`). Keep text and any leading
+icon centered in the available space. Labels size to their content and balance
+wrapped lines in narrow spaces. Interactive chips and filters retain their
+selected styling, keyboard focus and 44px mobile targets. Hover highlights the
+whole clickable box with a background or border change while keeping the text
+and dimensions steady. Ordinary text links underline on hover.
+
 Use the shared 4/8/12/16/24/32px spacing scale. Leave 4px from a label to
 its control, 8px between actions even when they wrap, 16px between groups of
 fields or stat cards, and 24px between sections. Let stat captions wrap and

@@ -11,21 +11,21 @@ reports; they are not a recording of a coding agent performing the work. The
 portal's optional Buddy assistant is separate from the coding agent used to
 author reports.
 
-Screenshots were refreshed from the v0.10.1 release using the isolated demo
-setup. Console pages use their supported neutral Dark mode; report documents
-use the demo project’s Trellum Dark theme. Every image is 1280 × 720, displayed in the same 16:9 frame on desktop and
-mobile. Sparse pages and reports use narrower capture viewports so their
-content is larger without changing the frame size.
+Screenshots use an isolated demo with synthetic data. Console pages use
+neutral Dark mode, and report documents use the demo project’s Trellum Dark
+theme. Every image is 1280 × 720 and uses the same 16:9 frame on desktop and
+mobile. Sparse pages and reports use smaller capture viewports to keep their
+content legible.
 
 ## Walkthrough
 
 | Step | Feature | User and coding agent |
 |---|---|---|
 | 1 | A shared home for reports | **User:** Can my team explore the data themselves? **Agent:** Build reports in a repository, then use the optional portal as your team's shared home. |
-| 2 | Connect your sources | **User:** Use our database and acquisition budget. **Agent:** Declare source names in the project. An admin supplies credentials. This demo uses synthetic SQLite and CSV data. |
+| 2 | Connect your sources | **User:** Use our database and acquisition budget. **Agent:** Declare source names in the project. Reference each source by name in report code. A portal admin can choose a connector and save credentials for builds. Local builds use separate credentials. |
 | 3 | Build with your coding agent | **User:** Create a revenue and retention report. **Agent:** Use Codex, Claude Code, or your preferred agent to edit the report code and configuration, build locally, and validate the output. |
 | 4 | Define metrics once | **User:** Keep revenue consistent across reports. **Agent:** Define it in metrics.yaml. Reports claim metric IDs; the catalog shows their definitions, versions and usage. |
-| 5 | Review and publish with Git | **User:** Show me the changes before publishing. **Agent:** Review the diff and commit history, then publish the reviewed revision. This screen connects your repository; the demo has no remote configured. |
+| 5 | Review and publish with Git | **User:** Show me the changes before publishing. **Agent:** Review the diff and commit history, then publish the reviewed revision. This demo shows the initial choice to use an existing repository or create one. |
 | 6 | Put events beside the numbers | **User:** Mark releases and campaigns. **Agent:** Add events.yaml declarations in Git. The portal calendar and report charts show their context. |
 | 7 | Follow the whole experiment portfolio | **User:** Which tests are running, and what changed? **Agent:** The overview reads declared tests and their built results, including confidence intervals and lifecycle status. |
 | 8 | Schedule and inspect builds | **User:** Keep reports fresh and show failures. **Agent:** Operations shows schedules, build status, validation and logs. These demo builds completed successfully. |
@@ -48,7 +48,10 @@ content is larger without changing the frame size.
   [Publish an analysis](https://trellum.dev/docs/latest/workflow/published-analyses/).
 - The portal screens use the Nova Play organization and Product Insights
   studio. Demo sources are synthetic local SQLite (`demo_db`) and CSV
-  (`ua_budget`); there is no live warehouse connection.
+  (`ua_budget`). The Data sources screenshot shows report counts for
+  each saved source in the **Used by** column. **Add data source** opens the
+  [connector catalogue](https://trellum.dev/#sources). Portal credentials stay
+  on the server, and local builds use separate credentials.
 - The assistant is shown in its actual unconfigured state; no AI responses
   are staged. The demo has no Buddy provider. It also has no remote Git
   repository or email configuration. The repository screen is setup, not a
@@ -64,62 +67,42 @@ content is larger without changing the frame size.
 
 ## Screenshot refresh recipe
 
-Use a clean v0.10.1 checkout and the repository demo setup, with a unique
-`TRELLUM_DEMO_PROJECT`, an unused `TRELLUM_PORT`, and
-`TRELLUM_BIND_ADDRESS=127.0.0.1`. Run `scripts/demo.sh --dev-login`. The
-refresh used project `trellum-tour-shots` and port 8078; do not reuse an
-existing project or port. Keep generated environment files untracked.
+Use a clean checkout of the target revision and the repository demo setup.
+Set a unique `TRELLUM_DEMO_PROJECT`, an unused `TRELLUM_PORT`, and
+`TRELLUM_BIND_ADDRESS=127.0.0.1`, then run `scripts/demo.sh --dev-login`.
+An isolated portal test database and Chromium can also render the demo imported
+with `manage.py import_project`. Keep generated environment files untracked.
 
-Wait for all seeded report builds to succeed before capture. This refresh
-named the synthetic organization Nova Play and its studio Product Insights;
-the imported repository and built report breadcrumbs retain the demo name.
-Use the seeded demo administrator through the DEBUG-only direct sign-in
-route. Leave remote Git, email, sharing and AI providers unconfigured.
+Name the synthetic organization Nova Play and its studio Product Insights.
+Wait for the seeded report builds and their metrics and experiment summaries
+to finish. In the demo stack, use the seeded administrator through the
+DEBUG-only direct sign-in route. Leave remote Git, email, sharing and AI
+providers unconfigured.
 
 Capture the actual pages with Chromium, with Dark console mode and the demo
 project's Trellum Dark report theme. Use the existing
 `website/static/media/tour/*.png` names. Every final PNG is 1280 × 720.
-Keep the complete composition of dense screens and resize proportionally to
-that output. For sparse pages, capture a 1280 × 720 viewport. For Experiments,
-Analytics, Assistant, Alerts and reports, use 1600 × 900, then export at
-1280 × 720. These viewports share the same 16:9 aspect ratio; do not use
-individual image aspect ratios, stretch content, or add empty canvas padding.
-The browser uses device scale factor 2 and caps exported PNGs at 1280px wide.
+Use the capture viewports below and resize proportionally to the 1280 × 720
+output. Capture with browser device scale factor 2.
 
 Leave the alert example as an unsaved condition/timing draft; do not submit or
-test it. The assistant screenshot shows readiness and provider setup, with no
-provider configured. Some longer pages continue below the captured viewport.
+test it. For the assistant screenshot, scroll to the Workspace Chat runtime
+and provider connection fields with AI disabled and no saved provider key. Some longer pages continue below the captured viewport.
 Optimize PNGs losslessly after export. Keep all `tour.html` image dimensions
 at 1280 × 720 and use the shared 16:9 image frame at every breakpoint.
 Review every image for completed content, matching captions and accidental
 credentials. The analytics screen shows only local demo activity.
 
-After capture, remove only this compose project's containers and volumes with
-`docker compose -p trellum-tour-shots -f docker-compose.yml
--f docker-compose.demo.yml -f docker-compose.devlogin.yml down -v`, using
-its generated demo environment for interpolation. Remove the dedicated
-`trellum-tour-shots:dev` and `trellum-tour-shots-runner:dev` images. Never
-prune shared Docker resources.
+If you started a dedicated Compose demo for capture, use its project name
+and generated environment file with `docker compose down -v` and the base,
+demo and dev-login Compose files.
 
-## Capture classification and framing
+## Capture viewports
 
-All files below are under `website/static/media/tour/`. “Previous” refers to
-the initial v0.10.1 refresh. Dense screens retain their complete composition;
-all images now share one output size and displayed aspect ratio.
+The images are in `website/static/media/tour/`.
 
-| Image | Classification | Action | Previous pixels | Final pixels |
-|---|---|---|---|---|
-| `portal-alerts.png` | Sparse | Retaken | 2530 × 1424 | 1280 × 720 |
-| `portal-analytics.png` | Sparse | Retaken | 2530 × 1424 | 1280 × 720 |
-| `portal-annotations.png` | Dense | Composition retained, resized | 2530 × 1424 | 1280 × 720 |
-| `portal-assistant.png` | Sparse | Retaken | 2530 × 1424 | 1280 × 720 |
-| `portal-datasources.png` | Sparse | Retaken | 2530 × 1424 | 1280 × 720 |
-| `portal-experiments.png` | Sparse | Retaken | 2530 × 1424 | 1280 × 720 |
-| `portal-live-queries.png` | Sparse | Retaken | 2530 × 1424 | 1280 × 720 |
-| `portal-metrics.png` | Dense | Composition retained, resized | 2530 × 1424 | 1280 × 720 |
-| `portal-operations.png` | Dense | Composition retained, resized | 2530 × 1424 | 1280 × 720 |
-| `portal-overview.png` | Dense | Composition retained, resized | 2530 × 1424 | 1280 × 720 |
-| `portal-player-report.png` | Report | Retaken | 2530 × 1424 | 1280 × 720 |
-| `portal-repository.png` | Dense | Composition retained, resized | 2530 × 1424 | 1280 × 720 |
-| `portal-sharing.png` | Sparse | Retaken | 2530 × 1424 | 1280 × 720 |
-| `store-health-dark.png` | Report | Retaken | 2530 × 1600 | 1280 × 720 |
+| Browser viewport | Tour images |
+|---|---|
+| 1280 × 720 | Assistant, Data sources, Live queries, Repository, Sharing |
+| 1600 × 900 | Alerts, Analytics, Experiments, Player Overview, Reports, Store Health |
+| 1920 × 1080 | Annotations, Metrics, Operations |

@@ -32,6 +32,7 @@ a theme token, but the management surface overrides them with Portal Neutral
 <script src="{% static 'native-report-frame.js' %}" defer></script>
 <script src="{% static 'assistant-private-reports.js' %}" defer></script>
 {% endif %}
+{% block page_styles %}{% endblock %}
 </head>
 {% comment %}body.mgmt scopes the management-surface rules in ui.css; the
 dashboard, which loads the same stylesheet, styles its own chrome in

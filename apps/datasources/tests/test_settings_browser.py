@@ -14,13 +14,18 @@ def page_html(*, test_timeout=30000):
     shell = (ROOT / "static/console-shell.js").read_text(encoding="utf-8")
     mgmt = (ROOT / "static/management.js").read_text(encoding="utf-8")
     css = (ROOT / "static/ui.css").read_text(encoding="utf-8")
-    return f"<!doctype html><style>{css}</style>" + """
+    catalogue = (ROOT / "static/datasources/catalogue.css").read_text(encoding="utf-8")
+    return f"<!doctype html><style>{css}\n{catalogue}</style>" + """
       <meta charset="utf-8"><body class="mgmt"><main>
       <div style="height:600px"></div>
-      <table class="ui-table ds-table" data-mobile-cards>
-        <thead><tr><th>Source</th><th>Scope</th><th>Type</th><th>Status</th><th>Used by</th><th></th></tr></thead><tbody><tr id="ds-row-wh" data-source-id="1" data-source-name="wh">
-        <td data-label="Source"><strong data-ds-name>wh</strong><span class="ui-chip">from repository</span>
-          <br data-ds-description-break><span class="muted" data-ds-description>Old description</span>
+      <div class="ui-table-scroll" data-settings-refresh="datasources"><table class="ui-table ds-table" data-mobile-cards>
+        <thead><tr><th>Source</th><th>Scope</th><th>Status</th><th>Used by</th><th>AI access</th><th></th></tr></thead><tbody><tr id="ds-row-wh" data-source-id="1" data-source-name="wh">
+        <td data-label="Source"><div class="ds-source-identity"><img data-ds-icon alt="">
+          <div class="ds-source-copy" data-ds-source-copy><strong data-ds-name>wh</strong><span class="ds-source-type" data-ds-type>PostgreSQL</span>
+          <details class="ds-source-details" data-ds-source-details open>
+            <summary><span data-ds-summary-type>PostgreSQL</span><span data-ds-details-label>File details</span></summary>
+            <div data-ds-declaration><span class="ui-chip">from repository</span></div>
+            <span class="muted" data-ds-description>Old description</span>
           <div class="ds-file" data-ds-file><span class="muted" data-ds-filename>No file uploaded</span>
             <div class="ds-file-controls" data-ds-file-controls>
               <label class="ui-btn ghost"><input class="ds-file-input" type="file" data-pk="1" data-name="wh" data-url="/upload"><span data-ds-upload-label>Upload file</span></label>
@@ -29,17 +34,17 @@ def page_html(*, test_timeout=30000):
                 <button class="ui-btn ghost ds-remove-file" type="submit">Remove</button>
               </form>
             </div>
-          </div></td>
-        <td data-label="Scope">studio</td><td data-label="Type">Postgres</td>
+          </div></details></div></div></td>
+        <td data-label="Scope">Studio-owned</td>
         <td data-label="Status"><span data-ds-badge>Connected</span><span data-ds-detail></span>
           <div data-ds-result id="test-result-1"></div>
           <div class="ds-progress" id="ds-progress-1" hidden><div class="ds-progress-bar"><span></span></div><div class="ds-progress-label"></div></div>
-        </td><td data-label="Used by">0 reports</td><td class="ui-row-actions ds-actions" data-label="Actions">
+        </td><td data-label="Used by">0 reports</td><td data-label="AI access">—</td><td class="ui-row-actions ds-actions" data-label="Actions">
           <button type="button" class="ui-btn ghost" data-ds-more popovertarget="ds-actions-1" aria-expanded="false" aria-controls="ds-actions-1">More</button>
           <div id="ds-actions-1" class="ds-action-menu" data-ds-action-menu popover role="group" aria-label="Actions for wh">
             <button data-ds-test type="button">Test</button>
           </div>
-        </td></tr></tbody></table>
+        </td></tr></tbody></table></div>
       <div style="height:600px"></div>
       <h2 data-ds-form-title>Add a portal-only source (advanced)</h2>
       <form id="ds-form" method="post" action="http://datasources.test/settings" data-settings-form data-settings-save>
@@ -66,7 +71,8 @@ def page_html(*, test_timeout=30000):
           saveCount += 1;
           return Promise.resolve({ok:true, json:function(){return Promise.resolve(Object.assign({
             ok:true, message:'Saved. Testing connection…', source_id:1, source_name:'wh',
-            source_type:'postgres', type_label:'Postgres', source_scope:'studio', description:'',
+            source_type:'postgres', type_label:'PostgreSQL', source_scope:'studio', description:'',
+            source_icon_url:'/static/datasources/icons/postgres.svg',
             test_url:'/api/datasources/wh/test', revision:'revision-' + saveCount, values:{id:1},
             can_edit:true, edit_url:'/settings?edit=1', delete_url:'/settings'
           }, window.saveResponse || {}))}});
@@ -459,8 +465,10 @@ def test_saved_row_preserves_repository_chip_and_formatted_description():
         assert page.locator('[data-label="Source"] [data-ds-record]').text_content() == "wh"
         assert page.locator('[data-ds-description]').text_content() == "Updated description"
         assert page.locator('[data-ds-description]').get_attribute("class") == "muted"
-        assert page.locator('[data-ds-description-break]').evaluate("element => !element.hidden")
-        assert page.locator('[data-label="Scope"] .scope-chip').text_content() == "studio"
+        assert page.locator('[data-ds-description]').evaluate("element => !element.hidden")
+        assert page.locator('[data-label="Scope"] .scope-chip').text_content() == "Studio-owned"
+        assert page.locator('[data-ds-type]').text_content() == "PostgreSQL"
+        assert page.locator('[data-ds-icon]').get_attribute("src") == "/static/datasources/icons/postgres.svg"
         assert page.locator('[data-ds-download]').get_attribute("href") == "/download/wh"
         assert page.locator('[data-ds-detail]').text_content() == ""
         browser.close()
@@ -474,7 +482,10 @@ def test_new_source_has_native_edit_delete_and_next_save_edits_same_source():
         page.evaluate("""() => {
           document.querySelector('tr[data-source-name]').remove();
           document.querySelector('#ds-form [name=id]').value = '';
-          window.saveResponse = {source_id:9,source_name:'created',edit_url:'/settings?edit=9',values:{id:9}};
+          window.saveResponse = {
+            source_id:9,source_name:'created',edit_url:'/settings?edit=9',values:{id:9},
+            description:'Description for the new source'
+          };
         }""")
         page.locator('[name="name"]').fill("created")
         page.locator('#ds-form button[type="submit"]').click()
@@ -482,6 +493,14 @@ def test_new_source_has_native_edit_delete_and_next_save_edits_same_source():
         row = page.locator('tr[data-source-id="9"]')
         assert row.locator('[data-ds-record]').get_attribute("href") == "/settings?edit=9"
         assert row.locator('[data-ds-edit]').get_attribute("href") == "/settings?edit=9"
+        description = row.locator("[data-ds-description]")
+        summary = row.locator("summary")
+        assert not description.is_visible()
+        summary.press("Enter")
+        assert description.is_visible()
+        assert description.text_content() == "Description for the new source"
+        summary.press("Space")
+        assert not description.is_visible()
         delete = row.locator('form')
         assert delete.get_attribute("method") == "post" and delete.get_attribute("action") == "/settings"
         assert delete.locator('[name="csrfmiddlewaretoken"]').input_value() == "csrf-form-token"

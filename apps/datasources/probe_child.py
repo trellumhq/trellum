@@ -16,10 +16,18 @@ RESULT_DETAIL_MAX = 2000
 
 
 def _probe(kind: str, info: dict) -> tuple[bool, str]:
+    from trellum.data.beta_connectors import BETA_TYPES, probe_beta
+
+    if kind in BETA_TYPES:
+        return probe_beta(kind, info)
     if kind == "http_api":
         from trellum.data.assistant_http_api import probe_api_source
 
         return probe_api_source(info)
+    if kind == "firebase_analytics":
+        from trellum.data.firebase_analytics import probe_firebase_analytics
+
+        return probe_firebase_analytics(info)
     if kind == "google_sheets":
         from trellum.data.query import read_source
 
