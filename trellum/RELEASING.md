@@ -24,13 +24,48 @@ packaging-metadata-only fixes may use a PATCH release. A breaking component,
 `ctx`, `report.yaml`, validator, configuration, or migration contract is a
 MAJOR release and must include concrete upgrade steps in `CHANGELOG.md`.
 
+## Writing release notes
+
+Treat `[Unreleased]` in `CHANGELOG.md` as a development scratchpad, not finished
+release copy. Because `.github/workflows/release.yml` publishes the `## [X.Y.Z]`
+section directly as the GitHub Release body, rewrite and consolidate that
+section before tagging so readers see clear outcomes instead of per-PR history:
+
+- **Highlights first (ceiling of 5–7 bullets; 0 is fine).** Include a bullet
+  only when it lets users do something new, removes a real limitation they hit
+  in normal use, or cuts meaningful steps or wait time. Stop when qualifying
+  changes run out rather than padding.
+- **Short, plain-language bullets.** Format each highlight as
+  `**Short feature name.** One sentence (at most 25 words)` describing the final
+  shipped behavior at the end of the range. Use UI and product names people see
+  in Trellum — never CSS selectors, file paths, internal function or tool names,
+  PR numbers, or hype.
+- **Call out setup or opt-in requirements honestly.** If a capability only
+  appears after operator configuration (environment variables, HTTPS, external
+  app registration) or explicit opt-in, say so plainly (for example,
+  `*(optional, requires operator setup)*`) and describe only verified behavior.
+- **Fold routine fixes and maintenance.** Give a bug fix its own highlight only
+  when it prevented lost work or unblocked a core workflow. Group smaller fixes,
+  polish, documentation, tests, CI, and dependency updates into a concise
+  summary line (for example, `Plus N bug fixes and maintenance updates.`) or
+  place the full technical list inside a folded
+  `<details><summary>Full changelog</summary>...</details>` block below the
+  highlights.
+- **Upgrade notes when action is required.** Add an **Upgrade notes** section
+  only when operators or report authors must take a step (migrations, version
+  pins, config changes, or breaking contracts).
+- **Review before tagging.** Present the exact final release notes to the
+  maintainer and get explicit approval before creating or pushing the `vX.Y.Z`
+  tag.
+
 ## Prepare the release
 
 1. Merge every intended change to `main`. The pull requests must have their
    applicable `portal.yml` and `framework.yml` checks green.
-2. Move the entries from `[Unreleased]` into one dated `[X.Y.Z]` section in
-   `CHANGELOG.md`. Keep `[Unreleased]` above it for future work. Include every
-   manual upgrade step under **Upgrade notes**.
+2. Consolidate `[Unreleased]` into one dated `[X.Y.Z]` section in `CHANGELOG.md`
+   following **Writing release notes** above, and keep `[Unreleased]` above it
+   for future work. Include every manual upgrade step under **Upgrade notes**,
+   and confirm the final release notes with the maintainer before tagging.
 3. Set the same version in both package files.
 4. Update the exact `TRELLUM_VERSION` pins in the current installation and
    image-verification guides to the new tag. Keep each Cosign certificate

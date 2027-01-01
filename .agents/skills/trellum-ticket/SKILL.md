@@ -26,7 +26,7 @@ Follow the [repository delegation rules](../../../AGENTS.md#delegation).
 3. **Implement in a task branch/worktree (never on `main`):**
    - Keep the change minimal and scoped to one concern.
    - Add logic/PostgreSQL tests (and one Chromium desktop check for new UI).
-   - Add an `[Unreleased]` entry at the top of `CHANGELOG.md` if user-facing.
+   - Add a plain-language `[Unreleased]` entry at the top of `CHANGELOG.md` if user- or operator-facing (user outcome only — no file paths, CSS IDs, or internal symbols; note operator-setup prerequisites; follow `trellum/RELEASING.md` when consolidating for release).
 
 4. **Verify:**
    - Follow the [verification skill](../verify-change/SKILL.md) for focused checks, visual QA and the final verification gate.

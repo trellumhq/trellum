@@ -10,7 +10,7 @@
 # Framework dependencies are declared under trellum/ in this same repository;
 # this file locks their resolved versions alongside the portal dependencies.
 # Compatibility holds for this update (raise these only with matching validation):
-# - aiobotocore 3.10.0 requires botocore >=1.43.115,<1.43.118; boto3 matches.
+# - aiobotocore 3.11.0 requires botocore >=1.44.21,<1.44.24; boto3 matches.
 # - OpenAI 3 / Anthropic 1+ switch to HTTPX2; retain the tested HTTPX SDKs.
 # - Playwright 1.62.0 and pyee 13 match the pinned CI browser image.
 # - portalocker stays below 4, matching the standalone wheel's lock contract.
@@ -18,7 +18,7 @@
 # - The AWS SDKs and Databricks require python-dateutil <3.
 # - SQLGlot 30.41.0 matches the separately installed fakesnow 0.15.0 parser.
 # - NumPy 2.5 requires Python 3.12; Python 3.11 keeps compatible 2.4.6 wheels.
-aiobotocore==3.10.0
+aiobotocore==3.11.0
 aiohappyeyeballs==2.7.1
 aiohttp==3.14.5
 aioitertools==0.13.0
@@ -33,8 +33,8 @@ attrs==26.1.0
 azure-core==1.41.0
 azure-identity==1.27.1
 backports.zstd==1.6.0
-boto3==1.43.117
-botocore==1.43.117
+boto3==1.44.23
+botocore==1.44.23
 certifi==2026.11.20
 cffi==2.1.1
 charset-normalizer==3.5.3
@@ -48,7 +48,7 @@ decorator==5.3.2
 distro==1.9.0
 Django==6.1.4
 django-anymail==15.3
-django-allauth==65.23.3
+django-allauth==65.23.4
 django-environ==0.14.0
 docker==7.2.0
 docstring_parser==0.18.0
@@ -124,13 +124,13 @@ pydantic==2.14.4
 pydantic_core==2.50.5
 pyee==13.0.1
 PyJWT==2.15.1
-pymssql==2.4.8
+pymssql==2.6.1
 PyMySQL==1.2.4
 pyOpenSSL==26.5.1
 pyotp==2.12.5
 pyparsing==3.3.4
 python-dateutil==2.9.0.post0
-python-dotenv==1.2.4
+python-dotenv==1.2.5
 pytz==2026.6
 PyYAML==6.0.5
 requests==2.34.2

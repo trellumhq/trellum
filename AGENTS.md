@@ -120,8 +120,12 @@ Then:
 - Update the relevant framework API, framework guide (including topic and bundle
   registration), customer documentation, and changelog with every feature. State
   explicitly when the feature needs no portal UI changes.
-- Add an `[Unreleased]` entry to `CHANGELOG.md` (read only the top ~40 lines,
-  not the full file).
+- Add a short, plain-language `[Unreleased]` entry to `CHANGELOG.md` when a
+  change is user- or operator-facing (read only the top ~40 lines, not the full
+  file). Describe the user outcome without file paths, CSS IDs, or internal
+  symbols, and note when a feature requires operator setup or opt-in. At
+  release time, consolidate `[Unreleased]` and get maintainer approval of the
+  release notes per `trellum/RELEASING.md` before tagging.
 - When a task is merged or finished, run the `cleanup-after-task` skill
   (`.agents/skills/cleanup-after-task/SKILL.md`) to remove stale `.artifacts/`
   screenshots, prune merged worktrees, and delete merged local branches.
