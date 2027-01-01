@@ -1150,7 +1150,12 @@ report and analysis layouts can be connected without running initialization.
 
 A repository wired with `trellum setup portal` publishes to one studio on the
 portal, and that studio is reachable as MCP server `trellum`: the same tools
-the portal's own assistant has, under the key owner's role. The key is
+the portal's own assistant has, under the key owner's role. When `.mcp.json` or
+`.cursor/mcp.json` names that server, local version checks (`trellum`,
+`trellum.run`, `trellum review start` and `trellum doctor`) compare the local
+package against the connected portal's `/api/version` once per day instead of
+the public releases feed and print `pip install trellum==<version>` whenever
+local is behind or ahead of the portal. The key is
 `TRELLUM_API_KEY` in `.env`; the config files only reference it. Never paste
 it anywhere else, and never put a password, key or token into a tool call.
 

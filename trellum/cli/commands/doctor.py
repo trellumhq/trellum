@@ -38,7 +38,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         rows.append(("FAIL", check, detail))
 
     ok("cli reachable", f"{sys.executable} -m trellum")
-    ok("version", agentdoc.version() + update_check.doctor_detail())
+    ok("version", agentdoc.version() + update_check.doctor_detail(root))
 
     # Pointer files. Absent is a FAIL rather than a WARN: without one, an agent
     # whose harness reads neither our hook nor this file has nothing at all.

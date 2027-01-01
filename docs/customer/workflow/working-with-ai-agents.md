@@ -72,11 +72,17 @@ Configured sources are usually enough — see
 
 ## Point agents at Trellum, check it, take it out
 
-The startup overview (`python -m trellum`) checks for a newer stable release
-at most once per local calendar day and reuses that day's result. Claude's
-session-start hook runs this overview; generated project instructions tell
-other coding agents to run it when a new chat starts. The agent should mention
-an available update and its upgrade command. Trellum does not upgrade itself.
+The startup overview (`python -m trellum`), report builds, `review start`, and
+`trellum doctor` check versions at most once per local calendar day and reuse
+that day's result. When the repository is connected to a studio portal in
+`.mcp.json` or `.cursor/mcp.json`, Trellum checks that portal's version
+(without sending your API key) and shows the exact `pip install trellum==…`
+command whenever your local package is behind or ahead of the portal;
+standalone projects check the public releases feed instead. Claude's
+session-start hook runs the overview automatically, and generated project
+instructions tell other coding agents to run it when a new chat starts. The
+agent should mention any version mismatch or available update and its command;
+Trellum does not modify your environment automatically.
 Offline checks stay quiet, as do CI runs and projects with `update_check: false`
 in `config.yaml` or `FW_UPDATE_CHECK=0` in the environment.
 

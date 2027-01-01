@@ -62,7 +62,7 @@ def _resolve_report_dir(report: str) -> Path | None:
 def _cmd_review_start(args: argparse.Namespace) -> int:
     import webbrowser
 
-    from trellum import runner
+    from trellum import runner, update_check
     from trellum.project import get_project_root
     from trellum.report import BaseReport
 
@@ -73,6 +73,7 @@ def _cmd_review_start(args: argparse.Namespace) -> int:
     slug = config.get("slug", report_dir.name)
 
     root = Path(get_project_root())
+    update_handle = update_check.start(root)
     output_base = (root / "output").resolve()
     built = output_base / slug / "index.html"
     if args.rebuild or not built.exists():
@@ -112,6 +113,7 @@ def _cmd_review_start(args: argparse.Namespace) -> int:
     print("\nNow run:  python -m trellum review poll")
     print("It blocks until feedback arrives. When the user is finished:")
     print("          python -m trellum review end")
+    update_check.finish(update_handle, root)
     return 0
 
 def _print_review_batches(batches: list[dict]) -> None:
