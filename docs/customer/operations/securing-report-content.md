@@ -1,10 +1,10 @@
 # Securing report content
 
 Built report output — the HTML pages and the `data.json` behind them — is your
-customers' data. Who can read it comes down to a single choice:
-`TRELLUM_REPORT_ACCESS_MODEL`. The default is safe on its own; the moment you change
-it to serve content from a CDN, **sealing the storage becomes your
-responsibility**, and this page is about getting that right.
+customers' data. The portal controls which viewers may open a report.
+`TRELLUM_REPORT_ACCESS_MODEL` chooses how the browser receives its contents.
+If you serve content from a CDN, **sealing the storage becomes your
+responsibility**.
 
 ## The three access models
 
@@ -79,18 +79,29 @@ This internal audience check does not revoke explicit public share links or
 embeds. Those are separate publication paths; review and revoke active links
 on the item's Access page when the content must no longer be available there.
 
-## The default is safe — you may be done already
+## Browser trust and shared links
 
-Out of the box (and whenever `TRELLUM_REPORT_ACCESS_MODEL` is left at `proxy`), the
-portal serves every report byte itself, behind the same permission check that
-guards the rest of the app. The bucket, if you use one, is never reachable from
-a browser — the portal reads it server-side with its own credentials. There is
-**no public surface to misconfigure**.
+Ordinary HTML reports can include JavaScript supplied by report authors.
+In proxy mode these pages run on the portal's origin, including when opened
+through a share or embed link. The session cookie is HttpOnly, which keeps
+its value out of JavaScript. The browser still sends the cookie with
+same-origin requests, so report scripts run with the authority available
+to the viewer's session. Treat report authors and dependencies as trusted.
+The management page's content security policy does not apply to ordinary
+report HTML. An embed allowlist controls which sites may frame a share.
+It does not give the contents of that frame a separate origin.
 
-!!! note "If you run a single VM, or object storage in proxy mode, stop here"
-    You have nothing to seal. Report content is only ever served through the
-    portal's own authentication. The rest of this page applies only if you put a
-    CDN or edge in front of the bucket.
+Native reports and private previews use a separate delivery path for validated
+report data and bundled rendering code. They do not execute custom JavaScript
+supplied by report authors. Private previews also check the current viewer's
+access before returning the saved output.
+
+Proxy delivery checks authorization on each report page, asset and download.
+Successful responses tell browsers and intermediary caches to avoid storing
+those responses. An authorized viewer can still save a local copy. Revoking
+access prevents new requests from retrieving the report through the revoked
+path, but cannot take back data already fetched or exported. An explicit
+share link or embed must be revoked separately from signed-in audience access.
 
 ## When you serve content from an edge, you own the lock
 

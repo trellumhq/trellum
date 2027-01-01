@@ -233,6 +233,26 @@ class TestShareCdnModeFailsClosed:
         assert cdn.GRANT_COOKIE not in resp.cookies
 
 
+@pytest.mark.parametrize("embed", [False, True])
+def test_shared_report_responses_are_not_stored(client, built_report, make_link, sharing_on, embed):
+    sharing_on.embed_links_enabled = embed
+    sharing_on.save(update_fields=["embed_links_enabled"])
+    link = make_link(embed=embed, allow_export=True)
+    for asset in ("", "data.json", "export.csv"):
+        response = client.get(f"/share/{link.token}/{asset}")
+        assert response.status_code == 200
+        assert response.get("Cache-Control") == "private, no-store"
+        if response.streaming:
+            assert b"".join(response.streaming_content)
+
+    link.revoked_at = timezone.now()
+    link.save(update_fields=["revoked_at"])
+    for asset in ("", "data.json", "export.csv"):
+        response = client.get(f"/share/{link.token}/{asset}")
+        assert response.status_code == 410
+        assert response.get("Cache-Control") == "private, no-store"
+
+
 class TestSharePassword:
     @pytest.fixture(autouse=True)
     def _sharing_on(self, sharing_on):

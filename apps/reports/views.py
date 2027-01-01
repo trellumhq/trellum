@@ -27,7 +27,6 @@ from django.http import (
 )
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
-from django.utils.cache import patch_cache_control
 from django.views.decorators.clickjacking import xframe_options_sameorigin
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
@@ -2444,12 +2443,12 @@ def _serve_report_file(
             else:
                 raw = extra_head + raw
         response = HttpResponse(raw, content_type=ct)
-        if user is not None:
-            # Theme and capabilities are per viewer; a shared cache must not
-            # hand this page to anyone else.
-            patch_cache_control(response, private=True)
-        return response
-    return FileResponse(open(target, "rb"), content_type=ct)
+    else:
+        response = FileResponse(open(target, "rb"), content_type=ct)
+    # Access to report output can change between requests, including for
+    # public links. Serve every asset through the current authorization check.
+    response["Cache-Control"] = "private, no-store"
+    return response
 
 
 @require_studio_role(roles.VIEWER)
@@ -2487,8 +2486,6 @@ def report_asset(request, org_slug, studio_slug, slug, asset):  # noqa: ARG001
         developer=roles.at_least(request.studio_role, roles.DEVELOPER),
         admin=roles.at_least(request.studio_role, roles.ADMIN),
     )
-    if report.expires_at is not None:
-        response["Cache-Control"] = "private, no-store"
     if (
         is_entry
         and target.suffix.lower() == ".html"
@@ -2687,8 +2684,6 @@ def _share_response(link, target, studio):
     blank frame."""
     # ponytail: 410/503 pages for an embed link keep X-Frame-Options: DENY and render blank in the frame; upgrade = pass link to _share_gone and exempt there too
     resp = _serve_report_file(target, org=studio.org, studio=studio, extra_head=_share_head_extra(link), kind=link.report.kind)
-    if link.report.expires_at is not None:
-        resp["Cache-Control"] = "private, no-store"
     if link.embed:
         resp.xframe_options_exempt = True  # honoured by the stock XFrameOptionsMiddleware
         resp["Content-Security-Policy"] = "frame-ancestors " + " ".join(
