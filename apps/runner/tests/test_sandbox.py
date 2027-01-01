@@ -665,7 +665,69 @@ class TestPreflight:
 # ── orphan sweep ────────────────────────────────────────────────────────────
 @pytest.mark.django_db
 class TestSweepOrphans:
-    def test_only_inactive_runs_removed(self, report_row, caplog):
+    @staticmethod
+    def _sandbox(data, run_id, *, cid="orphan", namespace="trellum", kind="volume", source=None):
+        target = str(data / "tmp" / "runs" / run_id)
+        container = FakeContainer(
+            cid=cid, labels={f"{namespace}.sandbox": "1", f"{namespace}.run-id": run_id},
+        )
+        mounted = {"Type": kind, "Destination": target, "RW": True}
+        if kind == "volume":
+            source = source or "trellum-data"
+            mounted["Name"] = source
+            container.attrs["HostConfig"] = {"Mounts": [{
+                "Type": "volume", "Source": source, "Target": target,
+                "VolumeOptions": {"Subpath": f"tmp/runs/{run_id}"},
+            }]}
+        else:
+            mounted["Source"] = f"{source}/tmp/runs/{run_id}"
+        container.attrs["Mounts"] = [mounted]
+        return container
+
+    @pytest.mark.parametrize("kind", ["volume", "bind"])
+    def test_sweep_keeps_other_installations_on_same_daemon(self, sbox_dir, settings, kind):
+        source = "trellum-data"
+        foreign_source = "other-project-data"
+        self_mounts = None
+        if kind == "bind":
+            settings.TRELLUM_DATA_VOLUME = ""
+            source = "/host/trellum/data"
+            foreign_source = "/host/trellum/data-backup"
+            self_mounts = [{"Type": "bind", "Destination": "/data", "Source": source}]
+        local = self._sandbox(sbox_dir, str(uuid4()), kind=kind, source=source)
+        foreign = self._sandbox(sbox_dir, str(uuid4()), cid="foreign", kind=kind, source=foreign_source)
+
+        client = FakeClient(listing=[local, foreign], self_mounts=self_mounts)
+        assert DockerSandbox(client=client).sweep_orphans() == 1
+        assert local.removed
+        assert not foreign.removed
+
+    @pytest.mark.parametrize("problem", ["no-label", "invalid-label", "conflict", "crossed-labels",
+                                          "no-mount", "bad-target", "bad-subpath", "no-subpath"])
+    def test_sweep_keeps_unidentifiable_containers(self, sbox_dir, problem):
+        run_id = str(uuid4())
+        container = self._sandbox(sbox_dir, run_id)
+        if problem == "no-label":
+            del container.labels["trellum.run-id"]
+        elif problem == "invalid-label":
+            container.labels["trellum.run-id"] = "not-a-uuid"
+        elif problem == "conflict":
+            container.labels.update({"bi.sandbox": "1", "bi.run-id": str(uuid4())})
+        elif problem == "crossed-labels":
+            container.labels["bi.run-id"] = container.labels.pop("trellum.run-id")
+        elif problem == "no-mount":
+            del container.attrs["Mounts"]
+        elif problem == "bad-target":
+            container.attrs["Mounts"][0]["Destination"] += "-suffix"
+        elif problem == "bad-subpath":
+            container.attrs["HostConfig"]["Mounts"][0]["VolumeOptions"]["Subpath"] += "-suffix"
+        else:
+            del container.attrs["HostConfig"]["Mounts"][0]["VolumeOptions"]
+
+        assert DockerSandbox(client=FakeClient(listing=[container])).sweep_orphans() == 0
+        assert not container.removed
+
+    def test_only_inactive_runs_removed(self, report_row, caplog, sbox_dir):
         from apps.runner.models import Run
 
         active = Run.objects.create(
@@ -673,8 +735,8 @@ class TestSweepOrphans:
             status=Run.RUNNING,
         )
         gone_id = "00000000-0000-0000-0000-000000000000"
-        live = FakeContainer(cid="live", labels={"trellum.sandbox": "1", "trellum.run-id": str(active.id)})
-        orphan = FakeContainer(cid="orphan", labels={"trellum.sandbox": "1", "trellum.run-id": gone_id})
+        live = self._sandbox(sbox_dir, str(active.id), cid="live")
+        orphan = self._sandbox(sbox_dir, gone_id)
         client = FakeClient(listing=[live, orphan])
 
         removed = DockerSandbox(client=client).sweep_orphans()
@@ -686,13 +748,32 @@ class TestSweepOrphans:
         assert cleanup[0].run_id == gone_id
         assert cleanup[0].container_id == "orphan"
 
-    def test_run_created_during_container_listing_is_kept(self, report_row):
+    def test_terminal_row_requires_its_saved_container_id(self, report_row, sbox_dir):
+        from apps.runner.models import Run
+
+        run = Run.objects.create(
+            report=report_row, studio=report_row.studio, slug=report_row.slug,
+            status=Run.ERROR, container_id="original",
+        )
+        original = self._sandbox(sbox_dir, str(run.pk), cid="original")
+        mismatched = self._sandbox(sbox_dir, str(run.pk), cid="mismatched")
+
+        assert DockerSandbox(client=FakeClient(listing=[original, mismatched])).sweep_orphans() == 1
+        assert original.removed
+        assert not mismatched.removed
+
+    def test_missing_local_mount_evidence_leaves_containers_alone(self, sbox_dir, settings):
+        settings.TRELLUM_DATA_VOLUME = ""
+        orphan = self._sandbox(sbox_dir, str(uuid4()))
+        with pytest.raises(SandboxError, match="could not discover"):
+            DockerSandbox(client=FakeClient(listing=[orphan])).sweep_orphans()
+        assert not orphan.removed
+
+    def test_run_created_during_container_listing_is_kept(self, report_row, sbox_dir):
         from apps.runner.models import Run
 
         gone_id = "00000000-0000-0000-0000-000000000000"
-        orphan = FakeContainer(
-            cid="orphan", labels={"trellum.sandbox": "1", "trellum.run-id": gone_id}
-        )
+        orphan = self._sandbox(sbox_dir, gone_id)
         client = FakeClient(listing=[orphan])
         original_list = client.containers.list
         created = []
@@ -704,10 +785,7 @@ class TestSweepOrphans:
                     slug=report_row.slug, status=Run.RUNNING,
                     worker_id="another-worker",
                 )
-                container = FakeContainer(
-                    cid="new-live",
-                    labels={"trellum.sandbox": "1", "trellum.run-id": str(run.pk)},
-                )
+                container = self._sandbox(sbox_dir, str(run.pk), cid="new-live")
                 client.containers._listing.append(container)
                 created.append(container)
             return original_list(*args, **kwargs)
@@ -720,7 +798,7 @@ class TestSweepOrphans:
         assert orphan.removed is True
         assert created[0].removed is False
 
-    def test_containers_from_before_the_rename_are_still_swept(self, report_row):
+    def test_containers_from_before_the_rename_are_still_swept(self, report_row, sbox_dir):
         """A sandbox that outlived the upgrade wears the old label. Nothing
         else ever looks for it, so the sweep has to."""
         from apps.runner.models import Run
@@ -730,15 +808,9 @@ class TestSweepOrphans:
             status=Run.RUNNING,
         )
         gone_id = "00000000-0000-0000-0000-000000000000"
-        legacy_live = FakeContainer(
-            cid="legacy-live", labels={"bi.sandbox": "1", "bi.run-id": str(active.id)}
-        )
-        legacy_orphan = FakeContainer(
-            cid="legacy-orphan", labels={"bi.sandbox": "1", "bi.run-id": gone_id}
-        )
-        current_orphan = FakeContainer(
-            cid="orphan", labels={"trellum.sandbox": "1", "trellum.run-id": gone_id}
-        )
+        legacy_live = self._sandbox(sbox_dir, str(active.id), cid="legacy-live", namespace="bi")
+        legacy_orphan = self._sandbox(sbox_dir, gone_id, cid="legacy-orphan", namespace="bi")
+        current_orphan = self._sandbox(sbox_dir, gone_id)
         client = FakeClient(listing=[legacy_live, legacy_orphan, current_orphan])
 
         removed = DockerSandbox(client=client).sweep_orphans()
@@ -951,6 +1023,12 @@ class TestStopOrphan:
         run, container, sandbox = self._setup(running=False)
         container.labels = {"bi.sandbox": "1", "bi.run-id": str(run.pk)}
         assert sandbox.stop_orphan(run)
+
+    def test_conflicting_label_pairs_are_never_signalled(self):
+        run, container, sandbox = self._setup()
+        container.labels.update({"bi.sandbox": "1", "bi.run-id": str(uuid4())})
+        assert sandbox.stop_orphan(run) is False
+        assert not container.killed
 
     @pytest.mark.parametrize("error", [docker.errors.NotFound("remote"), requests.Timeout("daemon unavailable")])
     def test_missing_or_unavailable_daemon_is_not_evidence(self, error):
