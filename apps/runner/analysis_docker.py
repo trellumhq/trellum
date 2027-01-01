@@ -135,7 +135,12 @@ def _remove_staging(execution_id, lease_token) -> None:
         try:
             attempt = str(lease_token)
             for _, _, _, directory_fd in os.fwalk(attempt, dir_fd=execution_fd):
-                os.fchmod(directory_fd, 0o700)
+                try:
+                    os.fchmod(directory_fd, 0o700)
+                except PermissionError:
+                    # A writable guest-owned directory can be removed without
+                    # ownership. Let rmtree check the actual removal rights.
+                    pass
             shutil.rmtree(attempt, dir_fd=execution_fd)
         except FileNotFoundError:
             pass
@@ -693,31 +698,29 @@ class DockerAnalysisRuntime:
             if labeled:
                 from apps.assistant.run_models import AgentExecutionReservation
                 by_exec = {}
-                for c in labeled:
-                    labels = getattr(c, "labels", None) or {}
+                for container in labeled:
+                    labels = getattr(container, "labels", None) or {}
                     if labels.get(PRIVATE_SANDBOX_LABEL) != self._installation_label:
                         continue
-                    eid = labels.get(PRIVATE_EXECUTION_LABEL)
-                    if eid:
-                        by_exec.setdefault(str(eid), []).append(c)
+                    try:
+                        execution_id = uuid.UUID(labels.get(PRIVATE_EXECUTION_LABEL, ""))
+                        attempt = uuid.UUID(labels.get(PRIVATE_ATTEMPT_LABEL, ""))
+                    except (ValueError, TypeError, AttributeError):
+                        continue
+                    if (str(execution_id) != labels[PRIVATE_EXECUTION_LABEL]
+                            or str(attempt) != labels[PRIVATE_ATTEMPT_LABEL]):
+                        continue
+                    by_exec.setdefault(execution_id, []).append((container, attempt))
                 if by_exec:
-                    valid_ids = []
-                    for key in by_exec:
-                        try:
-                            valid_ids.append(uuid.UUID(key))
-                        except ValueError:
-                            pass
-                    active = {
-                        str(pk)
-                        for pk in AgentExecutionReservation.objects.filter(pk__in=valid_ids).values_list("pk", flat=True)
-                    }
-                    known = {
-                        str(pk) for pk in AgentRun.objects.filter(pk__in=valid_ids).values_list("pk", flat=True)
-                    }
-                    for eid, orphans in by_exec.items():
-                        if eid not in active and eid not in known:
-                            for c in orphans:
-                                self._destroy_and_confirm(c.id)
+                    active = set(
+                        AgentExecutionReservation.objects.filter(pk__in=by_exec).values_list("pk", flat=True)
+                    )
+                    known = set(AgentRun.objects.filter(pk__in=by_exec).values_list("pk", flat=True))
+                    for execution_id, orphans in by_exec.items():
+                        if execution_id not in active and execution_id not in known:
+                            for container, attempt in orphans:
+                                self._destroy_and_confirm(container.id, execution=execution_id, attempt=attempt)
+
         except Exception:
             pass
         return {"scanned": scanned, "confirmed": confirmed}

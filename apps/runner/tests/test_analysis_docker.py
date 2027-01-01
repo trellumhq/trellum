@@ -133,6 +133,31 @@ def test_staging_cleanup_refuses_symlinked_execution_directory(settings, tmp_pat
     assert (attempt / "keep").read_text() == "keep"
 
 
+def test_staging_cleanup_removes_writable_directory_without_chmod_rights(settings, tmp_path, monkeypatch):
+    import os
+    import uuid
+
+    from apps.runner.analysis_docker import STAGING_ROOT_NAME, _remove_staging
+
+    settings.DATA_DIR = tmp_path
+    execution_id, lease_token = uuid.uuid4(), uuid.uuid4()
+    attempt = tmp_path / STAGING_ROOT_NAME / str(execution_id) / str(lease_token)
+    guest_directory = attempt / "out" / "guest-files"
+    guest_directory.mkdir(parents=True)
+    (guest_directory / "proof.txt").write_text("guest-owned")
+    guest_inode = guest_directory.stat().st_ino
+    fchmod = os.fchmod
+
+    def restrict_guest_directory(fd, mode):
+        if os.fstat(fd).st_ino == guest_inode:
+            raise PermissionError("worker does not own the writable guest directory")
+        fchmod(fd, mode)
+
+    monkeypatch.setattr(os, "fchmod", restrict_guest_directory)
+    _remove_staging(execution_id, lease_token)
+    assert not attempt.exists()
+
+
 @pytest.fixture
 def dev_user(make_user, org, studio, grant_studio):
     user = make_user("dev@demo.example", org=org)
@@ -525,7 +550,24 @@ def test_docker_recovery_sweeps_prepared_receipt_and_orphan_containers(
     leaked = _FakeContainer("l" * 64, lambda: None)
     leaked.labels = {PRIVATE_SANDBOX_LABEL: "1", PRIVATE_EXECUTION_LABEL: str(run.pk), PRIVATE_ATTEMPT_LABEL: str(lease)}
     orphan = _FakeContainer("o" * 64, lambda: None)
-    orphan.labels = {PRIVATE_SANDBOX_LABEL: runtime._installation_label, PRIVATE_EXECUTION_LABEL: str(uuid.uuid4())}
+    orphan.labels = {
+        PRIVATE_SANDBOX_LABEL: runtime._installation_label,
+        PRIVATE_EXECUTION_LABEL: str(uuid.uuid4()),
+        PRIVATE_ATTEMPT_LABEL: str(uuid.uuid4()),
+    }
+    malformed_orphans = [
+        _FakeContainer("i" * 64, lambda: None),
+        _FakeContainer("j" * 64, lambda: None),
+        _FakeContainer("k" * 64, lambda: None),
+    ]
+    identities = [
+        {PRIVATE_EXECUTION_LABEL: "invalid", PRIVATE_ATTEMPT_LABEL: str(uuid.uuid4())},
+        {PRIVATE_EXECUTION_LABEL: str(uuid.uuid4()), PRIVATE_ATTEMPT_LABEL: "invalid"},
+        {PRIVATE_EXECUTION_LABEL: str(uuid.uuid4())},
+    ]
+    for container, identity in zip(malformed_orphans, identities, strict=True):
+        container.labels = {PRIVATE_SANDBOX_LABEL: runtime._installation_label, **identity}
+        fake_docker.containers_by_id[container.id] = container
     other_data = tmp_path / "another-deployment"
     other_data.mkdir()
     from django.test import override_settings
@@ -598,6 +640,7 @@ def test_docker_recovery_sweeps_prepared_receipt_and_orphan_containers(
     assert result["confirmed"] == 1
     assert leaked.removed is True
     assert orphan.removed is True
+    assert all(not container.removed for container in malformed_orphans)
     assert not foreign.removed and not legacy_orphan.removed
     assert not later_guest.removed and (later_attempt / "keep.json").exists()
     assert not original_attempt.exists()
