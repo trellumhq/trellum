@@ -105,24 +105,32 @@ def _saved_review_page(output_dir: Path, pages: set[str]) -> str | None:
         name = _validate_output_filename(meta["html_filename"])
         return name if name in pages else None
     if "index.html" in pages:
-        return "index.html"
-    if not meta:
+        # The standard renderer records timings even when it writes workspace
+        # pages. Older custom builds could leave a previous index behind.
+        if not meta or meta.get("generation_timings") or not any(
+            _has_source_notice(output_dir / name) for name in pages - {"index.html"}
+        ):
+            return "index.html"
+    elif not meta:
         return None
-    if len(pages) > 1:
-        raise ValueError("Several legacy HTML pages were found. Run review start with --rebuild to select the new page")
+    elif len(pages) == 1:
+        name = next(iter(pages))
+        return name if _has_source_notice(output_dir / name) else None
 
-    # Older custom builds did not record the filename. Check the renderer's
-    # source notice so a stray HTML file cannot stand in for the report.
-    name = next(iter(pages))
+    raise ValueError("Several legacy HTML pages were found. Run review start with --rebuild to select the new page")
+
+
+def _has_source_notice(path: Path) -> bool:
+    """Recognize legacy renderer output among other HTML files."""
     marker = b'<footer class="trellum-source"'
-    with (output_dir / name).open("rb") as stream:
+    with path.open("rb") as stream:
         tail = b""
         while chunk := stream.read(64 * 1024):
             window = tail + chunk
             if marker in window:
-                return name
+                return True
             tail = window[-(len(marker) - 1):]
-    return None
+    return False
 
 def _cmd_review_start(args: argparse.Namespace) -> int:
     import webbrowser

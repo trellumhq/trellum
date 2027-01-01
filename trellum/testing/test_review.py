@@ -901,6 +901,10 @@ class TestReviewCli:
         assert "review poll" in out
         assert "/alpha/index.html" in out
 
+        # A legacy default report can have other, unrelated HTML alongside it.
+        (outdir / "_meta.json").write_text('{"slug": "alpha"}', encoding="utf-8")
+        (outdir / "unrelated.html").write_text("<html>Another page</html>", encoding="utf-8")
+
         # second start with output present: no rebuild without --rebuild
         built.clear()
         assert cli_mod.main(["review", "start", str(rdir), "--no-browser"]) == 0
@@ -953,6 +957,14 @@ class TestReviewCli:
         assert cli_mod.main(command) == 0
         assert opened[-1].endswith("/warehouse%20%23%205%25/latest.html")
 
+        use_filename("index.html")
+        assert cli_mod.main([*command, "--rebuild"]) == 0
+        assert _json.loads((output / "_meta.json").read_bytes())["html_filename"] == "index.html"
+        assert opened[-1].endswith("/warehouse%20%23%205%25/index.html")
+        assert (output / "latest.html").is_file()
+        assert cli_mod.main(command) == 0
+        assert opened[-1].endswith("/warehouse%20%23%205%25/index.html")
+
         generator.write_text(
             "from trellum import BaseReport\n"
             "class Orders(BaseReport):\n"
@@ -993,7 +1005,7 @@ class TestReviewCli:
         assert {p.name: (p.stat().st_mtime_ns, p.read_bytes()) for p in output.iterdir()} == before
 
     @pytest.mark.parametrize("obstacle", [
-        "ambiguous", "stray", "symlink", "unsafe-slug", "unsafe-entry", "disabled",
+        "ambiguous", "ambiguous-index", "stray", "symlink", "unsafe-slug", "unsafe-entry", "disabled",
     ])
     def test_start_rejects_non_reviewable_output(self, tmp_path, monkeypatch, capsys, obstacle):
         from trellum import project, runner
@@ -1014,11 +1026,17 @@ class TestReviewCli:
         calls = []
         monkeypatch.setattr(runner, "run_report", calls.append)
 
-        if obstacle in ("ambiguous", "stray"):
-            (output / "_meta.json").write_text('{"slug": "orders"}', encoding="utf-8")
+        if obstacle in ("ambiguous", "ambiguous-index", "stray"):
+            (output / "_meta.json").write_text(
+                '{"slug": "orders", "schema_version": 2, "framework_version": "0.17.0"}',
+                encoding="utf-8",
+            )
             (output / "other.html").write_text("<html>Unrelated</html>", encoding="utf-8")
         if obstacle == "ambiguous":
             for name in ("first.html", "second.htm"):
+                (output / name).write_text(inject_source_notice("<html>Orders</html>"), encoding="utf-8")
+        if obstacle == "ambiguous-index":
+            for name in ("index.html", "dashboard.html"):
                 (output / name).write_text(inject_source_notice("<html>Orders</html>"), encoding="utf-8")
         if obstacle == "symlink":
             target = tmp_path / "elsewhere.html"
@@ -1034,7 +1052,10 @@ class TestReviewCli:
             )
 
         assert cli_mod.main(["review", "start", str(source), "--no-browser"]) == 1
-        assert "could not select report output" in capsys.readouterr().err
+        error = capsys.readouterr().err
+        assert "could not select report output" in error
+        if obstacle == "ambiguous-index":
+            assert "--rebuild" in error
         assert calls == ([str(source)] if obstacle == "stray" else [])
         if obstacle == "symlink":
             assert target.read_bytes() == b"untouched"

@@ -452,8 +452,11 @@ reductions and explicit favorable-direction overrides remain. See
 ## Stability Tiers
 
 Local review reads the optional `_meta.json.html_filename` for newly built
-custom reports. It is a single portable filename. Default reports omit the
-field, and older saved reports can still be opened without it.
+custom reports, including custom reports built as `index.html`. It is a
+single portable filename. Reports using the standard renderer omit the field.
+Older saved reports can still be opened without it when the entry page is
+clear. If a legacy output contains an index and another possible report page,
+use `trellum review start <report> --rebuild` to resolve the ambiguity.
 
 Upgrading a Trellum portal cuts every connected studio repository over to the
 bundled framework version at once. Report-authoring and host contracts must
