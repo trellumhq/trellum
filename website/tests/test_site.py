@@ -99,6 +99,16 @@ def test_static_product_contract(client):
     assert settings.DATABASES["default"]["ENGINE"] == "django.db.backends.dummy"
 
 
+def test_source_showcase_links_each_preview_to_its_original(client):
+    body = client.get("/").content.decode()
+    gallery = body.split('<div class="source-gallery">', 1)[1].split('class="source-example"', 1)[0]
+    for name in ("connector-catalogue.png", "tour/portal-datasources.png"):
+        url = f"/static/media/{name}"
+        assert f'href="{url}"' in gallery
+        assert f'src="{url}"' in gallery
+    assert 'href="/docs/latest/portal/connecting-your-data-sources/"' in gallery
+
+
 def test_tour_page_has_accessible_self_paced_screenshot_slides(client):
     body = client.get("/tour/").content.decode()
     assert 'data-tour-picker' in body
@@ -111,10 +121,11 @@ def test_tour_page_has_accessible_self_paced_screenshot_slides(client):
     assert body.count('target="_blank"') == 14
     assert body.count('alt="') >= 14
     assert "JavaScript is off. Scroll through the 14 features below" in body
+    assert 'alt="The studio’s saved SQLite and CSV sources, with report counts in the Used by column."' in body
     assert 'id="slide-portal-repository"' in body
-    assert 'alt="Choose whether to connect an existing repository or create a new one, by provider sign-in or HTTPS."' in body
+    assert 'alt="Choose whether to use an existing Git repository or create one."' in body
     assert 'alt="Read the organization-wide rate limit for report live queries."' in body
-    assert 'alt="Review the disabled assistant’s readiness and provider connection settings."' in body
+    assert 'alt="Review the Workspace Chat runtime, AI toggle, and provider connection fields."' in body
     images = re.findall(
         r'<img src="/static/(media/tour/[^"]+\.png)"[^>]*width="(\d+)" height="(\d+)"',
         body,
@@ -217,6 +228,25 @@ def test_internal_doc_links_resolve():
                     assert not target.path.endswith(".md"), (page.url, href)
             if version != "latest":
                 assert 'href="/docs/latest/' not in rendered.html
+
+
+def test_docs_link_repository_screenshots_to_website_media(tmp_path, settings):
+    settings.DOCS_ROOT = tmp_path
+    source = tmp_path / "latest" / "portal" / "sources.md"
+    source.parent.mkdir(parents=True)
+    source.write_text(
+        "# Data sources\n\n"
+        "[![Connector catalogue](../../../website/static/media/connector-catalogue.png)]"
+        "(../../../website/static/media/connector-catalogue.png)\n\n"
+        "[View saved sources](../../../website/static/media/tour/portal-datasources.png)\n\n"
+        "![Unrelated image](../../../docs/diagram.png)\n",
+        encoding="utf-8",
+    )
+    html = markdown.render(source).html
+    assert 'src="/static/media/connector-catalogue.png"' in html
+    assert 'href="/static/media/connector-catalogue.png"' in html
+    assert 'href="/static/media/tour/portal-datasources.png"' in html
+    assert 'src="../../../docs/diagram.png"' in html
 
 
 def test_canonical_latest_docs_render_and_links_resolve(client, tmp_path, settings):

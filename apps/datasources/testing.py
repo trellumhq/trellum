@@ -17,6 +17,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.datasources.models import (
+    BETA_TYPES,
     CREDENTIAL_KEYS,
     INLINE_TYPES,
     SCALAR_TYPES,
@@ -36,9 +37,12 @@ UNTESTABLE = {
 
 
 def _conn_info(ds) -> dict:
+    from apps.datasources.status import effective_fields
+
+    fields = effective_fields(None, ds) if ds.type in BETA_TYPES else ds.all_fields()
     info = {
         key: value
-        for key, value in ds.all_fields().items()
+        for key, value in fields.items()
         if key != "upload" and str(value or "").strip() != ""
     }
     if "port" in info:
@@ -125,6 +129,9 @@ def check_draft(candidate, state, current_state, *, expected_revision) -> tuple[
 
     if not expected_revision or draft_revision(state) != expected_revision:
         return False, STALE_CHECK, True
+    mismatch = credential_binding_mismatch(state.declaration, candidate)
+    if mismatch:
+        return False, mismatch, False
     fields = effective_fields(state.declaration, candidate)
     probe = DataSource(
         studio=candidate.studio, org=candidate.org, name=candidate.name,

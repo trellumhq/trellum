@@ -39,7 +39,7 @@ TOPICS: dict[str, str] = {
     "design": "Report design and layout: inverted pyramid, crisp headers, visual curation",
     "answer": "A number, not a report: metric first, query the source by name, what to reply",
     "analysis": "Articles and presentations with captured evidence, Git history and report access",
-    "data-sources": "Declared scalar values, secrets and text uploads",
+    "data-sources": "Configure files, scalar values, Firebase Analytics, Beta providers, and custom APIs for report builds",
     "queries": "Writing queries: what belongs in SQL and what belongs in pandas",
     "format": "Long vs wide format, and why charts need long",
     "generator": "The step-by-step process for writing generator.py",

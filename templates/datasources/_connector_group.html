@@ -1,0 +1,12 @@
+{% if connectors %}
+<section class="ds-connector-section" data-connector-group aria-labelledby="{{ group_id }}">
+  <div class="ds-section-head">
+    <h2 id="{{ group_id }}">{{ group_title }}</h2>
+    {% if explore_url %}<a class="ds-text-link" data-console-nav href="{{ explore_url }}">Explore all <span aria-hidden="true">→</span></a>{% endif %}
+  </div>
+  {% if group_help %}<p class="muted ds-section-help">{{ group_help }}</p>{% endif %}
+  <div class="ds-connector-grid">
+    {% for connector in connectors %}{% include "datasources/_connector_tile.html" %}{% endfor %}
+  </div>
+</section>
+{% endif %}

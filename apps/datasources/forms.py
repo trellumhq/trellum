@@ -9,10 +9,19 @@ from copy import copy, deepcopy
 
 from django import forms
 
+from trellum.data.beta_connectors import validate_beta
+
 from apps.datasources.models import (
+    BETA_CONFIG_FIELDS,
+    BETA_SECRET_FIELDS,
+    BETA_TYPES,
+    RESTRICTED_CREDENTIAL_TYPES,
+    REQUIRED_FIELDS,
+    beta_resource,
     SCALAR_TYPES,
     CONFIG_KEYS,
     CREDENTIAL_KEYS,
+    FIREBASE_ID_FIELDS,
     INLINE_TYPES,
     ORG_ALLOWED_TYPES,
     TYPE_FIELDS,
@@ -20,9 +29,30 @@ from apps.datasources.models import (
     credential_binding_for,
     has_http_api_credentials,
     name_validator,
+    valid_firebase_id,
 )
 
+_BETA_CONFIG_LABELS = {
+    "bucket": "Bucket",
+    "package_name": "Android package name",
+    "customer_id": "Google Ads customer ID",
+    "login_customer_id": "Manager account customer ID (optional)",
+    "app_id": "AppsFlyer app ID",
+    "app_token": "Adjust app token",
+    "project_id": "Project ID",
+    "team_id": "Vercel team ID (optional)",
+    "region": "AWS region",
+    "object_key": "CSV object key",
+}
+_BETA_SECRET_LABELS = {
+    "aws_access_key_id": "AWS access key ID",
+    "aws_secret_access_key": "AWS secret access key",
+    "aws_session_token": "AWS session token (optional)",
+}
+
 _CONFIG_FIELDS = [
+    *((key, forms.CharField(label=label, required=False, max_length=4096, strip=key != "object_key"))
+      for key, label in _BETA_CONFIG_LABELS.items()),
     ("secret", forms.BooleanField(required=False, label="Secret value")),
     ("secret_reference", forms.ChoiceField(required=False, label="Organization secret", choices=[("", "Store a value here"), ("assistant_api_key", "Assistant API key")])),
     ("mode", forms.ChoiceField(required=False, choices=[("table", "Table (CSV, Excel, Parquet)"), ("text", "Text (TXT, JSON, YAML)")])),
@@ -43,6 +73,14 @@ _CONFIG_FIELDS = [
         label="Allow replacing this file from the portal",
     )),
     ("project", forms.CharField(required=False, label="Project (BigQuery)")),
+    ("property_id", forms.CharField(
+        required=False, label="GA4 property ID", widget=forms.TextInput(attrs={"inputmode": "numeric"}),
+        help_text="Find the numeric property ID in Google Analytics → Admin → Property details.",
+    )),
+    ("stream_id", forms.CharField(
+        required=False, label="GA4 app stream ID", widget=forms.TextInput(attrs={"inputmode": "numeric"}),
+        help_text="Find the numeric stream ID in Google Analytics → Admin → Data streams → your Firebase app.",
+    )),
     ("account", forms.CharField(required=False, label="Account (Snowflake)")),
     ("warehouse", forms.CharField(required=False)),
     ("schema", forms.CharField(required=False, label="Schema / dataset")),
@@ -118,7 +156,51 @@ _CONFIG_FIELDS = [
     ("ssh_host_key", forms.CharField(required=False, label="SSH host key")),
 ]
 
+class SecretTextarea(forms.Textarea):
+    """Accept multiline replacements without rendering submitted/stored secrets."""
+
+    def format_value(self, value):
+        return None
+
+
+def validate_firebase_credentials(value):
+    from trellum.data.firebase_analytics import GA4Error, validate_service_account
+
+    try:
+        validate_service_account(value)
+    except GA4Error as exc:
+        raise forms.ValidationError(str(exc)) from None
+
+
+def beta_credentials(kind, stored, submitted):
+    """Build the provider's write-only credential set from this owner's draft."""
+    keys = BETA_SECRET_FIELDS[kind]
+    values = {key: stored[key] for key in keys if stored.get(key)}
+    if kind == "s3" and (submitted.get("aws_access_key_id") or submitted.get("aws_secret_access_key")):
+        values.pop("aws_session_token", None)
+    values.update({key: submitted[key] for key in keys if submitted.get(key)})
+    return values
+
+
+def confirm_beta_resource(kind, config, stored_config, stored_creds, submitted):
+    """Require fresh credential input when approving a different resource."""
+    if stored_creds and stored_config.get("credential_binding") != beta_resource(kind, config):
+        if any(not submitted.get(key) for key in BETA_SECRET_FIELDS[kind] if key in REQUIRED_FIELDS[kind]):
+            raise forms.ValidationError(
+                "Provider settings changed. Re-enter credentials to approve this connection."
+            )
+
+
+def validate_beta_credentials(kind, fields):
+    try:
+        validate_beta(kind, fields)
+    except ValueError as exc:
+        raise forms.ValidationError(str(exc)) from None
+
+
 _SECRET_FIELDS = [
+    *((key, forms.CharField(label=label, required=False, max_length=8192, widget=forms.PasswordInput()))
+      for key, label in _BETA_SECRET_LABELS.items()),
     ("user", forms.CharField(required=False)),
     ("password", forms.CharField(required=False, widget=forms.PasswordInput(render_value=False))),
     ("client_secret", forms.CharField(required=False, widget=forms.PasswordInput(render_value=False))),
@@ -127,8 +209,8 @@ _SECRET_FIELDS = [
         label="Access token / API key",
     )),
     ("credentials_json", forms.CharField(
-        required=False, widget=forms.Textarea(attrs={"rows": 3}),
-        label="Credentials JSON (service account)",
+        required=False, widget=SecretTextarea(attrs={"rows": 3, "autocomplete": "off", "spellcheck": "false"}),
+        label="Service account JSON",
     )),
     ("ssh_private_key", forms.CharField(
         required=False, widget=forms.Textarea(attrs={"rows": 3}),
@@ -142,14 +224,11 @@ _SECRET_FIELDS = [
 
 
 
-class SecretTextarea(forms.Textarea):
-    """Accept multiline replacements without rendering submitted/stored secrets."""
-
-    def format_value(self, value):
-        return None
-
-
 class DataSourceForm(forms.Form):
+    beta_types = sorted(BETA_TYPES)
+    beta_secret_keys = sorted({key for fields in BETA_SECRET_FIELDS.values() for key in fields})
+    ai_visibility_types = ("postgres", "http_api", "file", "google_sheets", "onedrive")
+
     name = forms.CharField(max_length=64, validators=[name_validator])
     type = forms.ChoiceField(choices=[
         (kind, {"file": "Data file", "json": "JSON"}.get(kind, label))
@@ -180,7 +259,7 @@ class DataSourceForm(forms.Form):
     ):
         initial = dict(kwargs.pop("initial", {}) or {})
         if instance is not None:
-            cfg_initial = {k: v for k, v in (instance.config or {}).items() if k != "credential_binding"}
+            cfg_initial = {k: v for k, v in (instance.config or {}).items() if k != "credential_binding" and k not in CREDENTIAL_KEYS}
             if isinstance(cfg_initial.get("allowed_post_paths"), (list, tuple)):
                 cfg_initial["allowed_post_paths"] = "\n".join(str(p) for p in cfg_initial["allowed_post_paths"])
             initial.update(
@@ -232,8 +311,38 @@ class DataSourceForm(forms.Form):
             self.fields["value"].widget = forms.NumberInput(attrs={"step": "any"})
         if not instance:
             self.fields["clear_value"].widget = forms.HiddenInput()
-        if instance and not hidden_value:
+        if instance and instance.type in SCALAR_TYPES and not hidden_value:
             self.initial["value"] = (instance.credentials or {}).get("value", "")
+
+    @property
+    def beta_config_fields(self):
+        return [self[key] for key in _BETA_CONFIG_LABELS if key in self.fields]
+
+    @property
+    def beta_secret_fields(self):
+        return [self[key] for key in _BETA_SECRET_LABELS if key in self.fields]
+
+    @property
+    def initial_type(self):
+        field = self["type"]
+        return field.value() or field.field.choices[0][0]
+
+    @property
+    def initial_visible_fields(self):
+        """Show the selected source's fields while the editor script loads."""
+        source_type = self.initial_type
+        relevant = set(TYPE_FIELDS.get(source_type, ()))
+        if source_type in self.ai_visibility_types:
+            relevant.add("ai_discoverable")
+        if source_type in SCALAR_TYPES and not self["clear_value"].is_hidden:
+            relevant.add("clear_value")
+        if source_type == "secret":
+            relevant.discard("secret")
+        if self["secret_reference"].value():
+            relevant.discard("value")
+        if self["tls_mode"].value() != "verify-full" and not (self["tls_ca_cert"].value() or "").strip():
+            relevant.discard("tls_ca_cert")
+        return relevant | self.errors.keys()
 
     def clean(self):
         cleaned = super().clean()
@@ -358,6 +467,27 @@ class DataSourceForm(forms.Form):
                             self.add_error("allowed_post_paths", str(exc))
                     else:
                         cleaned["allowed_post_paths"] = []
+        if ds_type in BETA_TYPES and not self.declared_type:
+            stored = (self.instance.credentials or {}) if self.instance and self.instance.type == ds_type else {}
+            fields = {key: cleaned[key] for key in BETA_CONFIG_FIELDS[ds_type] if cleaned.get(key)}
+            confirm_beta_resource(ds_type, fields, (self.instance.config or {}) if self.instance else {}, stored, cleaned)
+            fields.update(beta_credentials(ds_type, stored, cleaned))
+            validate_beta_credentials(ds_type, fields)
+        if ds_type == "firebase_analytics":
+            for key in FIREBASE_ID_FIELDS:
+                if key in self.fields and not valid_firebase_id(cleaned.get(key)):
+                    self.add_error(key, "Enter the numeric ID shown in Google Analytics.")
+            if "credentials_json" not in self.errors:
+                credentials = cleaned.get("credentials_json")
+                if not credentials and self.instance and self.instance.type == ds_type:
+                    credentials = (self.instance.credentials or {}).get("credentials_json")
+                if credentials:
+                    try:
+                        validate_firebase_credentials(credentials)
+                    except forms.ValidationError as exc:
+                        self.add_error("credentials_json", exc)
+                else:
+                    self.add_error("credentials_json", "Paste the JSON key for your Google service account.")
         if ds_type == "onedrive":
             site = (cleaned.get("site_url") or "").strip()
             if site:
@@ -425,13 +555,20 @@ class DataSourceForm(forms.Form):
             config["upload"] = True
 
         stored = dict((self.instance.credentials or {}) if self.instance else {})
-        for k, _ in _SECRET_FIELDS:
-            if k in CREDENTIAL_KEYS and str(data.get(k) or "").strip():
-                stored[k] = data[k]
+        if self.instance and self.instance.type != ds_type and RESTRICTED_CREDENTIAL_TYPES.intersection((self.instance.type, ds_type)):
+            stored = {}
+        if ds_type in BETA_TYPES:
+            stored = beta_credentials(ds_type, stored, data)
+        else:
+            for k, _ in _SECRET_FIELDS:
+                if k in CREDENTIAL_KEYS and str(data.get(k) or "").strip():
+                    stored[k] = data[k]
         # "user" is stored with secrets so it travels with them.
-        if data.get("user"):
+        if ds_type not in BETA_TYPES and data.get("user"):
             stored["user"] = data["user"]
         stored = {k: v for k, v in stored.items() if k in relevant}
+        if ds_type in BETA_TYPES:
+            config["credential_binding"] = beta_resource(ds_type, config)
         if ds_type == "http_api":
             if has_http_api_credentials(stored):
                 eff_cfg = {

@@ -16714,13 +16714,14 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "af1e4105916f05b5e9acf1b9bf73b94ef86258ae3866a93504615ec06081e9d7",
+      "source_sha256": "a88a345d090ffd78426ed09ce0250cdda05f5ea7afe4950264f89a9a281c8bec",
       "request_conditions": [
         "Scalar values use the existing admin create/save actions; only organization admins may select organization secret references. Saved secret values are not returned in form responses or rendered into fields.",
         "A repository-declared scalar keeps its declared name/type and cannot lose saved secret classification through an ordinary editor save. Scalars have no separate connection credentials to configure or remove.",
-        "POST file changes share the upload/repository scope lock. Busy enhanced saves return 409 without persisting; source edits/deletion preserve files still referenced by another source."
+        "POST file changes share the upload/repository scope lock. Busy enhanced saves return 409 without persisting; source edits/deletion preserve files still referenced by another source.",
+        "The first unfiltered page recommends available connectors based on source types visible in the current settings scope."
       ],
-      "adapter_sha256": "8d89d3849f5a7f0e0fc554e5371fbc5b4353eff0ba98aed95733cf2cc7ae1d23",
+      "adapter_sha256": "0e03a53f71ca5d73c4cc60f6432dd21b754e0d23fd2c91741484794b0b8b0046",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -16791,6 +16792,42 @@
           "action": null,
           "planned_node_id": "apps/core/tests/portal_e2e/test_l4_routes.py::test_route[261-POST]",
           "verification": "pending"
+        },
+        {
+          "method": "GET",
+          "action": "catalogue",
+          "planned_node_id": "apps/core/tests/portal_e2e/test_l4_routes.py::test_route[261-GET-catalogue]",
+          "verification": "pending"
+        },
+        {
+          "method": "GET",
+          "action": "custom-connector",
+          "planned_node_id": "apps/core/tests/portal_e2e/test_l4_routes.py::test_route[261-GET-custom-connector]",
+          "verification": "pending"
+        },
+        {
+          "method": "GET",
+          "action": "connector-preview",
+          "planned_node_id": "apps/core/tests/portal_e2e/test_l4_routes.py::test_route[261-GET-connector-preview]",
+          "verification": "pending"
+        },
+        {
+          "method": "HEAD",
+          "action": "connector-preview",
+          "planned_node_id": "apps/core/tests/portal_e2e/test_l4_routes.py::test_route[261-HEAD-connector-preview]",
+          "verification": "pending"
+        },
+        {
+          "method": "GET",
+          "action": "connector-setup",
+          "planned_node_id": "apps/core/tests/portal_e2e/test_l4_routes.py::test_route[261-GET-connector-setup]",
+          "verification": "pending"
+        },
+        {
+          "method": "POST",
+          "action": "reject-browsing-mutation",
+          "planned_node_id": "apps/core/tests/portal_e2e/test_l4_routes.py::test_route[261-POST-reject-browsing-mutation]",
+          "verification": "pending"
         }
       ],
       "verification": "pending",
@@ -16799,9 +16836,12 @@
       "request_conditions": [
         "Scalar values use the existing admin create/save actions; only organization admins may select organization secret references. Saved secret values are not returned in form responses or rendered into fields.",
         "A repository-declared scalar keeps its declared name/type and cannot lose saved secret classification through an ordinary editor save. Scalars have no separate connection credentials to configure or remove.",
-        "POST file changes share the upload/repository scope lock. Busy enhanced saves return 409 without persisting; source edits/deletion preserve files still referenced by another source."
+        "POST file changes share the upload/repository scope lock. Busy enhanced saves return 409 without persisting; source edits/deletion preserve files still referenced by another source.",
+        "Catalogue, custom connector, preview, and type-specific setup queries require the same administrator role as direct create. Catalogue and custom pages preserve search when linking to setup.",
+        "Catalogue, custom, and preview modes accept GET and HEAD and reject POST with 405 without creating a source. Supported preview aliases redirect to the scoped setup form. Unsupported preview or setup types return 404 on GET.",
+        "A type-specific setup form uses the route scope. Valid creation persists only in that scope through the ordinary POST. Saved Firebase and beta credential values are cleared from the enhanced form response."
       ],
-      "adapter_sha256": "c807de83c1dee18a57104d79898369164f3b4c01d777c86b4ba29e67e8194479",
+      "adapter_sha256": "4f243f5329403cc757e28e5d61d67038cc8418c254bd77fc94017c6d3592c0a7",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -16901,9 +16941,10 @@
       "request_conditions": [
         "Scalar values use the existing admin create/save actions; only organization admins may select organization secret references. Saved secret values are not returned in form responses or rendered into fields.",
         "A repository-declared scalar keeps its declared name/type and cannot lose saved secret classification through an ordinary editor save. Scalars have no separate connection credentials to configure or remove.",
-        "POST file changes share the upload/repository scope lock. Busy enhanced saves return 409 without persisting; source edits/deletion preserve files still referenced by another source."
+        "POST file changes share the upload/repository scope lock. Busy enhanced saves return 409 without persisting; source edits/deletion preserve files still referenced by another source.",
+        "Firebase and beta credential fields follow the existing scoped editor gates. Saved secrets are not returned, and a changed declared beta resource requires fresh credentials before it can be used."
       ],
-      "adapter_sha256": "bf2c0756a648eeacd792bb047f72b7b1ba7ba52d71efa43d0c23c905ff0ef5f8",
+      "adapter_sha256": "eda6292e59a7d830ca5a7bb11befb141e61dd3ba2f94dcbe3647e04a916f059f",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -21375,6 +21416,42 @@
           "action": null,
           "planned_node_id": "apps/core/tests/portal_e2e/test_l4_routes.py::test_route[314-POST]",
           "verification": "pending"
+        },
+        {
+          "method": "GET",
+          "action": "catalogue",
+          "planned_node_id": "apps/core/tests/portal_e2e/test_l4_routes.py::test_route[314-GET-catalogue]",
+          "verification": "pending"
+        },
+        {
+          "method": "GET",
+          "action": "custom-connector",
+          "planned_node_id": "apps/core/tests/portal_e2e/test_l4_routes.py::test_route[314-GET-custom-connector]",
+          "verification": "pending"
+        },
+        {
+          "method": "GET",
+          "action": "connector-preview",
+          "planned_node_id": "apps/core/tests/portal_e2e/test_l4_routes.py::test_route[314-GET-connector-preview]",
+          "verification": "pending"
+        },
+        {
+          "method": "HEAD",
+          "action": "connector-preview",
+          "planned_node_id": "apps/core/tests/portal_e2e/test_l4_routes.py::test_route[314-HEAD-connector-preview]",
+          "verification": "pending"
+        },
+        {
+          "method": "GET",
+          "action": "connector-setup",
+          "planned_node_id": "apps/core/tests/portal_e2e/test_l4_routes.py::test_route[314-GET-connector-setup]",
+          "verification": "pending"
+        },
+        {
+          "method": "POST",
+          "action": "reject-browsing-mutation",
+          "planned_node_id": "apps/core/tests/portal_e2e/test_l4_routes.py::test_route[314-POST-reject-browsing-mutation]",
+          "verification": "pending"
         }
       ],
       "verification": "pending",
@@ -21383,9 +21460,12 @@
       "request_conditions": [
         "Scalar values use the existing admin create/save actions; only organization admins may select organization secret references. Saved secret values are not returned in form responses or rendered into fields.",
         "A repository-declared scalar keeps its declared name/type and cannot lose saved secret classification through an ordinary editor save. Scalars have no separate connection credentials to configure or remove.",
-        "POST file changes share the upload/repository scope lock. Busy enhanced saves return 409 without persisting; source edits/deletion preserve files still referenced by another source."
+        "POST file changes share the upload/repository scope lock. Busy enhanced saves return 409 without persisting; source edits/deletion preserve files still referenced by another source.",
+        "Catalogue, custom connector, preview, and type-specific setup queries require the same administrator role as direct create. Catalogue and custom pages preserve search when linking to setup.",
+        "Catalogue, custom, and preview modes accept GET and HEAD and reject POST with 405 without creating a source. Supported preview aliases redirect to the scoped setup form. Unsupported preview or setup types return 404 on GET.",
+        "A type-specific setup form uses the route scope. Valid creation persists only in that scope through the ordinary POST. Saved Firebase and beta credential values are cleared from the enhanced form response."
       ],
-      "adapter_sha256": "b3031e6091ac66bb1d09d63692ed969a3227bd0f0f96a8e10aadc92325134857",
+      "adapter_sha256": "9923b6c3688d3943437c78b67205e54209339555fd352b9c6fea320d20c0243f",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -21488,9 +21568,10 @@
       "request_conditions": [
         "Scalar values use the existing admin create/save actions; only organization admins may select organization secret references. Saved secret values are not returned in form responses or rendered into fields.",
         "A repository-declared scalar keeps its declared name/type and cannot lose saved secret classification through an ordinary editor save. Scalars have no separate connection credentials to configure or remove.",
-        "POST file changes share the upload/repository scope lock. Busy enhanced saves return 409 without persisting; source edits/deletion preserve files still referenced by another source."
+        "POST file changes share the upload/repository scope lock. Busy enhanced saves return 409 without persisting; source edits/deletion preserve files still referenced by another source.",
+        "Firebase and beta credential fields follow the existing scoped editor gates. Saved secrets are not returned, and a changed declared beta resource requires fresh credentials before it can be used."
       ],
-      "adapter_sha256": "8b60ead01bed8238d2bfc517b75cf6f88230572c635ce0a9514392c4320b234d",
+      "adapter_sha256": "6a23da86dd1bab5ac97171b3d316bf1f5d3900af461e76331f65984998a66db0",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"
@@ -21586,13 +21667,14 @@
       ],
       "verification": "pending",
       "verified_node_ids": [],
-      "source_sha256": "3039e6b4cfada7ed3ceea3dc5b6bd843dc7ecc5aab55da9c8c6025c7179a383c",
+      "source_sha256": "5437ec4db1146f9dda41af7529dda2d12cab1925315f95a416a0f2a337d55b19",
       "request_conditions": [
         "Scalar values use the existing admin create/save actions; only organization admins may select organization secret references. Saved secret values are not returned in form responses or rendered into fields.",
         "A repository-declared scalar keeps its declared name/type and cannot lose saved secret classification through an ordinary editor save. Scalars have no separate connection credentials to configure or remove.",
-        "POST file changes share the upload/repository scope lock. Busy enhanced saves return 409 without persisting; source edits/deletion preserve files still referenced by another source."
+        "POST file changes share the upload/repository scope lock. Busy enhanced saves return 409 without persisting; source edits/deletion preserve files still referenced by another source.",
+        "The first unfiltered page recommends available connectors based on source types visible in the current settings scope."
       ],
-      "adapter_sha256": "f33f0262b8685da84c823216d49d602eb4631643011c7abb2a3d850f1ea68d8c",
+      "adapter_sha256": "ca994fdd8cf29380667a4c55205f007b2aea73b4574608c5134602bea6cb46f3",
       "principal_parameter_overrides": {
         "viewer-full": {
           "org_slug": "beta"

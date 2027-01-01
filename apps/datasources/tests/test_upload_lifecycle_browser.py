@@ -109,7 +109,19 @@ def test_rendered_file_replace_and_clear(login, org_admin, studio_tree, width, m
                 if width < 768:
                     assert rect['height'] >= 44
 
+        details = row.locator('[data-ds-source-details]')
+        summary = details.locator('summary')
+        expect(summary).to_contain_text('File details')
+        expect(name).to_be_hidden()
+        page.evaluate("location.hash = '#ds-row-litellm_key'")
+        expect(name).to_be_visible()
+        summary.press('Space')
+        expect(name).to_be_hidden()
+        summary.press('Enter')
         expect(name).to_have_text('No file uploaded')
+        with page.expect_file_chooser() as chooser:
+            row.locator('[data-ds-upload-label]').click()
+        chooser.value.set_files([])
         expect(remove).to_be_hidden()
         capture('empty')
         file_input.set_input_files({'name': 'litellm_key.xlsx', 'mimeType': 'application/octet-stream', 'buffer': workbook.getvalue()})
@@ -229,7 +241,7 @@ def test_rendered_file_replace_and_clear(login, org_admin, studio_tree, width, m
         ds.refresh_from_db()
         assert ds.config['path'] == '' and not replacement.exists()
         assert DataSource.objects.filter(pk=ds.pk).exists()
-        assert page.url.endswith(url)
+        assert page.url.endswith(url + '#ds-row-litellm_key')
         capture('removed')
         file_input.set_input_files({'name': 'again.xlsx', 'mimeType': 'application/octet-stream', 'buffer': workbook.getvalue()})
         expect(name).to_have_text('litellm_key.xlsx')

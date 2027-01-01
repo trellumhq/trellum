@@ -1,13 +1,13 @@
 .recipient-picker-fallback[hidden] { display:none !important; }
 .recipient-picker .recipient-picker-selected { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; }
 .recipient-picker .recipient-picker-chip {
-  display:inline-flex; align-items:center; gap:4px; max-width:100%; padding-left:10px;
-  background:var(--bg-hover, var(--bg-main, #eef1f3)); border:1px solid var(--border, var(--border-color, #e2e6ea)); border-radius:8px;
+  display:inline-flex; align-items:center; gap:4px; max-width:100%; padding-inline:8px 4px;
+  background:var(--bg-hover, var(--bg-main, #eef1f3)); border:1px solid var(--border, var(--border-color, #e2e6ea)); border-radius:var(--r-label, 4px);
 }
-.recipient-picker .recipient-picker-chip > span { min-width:0; overflow-wrap:anywhere; }
+.recipient-picker .recipient-picker-chip > span { min-width:0; overflow-wrap:anywhere; text-align:center; text-wrap:balance; line-height:var(--label-line-height, 1.4); }
 .recipient-picker .recipient-picker-chip button { border:0; background:transparent; padding:4px 8px; flex:none; }
 .recipient-picker .recipient-picker-filters { display:flex; flex-wrap:wrap; gap:4px; flex:none; }
-.recipient-picker .ui-picker-filter { flex:1; padding:6px 8px; }
+.recipient-picker .ui-picker-filter { flex:1; padding:6px 8px; border-radius:var(--r-label, 4px); }
 .recipient-picker .ui-picker-filter[aria-pressed="true"] { background:var(--bg-hover, var(--bg-main, #eef1f3)); border-color:var(--accent, #0f766e); }
 .recipient-picker .recipient-picker-option {
   display:flex; align-items:center; gap:10px; padding:8px; margin:0;

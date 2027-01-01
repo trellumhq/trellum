@@ -1,0 +1,244 @@
+.ds-header-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.ds-source-section { margin-bottom: var(--sp-5); }
+#ds-form [data-ds-fields]:not(:has([data-f]:not([hidden]))) { display: none; }
+body.mgmt .ds-source-section > h2 { margin: 0 0 var(--sp-2); }
+.ds-source-identity { display: flex; align-items: center; gap: var(--sp-2); }
+.ds-source-icon {
+    display: inline-grid;
+    flex: none;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--bg-hover);
+}
+.ds-source-icon img { display: block; object-fit: contain; }
+.ds-source-copy { min-width: 0; overflow-wrap: anywhere; }
+.ds-source-copy > a,
+.ds-source-copy > strong { font-weight: 650; }
+.ds-source-type { font-size: var(--fs-sm); }
+.ds-source-copy > .ds-source-type { display: block; }
+.ds-source-copy:has(> .ds-source-details:not([hidden])) > .ds-source-type { display: none; }
+.ds-source-copy [data-ds-description]:not([hidden]) {
+    display: block;
+    font-size: var(--fs-sm);
+    white-space: pre-wrap;
+}
+.ds-source-identity:has(details[open]) { align-items: flex-start; }
+.ds-source-details > summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 var(--sp-1);
+    cursor: pointer;
+    width: fit-content;
+    list-style: none;
+}
+.ds-source-details > summary::-webkit-details-marker { display: none; }
+.ds-details-label {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sp-1);
+    padding: 2px var(--sp-1);
+    border-radius: var(--r-label);
+    color: var(--accent-ink);
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    white-space: nowrap;
+}
+.ds-details-label::after {
+    content: "";
+    width: 5px;
+    height: 5px;
+    border: solid currentColor;
+    border-width: 0 1px 1px 0;
+    transform: translateY(-1px) rotate(45deg);
+}
+.ds-source-details[open] .ds-details-label::after { transform: translateY(2px) rotate(225deg); }
+.ds-source-details > summary:hover .ds-details-label { background: var(--bg-card); }
+.ds-source-details[open] > :not(summary, [hidden]) { margin-top: var(--sp-2); }
+
+/* Use the available content width, which changes when the sidebar is pinned. */
+.ui-table-scroll[data-settings-refresh="datasources"] { container: sources / inline-size; }
+.ui-table.ds-table { table-layout: fixed; }
+.ui-table.ds-table th { box-sizing: border-box; }
+.ui-table.ds-table th:first-child { width: 24%; }
+.ui-table.ds-table th:nth-child(2) { width: clamp(130px, 15cqi, 190px); }
+.ui-table.ds-table th:nth-child(4) { width: 10%; }
+.ui-table.ds-table th:nth-child(5) { width: min(16cqi, 175px); }
+.ui-table.ds-table th:last-child { width: 106px; }
+body.mgmt main .ds-table tbody td { overflow-wrap: anywhere; }
+.ds-table td.ds-actions { white-space: normal; }
+.ds-actions > .ui-btn + .ui-btn { margin-top: var(--sp-1); }
+@container sources (width >= 860px) {
+    body.mgmt main .ds-table :is(th, td):is(:nth-child(2), :nth-child(n+4)) { text-align: center; }
+    body.mgmt main .ds-table tbody td { padding-block: var(--sp-3); }
+    body.mgmt main .ds-table tr:has(.ds-source-details[open]) > td { vertical-align: top; }
+    .ds-table .ds-ai-summary { justify-items: center; }
+    .ds-table .ds-ai-badges { justify-content: center; }
+}
+@media (min-width: 768px) {
+    @container sources (width < 860px) {
+        .ui-table.ds-table, .ui-table.ds-table tbody { display: block; }
+        .ds-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+        .ds-table tbody tr {
+            display: grid;
+            grid-template-columns: minmax(0, 1.4fr) repeat(2, minmax(0, 1fr));
+            padding: var(--sp-1) var(--sp-2);
+            border-bottom: 1px solid var(--border);
+        }
+        .ds-table tbody tr:last-child { border-bottom: 0; }
+        body.mgmt main .ds-table tbody td { min-width: 0; border: 0; }
+        .ds-table tbody td[colspan] { grid-column: 1 / -1; }
+        .ds-table tbody td.ds-actions { text-align: left; }
+        .ds-table td[data-label]::before {
+            content: attr(data-label);
+            display: block;
+            margin-bottom: var(--sp-1);
+            color: var(--text3);
+            font-size: var(--fs-xs);
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: .05em;
+        }
+    }
+}
+.ds-table a.ui-btn:hover,
+.ds-table .ds-ai-manage:hover { text-decoration: none; }
+.ds-table .ds-ai-manage:hover { background: var(--bg-card); }
+/* Keep the date and time with its timezone together when the status wraps. */
+.ds-status-part { white-space: nowrap; }
+.ds-table [data-ds-detail]:empty,
+.ds-table [data-ds-result]:empty { display: none; }
+.ds-table .ui-empty { padding-block: 24px; }
+.ds-ai-summary { display: grid; justify-items: start; gap: var(--sp-1); }
+.ds-ai-summary .ds-ai-detail { margin-top: 0; }
+.ds-ai-manage {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sp-1);
+    min-height: 24px;
+    padding: var(--sp-1) var(--sp-2);
+    border-radius: var(--r-label);
+    font-weight: 600;
+    line-height: 1.2;
+}
+
+.ds-connector-section { margin: 0 0 var(--sp-5); }
+.ds-section-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); margin: 0 0 var(--sp-2); }
+body.mgmt .ds-section-head h2, .ds-section-help { margin: 0; }
+.ds-section-help { margin-bottom: var(--sp-2); }
+.ds-text-link { display: inline-flex; align-items: center; gap: var(--sp-1); font-weight: 600; }
+.ds-back-link { margin: 0 0 var(--sp-2); padding-block: var(--sp-1); }
+.ds-connector-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));
+    grid-auto-rows: 1fr;
+    gap: var(--sp-2);
+}
+body.mgmt main .ds-connector-tile {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    min-width: 0;
+    align-items: center;
+    gap: var(--sp-2);
+    padding: var(--sp-3);
+    border: 1px solid var(--border);
+    border-radius: var(--r-lg);
+    background: var(--bg-card);
+    color: var(--text);
+    text-decoration: none;
+}
+body.mgmt main .ds-connector-tile:is(:hover, :focus-visible) {
+    background: var(--bg-hover);
+    border-color: var(--accent-ink);
+    text-decoration: none;
+}
+body.mgmt main .ds-connector-tile[hidden] { display: none; }
+body.mgmt main .ds-connector-tile[data-connector] { gap: var(--sp-1); padding-inline: var(--sp-2); }
+.ds-connector-tile[data-connector] > .ds-source-icon { margin-inline-end: var(--sp-1); }
+.ds-connector-copy { min-width: 0; overflow-wrap: break-word; }
+.ds-connector-copy .muted { display: block; font-size: var(--fs-sm); }
+.ds-connector-heading { display: block; }
+.ds-connector-heading .ui-badge { display: inline; padding-inline: var(--sp-1); white-space: nowrap; }
+[data-ds-guide-beta][hidden], [data-ds-editor-beta][hidden] { display: none; }
+.ds-connector-arrow { color: var(--text3); font-size: var(--fs-lg); }
+body.mgmt main .ds-custom-link {
+    max-width: 580px;
+    background: var(--accent-soft);
+    margin-bottom: var(--sp-4);
+}
+body.mgmt main .ds-custom-link:is(:hover, :focus-visible) { background: var(--bg-hover); }
+.ds-custom { container: ds-custom / inline-size; }
+.ds-custom-options { display: grid; gap: var(--sp-3); }
+.ds-custom-option {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--sp-2);
+    min-width: 0;
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+.ds-custom-option-head, .ds-setup-guide-head {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+}
+body.mgmt .ds-custom-option-head h2 { margin: 0; }
+.ds-custom-option > p { align-self: stretch; margin: 0; }
+@container ds-custom (min-width: 652px) {
+    .ds-custom-options {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-template-rows: repeat(4, auto) 1fr;
+        row-gap: 0;
+    }
+    /* Share the four visible rows. An open disclosure alone spans the extra row. */
+    .ds-custom-option {
+        display: grid;
+        grid-row: 1 / span 4;
+        grid-template-rows: subgrid;
+        justify-items: start;
+        gap: 0;
+    }
+    .ds-custom-option:has(details[open]) { grid-row-end: span 5; }
+    .ds-custom-option > :not(details) { margin-block-end: var(--sp-2); }
+    .ds-custom-option > p { justify-self: stretch; }
+    .ds-custom-option details[open] { grid-row: span 2; }
+}
+.ds-custom-option details p { margin: var(--sp-2) 0 0; }
+body.mgmt main :is(.ds-header-actions, .ds-custom-option) .ui-btn:hover { text-decoration: none; }
+.ds-catalogue-search { max-width: 420px; margin-bottom: var(--sp-5); }
+.ds-catalogue-search label { display: block; margin-bottom: var(--sp-1); }
+.ds-setup-guidance p { margin: 0; }
+.ds-setup-guidance { display: grid; gap: var(--sp-2); overflow-wrap: anywhere; }
+.ds-setup-guidance[hidden] { display: none; }
+#ds-form [data-f="path"] .helptext[hidden], #ds-git-warning[hidden] { display: none; }
+.ds-custom-option summary { cursor: pointer; color: var(--accent-ink); width: fit-content; }
+
+@media (max-width: 767px) {
+    .ds-header-actions .ui-btn, .ds-custom-option .ui-btn,
+    .ds-text-link, :is(.ds-custom-option, .ds-source-details) summary,
+    .ds-ai-manage { min-height: 44px; }
+    .ds-custom-option summary { align-content: center; }
+    body.mgmt main .ds-connector-tile { min-height: 44px; padding: var(--sp-2); }
+    body.mgmt .ds-table[data-mobile-cards] tbody tr {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-template-areas: "source source" "scope usage" "status status" "ai actions";
+        column-gap: var(--sp-3);
+    }
+    .ds-table td[data-label="Source"] { grid-area: source; }
+    .ds-table td[data-label="Scope"] { grid-area: scope; }
+    .ds-table td[data-label="Status"] { grid-area: status; }
+    .ds-table td[data-label="Used by"] { grid-area: usage; }
+    .ds-table td[data-label="AI access"] { grid-area: ai; }
+    .ds-table td[data-label="Actions"] { grid-area: actions; }
+    body.mgmt .ds-table[data-mobile-cards] tbody td[data-label="Source"]::before { content: none; }
+    body.mgmt .ds-table[data-mobile-cards] tbody td[data-label="AI access"] { border-bottom: 0; }
+    body.mgmt .ds-table[data-mobile-cards] tbody td.ds-actions {
+        align-items: flex-end;
+        justify-content: flex-end;
+    }
+    .ds-table tbody td.ds-actions > .ui-btn + .ui-btn { margin-top: 0; }
+}

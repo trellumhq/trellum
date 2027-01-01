@@ -7,9 +7,17 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
-### Changed
+## [0.18.0] — 2027-01-01
 
-- Updated Python dependencies (`aiobotocore`, `botocore`, `boto3`, `django-allauth`, `pymssql`, and `python-dotenv`), declared `httpx` directly for portal HTTP clients, and documented release-note standards in `trellum/RELEASING.md`.
+- **Data source catalogue.** Search built-in connectors, follow setup guidance, or connect another source through an HTTPS API or your own Python reader.
+- **Firebase Analytics.** Read daily active users for one GA4 app stream in portal and local reports using your own Google service account.
+- **Eight Beta connectors.** Read selected data from Google Play Console, Google Ads, AppsFlyer, Adjust, Stripe, Vercel, RevenueCat, and Amazon S3 with provider credentials.
+
+Also includes clearer source status and report counts, updated screenshots and setup guides, layout fixes, and dependency updates.
+
+### Upgrade notes
+
+Apply the included database migrations when upgrading the portal. Docker Compose runs them automatically.
 
 ## [0.17.0] — 2026-12-31
 

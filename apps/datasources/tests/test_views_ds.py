@@ -596,7 +596,7 @@ class TestManagementUI:
     ):
         prefix = f"/s/{org.slug}/{studio_tree.slug}"
         page = login(org_admin).get(f"{prefix}/settings/datasources").content.decode()
-        assert 'href="' + prefix + '/settings/datasources/new">Add data source</a>' in page
+        assert 'href="' + prefix + '/settings/datasources/new?catalog=1">Add data source</a>' in page
         assert 'id="ds-form"' not in page
 
     def test_create_validation_retains_draft_and_save_returns_to_list(

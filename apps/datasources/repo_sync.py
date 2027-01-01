@@ -10,7 +10,10 @@ import yaml
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 
-from apps.datasources.models import CONFIG_KEYS, CREDENTIAL_KEYS, RepoDataSource, name_validator
+from apps.datasources.models import (
+    BETA_CONFIG_KEYS, BETA_TYPES, CONFIG_KEYS, CREDENTIAL_KEYS, RepoDataSource,
+    beta_declared_config, firebase_declared_ids, name_validator,
+)
 
 from apps.datasources.status import clear_awaiting_first_sync
 
@@ -29,6 +32,8 @@ _SECRET_HINTS = ("pass", "secret", "token", "key")
 
 def _dropped(key) -> bool:
     key = str(key).lower()
+    if key in BETA_CONFIG_KEYS:
+        return True
     if key in CONFIG_KEYS:  # the portal's own non-secret vocabulary (ssh_host_key carries "key")
         return False
     return key in _DROPPED_KEYS or any(hint in key for hint in _SECRET_HINTS)
@@ -47,12 +52,18 @@ def _entry(name, raw, source_file: str) -> dict | None:
     if not isinstance(raw, dict):
         logger.warning("%s: skipping data source %r: not a mapping", source_file, name)
         return None
+    # Match the framework's default when the declaration omits its type.
+    kind = str(raw.get("type") or "vertica")[:64]
+    if kind == "firebase_analytics":
+        config = firebase_declared_ids(raw)
+    elif kind in BETA_TYPES:
+        config = beta_declared_config(kind, raw)
+    else:
+        config = {k: v for k, v in raw.items() if not _dropped(k) and k != "secret_reference" and (k != "secret" or isinstance(v, bool))}
     return {
         "name": name,
-        # The framework's default when ``type`` is omitted
-        # (trellum.data.connections.resolve_connection).
-        "type": str(raw.get("type") or "vertica")[:64],
-        "config": {k: v for k, v in raw.items() if not _dropped(k) and k != "secret_reference" and (k != "secret" or isinstance(v, bool))},
+        "type": kind,
+        "config": config,
         "source_file": source_file,
     }
 

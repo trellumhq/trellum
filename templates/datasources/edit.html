@@ -1,12 +1,12 @@
 {% extends "datasources/settings.html" %}
-{% load static %}
+{% load static datasource_labels %}
 {% block title %}Edit {{ state.name }} — Data sources{% endblock %}
 {% block datasource_content %}
 <div class="ui-form-rail">
 <header class="page-head">
   <div class="ui-label page-kicker">{% if org_page %}Organization · {{ org.name }}{% else %}Studio · {{ studio.name }}{% endif %}</div>
   <h1>Data source <span data-ds-editor-name>{{ state.name }}</span></h1>
-  <p class="muted page-sub">Source <code data-ds-editor-name>{{ state.name }}</code> · <span data-ds-editor-type>{{ state.type }}</span></p>
+  <p class="muted page-sub">Source <code data-ds-editor-name>{{ state.name }}</code> · <span data-ds-editor-type>{{ state.type }}</span> <span class="ui-badge info" data-ds-editor-beta{% if not beta %} hidden{% endif %}>Beta</span></p>
 </header>
 {% if credential_binding_mismatch %}
 <div class="ui-flash warning" role="alert" style="margin-bottom:16px">
@@ -19,17 +19,21 @@
   <p class="muted" style="margin:0 0 6px" data-ds-saved-scope>{% if scalar %}Available to reports {% if state.binding_scope == "org" %}in this organization{% else %}in this studio{% endif %} that list the source.{% elif state.binding_scope == "org" %}Organization credentials shared with every studio.{% else %}Credentials for this studio.{% endif %}</p>
   <p class="muted" style="margin:0" data-ds-connection-only{% if scalar %} hidden style="display:none"{% endif %}>A confirmation records the last test; it does not guarantee current connectivity.</p>
   <div id="ds-editor-status" data-ds-status>
-    <span class="ui-badge {{ badge }}" data-ds-badge>{{ label }}</span>
+    <span class="ui-badge {{ badge }}" data-ds-badge>{{ label|datasource_status_label }}</span>
     <span class="muted" data-ds-detail>{{ detail }}</span>
     <div data-ds-result role="status" aria-live="polite"></div>
     <button type="button" class="ui-btn ghost" data-ds-test data-ds-connection-only{% if scalar %} hidden style="display:none"{% endif %} {% if not state.binding %}disabled{% endif %}>Test saved configuration</button>
   </div>
+  {% if approved_beta_config %}
+  <h3>Previously approved provider settings</h3>
+  <dl>{% for key, value in approved_beta_config.items %}<dt>{{ key }}</dt><dd style="overflow-wrap:anywhere">{{ value }}</dd>{% endfor %}</dl>
+  {% endif %}
   {% if state.declaration %}<h3>Effective declaration</h3>
   <p class="muted">Declared in <code>{{ state.declaration.source_file }}</code>. Repository fields are read-only.</p>
   {% if not org_page %}<p class="muted">Used by: {% if state.used_by %}{{ state.used_by|join:", " }}{% else %}no reports yet{% endif %}</p>{% endif %}
   <dl>{% for key, value in facts %}<dt>{{ key }}</dt><dd style="overflow-wrap:anywhere">{{ value }}</dd>{% endfor %}</dl>{% endif %}
 </section>
-  <form method="post" id="ds-editor" class="ui-form-rail" data-settings-form data-settings-save
+  <form method="post" id="ds-editor" class="ui-form-rail" data-ds-beta-types="{{ form.beta_types|join:' ' }}" data-ds-beta-secrets="{{ form.beta_secret_keys|join:' ' }}" data-settings-form data-settings-save
         data-revision="{{ revision }}" data-org-revision="{{ org_revision }}"
         data-test-url="{{ saved_test_url }}" data-saved-revision="{{ saved_revision }}">
     {% csrf_token %}

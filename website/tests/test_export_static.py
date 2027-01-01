@@ -61,6 +61,7 @@ def test_export_writes_the_complete_finite_artifact(tmp_path):
         "static/tour.js",
         "static/trellum-lattice.svg",
         "static/media/nova-play-social.png",
+        "static/media/connector-catalogue.png",
         "static/media/home/cart-funnel.pdf",
         "static/media/home/delivery.jpg",
         "static/media/home/delivery-pdf.jpg",

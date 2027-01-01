@@ -83,7 +83,7 @@ html[data-theme="dark"] .console-dashboard select { color-scheme: dark; }
     background: var(--bg);
     color: var(--text2);
     padding: 1px 7px;
-    border-radius: 10px;
+    border-radius: var(--r-label);
     font-weight: 500;
 }
 .folder-tab.active .count {
@@ -150,7 +150,7 @@ body.mgmt .folder-rail input.catalog-search-input:focus { border-color: var(--ac
 .folder-menu-item:hover { background: var(--bg-hover); }
 .folder-menu-item .count {
     font-size: 12px; background: var(--bg); color: var(--text2);
-    padding: 1px 7px; border-radius: 10px; flex: none;
+    padding: 1px 7px; border-radius: var(--r-label); flex: none;
 }
 .folder-menu-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .folder-more-empty {
@@ -245,14 +245,26 @@ body.mgmt .folder-rail input.catalog-search-input:focus { border-color: var(--ac
     display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
     margin-bottom: 10px;
 }
+/* Catalog and Operations labels share the same wrapping and spacing as UI badges. */
+:where(.studio-badge, .tag, .live-chip, .validation-badge, .studio-pill, .ops-filter-pill,
+       .ops-disp-badge, .ops-diag-status-badge, .ops-details-badge, .ds-type-badge) {
+    box-sizing: border-box;
+    max-width: 100%;
+    min-width: 0;
+    line-height: var(--label-line-height);
+    text-align: center;
+    text-wrap: balance;
+    overflow-wrap: anywhere;
+    justify-content: center;
+}
 .studio-badge {
     font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px;
-    padding: 2px 8px; border-radius: 4px;
+    padding: var(--label-padding); border-radius: var(--r-label);
     background: var(--accent-soft); color: var(--accent-ink);
 }
 .tag {
     background: var(--accent-soft); color: var(--accent-ink);
-    font-size: 12px; padding: 2px 8px; border-radius: 12px; font-weight: 500;
+    font-size: 12px; padding: var(--label-padding); border-radius: var(--r-label); font-weight: 500;
 }
 /* "Live" report marker — a report that runs queries at view time rather than
    serving the last build's snapshot. Shared by the card badge and the
@@ -260,7 +272,7 @@ body.mgmt .folder-rail input.catalog-search-input:focus { border-color: var(--ac
 .live-chip {
     display: inline-flex; align-items: center; gap: 5px;
     font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px;
-    padding: 2px 8px 2px 7px; border-radius: 12px;
+    padding: var(--label-padding); border-radius: var(--r-label);
     color: var(--blue); background: color-mix(in srgb, var(--blue) 13%, transparent);
 }
 .live-dot {
@@ -507,7 +519,7 @@ body.mgmt .folder-rail input.catalog-search-input:focus { border-color: var(--ac
 }
 .validation-badge {
     display: inline-flex; align-items: center; gap: 4px;
-    padding: 4px 10px; border-radius: 12px; font-size: 12px; font-weight: 600;
+    padding: 4px 10px; border-radius: var(--r-label); font-size: 12px; font-weight: 600;
 }
 /* One tint recipe for every pass/warn/fail/info/suppressed badge in the
    dashboard: the semantic token, plus a 12% color-mix of the SAME token. */
@@ -673,9 +685,9 @@ body.mgmt .folder-rail input.catalog-search-input:focus { border-color: var(--ac
 }
 .studio-pill {
     padding: 4px 12px; font-size: 12px; font-weight: 500;
-    border: 1px solid var(--border); border-radius: 16px;
+    border: 1px solid var(--border); border-radius: var(--r-label);
     cursor: pointer; background: transparent; color: var(--text2);
-    transition: all 0.15s; white-space: nowrap;
+    transition: all 0.15s;
 }
 .studio-pill:hover { color: var(--text); border-color: var(--text2); }
 .studio-pill.active {
@@ -772,8 +784,8 @@ body.mgmt .empty-state a.ui-btn.primary {
 }
 
 /* ── Clickable tags ── */
-.tag[data-tag] { cursor: pointer; transition: all 0.15s; }
-.tag[data-tag]:hover { filter: brightness(0.85); transform: scale(1.05); }
+.tag[data-tag] { cursor: pointer; transition: background-color var(--speed); }
+.tag[data-tag]:hover { background-color: color-mix(in srgb, var(--accent-soft), var(--accent-ink) 10%); }
 
 /* ══════════════════════════════════════════════════
    OPERATIONS VIEW
@@ -830,7 +842,7 @@ body.mgmt .empty-state a.ui-btn.primary {
     display: flex; align-items: center; gap: 6px; margin-bottom: 10px; flex-wrap: wrap;
 }
 .ops-filter-pill {
-    padding: 4px 10px; border: 1px solid var(--border); border-radius: 20px;
+    padding: 4px 10px; border: 1px solid var(--border); border-radius: var(--r-label);
     background: transparent; color: var(--text2); font-size: 12px;
     cursor: pointer; transition: all 0.15s; font-family: inherit;
     font-variant-numeric: tabular-nums;
@@ -965,7 +977,7 @@ body.mgmt .empty-state a.ui-btn.primary {
 .ops-panel-tab:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: -2px; border-radius: 4px; }
 .ops-panel-tab.active { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
 .ops-tab-badge {
-    font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 99px;
+    font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: var(--r-label);
     background: var(--bg); color: var(--text3); border: 1px solid var(--border);
     font-variant-numeric: tabular-nums; white-space: nowrap; line-height: 1.4;
 }
@@ -1081,15 +1093,14 @@ body.mgmt .ops-terminal-header select.ops-terminal-run-select:focus-visible {
 
 .ops-disp-badge {
     display: inline-flex; align-items: center; gap: 4px;
-    font-size: 12px; font-weight: 500; padding: 1px 7px; border-radius: 99px;
-    line-height: 1.35; white-space: nowrap;
+    font-size: 12px; font-weight: 500; padding: var(--label-padding); border-radius: var(--r-label);
 }
 .ops-disp-badge.warn { color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
 .ops-disp-badge.error { color: var(--red); background: color-mix(in srgb, var(--red) 14%, transparent); }
 .ops-disp-badge.info { color: var(--blue); background: color-mix(in srgb, var(--blue) 14%, transparent); }
 .ops-disp-badge.ok { color: var(--green); background: color-mix(in srgb, var(--green) 14%, transparent); }
 .ops-disp-badge.neutral { color: var(--text2); background: var(--bg); border: 1px solid var(--border); }
-.ops-disp-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; display: inline-block; }
+.ops-disp-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; display: inline-block; flex: none; }
 
 .ops-history-actions-cell { text-align: right; }
 .ops-history-actions-wrap { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; }
@@ -1110,7 +1121,7 @@ body.mgmt .ops-terminal-header select.ops-terminal-run-select:focus-visible {
 }
 .ops-diag-count {
     font-family: 'SF Mono', 'Fira Code', 'Cascadia Code', monospace;
-    font-size: 11px; font-weight: 600; padding: 0 5px; border-radius: 99px;
+    font-size: 11px; font-weight: 600; padding: 0 5px; border-radius: var(--r-label);
     background: var(--bg); color: var(--text3); border: 1px solid var(--border);
     font-variant-numeric: tabular-nums; line-height: 1.4;
 }
@@ -1147,7 +1158,7 @@ dialog.ops-diag-dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 .ops-diag-title { margin: 0 !important; font-size: 16px; font-weight: 600; color: var(--text); line-height: 1.3; }
 .ops-diag-status-badge {
     display: inline-flex; align-items: center; font-size: 12px; font-weight: 600;
-    padding: 1px 8px; border-radius: 99px;
+    padding: var(--label-padding); border-radius: var(--r-label);
 }
 .ops-diag-status-badge.error, .ops-diag-status-badge.oom_killed { color: var(--red); background: color-mix(in srgb, var(--red) 14%, transparent); }
 .ops-diag-status-badge.timeout, .ops-diag-status-badge.stopped { color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
@@ -1252,7 +1263,7 @@ dialog.ops-diag-dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 
 .ops-details { display: flex; gap: 4px; background: none; border: 0; cursor: pointer; font-family: inherit; }
 .ops-details-badge {
-    font-size: 12px; padding: 2px 6px; border-radius: 4px;
+    font-size: 12px; padding: 2px 6px; border-radius: var(--r-label);
     font-weight: 600; font-variant-numeric: tabular-nums;
 }
 .ops-details-badge.pass { color: var(--green); background: color-mix(in srgb, var(--green) 12%, transparent); }
@@ -1412,7 +1423,7 @@ dialog.ops-diag-dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 .ds-desc { font-size: 12px; color: var(--text3); margin-top: 2px; }
 .ds-type-badge {
     display: inline-block; font-size: 12px; font-weight: 500;
-    padding: 2px 8px; border-radius: 4px;
+    padding: var(--label-padding); border-radius: var(--r-label);
     background: var(--bg); color: var(--text2);
     border: 1px solid var(--border);
 }
@@ -1422,7 +1433,7 @@ dialog.ops-diag-dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 .ds-status.ds-fail { color: var(--red); }
 /* "N need attention" beside the section title. */
 .ds-header-count {
-    font-size: 10px; font-weight: 600; padding: 1px 8px; border-radius: 99px;
+    font-size: 10px; font-weight: 600; padding: 1px 8px; border-radius: var(--r-label);
     color: var(--red); background: color-mix(in srgb, var(--red) 12%, transparent);
     margin-left: 8px;
 }
@@ -1633,7 +1644,7 @@ dialog.ops-diag-dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
     .ops-row-actions > .ops-run-dropdown, .ops-row-actions > .ops-row-btn { width: 100%; }
     .ops-row-actions > .ops-run-dropdown > .ops-row-btn { width: 100%; }
     .ops-secondary[open] .ops-secondary-menu { width: min(240px, calc(100vw - 48px)); }
-    .ops-secondary-menu .ops-row-btn, .ops-run-menu-item, .ops-filter-pill {
+    .ops-secondary-menu .ops-row-btn, .ops-run-menu-item, .ops-filter-pill, .studio-pill {
         min-height: 44px; min-width: 44px;
     }
     .ops-stat { padding: 10px 12px; min-width: 95px; }

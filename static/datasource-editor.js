@@ -22,7 +22,19 @@ function dsPageConfig() {
   var gitWarning = document.getElementById('ds-git-warning');
   var pathLabel = form.querySelector('[data-f="path"] > label');
   var pathHelp = form.querySelector('[data-f="path"] .helptext');
-  var filePathLabel = pathLabel ? pathLabel.textContent : 'Path';
+  var filePathLabel = pathLabel ? pathLabel.dataset.fileLabel || pathLabel.textContent : 'Path';
+  var aiVisibilityTypes = (form.dataset.dsAiTypes || '').split(' ');
+  var guide = document.querySelector('[data-ds-guide]');
+  var guidance = guide ? JSON.parse(document.getElementById('ds-connector-guidance').textContent) : {};
+  if (guide) typeSelect.addEventListener('change', function () {
+    var connector = guidance[typeSelect.value];
+    guide.hidden = !connector;
+    if (!connector) return;
+    guide.querySelector('[data-ds-guide-icon]').src = connector.icon;
+    guide.querySelector('[data-ds-guide-name]').textContent = connector.name;
+    guide.querySelector('[data-ds-guide-text]').textContent = connector.text;
+    guide.querySelector('[data-ds-guide-beta]').hidden = !connector.beta;
+  });
 
   function applyType(event) {
     var relevant = (TYPE_FIELDS[typeSelect.value] || []).slice();
@@ -79,20 +91,14 @@ function dsPageConfig() {
       relevant = relevant.filter(function (name) { return name !== 'tls_ca_cert'; });
     }
     document.querySelectorAll('[data-ds-connection-only]').forEach(function (node) { node.hidden = scalar; node.style.display = scalar ? 'none' : ''; });
-    var aiSupported = ['postgres', 'http_api', 'file', 'google_sheets', 'onedrive'].indexOf(typeSelect.value) !== -1;
-    form.querySelectorAll('[data-ds-ai-discoverable]').forEach(function (row) {
-      row.hidden = !aiSupported;
-      row.style.display = aiSupported ? '' : 'none';
-    });
-
+    if (aiVisibilityTypes.includes(typeSelect.value)) relevant.push('ai_discoverable');
     form.querySelectorAll('[data-f]').forEach(function (row) {
-      row.style.display = relevant.indexOf(row.getAttribute('data-f')) === -1 ? 'none' : '';
+      var initialError = !event && row.querySelector('.ui-field-error');
+      row.hidden = !initialError && !relevant.includes(row.dataset.f);
     });
     form.querySelectorAll('[data-ds-fields]').forEach(function (section) {
       var fields = Array.from(section.querySelectorAll('[data-f]'));
-      section.hidden = fields.length > 0 && fields.every(function (row) {
-        return relevant.indexOf(row.getAttribute('data-f')) === -1;
-      });
+      section.hidden = fields.length > 0 && fields.every(function (row) { return row.hidden; });
     });
     /* Same "path" field, but for a spreadsheet it is a URL or ID, not a file. */
     var sheet = typeSelect.value === 'google_sheets';
@@ -107,11 +113,25 @@ function dsPageConfig() {
   function applyGitWarning() {
     if (!pathInput || !uploadBox) return;
     var rel = (pathInput.value || '').replace(/\\/g, '/').replace(/^\.?\//, '');
-    var risky = !IS_ORG_PAGE && uploadBox.checked && rel.indexOf('reports/') === 0;
+    var fileSource = (TYPE_FIELDS[typeSelect.value] || []).includes('upload');
+    var risky = !IS_ORG_PAGE && fileSource && uploadBox.checked && rel.indexOf('reports/') === 0;
     if (gitWarning) gitWarning.hidden = !risky;
   }
 
+  var currentType = typeSelect.value;
+  var betaTypes = (form.dataset.dsBetaTypes || '').split(' ');
+  typeSelect.addEventListener('change', function () {
+    var nextType = typeSelect.value;
+    if (currentType !== nextType && (betaTypes.includes(currentType) || betaTypes.includes(nextType))) {
+      (form.dataset.dsBetaSecrets || '').split(' ').forEach(function (name) {
+        var field = form.elements.namedItem(name);
+        if (field) field.value = '';
+      });
+    }
+    currentType = nextType;
+  });
   typeSelect.addEventListener('change', applyType);
+  typeSelect.addEventListener('change', applyGitWarning);
   ['secret', 'secret_reference', 'tls_mode'].forEach(function (name) { var control = form.querySelector('[name="' + name + '"]'); if (control) control.addEventListener('change', applyType); });
   if (pathInput) pathInput.addEventListener('input', applyGitWarning);
   if (uploadBox) uploadBox.addEventListener('change', applyGitWarning);
@@ -286,7 +306,9 @@ document.addEventListener('settings:success', function (event) {
   var result = row.querySelector('[data-ds-result]');
   result.textContent = 'File removed. Takes effect on the next build.';
   result.style.color = 'var(--text2)';
-  row.querySelector('.ds-file-input').focus({preventScroll:true});
+  var input = row.querySelector('.ds-file-input');
+  var details = input.closest('details');
+  (details && !details.open ? details.querySelector('summary') : input).focus({preventScroll:true});
 });
 
 function dsUpload(input) {
@@ -405,7 +427,21 @@ function getCookie(name) {
 function dsBadge(row, color, text, detail) {
   var badge = row.querySelector('[data-ds-badge]');
   badge.className = 'ui-badge ' + color;
-  badge.textContent = text;
+  // Keep this presentation pattern in sync with datasource_status_label.
+  var timestamp = /^(Last confirmed at|Failed at) (\d{4}-\d{2}-\d{2}) (\d{2}:\d{2} \S+)$/.exec(text);
+  if (timestamp) {
+    var label = document.createElement('span');
+    label.append(timestamp[1]);
+    timestamp.slice(2).forEach(function (part) {
+      var chunk = document.createElement('span');
+      chunk.className = 'ds-status-part';
+      chunk.textContent = part;
+      label.append(' ', chunk);
+    });
+    badge.replaceChildren(label);
+  } else {
+    badge.textContent = text;
+  }
   row.querySelector('[data-ds-detail]').textContent = detail || '';
 }
 
@@ -480,22 +516,73 @@ function dsTest(row, url, revision, form, btn, draftBody) {
     });
 }
 
+function dsOpenLinkedFileDetails() {
+  if (!location.hash.startsWith('#ds-row-')) return;
+  var row = document.getElementById(location.hash.slice(1));
+  var details = row && row.querySelector('[data-ds-source-details]:has([data-ds-file])');
+  if (details) details.open = true;
+}
+
+window.addEventListener('hashchange', dsOpenLinkedFileDetails);
+document.addEventListener('click', function (event) {
+  var link = event.target.closest('a[href^="#ds-row-"]');
+  if (link && link.hash === location.hash) dsOpenLinkedFileDetails();
+});
+dsOpenLinkedFileDetails();
+
+function dsSourceDetails(copy) {
+  var details = copy.querySelector('[data-ds-source-details]');
+  if (details) return details;
+  details = document.createElement('details');
+  details.className = 'ds-source-details';
+  details.dataset.dsSourceDetails = '';
+  var summary = document.createElement('summary');
+  var type = document.createElement('span');
+  type.className = 'muted ds-source-type';
+  var typeLabel = document.createElement('span');
+  typeLabel.dataset.dsSummaryType = '';
+  type.appendChild(typeLabel);
+  var label = document.createElement('span');
+  label.className = 'ds-details-label';
+  label.dataset.dsDetailsLabel = '';
+  summary.append(type, label);
+  details.appendChild(summary);
+  copy.appendChild(details);
+  return details;
+}
+
 function dsSavedRow(data) {
   var rows = Array.from(document.querySelectorAll('tr[data-source-name]'));
   var row = rows.find(function (r) { return r.dataset.sourceId === String(data.source_id); })
     || rows.find(function (r) { return r.dataset.sourceName === data.source_name; });
   if (!row) {
     row = document.createElement('tr');
-    var hasAiCol = document.querySelectorAll('table.ds-table thead th').length >= 7;
-    var cols = hasAiCol
-      ? ['Source', 'Scope', 'Type', 'Status', 'Used by', 'AI access', 'Actions']
-      : ['Source', 'Scope', 'Type', 'Status', 'Used by', 'Actions'];
+    var cols = ['Source', 'Scope', 'Status', 'Used by', 'AI access', 'Actions'];
     cols.forEach(function (name) {
       var cell = document.createElement('td');
       cell.dataset.label = name;
       row.appendChild(cell);
     });
-    if (hasAiCol) row.querySelector('[data-label="AI access"]').textContent = '—';
+    row.querySelector('[data-label="AI access"]').textContent = '—';
+    var identity = document.createElement('div');
+    identity.className = 'ds-source-identity';
+    var iconWrap = document.createElement('span');
+    iconWrap.className = 'ds-source-icon';
+    var icon = new Image(22, 22);
+    icon.alt = '';
+    icon.dataset.dsIcon = '';
+    iconWrap.appendChild(icon);
+    var copy = document.createElement('div');
+    copy.className = 'ds-source-copy';
+    copy.dataset.dsSourceCopy = '';
+    var type = document.createElement('span');
+    type.className = 'muted ds-source-type';
+    var typeLabel = document.createElement('span');
+    typeLabel.dataset.dsType = '';
+    type.appendChild(typeLabel);
+    copy.appendChild(type);
+    identity.append(iconWrap, copy);
+    row.querySelector('[data-label="Source"]').appendChild(identity);
     var badge = document.createElement('span');
     badge.dataset.dsBadge = '';
     var detail = document.createElement('span');
@@ -507,7 +594,7 @@ function dsSavedRow(data) {
     var statusCell = row.querySelector('[data-label="Status"]');
     [badge, detail, result].forEach(function (element) { statusCell.appendChild(element); });
     row.querySelector('[data-label="Used by"]').textContent = '—';
-    var tableBody = document.querySelector('table[data-mobile-cards] tbody');
+    var tableBody = document.querySelector('table.ds-table tbody');
     var empty = tableBody.querySelector('.ui-empty');
     if (empty) empty.closest('tr').remove();
     tableBody.appendChild(row);
@@ -517,14 +604,16 @@ function dsSavedRow(data) {
   row.dataset.revision = data.revision;
   row.id = 'ds-row-' + data.source_name;
   var sourceCell = row.querySelector('[data-label="Source"]');
-  var name = sourceCell.querySelector('[data-ds-record], [data-ds-name]');
+  var sourceCopy = sourceCell.querySelector('[data-ds-source-copy]');
+  var name = sourceCopy.querySelector('[data-ds-record], [data-ds-name]');
   var recordUrl = data.record_url || data.edit_url;
   if (recordUrl) {
     if (!name || name.tagName !== 'A') {
       var link = document.createElement('a');
       link.dataset.dsRecord = '';
+      link.dataset.consoleNav = '';
       if (name) name.replaceWith(link);
-      else sourceCell.prepend(link);
+      else sourceCopy.prepend(link);
       name = link;
     }
     name.href = recordUrl;
@@ -532,28 +621,37 @@ function dsSavedRow(data) {
     var plainName = document.createElement('strong');
     plainName.dataset.dsName = '';
     if (name) name.replaceWith(plainName);
-    else sourceCell.prepend(plainName);
+    else sourceCopy.prepend(plainName);
     name = plainName;
   }
   name.textContent = data.source_name;
+  var details = dsSourceDetails(sourceCopy);
   var description = sourceCell.querySelector('[data-ds-description]');
-  var descriptionBreak = sourceCell.querySelector('[data-ds-description-break]');
   if (!description) {
-    descriptionBreak = document.createElement('br');
-    descriptionBreak.dataset.dsDescriptionBreak = '';
     description = document.createElement('span');
     description.dataset.dsDescription = '';
     description.className = 'muted';
-    sourceCell.appendChild(descriptionBreak);
-    sourceCell.appendChild(description);
+    details.appendChild(description);
   }
   description.textContent = data.description || '';
-  description.hidden = descriptionBreak.hidden = !data.description;
+  description.hidden = !data.description;
   var scope = document.createElement('span');
   scope.className = 'scope-chip ' + (data.source_scope === 'org' ? 'org' : 'studio');
-  scope.textContent = data.source_scope === 'org' ? 'organization' : 'studio';
+  scope.textContent = data.source_scope === 'org' ? 'Shared by organization' : 'Studio-owned';
   row.querySelector('[data-label="Scope"]').replaceChildren(scope);
-  row.querySelector('[data-label="Type"]').textContent = data.type_label;
+  sourceCopy.querySelector('[data-ds-type]').textContent = data.type_label;
+  details.querySelector('[data-ds-summary-type]').textContent = data.type_label;
+  sourceCopy.querySelectorAll('[data-ds-beta]').forEach(function (badge) { badge.remove(); });
+  if (data.source_beta) {
+    sourceCopy.querySelectorAll('[data-ds-type], [data-ds-summary-type]').forEach(function (type) {
+      var badge = document.createElement('span');
+      badge.dataset.dsBeta = '';
+      badge.className = 'ui-badge info';
+      badge.textContent = 'Beta';
+      type.after(' ', badge);
+    });
+  }
+  if (data.source_icon_url) sourceCell.querySelector('[data-ds-icon]').src = data.source_icon_url;
   row.querySelector('[data-ds-result]').id = 'test-result-' + data.source_id;
   var actions = dsActionMenu(row);
   var download = actions.querySelector('[data-ds-download]');
@@ -601,8 +699,7 @@ function dsSavedRow(data) {
     fileControls.dataset.dsFileControls = '';
     fileControls.appendChild(uploadLabel);
     fileBlock.appendChild(fileControls);
-    sourceCell.appendChild(fileBlock);
-    dsFileControls(row, '');
+    details.appendChild(fileBlock);
     var progress = document.createElement('div');
     progress.className = 'ds-progress';
     progress.hidden = true;
@@ -616,16 +713,24 @@ function dsSavedRow(data) {
     row.querySelector('[data-label="Status"]').appendChild(progress);
   }
   if (upload) {
-    if (!data.upload_url) (upload.closest('[data-ds-file]') || upload.parentElement).remove();
+    if (!data.upload_url) {
+      upload.closest('[data-ds-file]').remove();
+      row.querySelector('.ds-progress').remove();
+    }
     else {
       upload.dataset.pk = data.source_id;
       upload.dataset.name = data.source_name;
       upload.dataset.url = data.upload_url;
       var remove = row.querySelector('[data-ds-remove]');
       if (remove) remove.action = data.upload_url;
+      else dsFileControls(row, '');
       row.querySelector('.ds-progress').id = 'ds-progress-' + data.source_id;
     }
   }
+  details.querySelector('[data-ds-details-label]').textContent = data.upload_url ? 'File details' : 'Details';
+  var hasDetails = Boolean(data.description || data.upload_url || details.querySelector('[data-ds-declaration]'));
+  details.hidden = !hasDetails;
+  if (!hasDetails) details.open = false;
   var test = actions.querySelector('[data-ds-test]');
   if (!test) {
     test = document.createElement('button');
@@ -736,6 +841,8 @@ document.querySelectorAll('#ds-form, #ds-configure, #ds-editor').forEach(functio
         : (data.source_scope === 'org' ? 'Organization credentials shared with every studio.' : 'Credentials for this studio.');
       var savedType = document.querySelector('[data-ds-editor-type]');
       if (savedType) savedType.textContent = data.source_type;
+      var beta = document.querySelector('[data-ds-editor-beta]');
+      if (beta) beta.hidden = !data.source_beta;
       var row = form._dsTestingRow;
       if (!data.test_url) {
         dsBadge(row, data.badge || '', data.label);

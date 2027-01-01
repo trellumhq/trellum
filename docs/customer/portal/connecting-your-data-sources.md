@@ -1,30 +1,161 @@
 # Connecting your data sources
 
-Your repository says **which** sources exist. The portal holds **the secrets**
-for them. Neither half is complete on its own, and that split is the whole
-design: a warehouse password never lands in a clone, a fork, or your git
-history, and a report never has to be edited to change where it connects.
+In studio settings, open **Data sources → Add data source** to browse
+**26 built-in connection and file types** plus six types of values, including
+secrets. Choose a provider to see the settings it needs. Organization admins
+can also configure supported shared sources in organization settings.
 
-- **The repository declares.** `data-sources/config.yaml` (or an inline entry
-  in a `report.yaml`) names each source and its non-secret connection details
-  — type, host, port, database, file path.
-- **The portal connects.** Studio settings → **Data sources** asks only for
-  the credentials, stores them encrypted, and injects them into that studio's
-  report builds and nothing else.
+[![Add data source catalogue with cards for databases, cloud services and files](../../../website/static/media/connector-catalogue.png)](../../../website/static/media/connector-catalogue.png)
 
-Every sync mirrors the declarations from the published commit, so the portal's
-list of sources always matches the repository it is serving.
+The catalogue includes:
 
-The portal supports PostgreSQL, MySQL, Vertica, ClickHouse, SQL Server,
-Redshift, Trino, Databricks, Snowflake, BigQuery, Google Sheets, SQLite,
-DuckDB, CSV/Excel files, image assets, and OneDrive/SharePoint. Available
-credential fields depend on the source type; the Configure form shows the
-fields for the selected source.
+- **Databases and warehouses** such as PostgreSQL, MySQL, SQL Server,
+  Snowflake, Redshift, BigQuery, and Databricks.
+- **Files and spreadsheets** such as SQLite, DuckDB, CSV, Excel, Google Sheets,
+  and OneDrive/SharePoint.
+- **App and service data** from Firebase Analytics and eight Beta providers:
+  Google Play, Google Ads, AppsFlyer, Adjust, Stripe, Vercel, RevenueCat, and
+  Amazon S3. Each reads a specific report or dataset described below.
 
-These built-in readers expose supported tabular sources to report code. Other
-formats, including document files, need a Python reader or extraction step in
-your project code that turns the relevant content into a pandas DataFrame;
-declaring a file source alone does not parse arbitrary documents.
+For other systems, choose [Custom connector](#connect-a-source-with-the-custom-connector)
+to set up an HTTPS API or use your own Python reader. For documents, a reader
+or extraction step can turn the relevant content into a pandas DataFrame.
+
+## Use a source in a report
+
+For example, add **Firebase Analytics** and name the source `app_analytics`.
+List it under `data_sources` in the report's `report.yaml`:
+
+```yaml
+data_sources: [app_analytics]
+```
+
+In your Python generator, read the source directly and use the returned rows
+to build a chart:
+
+```python
+daily = ctx.read_source("app_analytics", start="2025-03-01", end="2025-03-14")
+```
+
+Your generator can then work with the `date` and `active_users` columns in
+pandas. The report can run without a separate data aggregation service or
+MCP server.
+
+[![Saved studio sources with connection status and a Used by column](../../../website/static/media/tour/portal-datasources.png)](../../../website/static/media/tour/portal-datasources.png)
+
+The screenshots use synthetic data. In the studio's **Data sources** table,
+**Used by** shows how many reports reference each source.
+
+For local builds, declare named sources and any non-secret settings in
+`data-sources/config.yaml`, and set the credentials in your environment or
+untracked project `.env`. When you publish the repository, the portal mirrors
+its declarations and uses its own encrypted credentials. You can also create a
+portal-only source and reference it by name in a portal build.
+
+## Connect Firebase Analytics
+
+A studio or organization administrator can open **Settings → Data sources →
+Add data source**, search for **Firebase Analytics**, and select its card to open
+the setup form. The connector reads daily active users for one Firebase app
+stream linked to a GA4 property.
+
+1. In Google Cloud, enable the Google Analytics Data API for your project and
+   create a dedicated service account under **IAM & Admin → Service Accounts**
+   in that project.
+2. In Google Analytics, open the linked GA4 property. Under **Admin → Property
+   access management**, give the service account email the **Viewer** role.
+3. Find the numeric **GA4 property ID** under **Admin → Property details** and
+   the numeric **GA4 app stream ID** under **Admin → Data streams → your Firebase
+   app**. Enter both IDs in Trellum.
+4. In Google Cloud, open the service account and select **Keys → Add key →
+   Create new key → JSON**. Paste the downloaded file's contents into **Service
+   account JSON**. Create the source, then choose **More → Test** on its row.
+   When editing, leave the field blank to keep the saved key and use **Test
+   draft** to check changes before saving.
+
+For a repository declaration, set `type: firebase_analytics`, `property_id`,
+and `stream_id`. Add the JSON key through the source editor in Trellum. Keep
+the key out of Git and YAML. List the source name under `data_sources` in
+`report.yaml` and use `ctx.read_source("your_source_name")` from trusted report
+code. Trellum supplies the key to builds for reports that list the source.
+The stream ID selects the report's data. The GA4 Viewer grant applies to the
+property, so trusted report code can use the key within that wider grant.
+
+For a local build, use `credentials: {local: APP_ANALYTICS}` and set
+`APP_ANALYTICS_CREDENTIALS_JSON` in your environment or untracked project
+`.env`. Install `google-auth` in the same Python environment as Trellum. See
+[Firebase Analytics daily active users](../../../trellum/README.md#firebase-analytics-daily-active-users)
+for date options and how missing days are represented.
+
+The web process running the tests and the report runner each need HTTPS access
+to `oauth2.googleapis.com` and `analyticsdata.googleapis.com`. A successful
+test confirms access and at least one recent GA4 row from the configured
+stream. Sandboxed report runners may have outbound access restricted
+independently.
+
+## Connect a Beta report source
+
+Open **Settings → Data sources → Add data source** in your studio or
+organization, search for the provider, and select its **Beta** card. Enter the
+name and identifiers for the source, then add a dedicated credential with
+read access to the data the report needs.
+
+| Provider | Enter in Trellum | Provider access and data |
+|---|---|---|
+| Google Play | Cloud Storage bucket URI from the Play Console Store performance downloads, Android package name, and **Service account JSON** | Grant the service account **View app information and download bulk reports (global)** in Play Console. Trellum reads the monthly Store performance country export for that package. [Play Console bulk reports](https://support.google.com/googleplay/android-developer/answer/6135870) |
+| Google Ads | Customer ID, manager login customer ID if needed, and **Service account JSON** | Enable the Google Ads API with production access for the Cloud project and give the service account read access in Google Ads. Trellum reads daily cost, clicks, and impressions by campaign. [Google Ads service accounts](https://developers.google.com/google-ads/api/docs/oauth/service-accounts) |
+| AppsFlyer | App ID and AppsFlyer API V2 token in **Access token** | Use the token for the app's aggregate Partners by Date Pull API report. Trellum totals installs by attribution date and media source. [AppsFlyer aggregate Pull API](https://dev.appsflyer.com/hc/reference/overview-11) |
+| Adjust | App token and Adjust API token in **Access token** | Give the token's account access to the app through Report Service. Trellum reads daily installs by network. [Adjust Report Service](https://dev.adjust.com/en/api/rs-api/reports/) |
+| Stripe | Restricted API key in **Access token** | Give the key invoice read permission. Trellum returns invoice IDs, creation dates, status, currency, and amount paid in minor currency units. [Stripe API keys](https://docs.stripe.com/keys) |
+| Vercel | Project ID, team ID if needed, and Vercel token in **Access token** | Give the token access to the project. Trellum lists production deployment IDs, creation dates, and status. [Vercel access tokens](https://vercel.com/docs/accounts/access-tokens) |
+| RevenueCat | Project ID and RevenueCat v2 secret API key in **Access token** | Give the key `charts_metrics:charts:read` permission. Trellum reads daily, unsegmented Active Subscriptions chart points and rejects points marked incomplete. [RevenueCat Charts API](https://www.revenuecat.com/docs/api-v2/charts-and-metrics) |
+| Amazon S3 | General-purpose bucket, region, exact CSV object key, **AWS access key ID**, **AWS secret access key**, and **AWS session token** for temporary credentials | Grant `s3:GetObject` for the CSV object. Trellum reads the object's UTF-8 header and string cells. [Amazon S3 GetObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html) |
+
+Create the source and choose **More → Test** on its row. When editing an
+existing source, use **Test draft** to check changes before saving. Both tests
+use the provider's default read window from the web process. A successful
+Beta test can return no rows. Blank secret fields keep saved values when the
+provider and resource identifiers are the same. If identifiers change in
+Trellum or in a repository declaration, review the new settings and re-enter
+credentials. The portal holds builds and saved connection tests that use the
+changed source until you save the new binding. For S3 temporary credentials,
+enter the new session token when replacing the access key pair.
+
+List the source name under `data_sources` in the report's `report.yaml` and
+use `ctx.read_source("your_source_name")` in its generator. The report runner
+needs its own outbound HTTPS access. Firebase Analytics and the Beta providers
+are available as build-time report readers. Chat source access is configured
+separately for [supported Chat sources](ai-assistant.md). The portal injects
+these provider credentials only into builds that declare the source. Keep
+credential values out of the report and repository.
+
+For repository declarations, local environment variables, read options,
+result columns, and limits, see the
+[Beta report sources guide](../../../trellum/README.md#beta-report-sources)
+or run `python -m trellum guide data-sources`.
+
+## Connect a source with the Custom connector
+
+Choose **Custom connector** from **Data sources** or the catalogue.
+For a publicly reachable HTTPS API that returns JSON, choose **Set up
+HTTP API** and configure its base URL and authentication. The form supports
+public access, bearer tokens, API keys in a header or query parameter, and
+HTTP Basic authentication. Keep the default GET-only mode unless the API
+requires a read-only JSON POST. In that case enable POST queries and enter the
+allowed endpoint prefixes. List the
+source under `data_sources` in your `report.yaml`. For an API source named
+`orders`, call `ctx.read_source("orders", path="/orders")` from your report.
+
+For other sources, use a Python client in your report project and make the
+client library available in the report runner's environment. To add a custom
+database driver, implement `ConnectionDriver` with a `default_port` property and
+a `connect(conn_info)` method. Register an instance of your driver with
+`trellum.data.register_driver(type_name, driver)` before opening a connection.
+
+If your code needs credentials, choose **Add a Secret value**. List the
+secret's name under `data_sources` in your `report.yaml` and read it during
+the build with `ctx.read_text("your_secret_name")`. See
+[Scalar values and text files](#scalar-values-and-text-files).
 
 ## Declare a source in the repository
 
@@ -80,38 +211,31 @@ The source appears in the portal on the next sync.
 declares, every source configured in the portal, and every source a report
 references. Studio admins can open this page.
 
-A newly declared source arrives as **Needs credentials**, and a banner at the
-top of the page counts what is outstanding:
+If a declared source needs credentials, select **Configure** on its row.
+The page also shows a banner when sources need setup and reports are waiting
+for them. The editor shows the **Effective declaration**, including the
+repository file, its read-only connection settings, and the reports that
+use the source. To change repository settings, edit the declaration and
+publish it.
 
-> **2 data sources still need credentials** — 5 reports are waiting for them.
+Enter the credentials requested by the connector. For example, PostgreSQL
+uses **User** and **Password**, and Firebase Analytics uses **Service account
+JSON**. When editing an existing binding, blank secret fields normally keep
+the values saved for that owner. The first studio-owned binding requires its
+own credentials. An organization admin manages shared credentials separately.
 
-Press **Configure** on the row. The form has two halves:
+Select **Save source** to store the credentials encrypted. You can use
+**Test draft** to check changes before saving. To check the saved binding,
+choose **Test saved configuration** in the editor or **More → Test** on the
+source row when available. The saved check records the result from the web
+process.
 
-- **From repository** — read-only: type, host, port, database (or path),
-  which file declared it, and which reports use it. These come from the
-  commit; to change them, change the repository and publish.
-- The credential fields for that type. Postgres asks for
-  **User** and **Password**. BigQuery asks for **Credentials JSON**.
-  Databricks asks for **Access token**. OneDrive/SharePoint asks for
-  **Client secret**. Google Sheets asks for **Credentials JSON** too — the
-  service account key, pasted as-is, so no key file has to be placed on the
-  worker; leave it blank to keep using a declared `credentials_path` or the
-  worker's default credentials. On a source you have already configured,
-  leaving a secret field blank keeps the stored value for that same owner.
-  The first studio-owned binding requires its own credentials; blank fields
-  never copy an organization's shared secret into the studio.
-
-**Save and test** stores the credentials encrypted and immediately makes a real
-connection with a ten-second deadline. If it fails you get the driver's own
-error with the credentials scrubbed, and the source stays where it was. If it
-succeeds the page says so — and any report that was waiting on that source is
-queued to build straight away:
-
-> "warehouse" connected. 5 waiting reports have been queued to build.
-
-**Test** on a row re-runs that check at any time. **Remove credentials** on the
-Configure form clears them again; reports that read from the source go back to
-waiting.
+To change an existing repository binding, choose **More → Edit credentials**
+or **More → Edit value** for a scalar. For a portal-only source, choose
+**More → Edit**. **Remove credentials** is available for a studio-owned
+credential binding in the repository source's editor. Removing that binding
+can make an existing shared connection effective. If no eligible connection
+remains, dependent reports wait for setup.
 
 ## Use a new connection for every query
 
@@ -136,9 +260,9 @@ entry. An explicit portal setting overrides that value for its binding, includin
 turning it off. Standalone runs can override it with
 `<CREDENTIAL_PREFIX>_NEW_CONNECTION_PER_QUERY=true` or `false`.
 
-Saving affects subsequent report runs. **Test connection** checks whether the
-source can be reached; a successful check does not prove that every report query
-will succeed.
+Saving affects subsequent report runs. **More → Test** checks whether the
+source can be reached. Individual report queries still depend on their SQL
+and the database permissions.
 
 Under the table, one line states the rule that catches people out:
 
@@ -179,23 +303,28 @@ private network, not across the internet.
 A portal-only source has the same fields in its own form, under **SSH tunnel
 (optional)**.
 
-## The states a source can be in
+## Read the source status
 
-| State | What it means | What to do |
-|---|---|---|
-| **Needs credentials** | Declared in the repository, but the portal has no credentials for it — or a required field is still blank. Reports that use it are held. | Press **Configure** and enter the credentials. |
-| **Needs upload** | A file source declared with `upload: true` that has no file yet. Reports that use it are held. | Press **Upload** on the row and pick the file. |
-| **Connected** | The portal can reach it. The detail says when it was last checked, or *file in repository* for a file committed to git. | Nothing. |
-| **Failing** | The last connection check failed. The detail carries the error and how long it has been failing. Reports that use it are held. | Fix the credentials or the source itself, then **Test**. |
-| **Not in repository** | A portal-only source: it exists here but your repository does not declare it. Not an error. | Nothing, unless you meant to declare it. |
-| **Referenced but not declared** | A report's `data_sources` names something that neither the repository declares nor the portal has. Listed in its own section below the table. Reports that use it are held. | Declare it in `data-sources/config.yaml` and publish, or add a portal-only source with the same name. |
+| Status or section | What it means |
+|---|---|
+| **Needs credentials** | The source needs a required connection setting, a credential, or approval of changed provider settings. Check the detail and open **Configure** or the source editor. |
+| **Needs upload** | A required file is unavailable. Open **File details** and choose **Upload file** when uploads are enabled. |
+| **Configured / not tested** | The portal has no saved check outcome. The detail may say *not tested yet*, *not testable*, *file in repository*, or *declared in repository*. |
+| **Last confirmed at** followed by a date and time | The latest saved check succeeded. The detail shows how long ago it ran. |
+| **Failed at** followed by a date and time | The latest saved check failed. The detail shows the error. Correct the settings, then choose **More → Test**. |
+| **Not in repository** | A portal-only source may show this status before a saved check. The detail says *portal-only* or lists missing fields. After a check the row can show its outcome instead. |
+| **Saved**, **Empty**, or **Referenced** | A scalar value is stored, has no value, or resolves an organization secret during the build. Scalars are read during a build. |
+| **Referenced but not declared** | A report names a source that is missing from both the repository and the portal. Declare it in `data-sources/config.yaml` and publish, or create a portal-only source with the same name. |
 
-**Connected** and **Not in repository** are the only two states that let a
-report build. Everything else holds it — see *What a held report shows* below.
+Build eligibility depends on the effective source settings and the saved check
+state. A report waits when a source requires credentials or an upload, has a
+saved connection failure, or is missing entirely. Sources can be usable before
+a test. An empty scalar does not hold a build at preflight. If the generator
+reads it, the generator must handle the missing value when the input is optional.
 
-A OneDrive/SharePoint source reads *not testable*: there is no connection
-test for it yet, so run a report to verify it. A Google Sheets check opens the
-spreadsheet and reads its first sheet with the stored credentials.
+OneDrive/SharePoint has no connection test. Run a report to verify its access.
+A Google Sheets check opens the spreadsheet and reads its first sheet with
+the configured credentials.
 
 ## File sources: committed, uploaded, or both
 
@@ -203,17 +332,19 @@ spreadsheet and reads its first sheet with the stored credentials.
 replace them. They are independent, and all three combinations are useful:
 
 - **Committed, no upload** — the file is in the repository. It reads as
-  **Connected** (*file in repository*) as soon as it is published.
+  **Configured / not tested**, with *file in repository* in the detail, when
+  the published declaration supplies the file and there is no saved check.
 - **Uploaded** — the file is declared with `upload: true` but not committed.
   The source reads **Needs upload** until someone uploads it, then the portal
   owns the bytes. Nothing has to go through git to refresh it.
 - **Both** — a file committed as a baseline that an analyst also refreshes by
   hand between pushes.
 
-Each uploadable row shows the current filename beside **Replace file** and
-**Remove file**, plus **Download**. Replacing accepts a different file type
+Open **File details** to see the current filename and use **Replace** or
+**Remove**. Open **More** to download the current file. Source descriptions
+are available under **Details** or **File details**. Replacing accepts a different file type
 (for example, CSV instead of Excel), updates the stored path's extension and
-deletes the previous file. **Remove file** deletes the bytes and clears the
+deletes the previous file. **Remove** deletes the bytes and clears the
 path, keeping the source and its empty upload slot. Both actions take effect
 on the next build and require no Git commit. A declared source returns to
 **Needs upload**, and reports requiring it wait for a new upload. Code reading
@@ -306,34 +437,28 @@ the new write-side guarantees.
 
 ## Portal-only sources
 
-Sometimes there is no repository yet, or you need a source that has no business
-being in the file. **Add a portal-only source (advanced)** at the bottom of the
-Data sources page creates one directly: name, type, and the full set of fields
-for that type, all editable here because nothing declares them elsewhere.
+Studio admins can add sources in **Studio settings → Data sources**.
+Organization admins can add shared sources in **Organization settings →
+Data sources**. Select **Add data source** or **Explore all** to open the
+searchable provider catalogue. **Recommended built-ins** shows suggested
+providers.
 
-These are shown as **Not in repository**, detail *portal-only*. Reports
-reference them by name exactly as they reference declared ones. It is a
-deliberate escape hatch rather than the normal path — a source that lives only
-in the portal is invisible to anyone reading the repository.
+Select a provider to open the create form with its source type
+already selected. Enter the source name and the fields for that type.
+
+The source is stored in the portal. Reports reference it by name, just like a
+repository-declared source. Its status can change when a saved check records
+success or failure.
 
 ## What a held report shows
 
-A report whose sources are not ready is **not started**. Nothing runs, nothing
-fails halfway, and no partial output is published. Instead:
+When a source blocks a build, the portal holds the report before its generator
+runs. Opening a report that has never built shows **`<slug>` is waiting for a
+data source**. A report with a previous build can still serve that result.
 
-- On the dashboard, its card carries an amber **Needs setup** dot.
-- Opening a report that has never built shows a page headed **`<slug>` is
-  waiting for a data source**, naming the source and saying whether your
-  repository declares it or the report references something undeclared.
-- The **Operations** page counts held reports under *Waiting for data source*.
-
-The moment a source's check passes — you configure it, upload its file, or
-press **Test** and it succeeds — every report that was waiting on it is queued
-automatically. There is nothing to re-run by hand.
-
-A report that has already built keeps serving its last build even if its source
-starts failing; the dashboard marks it **Source failing** so you know the page
-is older than it looks.
+Resolve the source issues before expecting a new result. A successful saved
+check or file upload can trigger the worker to queue waiting reports. Reports
+with other blocked sources continue waiting.
 
 ## What a viewer sees
 
