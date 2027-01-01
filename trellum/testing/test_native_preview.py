@@ -21,7 +21,7 @@ from trellum.components import (
 from trellum.preview import PreviewError, export_preview, render_preview, validate_preview
 from trellum.preview.native import reconstruct
 from trellum.report import ReportContext
-from trellum.validation.private_preview import MAX_BYTES, MAX_CELLS
+from trellum.validation.private_preview import MAX_CELLS
 
 HOSTILE = '</script><img src="https://invalid.example/leak" onerror="window.pwned=1"> & "\' <style>*{background:url(https://invalid.example/css)}</style>'
 
@@ -282,9 +282,23 @@ def test_chart_options_are_exactly_audited(options):
         validate_preview(doc)
 
 
+@pytest.mark.heavy
+def test_native_preview_json_byte_limit():
+    limit = 8 * 1024 * 1024
+    payload = export_preview(synthetic_context())
+    at_limit = payload + b' ' * (limit - len(payload))
+    assert validate_preview(at_limit) == validate_preview(payload)
+    assert 'Native synthetic preview' in render_preview(at_limit)
+
+    above_limit = at_limit + b' '
+    for read_preview in (validate_preview, render_preview):
+        with pytest.raises(PreviewError, match=f'JSON exceeds {limit} bytes') as exc:
+            read_preview(above_limit)
+        assert exc.value.code == 'resource-limit'
+        assert exc.value.path == '$'
+
+
 def test_limits_and_no_silent_sampling():
-    with pytest.raises(PreviewError, match='bytes'):
-        validate_preview(b' ' * (MAX_BYTES + 1))
     doc = document()
     doc['datasets'] = [{'id':f'd{i+1}', 'columns':[{'name':'v','type':'number'}], 'rows':[]} for i in range(9)]
     with pytest.raises(PreviewError):
