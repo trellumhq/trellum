@@ -453,6 +453,27 @@ class PublicationDeclined(Exception):
         self.cause = cause
 
 
+class LaunchDeclined(Exception):
+    """Setup finished after a stop request or loss of the starting claim."""
+
+
+def _lock_start_claim(claim: Run, worker_id: str):
+    """Lock a pre-launch attempt without changing or reacquiring its claim."""
+    from apps.reports.models import Report
+
+    if claim.status not in (Run.QUEUED, Run.STARTING) or claim.worker_id not in ("", worker_id):
+        return None, None
+    report = Report.objects.select_for_update(of=("self",)).select_related("studio__org").filter(
+        pk=claim.report_id, studio_id=claim.studio_id,
+    ).first()
+    if report is None:
+        return None, None
+    run = Run.objects.select_for_update().filter(
+        pk=claim.pk, report_id=claim.report_id, studio_id=claim.studio_id, slug=claim.slug,
+        created_at=claim.created_at, worker_id=claim.worker_id, status=claim.status,
+    ).exclude(diagnostics__contains={"cause": "worker_outcome_unconfirmed"}).first()
+    return report, run
+
 def _close_ai_broker(broker):
     if broker is not None:
         try:
@@ -533,6 +554,15 @@ class Executor:
         return self.memory_budget_mb > 0 and memory_mb > self.memory_budget_mb
 
     # ── spawn ────────────────────────────────────────────────────────────
+    @staticmethod
+    def _stop_unlaunched(run: Run) -> None:
+        from apps.runner.recovery import complete_run
+
+        run.status = Run.STOPPED
+        run.finished_at = dj_tz.now()
+        run.save(update_fields=["status", "finished_at"])
+        complete_run(run, diagnostics={"cause": "cancelled", "transient": False}, termination_confirmed=True)
+
     def start_run(self, run: Run, extra_env: dict | None = None) -> bool:
         """Spawn the subprocess for a claimed Run (status=starting).
 
@@ -541,23 +571,20 @@ class Executor:
         must never jam the queue.
         """
         from apps.reports.quarantine import admission_lock, deny, check_directory, QuarantineBusy
-        from django.core.exceptions import PermissionDenied
         try:
             with transaction.atomic():
                 admission_lock(run.studio_id)
-                from apps.reports.models import Report
-                current_report = Report.objects.select_for_update().select_related('studio__org').get(pk=run.report_id)
-                current_run = Run.objects.select_for_update().filter(pk=run.pk,
-                    status__in=(Run.QUEUED, Run.STARTING), stop_requested=False).first()
-                if current_run is None or current_run.studio_id != current_report.studio_id:
+                current_report, current_run = _lock_start_claim(run, self.worker_id)
+                if current_run is None:
+                    return False
+                if current_run.stop_requested:
+                    self._stop_unlaunched(current_run)
                     return False
                 run = current_run
                 run.report = current_report
                 run.studio = current_report.studio
                 deny(run.studio, run.slug, run.report.slug, (run.report.config or {}).get("slug"))
                 check_directory(run.studio, run.studio.reports_dir / run.slug)
-                if run.worker_id and run.worker_id != self.worker_id:
-                    return False
                 run.status = Run.STARTING
                 run.worker_id = self.worker_id
                 run.save(update_fields=["status", "worker_id"])
@@ -565,8 +592,15 @@ class Executor:
             # No setup has happened. A sync may have acquired the exclusive
             # safety lock after claim committed; put our untouched claim back
             # in the queue rather than stranding it in starting.
-            Run.objects.filter(pk=run.pk, status=Run.STARTING, worker_id=run.worker_id).update(
-                status=Run.QUEUED, worker_id='')
+            with transaction.atomic():
+                _, current = _lock_start_claim(run, self.worker_id)
+                if current is None:
+                    return False
+                if current.stop_requested:
+                    self._stop_unlaunched(current)
+                elif current.status == Run.STARTING:
+                    current.status, current.worker_id = Run.QUEUED, ""
+                    current.save(update_fields=["status", "worker_id"])
             return False
         except PermissionDenied:
             self._record_start_failure(run, "Source destination quarantined.", cause="source_quarantined")
@@ -692,7 +726,17 @@ class Executor:
 
             from apps.reports.source_summary import begin_attempt
 
-            begin_attempt(run.report_id, run.pk)
+            # Setup ran outside the transaction. Recheck before starting a
+            # child, and commit a pre-launch stop while the claim is locked.
+            with transaction.atomic():
+                _, current = _lock_start_claim(run, self.worker_id)
+                can_launch = current is not None and not current.stop_requested
+                if can_launch:
+                    begin_attempt(run.report_id, run.pk)
+                elif current is not None:
+                    self._stop_unlaunched(current)
+            if not can_launch:
+                raise LaunchDeclined
 
             if sandbox_kind == "docker":
                 # The container appends to the same log files (via its shell
@@ -770,7 +814,8 @@ class Executor:
             )
             Run.objects.filter(
                 pk=run.pk, status=Run.STARTING, worker_id=self.worker_id,
-                report_id=run.report_id, created_at=run.created_at,
+                report_id=run.report_id, studio_id=run.studio_id, slug=run.slug,
+                created_at=run.created_at,
             ).exclude(diagnostics__contains={"cause": "worker_outcome_unconfirmed"}).update(
                 status=Run.RUNNING,
                 pid=proc.pid,  # None for sandboxed runs (containers have no host pid)
@@ -787,11 +832,6 @@ class Executor:
                 # start failed; the monitor will commit completion after DB recovery.
                 logger.exception("Could not persist subprocess start; retaining process ownership")
                 return True
-            logger.exception(
-                f"start failed: {studio}/{slug}: {type(exc).__name__}: {exc}",
-                extra={"run_id": str(run.pk), "studio": str(studio), "report_slug": slug,
-                       "worker_id": self.worker_id, "trigger": run.trigger, "reason": "start_failed"},
-            )
             _close_ai_broker(ai_broker)
             for fh in (stdout_fh, stderr_fh):
                 if fh is not None:
@@ -799,40 +839,41 @@ class Executor:
                         fh.close()
                     except OSError:
                         pass
-            from apps.reports.source_summary import finish_attempt
-
-            finish_attempt(run.report_id, run.pk, Run.ERROR)
             shutil.rmtree(log_dir, ignore_errors=True)
             if run_dir_base:
                 shutil.rmtree(run_dir_base, ignore_errors=True)
+            if output_dir != str(studio.output_dir / slug):
+                shutil.rmtree(output_dir, ignore_errors=True)
+            if isinstance(exc, LaunchDeclined):
+                return False
+            logger.exception(
+                f"start failed: {studio}/{slug}: {type(exc).__name__}: {exc}",
+                extra={"run_id": str(run.pk), "studio": str(studio), "report_slug": slug,
+                       "worker_id": self.worker_id, "trigger": run.trigger, "reason": "start_failed"},
+            )
+            from apps.reports.source_summary import finish_attempt
+
+            finish_attempt(run.report_id, run.pk, Run.ERROR)
             self._record_start_failure(
                 run, f"start_failed: {type(exc).__name__}: {exc}",
                 output_dir=str(studio.output_dir / slug),
             )
-            if output_dir != str(studio.output_dir / slug):
-                shutil.rmtree(output_dir, ignore_errors=True)
             return False
 
     def _record_start_failure(
         self, run: Run, message: str, *, cause="start_failed", output_dir="", blocked_by=(),
     ) -> None:
-        from apps.reports.models import Report
         from apps.runner.recovery import complete_run
 
         with transaction.atomic():
-            report = Report.objects.select_for_update().filter(pk=run.report_id).first()
-            if report is None:
-                return
-            current = Run.objects.select_for_update().filter(
-                pk=run.pk, report_id=run.report_id, studio_id=run.studio_id, slug=run.slug,
-                created_at=run.created_at, worker_id=run.worker_id,
-                status__in=(Run.QUEUED, Run.STARTING),
-            ).exclude(diagnostics__contains={"cause": "worker_outcome_unconfirmed"}).first()
+            report, current = _lock_start_claim(run, self.worker_id)
             if current is None:
                 return
-            current.status = Run.STOPPED if current.stop_requested else Run.ERROR
-            if (output_dir and current.status == Run.ERROR and report.slug == current.slug
-                    and not self._report_has_newer_success(current)):
+            if current.stop_requested:
+                self._stop_unlaunched(current)
+                return
+            current.status = Run.ERROR
+            if output_dir and report.slug == current.slug and not self._report_has_newer_success(current):
                 self._write_error(output_dir, message, blocked_by=blocked_by)
             current.started_at = current.finished_at = dj_tz.now()
             current.stderr_tail = message

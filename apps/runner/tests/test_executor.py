@@ -1410,6 +1410,93 @@ class TestRecoveryIntegration:
         assert (destination / "index.html").read_text() == "last success"
         assert not Path(proc.output_dir).exists()
 
+    @pytest.mark.parametrize("quarantine_busy", [False, True])
+    def test_stop_after_worker_claim_finishes_before_spawn(
+        self, queued_run, fake_popen, monkeypatch, quarantine_busy,
+    ):
+        from apps.orgs import quotas
+        from apps.reports import quarantine
+        from apps.runner.management.commands.runworker import Command
+        from apps.runner.services import enqueue, request_stop
+
+        queued_run.status = Run.QUEUED
+        queued_run.save(update_fields=["status"])
+        ex = Executor("claiming-worker")
+        launch = ex.start_run
+        safety = quarantine.admission_lock
+
+        def busy(_studio_id):
+            raise quarantine.QuarantineBusy
+
+        def stop_after_claim(run):
+            assert run.status == Run.STARTING
+            assert request_stop(run.report)
+            if quarantine_busy:
+                monkeypatch.setattr(quarantine, "admission_lock", busy)
+            return launch(run)
+
+        monkeypatch.setattr(ex, "start_run", stop_after_claim)
+        Command()._try_claim(ex, queued_run.pk, quotas)
+
+        queued_run.refresh_from_db()
+        assert queued_run.status == Run.STOPPED
+        assert queued_run.termination_confirmed is True
+        assert queued_run.finished_at is not None
+        assert queued_run.diagnostics["recovery"]["reason"] == "cancelled"
+        assert not fake_popen.get("procs")
+
+        monkeypatch.setattr(quarantine, "admission_lock", safety)
+        monkeypatch.setattr(ex, "start_run", launch)
+        assert enqueue(queued_run.report) == "queued"
+        next_run = Run.objects.get(report=queued_run.report, status=Run.QUEUED)
+        assert Command()._try_claim(ex, next_run.pk, quotas)
+        proc = ex._procs[next_run.pk]
+        assert not Path(proc.output_dir, "index.html").exists()
+        Path(proc.output_dir, "index.html").write_text("new report")
+        fake_popen["procs"][-1].finish(0)
+        ex.tick()
+        next_run.refresh_from_db()
+        assert next_run.status == Run.SUCCESS
+
+    @pytest.mark.parametrize("change", ["different_owner", "different_slug", "fenced"])
+    def test_stale_worker_claim_has_no_spawn_authority(self, queued_run, fake_popen, change):
+        ex = Executor("original")
+        queued_run.status = Run.STARTING
+        queued_run.worker_id = ex.worker_id
+        queued_run.save(update_fields=["status", "worker_id"])
+        changes = {
+            "different_owner": {"worker_id": "replacement"},
+            "different_slug": {"slug": "replacement"},
+            "fenced": {"diagnostics": {"cause": "worker_outcome_unconfirmed"}},
+        }
+        Run.objects.filter(pk=queued_run.pk).update(**changes[change])
+
+        assert not ex.start_run(queued_run)
+        assert not fake_popen.get("procs")
+        queued_run.refresh_from_db()
+        assert queued_run.status == Run.STARTING
+        for key, value in changes[change].items():
+            assert getattr(queued_run, key) == value
+
+    def test_stop_during_setup_cleans_staging_without_spawning(self, queued_run, fake_popen, monkeypatch):
+        from apps.datasources import materialize
+        from apps.runner.services import request_stop
+
+        prepare = materialize.materialize
+
+        def stop_during_setup(*args, **kwargs):
+            assert request_stop(queued_run.report)
+            return prepare(*args, **kwargs)
+
+        monkeypatch.setattr(materialize, "materialize", stop_during_setup)
+        assert not Executor("setup-worker").start_run(queued_run)
+        queued_run.refresh_from_db()
+        assert queued_run.status == Run.STOPPED
+        assert queued_run.termination_confirmed is True
+        assert not fake_popen.get("procs")
+        assert not executor_mod.live_log_dir(queued_run.pk).exists()
+        assert not (queued_run.studio.output_dir / f".build-{queued_run.pk}").exists()
+
     @pytest.mark.parametrize("stop", ["database", "local"])
     def test_cancelled_clean_exit_keeps_previous_build(self, queued_run, fake_popen, stop):
         from apps.runner.services import enqueue, request_stop
