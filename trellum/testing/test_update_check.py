@@ -349,3 +349,175 @@ def test_doctor_waits_no_longer_than_the_timeout(home, monkeypatch):
     assert time.monotonic() - started < 2
     gate.set()
     join_probe()
+
+
+# ── connected portal (/api/version) ───────────────────────────────────────
+
+PORTAL_BASE = "https://analytics.acme.test"
+
+
+def _wire_portal(root: Path, url: str = f"{PORTAL_BASE}/s/acme/nova/mcp",
+                 file: str = ".mcp.json") -> None:
+    path = root / file
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({
+        "mcpServers": {
+            "trellum": {
+                "url": url,
+                "headers": {"Authorization": "Bearer ${TRELLUM_API_KEY}"},
+            }
+        }
+    }), encoding="utf-8")
+
+
+@pytest.mark.parametrize("mcp_file, mcp_url, expected_base", [
+    (".mcp.json", "https://analytics.acme.test/s/acme/nova/mcp", "https://analytics.acme.test"),
+    (".cursor/mcp.json", "https://analytics.acme.test/s/acme/nova/mcp/", "https://analytics.acme.test"),
+    (".mcp.json", "https://intranet.acme.test/bi/s/acme/nova/mcp", "https://intranet.acme.test/bi"),
+    (".mcp.json", "http://127.0.0.1:8000/s/demo/demo/mcp", "http://127.0.0.1:8000"),
+])
+def test_portal_base_url_extracts_base_from_mcp_configs(home, mcp_file, mcp_url, expected_base):
+    _wire_portal(home, url=mcp_url, file=mcp_file)
+    assert update_check.portal_base_url(home) == expected_base
+
+
+@pytest.mark.parametrize("bad_url", [
+    "https://analytics.acme.test/s/acme/nova",
+    "file:///etc/passwd/s/acme/nova/mcp",
+    "https://analytics.acme.test/s/acme/nova/mcp?token=secret",
+    "",
+])
+def test_portal_base_url_ignores_non_mcp_or_unsafe_urls(home, bad_url):
+    _wire_portal(home, url=bad_url)
+    assert update_check.portal_base_url(home) is None
+
+
+@pytest.mark.parametrize("portal_ver", [NEWER, "0.0.1"], ids=["local-behind", "local-ahead"])
+def test_portal_mismatch_warns_both_behind_and_ahead_without_sending_secrets(
+    home, monkeypatch, capsys, portal_ver,
+):
+    _wire_portal(home)
+    (home / ".env").write_text("TRELLUM_API_KEY=trellum_pk_secret\n", encoding="utf-8")
+    calls = serve(monkeypatch, {"version": portal_ver, "schema": "ok"})
+    expected = (
+        f"\nHint: connected portal runs trellum {portal_ver} (this is {__version__}).\n"
+        f"      Sync: pip install trellum=={portal_ver}\n"
+    )
+
+    assert build(capsys) == expected
+    (req,) = calls
+    assert req.full_url == f"{PORTAL_BASE}/api/version"
+    assert req.get_header("Authorization") is None
+    assert "trellum_pk_secret" not in repr(req.header_items())
+
+    # Second build same day: zero network requests, still reminds Cursor/Codex
+    # until the local virtualenv matches the portal.
+    assert build(capsys) == expected
+    assert len(calls) == 1
+
+
+def test_matching_portal_stays_silent_even_if_public_feed_were_newer(home, monkeypatch, capsys):
+    from trellum.cli import main
+
+    _wire_portal(home)
+    calls = serve(monkeypatch, {"version": __version__})
+    assert build(capsys) == ""
+    assert len(calls) == 1
+    assert calls[0].full_url == f"{PORTAL_BASE}/api/version"
+
+    main(["doctor", "--dest", str(home)])
+    assert _version_row(capsys.readouterr().out).endswith(f"{__version__} (matches portal)")
+    assert len(calls) == 1
+
+
+def test_portal_legacy_framework_tag_and_offline_silence(home, monkeypatch, capsys):
+    _wire_portal(home)
+    serve(monkeypatch, {"framework": {"tag": f"v{NEWER}"}})
+    assert update_check.doctor_detail(home) == (
+        f" -- portal runs {NEWER} (pip install trellum=={NEWER})"
+    )
+
+    monkeypatch.setattr(update_check, "_today", lambda: "2026-09-06")
+    calls = serve(monkeypatch, OSError("vpn disconnected"))
+    assert build(capsys) == ""
+    assert build(capsys) == ""
+    assert update_check.doctor_detail(home) == ""
+    assert len(calls) == 1
+
+
+def test_portal_and_standalone_repos_keep_independent_daily_stamps(home, monkeypatch, capsys):
+    standalone = home / "standalone"
+    portal_repo = home / "portal_repo"
+    standalone.mkdir()
+    portal_repo.mkdir()
+    _wire_portal(portal_repo)
+
+    seen: list[str] = []
+
+    def _urlopen(req, timeout=None):
+        seen.append(req.full_url)
+        if req.full_url.endswith("/api/version"):
+            return _Response(json.dumps({"version": "0.1.0"}).encode("utf-8"))
+        return _Response(json.dumps([_release(f"v{NEWER}")]).encode("utf-8"))
+
+    monkeypatch.setattr("urllib.request.urlopen", _urlopen)
+
+    assert update_check.doctor_detail(portal_repo) == (
+        " -- portal runs 0.1.0 (pip install trellum==0.1.0)"
+    )
+    assert update_check.doctor_detail(standalone) == (
+        f" -- {NEWER} is available (pip install -U trellum)"
+    )
+    # Re-checking both repos on the same day hits the network zero times.
+    assert update_check.doctor_detail(portal_repo) == (
+        " -- portal runs 0.1.0 (pip install trellum==0.1.0)"
+    )
+    assert update_check.doctor_detail(standalone) == (
+        f" -- {NEWER} is available (pip install -U trellum)"
+    )
+    assert seen == [f"{PORTAL_BASE}/api/version", update_check.FEED_URL]
+
+
+def test_review_start_surfaces_portal_version_mismatch(home, monkeypatch, capsys):
+    from trellum.cli import main
+
+    _wire_portal(home)
+    report_dir = home / "reports" / "rev"
+    out_dir = home / "output" / "rev"
+    report_dir.mkdir(parents=True)
+    out_dir.mkdir(parents=True)
+    (report_dir / "report.yaml").write_text("name: Revenue\nslug: rev\n", encoding="utf-8")
+    (out_dir / "index.html").write_text("<html></html>", encoding="utf-8")
+
+    serve(monkeypatch, {"version": NEWER})
+    monkeypatch.setattr("trellum.cli.commands.review._ensure_background_server",
+                        lambda output_base, port: (8765, True))
+    monkeypatch.setattr("trellum.cli.commands.review._review_http",
+                        lambda port, method, path, payload=None, timeout=10.0: (200, {"session": 1}))
+
+    assert main(["review", "start", str(report_dir), "--no-browser"]) == 0
+    out = capsys.readouterr().out
+    assert "Review session #1 is live:" in out
+    assert f"Hint: connected portal runs trellum {NEWER} (this is {__version__})." in out
+    assert f"Sync: pip install trellum=={NEWER}" in out
+
+
+def test_portal_finish_waits_no_longer_than_timeout_on_hung_portal(home, monkeypatch, capsys):
+    import time
+
+    _wire_portal(home)
+    gate = threading.Event()
+
+    def _urlopen(req, timeout=None):
+        gate.wait(10)
+        return _Response(json.dumps({"version": NEWER}).encode("utf-8"))
+
+    monkeypatch.setattr("urllib.request.urlopen", _urlopen)
+    monkeypatch.setattr(update_check, "TIMEOUT", 0.2)
+    started = time.monotonic()
+    handle = update_check.start(home)
+    update_check.finish(handle, home)
+    assert capsys.readouterr().out == ""
+    assert time.monotonic() - started < 2
+    gate.set()
+    join_probe()

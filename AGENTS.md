@@ -32,6 +32,7 @@ creating a repository or granting portal access. Respect server-only access.
 | Pages, forms, selectors, dialogs, shared controls | [docs/design-system.md](docs/design-system.md) |
 | Forms, saves, polling, navigation | [docs/forms-and-navigation.md](docs/forms-and-navigation.md) |
 | Models or migrations | [docs/MIGRATIONS.md](docs/MIGRATIONS.md) |
+| Framework APIs, components, report schemas or artifact formats | [trellum/docs/COMPATIBILITY.md](trellum/docs/COMPATIBILITY.md) |
 | Reports built with the framework | [trellum/AGENTS.md](trellum/AGENTS.md) |
 
 ## Rules for every feature
@@ -91,6 +92,13 @@ Then:
    - A performance fix includes one heavy test showing the bound.
    - For UI changes, also look at the rendered page on desktop and mobile.
      Passing tests do not prove the layout.
+7. **Backward compatibility.** Existing studio reports, `report.yaml` /
+   `metrics.yaml` declarations, built report artifacts and the documented
+   contracts in `trellum/docs/COMPATIBILITY.md` must keep working across
+   upgrades without breaking changes. Introduce new options additively with
+   defaults that preserve existing behavior and output; guide authors away from
+   superseded options with validator or development warnings rather than
+   breaking existing studio repositories.
 
 ## Workflow
 

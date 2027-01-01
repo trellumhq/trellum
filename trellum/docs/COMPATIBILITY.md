@@ -451,9 +451,18 @@ reductions and explicit favorable-direction overrides remain. See
 
 ## Stability Tiers
 
-### Tier 1: Stable (breaking changes require a major version bump)
+Upgrading a Trellum portal cuts every connected studio repository over to the
+bundled framework version at once. Report-authoring and host contracts must
+therefore remain backward-compatible across releases: do not introduce breaking
+changes to existing report generators, component constructors, `report.yaml` or
+`metrics.yaml` declarations, built report artifacts, or documented embedding
+surfaces. Add new capabilities with defaults that preserve existing behavior and
+output, and keep superseded options working (using validator or development
+warnings to guide migration rather than breaking existing studio reports).
 
-These are the public contracts that reports and custom JS depend on. Changes must be backward-compatible or go through the deprecation process below.
+### Tier 1: Stable (backward-compatible across releases)
+
+These are the public contracts that reports, studio repositories and custom JS depend on. Changes must remain backward-compatible.
 
 | Surface | Description |
 |---------|-------------|

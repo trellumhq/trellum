@@ -162,6 +162,12 @@ helpers, preserve drafts and scroll, and reject obsolete background results.
 ## Pull requests
 
 Keep one concern per change and explain why it belongs in the affected layer.
+Preserve backward compatibility for existing studio report repositories,
+`report.yaml` and `metrics.yaml` declarations, built report artifacts, and the
+contracts in `trellum/docs/COMPATIBILITY.md`. Do not make breaking changes that
+cause existing reports to fail when an organization upgrades Trellum; introduce
+new capabilities additively with compatible defaults and emit validator or
+development warnings when guiding authors toward newer APIs.
 New portal features follow [docs/performance-patterns.md](docs/performance-patterns.md)
 (bounded pages, background work, timeouts, lean tests); note any deliberate exception in the PR.
 Add an entry under `[Unreleased]` in `CHANGELOG.md`. There is no CLA or DCO;

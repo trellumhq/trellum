@@ -7,6 +7,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Changed
+
+- In repositories connected to a studio portal, local commands (`trellum`, report builds, `review start`, and `trellum doctor`) now check that portal's version once per day instead of the public release feed and show the exact `pip install` command whenever the local package is behind or ahead of the portal.
+
 ## [0.18.0] — 2027-01-01
 
 - **Data source catalogue.** Search built-in connectors, follow setup guidance, or connect another source through an HTTPS API or your own Python reader.

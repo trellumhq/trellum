@@ -16,8 +16,10 @@ extensions:
   nav_html: ""   # injected into the header nav group, verbatim
   scripts: []    # <script src="..."> entries injected before </body>
 
-# Once a day, the end of a build and `trellum doctor` ask the public releases
-# feed whether a newer trellum exists and print one line if so. A feed that
-# cannot be reached changes nothing. Uncomment to never ask from this project;
-# FW_UPDATE_CHECK=0 in the environment does the same, and CI never asks.
+# Once a day, the end of a build, `review start` and `trellum doctor` check
+# the connected studio portal's `/api/version` (when `.mcp.json` or
+# `.cursor/mcp.json` configures a `trellum` server) or the public releases feed
+# and print a hint when versions differ. An unreachable endpoint changes
+# nothing. Uncomment to never ask from this project; FW_UPDATE_CHECK=0 in the
+# environment does the same, and CI never asks.
 # update_check: false
