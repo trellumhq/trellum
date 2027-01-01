@@ -7,6 +7,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Changed
+
+- Updated Python dependencies (`aiobotocore`, `botocore`, `boto3`, `django-allauth`, `pymssql`, and `python-dotenv`), declared `httpx` directly for portal HTTP clients, and documented release-note standards in `trellum/RELEASING.md`.
+
 ## [0.17.0] — 2026-12-31
 
 ### Added

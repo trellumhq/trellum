@@ -116,7 +116,7 @@ are redistributed in a container image.
 | fsspec | BSD-3-Clause |
 | aiobotocore | Apache-2.0 |
 | botocore | Apache-2.0 |
-| boto3 | [Apache-2.0](https://github.com/boto/boto3/blob/1.43.117/LICENSE) |
+| boto3 | [Apache-2.0](https://github.com/boto/boto3/blob/1.44.23/LICENSE) |
 
 ### Authentication compatibility test support
 

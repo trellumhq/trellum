@@ -10,7 +10,7 @@ numpy>=2.0.2; python_version < "3.12"
 numpy>=2.5.5; python_version >= "3.12"
 vertica-python>=1.4.0
 openpyxl>=3.1.5
-python-dotenv>=1.2.4
+python-dotenv>=1.2.5
 
 # Framework dependencies
 pyyaml>=6.0.5
