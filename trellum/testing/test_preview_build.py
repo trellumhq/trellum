@@ -1,4 +1,6 @@
 """Only synthetic ordinary generators are executed by these loader tests."""
+import csv
+import json
 import sys
 
 import pytest
@@ -65,6 +67,46 @@ def test_consecutive_builds_use_their_own_relative_helpers(tmp_path, package_ini
         assert doc['sections'][0]['title'] == title
 
 
+@pytest.mark.heavy
+def test_stock_table_build_preserves_all_rows(tmp_path):
+    columns = ['SKU', 'Product', 'Warehouse', 'Units', 'Reorder point']
+    products = ('Canvas tool roll', 'Steel garden trowel', 'Ceramic plant pot', 'Cedar window box')
+    warehouses = ('Rotterdam', 'Utrecht', 'Nijmegen', 'Eindhoven')
+    rows = [
+        [f'SKU-{serial}', products[serial % len(products)],
+         warehouses[(serial // len(products)) % len(warehouses)],
+         serial * 13 % 225, 15 + serial % 30]
+        for serial in range(1, 20_466)
+    ]
+    root = fixture(tmp_path, '''        from pathlib import Path
+        frame = pd.read_csv(Path(__file__).with_name('stock.csv'))
+        ctx.add_section('Stock on hand', [DataTable(frame, 'Current stock', static=True, max_rows=200)])
+''')
+    (root / 'report.yaml').write_text('name: Synthetic warehouse stock\n')
+    with (root / 'stock.csv').open('w', newline='', encoding='utf-8') as stream:
+        writer = csv.writer(stream)
+        writer.writerow(columns)
+        writer.writerows(rows)
+
+    out = tmp_path / 'result.json'
+    main([str(root), '--output', str(out)])
+    payload = out.read_bytes()
+    assert 1024 * 1024 < len(payload) < 8 * 1024 * 1024
+    [dataset] = validate_preview(payload)['datasets']
+    assert [column['name'] for column in dataset['columns']] == columns
+    assert dataset['rows'] == rows
+
+    html = render_preview(payload)
+    script = html.split('<script id="fw-preview-data" type="application/json">', 1)[1]
+    [table] = json.loads(script.split('</script>', 1)[0])['components'].values()
+    assert table['type'] == 'table'
+    assert table['columns'] == columns
+    assert table['totalRows'] == len(rows)
+    assert table['maxRows'] == 200
+    assert len(table['rows']) == len(rows)
+    assert table['rawRows'] == rows
+
+
 @pytest.mark.parametrize('body', ['        raise RuntimeError("synthetic failure")\n',
     '        ctx.custom_html = "<p>unsupported</p>"\n'])
 def test_failed_build_has_no_output(tmp_path, body):
@@ -88,6 +130,18 @@ def test_export_resource_failure_has_no_artifact(tmp_path):
     root = fixture(tmp_path, "        ctx.add_section('Too much', [DataTable(pd.DataFrame({'value': list(range(250001))}), 'Rows')])\n")
     out = tmp_path / 'result.json'
     with pytest.raises(PreviewError) as error:
+        main([str(root), '--output', str(out)])
+    assert error.value.code == 'resource-limit'
+    assert not out.exists()
+
+
+@pytest.mark.heavy
+def test_export_byte_limit_failure_has_no_artifact(tmp_path):
+    root = fixture(tmp_path, '''        frame = pd.DataFrame({'value': ['x' * 4096] * 2049})
+        ctx.add_section('Too much', [DataTable(frame, 'Rows', static=True)])
+''')
+    out = tmp_path / 'result.json'
+    with pytest.raises(PreviewError, match='JSON exceeds 8388608 bytes') as error:
         main([str(root), '--output', str(out)])
     assert error.value.code == 'resource-limit'
     assert not out.exists()

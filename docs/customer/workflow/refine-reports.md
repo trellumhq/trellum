@@ -50,6 +50,8 @@ enables review; it does not create a model, editor, or coding agent. A reply
 needs the original `--session` or an explicit `--feedback` ID to mark picked-up
 work complete; replies without either identity only add chat text. The
 `--report` option isolates feedback when several reports share a project.
+Review opens an existing built report, including one with a custom HTML filename,
+without running its generator again. Pass `--rebuild` to build and open a fresh page.
 When the user presses **End**, `poll` exits with code 3; **Send & end** delivers
 the final batch before that exit. Do not restart a session after it has ended.
 When the review is finished from the agent side, use
