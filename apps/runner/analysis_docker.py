@@ -121,6 +121,29 @@ def _safe_diagnostic(tail: str) -> str:
 _MAX_STAGING_CLEANUP_DEPTH = 64
 
 
+def _open_staging_directory(name, parent_fd):
+    flags = os.O_DIRECTORY | os.O_NOFOLLOW
+    try:
+        return os.open(name, os.O_RDONLY | flags, dir_fd=parent_fd)
+    except PermissionError as denied:
+        path_only = getattr(os, "O_PATH", None)
+        if path_only is None:
+            raise
+        # Pin the unreadable directory itself, without resolving a guest link.
+        pinned_fd = os.open(name, path_only | flags, dir_fd=parent_fd)
+        try:
+            if os.fstat(pinned_fd).st_uid != os.geteuid():
+                raise denied
+            try:
+                os.chmod(f"/proc/self/fd/{pinned_fd}", 0o700)
+            except FileNotFoundError:
+                # Missing procfs is not evidence that the staging entry vanished.
+                raise denied from None
+            return os.open(".", os.O_RDONLY | flags, dir_fd=pinned_fd)
+        finally:
+            os.close(pinned_fd)
+
+
 def _clear_staging_directory(directory_fd, depth, *, guest_output=False):
     """Clear children in a pinned directory, leaving inaccessible branches."""
     if depth >= _MAX_STAGING_CLEANUP_DEPTH:
@@ -128,37 +151,30 @@ def _clear_staging_directory(directory_fd, depth, *, guest_output=False):
         return False
     info = os.fstat(directory_fd)
     if info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) != 0o700:
-        # A Linux O_PATH descriptor pins even a mode-000 directory. Resolve
-        # only this worker's descriptor, never a guest-controlled pathname.
-        os.chmod(f"/proc/self/fd/{directory_fd}", 0o700)
-    flags = os.O_DIRECTORY | os.O_NOFOLLOW
-    read_fd = os.open(".", os.O_RDONLY | flags, dir_fd=directory_fd)
+        os.fchmod(directory_fd, 0o700)
     complete = True
-    try:
-        with os.scandir(read_fd) as entries:
-            for entry in entries:
-                may_leave_entry = guest_output or (depth == 0 and entry.name == "out")
-                try:
-                    if entry.is_dir(follow_symlinks=False):
-                        child_fd = os.open(entry.name, os.O_PATH | flags, dir_fd=read_fd)
-                        try:
-                            cleared = _clear_staging_directory(child_fd, depth + 1, guest_output=may_leave_entry)
-                        finally:
-                            os.close(child_fd)
-                        if cleared:
-                            os.rmdir(entry.name, dir_fd=read_fd)
-                        else:
-                            complete = False
+    with os.scandir(directory_fd) as entries:
+        for entry in entries:
+            may_leave_entry = guest_output or (depth == 0 and entry.name == "out")
+            try:
+                if entry.is_dir(follow_symlinks=False):
+                    child_fd = _open_staging_directory(entry.name, directory_fd)
+                    try:
+                        cleared = _clear_staging_directory(child_fd, depth + 1, guest_output=may_leave_entry)
+                    finally:
+                        os.close(child_fd)
+                    if cleared:
+                        os.rmdir(entry.name, dir_fd=directory_fd)
                     else:
-                        os.unlink(entry.name, dir_fd=read_fd)
-                except FileNotFoundError:
-                    continue  # Another recovery pass already removed this entry.
-                except PermissionError:
-                    if not may_leave_entry:
-                        raise
-                    complete = False
-    finally:
-        os.close(read_fd)
+                        complete = False
+                else:
+                    os.unlink(entry.name, dir_fd=directory_fd)
+            except FileNotFoundError:
+                continue  # Another recovery pass already removed this entry.
+            except PermissionError:
+                if not may_leave_entry:
+                    raise
+                complete = False
     return complete
 
 
@@ -177,7 +193,7 @@ def _remove_staging(execution_id, lease_token) -> None:
             return
         try:
             attempt = str(lease_token)
-            attempt_fd = os.open(attempt, os.O_PATH | flags, dir_fd=execution_fd)
+            attempt_fd = _open_staging_directory(attempt, execution_fd)
             try:
                 require(os.fstat(attempt_fd).st_uid == os.geteuid(), Code.UNCONFIRMED)
                 complete = _clear_staging_directory(attempt_fd, 0)

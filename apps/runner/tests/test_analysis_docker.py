@@ -137,6 +137,10 @@ def test_staging_cleanup_refuses_symlinked_boundary(settings, tmp_path, boundary
     assert (attempt / "keep").read_text() == "keep"
 
 
+@pytest.mark.skipif(
+    not hasattr(os, "O_PATH") or not Path("/proc/self/fd").is_dir(),
+    reason="unreadable directory restoration requires Linux descriptor paths",
+)
 def test_staging_cleanup_recovers_unreadable_directory_and_unlinks_guest_symlink(settings, tmp_path):
     import uuid
 
@@ -162,6 +166,75 @@ def test_staging_cleanup_recovers_unreadable_directory_and_unlinks_guest_symlink
     finally:
         if hidden.exists():
             hidden.chmod(0o700)
+
+
+def test_staging_cleanup_without_o_path_removes_readable_tree(settings, tmp_path, monkeypatch):
+    import uuid
+
+    from apps.runner.analysis_docker import STAGING_ROOT_NAME, _remove_staging
+
+    settings.DATA_DIR = tmp_path
+    execution_id, lease_token = uuid.uuid4(), uuid.uuid4()
+    attempt = tmp_path / STAGING_ROOT_NAME / str(execution_id) / str(lease_token)
+    external = tmp_path / "external"
+    external.mkdir()
+    external.chmod(0o755)
+    (external / "keep").write_text("outside")
+    for folder in ("in", "out"):
+        directory = attempt / folder
+        directory.mkdir(parents=True)
+        (directory / "file").write_text("inside")
+    (attempt / "out" / "link").symlink_to(external, target_is_directory=True)
+    monkeypatch.delattr(os, "O_PATH", raising=False)
+
+    _remove_staging(execution_id, lease_token)
+
+    assert not attempt.exists()
+    assert (external / "keep").read_text() == "outside"
+    assert external.stat().st_mode & 0o777 == 0o755
+
+
+@pytest.mark.parametrize("fallback", ["no-o-path", "no-proc"])
+def test_staging_cleanup_warns_if_unreadable_output_fallback_unavailable(
+    settings, tmp_path, monkeypatch, caplog, fallback,
+):
+    import uuid
+
+    from apps.runner.analysis_docker import STAGING_ROOT_NAME, _remove_staging
+
+    settings.DATA_DIR = tmp_path
+    execution_id, lease_token = uuid.uuid4(), uuid.uuid4()
+    attempt = tmp_path / STAGING_ROOT_NAME / str(execution_id) / str(lease_token)
+    hidden = attempt / "out" / "unreadable"
+    hidden.mkdir(parents=True)
+    (hidden / "output").write_text("output")
+    secret = attempt / "in" / "source.py"
+    secret.parent.mkdir()
+    secret.write_text("synthetic private input")
+    real_open = os.open
+    path_only = getattr(os, "O_PATH", 0)
+
+    def simulate_unreadable(name, flags, *args, **kwargs):
+        if name == "unreadable" and not flags & path_only:
+            raise PermissionError("fixture cannot be opened for reading")
+        return real_open(name, flags, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "open", simulate_unreadable)
+        if fallback == "no-o-path":
+            patch.delattr(os, "O_PATH", raising=False)
+        elif not path_only:
+            pytest.skip("procfs fallback requires O_PATH")
+        else:
+            def missing_proc(*args, **kwargs):
+                raise FileNotFoundError("procfs descriptor path does not exist")
+            patch.setattr(os, "chmod", missing_proc)
+        _remove_staging(execution_id, lease_token)
+
+    assert not secret.parent.exists()
+    assert (hidden / "output").exists()
+    assert str(execution_id) in caplog.text
+    assert "unreadable" not in caplog.text
 
 
 def test_staging_cleanup_leaves_deep_output_and_removes_inputs(settings, tmp_path, caplog):
