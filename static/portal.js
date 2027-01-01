@@ -2503,15 +2503,18 @@ function _opsDetailsCell(r) {
     }
     return html;
 }
+function _opsStopButton(slug) {
+    return '<button type="button" class="ops-row-btn stop" data-ops-stop="' + escAttr(slug) + '">Stop</button>';
+}
 function _opsActionsCell(r, isRunning, isQueued) {
     if (r.native) return '<span class="muted">Frozen version · rebuild and delivery unavailable</span>';
     if (!opsHasRole('developer', 'admin')) return '';
     var h = '<div class="ops-row-actions">';
     var slug = escAttr(r.slug);
     if ((window._opsRunPending || {})[r.slug]) {
-        h += '<button class="ops-row-btn" disabled>Starting...</button>';
+        h += '<button class="ops-row-btn" data-ops-starting disabled>Starting...</button>';
     } else if (isRunning || isQueued) {
-        h += '<button type="button" class="ops-row-btn stop" data-ops-stop="' + escAttr(r.slug) + '">Stop</button>';
+        h += _opsStopButton(r.slug);
     } else {
         h += '<div class="ops-run-dropdown catalog-popover">'
             + '<button type="button" class="ops-row-btn" id="opsRunTrigger_' + slug + '" data-catalog-popover-trigger'
@@ -4133,8 +4136,12 @@ function _opsApplyStatus(status, revision, cycle) {
                 transitioned.push(slug);
             }
 
-            /* Update action buttons when state changes */
-            if ((isRunning || isQueued) !== (wasRunning || wasQueued)) {
+            /* The optimistic Starting row already looks active to status polling.
+               Replace just its button once the request is settled and the run is active. */
+            var starting = (isRunning || isQueued) && actionsTd && actionsTd.querySelector('[data-ops-starting]');
+            if (starting && r && !r.native && opsHasRole('developer', 'admin')) {
+                starting.outerHTML = _opsStopButton(slug);
+            } else if ((isRunning || isQueued) !== (wasRunning || wasQueued)) {
                 if (r) actionsTd.innerHTML = _opsActionsCell(r, isRunning, isQueued);
             }
     });

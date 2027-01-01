@@ -13,7 +13,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed
 
-- A report canceled before publication keeps its last successful output, even if the build process exits cleanly.
+- Operations shows the Stop button once a report build is queued or running. A report canceled before publication keeps its last successful output, even if the build process exits cleanly.
 - Private Chat builds keep uncertain stops visible and clean up their own workspace after termination is confirmed.
 
 ## [0.18.0] — 2027-01-01

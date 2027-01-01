@@ -1340,7 +1340,8 @@ def test_operations_rerun_replaces_terminal_only_with_current_run(mobile_browser
         page.evaluate("window.__holdOldStatus = true; _opsScheduleStatusPoll(0)")
         page.wait_for_function("typeof window.__releaseOldStatus === 'function'")
         page.evaluate("window.__holdRun = true")
-        page.evaluate("opsRun('revenue-overview', 'normal')")
+        row.locator("[data-ops-run-menu]").click()
+        row.locator('[data-ops-run-mode="normal"]').click()
         assert "Starting" in terminal.locator(".ops-terminal-title").inner_text()
         assert "error" not in (terminal.get_attribute("class") or "")
         page.evaluate("window.__releaseOldStatus()")
@@ -1357,6 +1358,7 @@ def test_operations_rerun_replaces_terminal_only_with_current_run(mobile_browser
         assert "error" not in (terminal.get_attribute("class") or "")
         assert "Starting" in row.locator('[data-label="Status"]').inner_text()
         assert row.locator(".ops-run-dropdown").count() == 0
+        assert row.locator("[data-ops-stop]").count() == 0
         page.wait_for_function("!_opsStatusInFlight")
         page.evaluate("window.__holdOldStatus = true; delete window.__releaseOldStatus; _opsScheduleStatusPoll(0)")
         page.wait_for_function("typeof window.__releaseOldStatus === 'function'")
@@ -1369,11 +1371,19 @@ def test_operations_rerun_replaces_terminal_only_with_current_run(mobile_browser
         assert "previous failure" not in terminal.inner_text()
         assert row.locator(".ops-status.error").count() == 0
 
+        more = row.locator(".ops-secondary > summary")
+        more.focus()
         page.evaluate("_opsApplyStatus({running:{},queue:[{slug:'revenue-overview'}]},_opsStatusRevision,_opsStatusCycle)")
+        stop = row.locator("[data-ops-stop]")
+        assert stop.is_visible()
+        assert stop.is_enabled()
+        assert more.evaluate("el => el === document.activeElement")
+        stop.focus()
         assert "Queued" in terminal.locator(".ops-terminal-title").inner_text()
         assert "error" not in (terminal.get_attribute("class") or "")
         ops_status = {"running": {REPORT["slug"]: {"elapsed_seconds": 12}}, "queue": []}
         page.evaluate("_opsApplyStatus({running:{'revenue-overview':{elapsed_seconds:12}},queue:[]},_opsStatusRevision,_opsStatusCycle)")
+        assert stop.evaluate("el => el === document.activeElement")
         page.evaluate("Date.now = window.__advanceRunClock; _opsFetchLive('revenue-overview')")
         page.wait_for_timeout(50)
         assert "Running" in terminal.locator(".ops-terminal-title").inner_text()
@@ -1395,6 +1405,7 @@ def test_operations_rerun_replaces_terminal_only_with_current_run(mobile_browser
         assert "error" not in (terminal.get_attribute("class") or "")
         ops_status = {"running": {REPORT["slug"]: {"elapsed_seconds": 2}}, "queue": []}
         page.evaluate("_opsApplyStatus({running:{'revenue-overview':{elapsed_seconds:2}},queue:[]},_opsStatusRevision,_opsStatusCycle)")
+        assert stop.is_enabled()
         ops_reports[0] = {**REPORT, "last_status": "error", "last_error": "new failure"}
         latest_log = _ops_log("error", stderr="new failure")
         ops_status = {"running": {}, "queue": []}
@@ -1410,5 +1421,7 @@ def test_operations_rerun_replaces_terminal_only_with_current_run(mobile_browser
         page.evaluate("opsRun('revenue-overview', 'normal')")
         page.wait_for_function("document.querySelector('#opsTerm_revenue-overview .ops-terminal-title')?.textContent.includes('Run request unconfirmed')")
         assert "error" not in (terminal.get_attribute("class") or "")
+        row.locator("[data-ops-run-menu]").wait_for()
+        assert row.locator("[data-ops-stop]").count() == 0
     finally:
         context.close()
