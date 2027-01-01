@@ -45,6 +45,28 @@ organization can query it, subject to the organization's storage limit. A
 studio-level source with the same name shadows the shared one, so a team can
 point at its own copy without renaming anything in the reports.
 
+## Switching organizations and changing access
+
+The organization picker changes which studios the portal lists. Links to a
+studio or report still use the organization in the link. Your permissions can
+differ between studios, including studios in the same organization. If an
+administrator removes a role, access on the next request follows any remaining
+roles or permission group grants. Report downloads and cached live query
+results also require current access.
+
+Run history and manual build controls require developer access or higher. A
+build that was already queued belongs to the studio and can still complete
+after the person who queued it loses access. Opening a saved Chat draft
+requires current access to its studio and conversation.
+
+## Self-hosted trust boundary
+
+Membership controls access through the portal. Deployment operators manage the
+server, storage and report execution environment. Treat code from connected
+report repositories as trusted code for that environment. Files a person
+already downloaded stay in their possession, and public share links have their
+own access and revocation settings.
+
 ## Saving settings
 
 Organization and studio configuration changes stay pending until you press
