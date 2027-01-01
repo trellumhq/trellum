@@ -119,20 +119,30 @@ def _safe_diagnostic(tail: str) -> str:
     return ""
 
 
-def _remove_tree(root: Path) -> None:
-    if not root.exists():
+def _remove_staging(execution_id, lease_token) -> None:
+    """Remove only the attempt directory without following guest-created links."""
+    root = Path(settings.DATA_DIR) / STAGING_ROOT_NAME
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    try:
+        root_fd = os.open(root, flags)
+    except FileNotFoundError:
         return
-    for dirpath, dirnames, filenames in os.walk(root):
+    try:
         try:
-            os.chmod(dirpath, 0o700)
-        except OSError:
+            execution_fd = os.open(str(execution_id), flags, dir_fd=root_fd)
+        except FileNotFoundError:
+            return
+        try:
+            attempt = str(lease_token)
+            for _, _, _, directory_fd in os.fwalk(attempt, dir_fd=execution_fd):
+                os.fchmod(directory_fd, 0o700)
+            shutil.rmtree(attempt, dir_fd=execution_fd)
+        except FileNotFoundError:
             pass
-        for name in filenames:
-            try:
-                os.chmod(os.path.join(dirpath, name), 0o600)
-            except OSError:
-                pass
-    shutil.rmtree(root, ignore_errors=True)
+        finally:
+            os.close(execution_fd)
+    finally:
+        os.close(root_fd)
 
 
 class DockerAnalysisRuntime:
@@ -196,6 +206,14 @@ class DockerAnalysisRuntime:
             str(database["HOST"]), str(database["PORT"]), str(database["NAME"]),
             self._data_mount(), self.deployment_id,
         ])
+
+    def _conformance_sha(self, profile_sha256, *, legacy=False):
+        binding = {"backend": "docker", "deployment": self.deployment_id, "profile": profile_sha256}
+        if not legacy:
+            daemon_id = self._docker().info().get("ID")
+            require(isinstance(daemon_id, str) and bool(daemon_id), Code.UNCONFIRMED)
+            binding.update(installation=self._installation_label, daemon=daemon_id)
+        return digest(binding)
 
     def _mount_for(self, target: str, local_dir: Path, *, read_only: bool):
         from docker.types import Mount
@@ -338,7 +356,7 @@ class DockerAnalysisRuntime:
             INPUT_ROOT,
         )
 
-    def _destroy_and_confirm(self, container_id: str, *, execution=None, attempt=None) -> None:
+    def _destroy_and_confirm(self, container_id: str, *, execution=None, attempt=None, allow_absent=True) -> None:
         import docker.errors
 
         client = self._docker()
@@ -353,9 +371,13 @@ class DockerAnalysisRuntime:
                 require(labels.get(PRIVATE_EXECUTION_LABEL) == str(execution), Code.UNCONFIRMED)
             if attempt is not None:
                 require(labels.get(PRIVATE_ATTEMPT_LABEL) == str(attempt), Code.UNCONFIRMED)
-            container.remove(force=True)
         except docker.errors.NotFound:
-            pass
+            require(allow_absent, Code.UNCONFIRMED)
+        else:
+            try:
+                container.remove(force=True)
+            except docker.errors.NotFound:
+                pass  # The exact container was observed on this daemon.
         # Independently verify absence after removal.
         try:
             client.containers.get(container_id)
@@ -365,15 +387,64 @@ class DockerAnalysisRuntime:
 
     _guard = AnalysisController._guard
 
-    def _sweep_execution(self, exec_id, attempt) -> None:
-        target = str(exec_id)
-        for c in self._docker().containers.list(
-            all=True, filters={"label": f"{PRIVATE_EXECUTION_LABEL}={target}"}
+    def _find_container(self, execution_id, lease_token):
+        matches = []
+        for container in self._docker().containers.list(
+            all=True, filters={"label": f"{PRIVATE_EXECUTION_LABEL}={execution_id}"}
         ):
-            labels = getattr(c, "labels", None) or {}
-            if labels.get(PRIVATE_EXECUTION_LABEL) != target:
-                continue
-            self._destroy_and_confirm(c.id, execution=exec_id, attempt=attempt)
+            labels = getattr(container, "labels", None) or {}
+            if (labels.get(PRIVATE_EXECUTION_LABEL) == str(execution_id)
+                    and labels.get(PRIVATE_ATTEMPT_LABEL) == str(lease_token)
+                    and labels.get(PRIVATE_SANDBOX_LABEL) in (self._installation_label, "1")):
+                matches.append(container.id)
+        return matches[0] if len(matches) == 1 else None
+
+    def _recover_attempt(self, execution_id, lease_token, *, container_id=None):
+        row = Record.objects.filter(pk=execution_id).first()
+        if row is None:
+            # Fencing the run prevents a late initial receipt write. Both
+            # controllers must persist that receipt before dispatch.
+            return self._reconcile(execution_id, lease_token)
+        require(row.lease_token == lease_token, Code.STALE)
+        saved = decode(row.receipt)
+        require(saved.identity == Identity(execution_id, lease_token, 1)
+                and saved.backend == "docker" and saved.deployment_id == self.deployment_id, Code.STALE)
+        if saved.phase is Phase.TERMINATED and "destroy" in saved.mutations:
+            return self._reconcile(execution_id, lease_token)
+        legacy = saved.conformance_sha256 == self._conformance_sha(saved.profile_sha256, legacy=True)
+        if not legacy:
+            require(saved.conformance_sha256 == self._conformance_sha(saved.profile_sha256), Code.UNCONFIRMED)
+        writer = ReceiptWriter(
+            row.pk, row.lease_token, row.owner, row.input_hash, version=row.version, cleanup=True,
+        )
+        observed_here = False
+        if saved.sandbox_id is None:
+            if container_id is None:
+                container_id = self._find_container(execution_id, lease_token)
+                observed_here = container_id is not None
+            if container_id is None:
+                # Create may still be in flight. An empty list cannot settle
+                # the outcome of an unacknowledged mutation.
+                return False
+            # Save the discovered identity before removal so a second restart
+            # can still confirm absence of this exact container.
+            saved = replace(saved, sandbox_id=container_id, phase=Phase.STOP_REQUESTED,
+                            stop_requested_at=saved.stop_requested_at or timezone.now())
+            writer.save(saved)
+        self._destroy_and_confirm(
+            saved.sandbox_id, execution=execution_id, attempt=lease_token, allow_absent=not legacy or observed_here,
+        )
+        writer.save(replace(
+            saved, phase=Phase.TERMINATED, stop_requested_at=saved.stop_requested_at or timezone.now(),
+            mutations=tuple(dict.fromkeys((*saved.mutations, "destroy"))),
+        ))
+        return self._reconcile(execution_id, lease_token)
+
+    def _reconcile(self, execution_id, lease_token):
+        _remove_staging(execution_id, lease_token)
+        return runs.reconcile_stopped(
+            execution_id, lease_token=lease_token, verify_stopped=lambda eid: eid == execution_id,
+        )
 
     def run_once(self, run, **context):
         _outside_transaction()
@@ -385,6 +456,8 @@ class DockerAnalysisRuntime:
 
         staging_dir = Path(settings.DATA_DIR) / STAGING_ROOT_NAME / str(claimed.pk) / str(lease_token)
         container_id = None
+        create_requested = False
+        stopped = False
         try:
             image_id, pinned_image = self._resolve_image()
             profile = self._build_profile(pinned_image)
@@ -395,7 +468,8 @@ class DockerAnalysisRuntime:
             _, request, pins = _revision_request(fresh, revision, identity, config, (), context)
             now = timezone.now()
             deadline = now + timedelta(seconds=self.timeout_s)
-            conformance_sha = digest({"backend": "docker", "deployment": self.deployment_id, "profile": profile.sha256})
+            hard_deadline = time.monotonic() + self.timeout_s
+            conformance_sha = self._conformance_sha(profile.sha256)
             execution_contract = (
                 request.operation.value if request.operation is Operation.TRELLUM_BUILD_LAYOUT_V1 else ""
             )
@@ -417,7 +491,6 @@ class DockerAnalysisRuntime:
                 phase=Phase.PREPARED,
                 execution_contract=execution_contract,
             )
-            writer.save(receipt)
 
             in_dir, out_dir = self._stage_inputs(staging_dir, request)
             cmd, working_dir = self._command_for(request)
@@ -432,6 +505,8 @@ class DockerAnalysisRuntime:
                 mounts.append(self._mount_for(f"{OUTPUT_ROOT}/snapshots", in_dir / "snapshots", read_only=True))
 
             self._guard(claimed, pins, writer, deadline, context)
+            writer.save(receipt)
+            create_requested = True
             container = self._docker().containers.create(
                 image=image_id,
                 entrypoint=[],
@@ -483,14 +558,13 @@ class DockerAnalysisRuntime:
             writer.save(receipt)
 
             exit_code = None
-            hard_deadline = time.monotonic() + self.timeout_s
             while True:
                 container.reload()
+                if time.monotonic() >= hard_deadline:
+                    break
                 state_info = container.attrs.get("State") or {}
                 if not state_info.get("Running", False):
                     exit_code = int(state_info.get("ExitCode", 1))
-                    break
-                if time.monotonic() >= hard_deadline:
                     break
                 refreshed = AgentRun.objects.filter(pk=claimed.pk).values("cancel_requested").first()
                 if not refreshed or refreshed["cancel_requested"]:
@@ -542,7 +616,10 @@ class DockerAnalysisRuntime:
             )
             writer.save(receipt)
 
-            self._destroy_and_confirm(container_id)
+            self._destroy_and_confirm(
+                container_id, execution=claimed.pk, attempt=lease_token, allow_absent=False,
+            )
+            stopped = True
             observed_at = max(stop_at, timezone.now())
             receipt = replace(
                 receipt,
@@ -550,7 +627,7 @@ class DockerAnalysisRuntime:
                 mutations=("create", "execute", "destroy"),
             )
             writer.save(receipt)
-            container_id = None  # confirmed destroyed
+            _remove_staging(claimed.pk, lease_token)
 
             evidence = TerminationEvidence(
                 identity=identity,
@@ -562,7 +639,10 @@ class DockerAnalysisRuntime:
             )
             require(exact_termination(receipt, evidence), Code.UNCONFIRMED)
 
-            candidate = CandidateOutput(quarantine, evidence, pins, request) if quarantine is not None else None
+            candidate = (
+                CandidateOutput(quarantine, evidence, pins, request)
+                if quarantine is not None and observed_at < deadline else None
+            )
             completed = runs.finish_run(
                 claimed,
                 lease_token=lease_token,
@@ -571,21 +651,19 @@ class DockerAnalysisRuntime:
                 candidate_output=candidate,
                 **context,
             )
-            return completed
+            require(completed, Code.STALE)
+            return True
         except Exception:
             logger.exception("Private Docker analysis attempt failed", extra={"execution_id": str(claimed.pk)})
             _mark_stop(claimed.pk, lease_token)
             try:
-                if container_id is not None:
-                    self._destroy_and_confirm(container_id)
+                if stopped or not create_requested:
+                    self._reconcile(claimed.pk, lease_token)
                 else:
-                    self._sweep_execution(claimed.pk, lease_token)
-                runs.reconcile_stopped(claimed.pk, verify_stopped=lambda execution: execution == claimed.pk)
+                    self._recover_attempt(claimed.pk, lease_token, container_id=container_id)
             except Exception:
-                pass
+                pass  # The exact stop request remains available to recovery.
             return False
-        finally:
-            _remove_tree(staging_dir)
 
     def recover(self):
         _outside_transaction()
@@ -604,13 +682,7 @@ class DockerAnalysisRuntime:
             for item in rows:
                 exec_id = item["id"]
                 try:
-                    row = Record.objects.filter(pk=exec_id).first()
-                    saved = decode(row.receipt) if row is not None else None
-                    if saved is not None and saved.sandbox_id:
-                        self._destroy_and_confirm(saved.sandbox_id, execution=exec_id, attempt=item["lease_token"])
-                    else:
-                        self._sweep_execution(exec_id, item["lease_token"])
-                    if runs.reconcile_stopped(exec_id, verify_stopped=lambda eid, target=exec_id: str(eid) == str(target)):
+                    if self._recover_attempt(exec_id, item["lease_token"]):
                         confirmed += 1
                 except Exception:
                     pass
@@ -639,8 +711,11 @@ class DockerAnalysisRuntime:
                         str(pk)
                         for pk in AgentExecutionReservation.objects.filter(pk__in=valid_ids).values_list("pk", flat=True)
                     }
+                    known = {
+                        str(pk) for pk in AgentRun.objects.filter(pk__in=valid_ids).values_list("pk", flat=True)
+                    }
                     for eid, orphans in by_exec.items():
-                        if eid not in active:
+                        if eid not in active and eid not in known:
                             for c in orphans:
                                 self._destroy_and_confirm(c.id)
         except Exception:

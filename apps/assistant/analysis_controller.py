@@ -291,7 +291,7 @@ class AnalysisController:
             termination=self.termination, _transport=self._transport)
         evidence = async_to_sync(self._stop)(cleanup)
         require(exact_termination(cleanup.receipt, evidence, require_destroy=False), Code.UNCONFIRMED)
-        return runs.reconcile_stopped(execution_id,
+        return runs.reconcile_stopped(execution_id, lease_token=evidence.identity.attempt_id,
             verify_stopped=lambda execution: execution == evidence.identity.execution_id)
 
     async def _stop(self, cleanup):

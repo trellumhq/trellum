@@ -506,12 +506,19 @@ def test_pending_erasure_preserves_started_cleanup_capacity(prepared, erase, set
     assert Reservation.objects.exists()
 
 
-def test_candidate_binding_corruption_denies_terminal_handoff(prepared, backend):
+@pytest.mark.parametrize('change', ['binding', 'action-policy'])
+def test_terminal_handoff_rechecks_saved_candidate_and_authority(prepared, backend, change):
     from apps.assistant.analysis_models import AnalysisExecutionReceipt
     box, _ = prepared
     result = admit(prepared, backend[0])
-    service.process_next(runtime=backend[0])
-    AnalysisExecutionReceipt.objects.filter(pk=result['run_id']).update(input_hash='f'*64)
+    assert service.process_next(runtime=backend[0]).code == 'succeeded'
+    turns.release(box.session)
+    box.session.refresh_from_db()
+    assert turns.claim(box.session, 60)
+    if change == 'binding':
+        AnalysisExecutionReceipt.objects.filter(pk=result['run_id']).update(input_hash='f'*64)
+    else:
+        OrgAssistantConfig.objects.filter(org=box.studio.org).update(actions_enabled=False)
     with pytest.raises(PermissionDenied):
         service.resume(box.session, actor=box.actor, studio=box.studio, run_uuid=result['run_id'], provider_identity='a'*64)
     assert not Continuation.objects.get().consumed
