@@ -76,6 +76,8 @@ def validate_source_eligible(ds, *, studio=None, declaration=_UNSET):
     from apps.datasources.status import declaration_for, effective_fields
 
     decl = declaration_for(ds, studio=studio) if declaration is _UNSET else declaration
+    if studio is not None and decl is not None and decl.type != ds.type:
+        raise ValidationError("The repository and Chat connection use different data source types.")
     fields = effective_fields(decl, ds)
     if ds.type in SQL_SOURCE_TYPES:
         if any(fields.get(k) for k in fields if k.startswith("ssh_")):

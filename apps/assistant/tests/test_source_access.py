@@ -6,7 +6,7 @@ from django.db import transaction
 from apps.assistant.models import AssistantSession, OrgSourcePolicy, SourceReadGrant
 from apps.assistant.source_access import effective_relations, grants_for, policy_fingerprint, resolve_grant
 from apps.core import roles
-from apps.datasources.models import DataSource
+from apps.datasources.models import DataSource, RepoDataSource
 from apps.orgs.models import OrgMembership, PermissionGroupMembership
 from apps.studios.models import StudioMembership
 
@@ -180,6 +180,44 @@ def test_ssh_and_connector_changes_fail_closed(source_context):
     DataSource.objects.filter(pk=grant.datasource_id).update(config={}, type="secret")
     with pytest.raises(PermissionDenied):
         resolve(source_context)
+
+
+def test_chat_grant_rejects_a_different_repository_connector(source_context):
+    studio, _, _, grant = source_context
+    assert resolve(source_context).pk == grant.pk
+    declaration = RepoDataSource.objects.create(
+        studio=studio, name=grant.datasource.name, type="mysql",
+        config={"host": "different-database.invalid", "port": 3306},
+        source_file="data-sources/config.yaml",
+    )
+    with pytest.raises(PermissionDenied):
+        resolve(source_context)
+
+    declaration.type = grant.datasource.type
+    declaration.config = {"host": "warehouse.vpn.example", "port": 5432}
+    declaration.save(update_fields=["type", "config"])
+    assert resolve(source_context).pk == grant.pk
+
+
+@pytest.mark.parametrize(("tls_settings", "expected"), [
+    ({"sslmode": "require"}, "require"),
+    ({"tlsmode": "verify-full"}, "verify-full"),
+    ({"sslmode": "require", "tlsmode": "verify-full", "tls_mode": "disable"}, "disable"),
+])
+def test_chat_postgres_honors_tls_modes_on_private_route(tls_settings, expected):
+    from types import SimpleNamespace
+
+    from apps.assistant.source_queries import _sql_connection_info
+    from trellum.data.assistant_query import _connection_options
+
+    host = "warehouse.vpn.example"
+    fields = {
+        "host": host, "database": "analytics", "port": 5433,
+        "user": "synthetic-reader", "password": "synthetic-password", **tls_settings,
+    }
+    options = _connection_options(_sql_connection_info(SimpleNamespace(type="postgres"), fields), 5)
+    assert options["sslmode"] == expected
+    assert options["host"] == host and options["port"] == 5433
 
 
 def test_org_source_is_shared_but_sibling_source_is_not(source_context, studio2):

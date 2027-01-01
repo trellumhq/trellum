@@ -202,7 +202,7 @@ def validate_query(sql: str, relations: list[str]) -> str:
 
 
 def _connection_options(conn_info, timeout):
-    keys = {"host", "port", "database", "user", "password", "sslmode", "tls_mode", "tls_ca_cert"}
+    keys = {"host", "port", "database", "user", "password", "sslmode", "tlsmode", "tls_mode", "tls_ca_cert"}
     if not isinstance(conn_info, dict) or set(conn_info) - keys:
         raise QueryRejected("Only direct PostgreSQL connections are supported.")
     if any(os.environ.get(key) for key in (

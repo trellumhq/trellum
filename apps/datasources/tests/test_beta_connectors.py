@@ -121,6 +121,14 @@ def test_configure_probe_replace_and_read_beta(
     report = _report(studio, [{"name": source.name}])
     env = materialize(studio, report=report)
     expected = {f"{source.env_prefix}_{key.upper()}": value for key, value in edited_credentials.items()}
+    from trellum.log_capture import SecretFilter
+    from trellum.redaction import environment_secrets
+
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    secrets = environment_secrets()
+    for secret in edited_credentials.values():
+        assert SecretFilter(secrets).feed(secret.encode(), final=True) == b"[REDACTED]"
     assert json.loads(env.pop("TRELLUM_SCALAR_SECRET_NAMES")) == list(expected)
     assert env == expected
     rendered = (studio.datasources_dir / "config.yaml").read_text()

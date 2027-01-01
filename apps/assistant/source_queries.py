@@ -74,7 +74,7 @@ def _sql_connection_info(datasource, fields):
     if datasource.type in ("sqlite", "duckdb"):
         keys = {"path"}
     elif datasource.type == "postgres":
-        keys = {"host", "port", "database", "user", "password", "sslmode", "tls_mode", "tls_ca_cert"}
+        keys = {"host", "port", "database", "user", "password", "sslmode", "tlsmode", "tls_mode", "tls_ca_cert"}
     else:
         keys = {"host", "port", "database", "user", "password", "sslmode", "tlsmode",
                 "tls_mode", "tls_ca_cert",

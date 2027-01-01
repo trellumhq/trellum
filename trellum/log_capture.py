@@ -1,7 +1,7 @@
 """Filter a build's OS output streams before its host persists the logs.
 
 The portal starts ``trellum.run`` in both executor modes. When the host has
-registered scalar secrets, that entry point supervises the actual build through
+registered secrets, that entry point supervises the actual build through
 two pipes. Native code, bootstrap code and descendants therefore use the same
 filter as Python output. No unfiltered spool file is created.
 """
@@ -15,7 +15,7 @@ import sys
 import threading
 import time
 
-from trellum.redaction import environment_secrets, secret_variants
+from trellum.redaction import connection_log_secrets, environment_secrets, secret_variants
 from trellum.secret_prefix import SecretPrefixes
 
 _CHUNK_BYTES = 65536
@@ -74,9 +74,10 @@ def local_secrets(report_dir=None):
 def run_filtered(command=None, *, secrets=None) -> int:
     """Run in the caller's process group/Windows job and retain its exit status."""
     try:
-        secrets = environment_secrets() if secrets is None else secrets
+        if secrets is None:
+            secrets = [*environment_secrets(), *connection_log_secrets()]
     except ValueError:
-        print('Invalid scalar secret registration; build was not started.', file=sys.stderr)
+        print('Invalid secret registration; build was not started.', file=sys.stderr)
         return 1
     command = command or [sys.executable, '-c',
         "import sys; sys.argv[0]='trellum.run'; from trellum.runner import main; main(_capture=False)",
@@ -134,4 +135,6 @@ def run_filtered(command=None, *, secrets=None) -> int:
 
 
 def host_registered_secrets() -> bool:
-    return bool(os.environ.get('TRELLUM_SCALAR_SECRET_NAMES') or os.environ.get('TRELLUM_SCALAR_SECRETS'))
+    return any(os.environ.get(name) for name in (
+        'TRELLUM_SCALAR_SECRET_NAMES', 'TRELLUM_SCALAR_SECRETS', 'TRELLUM_CONNECTION_SECRET_NAMES',
+    ))
