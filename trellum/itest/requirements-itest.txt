@@ -7,7 +7,7 @@
 
 pytest
 # Keep the emulator reproducible and compatible with the core SQLGlot pin.
-fakesnow==0.15.0
+fakesnow==0.15.1
 # fakesnow supports connector 4 and 5. Keep the emulator in its separate
 # environment without product constraints.
 snowflake-connector-python<6
