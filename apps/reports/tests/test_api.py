@@ -842,6 +842,14 @@ class TestReportServing:
         assert 'data-theme="a-repo-custom-theme"' in html
         assert 'data-theme="dracula"' not in html
 
+    @pytest.mark.parametrize("asset", ["index.html", "data.json"])
+    def test_report_content_is_not_stored(self, login, viewer, prefix, built_report, asset):
+        response = login(viewer).get(f"{prefix}/r/player-overview/{asset}")
+        assert response.status_code == 200
+        assert response.get("Cache-Control") == "private, no-store"
+        if response.streaming:
+            assert b"".join(response.streaming_content)
+
     def test_asset_served(self, login, viewer, prefix, built_report):
         resp = login(viewer).get(f"{prefix}/r/player-overview/data.json")
         assert resp.status_code == 200
