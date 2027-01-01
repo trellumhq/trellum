@@ -32,6 +32,31 @@ Trellum supplies interactive filters, charts, KPI cards, tables, themes,
 exports, validation, and portable HTML output. The source stays readable to
 people, coding agents, and code review tools.
 
+## Connect data and build a report
+
+The studio catalogue offers **26 built-in connection and file types** plus
+six types of values, including secrets. Connect databases such as PostgreSQL
+and BigQuery, spreadsheets and files, Firebase Analytics, or one of eight
+Beta providers such as Google Play, Stripe, and Amazon S3. For other systems,
+use the **Custom connector** for HTTPS APIs or bring your own Python reader.
+
+<p>
+  <a href="website/static/media/connector-catalogue.png"><img src="website/static/media/connector-catalogue.png" alt="Add data source catalogue with cards for databases, cloud services and files" width="48%"></a>
+  <a href="website/static/media/tour/portal-datasources.png"><img src="website/static/media/tour/portal-datasources.png" alt="Saved studio sources with connection status and a Used by column" width="48%"></a>
+</p>
+
+For example, choose **Firebase Analytics**, enter the GA4 property and app
+stream IDs, and save a key for a service account with GA4 Viewer access. Name the source
+`app_analytics`, list it in your report's `data_sources`, and call
+`ctx.read_source("app_analytics")` in the Python generator to get daily
+active users as a DataFrame. The generator reads the source directly and
+can join, filter, or chart the rows in Python.
+
+The portal stores credentials encrypted. Local builds use credentials from
+your environment, with the same source name in your project's configuration.
+The screenshots show synthetic setup data.
+[See connector setup and supported reads](docs/customer/portal/connecting-your-data-sources.md).
+
 ## Install for local authoring
 
 [Give your agent the setup guide](docs/customer/workflow/set-up-with-an-agent.md)
@@ -319,18 +344,8 @@ claiming an ID does not automatically execute the metric's documented SQL.
 
 ## Connect databases, files, sheets, and APIs
 
-Built-in SQL drivers cover PostgreSQL, MySQL, Amazon Redshift, SQL Server,
-Vertica, ClickHouse, Snowflake, BigQuery, Trino, Databricks SQL, SQLite, and
-DuckDB. File and cloud readers cover Excel, CSV, Parquet, Google Sheets, and
-Excel files in OneDrive or SharePoint. Report generators can read daily active
-users from one Firebase app stream and use eight Beta connectors for specific
-provider reports or an Amazon S3 CSV object. For other sources, use the HTTPS
-API helper or your own Python reader. See [connector setup](docs/customer/portal/connecting-your-data-sources.md)
-for credentials and supported reads.
-
-Not every source is zero-configuration. Remote services still need the matching
-optional client library, credentials, and service-specific settings. Start by
-asking the installed framework what it can see:
+Install the optional driver for your database and create a named source.
+Use your own host, database, and user settings in this PostgreSQL example.
 
 ```bash
 python -m trellum datasource add warehouse --type postgres --host db.example.com
@@ -338,15 +353,9 @@ python -m trellum data warehouse
 python -m trellum query "SELECT current_date AS as_of" --source warehouse
 ```
 
-Use your own host, database, and user settings. `datasource add` tests the
-connection and may prompt for credentials; the example hostname is a placeholder.
-
-For another system, use its Python SDK in `queries.py` or a small project
-adapter and return a pandas DataFrame. For data in documents, use a Python
-reader or extraction library to prepare the needed rows and columns for the
-report. Database-like sources can implement the framework's `ConnectionDriver`
-protocol and register a new type. Custom sources stay in ordinary Python, where
-each service can use its own authentication, pagination, and query model.
+The example hostname is a placeholder. `datasource add` tests the connection
+and may prompt for credentials. For file readers, provider-specific reads, and
+custom sources, run `python -m trellum guide data-sources`.
 
 ## Git-native from the first report
 

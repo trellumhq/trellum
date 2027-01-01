@@ -1,33 +1,56 @@
 # Connecting your data sources
 
-For repository-declared sources, the repository defines the source and the
-portal holds its credentials. A warehouse password never lands in a clone, a
-fork, or your Git history, and you can change where a report connects without
-editing the report. You can also create a portal-only source that stores its
-configuration and credentials in the portal.
+In studio settings, open **Data sources → Add data source** to browse
+**26 built-in connection and file types** plus six types of values, including
+secrets. Choose a provider to see the settings it needs. Organization admins
+can also configure supported shared sources in organization settings.
 
-- **The repository declares.** `data-sources/config.yaml` (or an inline entry
-  in a `report.yaml`) names each source and its non-secret connection details
-  — type, host, port, database, file path.
-- **The portal connects.** Studio settings → **Data sources** asks only for
-  the credentials and stores them encrypted. Portal builds use these saved
-  credentials. Builds on your own machine use your local environment instead.
+![Add data source catalogue with cards for databases, cloud services and files](../../../website/static/media/connector-catalogue.png)
 
-Every sync mirrors the declarations from the published commit. The portal
-also lists sources configured directly in the portal.
+The catalogue includes:
 
-Choose **Add data source** in studio or organization settings to browse
-built-in connectors. They include PostgreSQL, MySQL, Vertica, ClickHouse,
-SQL Server, Redshift, Trino, Databricks, Snowflake, BigQuery, Firebase Analytics, Google Sheets,
-SQLite, DuckDB, CSV/Excel files, image assets, and OneDrive/SharePoint. The
-form shows the credential fields for the selected source type. Search the
-catalogue for eight Beta providers: Google Play, Google Ads, AppsFlyer,
-Adjust, Stripe, Vercel, RevenueCat, and Amazon S3.
+- **Databases and warehouses** such as PostgreSQL, MySQL, SQL Server,
+  Snowflake, Redshift, BigQuery, and Databricks.
+- **Files and spreadsheets** such as SQLite, DuckDB, CSV, Excel, Google Sheets,
+  and OneDrive/SharePoint.
+- **App and service data** from Firebase Analytics and eight Beta providers:
+  Google Play, Google Ads, AppsFlyer, Adjust, Stripe, Vercel, RevenueCat, and
+  Amazon S3. Each reads a specific report or dataset described below.
 
-These built-in readers expose supported tabular sources to report code. Other
-formats, including document files, need a Python reader or extraction step in
-your project code that turns the relevant content into a pandas DataFrame;
-declaring a file source alone does not parse arbitrary documents.
+For other systems, choose [Custom connector](#connect-a-source-with-the-custom-connector)
+to set up an HTTPS API or use your own Python reader. For documents, a reader
+or extraction step can turn the relevant content into a pandas DataFrame.
+
+## Use a source in a report
+
+For example, add **Firebase Analytics** and name the source `app_analytics`.
+List it under `data_sources` in the report's `report.yaml`:
+
+```yaml
+data_sources: [app_analytics]
+```
+
+In your Python generator, read the source directly and use the returned rows
+to build a chart:
+
+```python
+daily = ctx.read_source("app_analytics", start="2025-03-01", end="2025-03-14")
+```
+
+Your generator can then work with the `date` and `active_users` columns in
+pandas. The report can run without a separate data aggregation service or
+MCP server.
+
+![Saved studio sources with connection status and a Used by column](../../../website/static/media/tour/portal-datasources.png)
+
+The screenshots use synthetic data. In the studio's **Data sources** table,
+**Used by** shows how many reports reference each source.
+
+For local builds, declare named sources and any non-secret settings in
+`data-sources/config.yaml`, and set the credentials in your environment or
+untracked project `.env`. When you publish the repository, the portal mirrors
+its declarations and uses its own encrypted credentials. You can also create a
+portal-only source and reference it by name in a portal build.
 
 ## Connect Firebase Analytics
 
