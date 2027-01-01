@@ -129,10 +129,15 @@ only starts reports with no run history, so coordinator restarts cannot become
 an unbounded replay mechanism.
 
 Failed builds retain the previous successful artifact and freshness timestamp.
-New output is staged separately and promoted on success (an atomic directory
-exchange on Linux; a rollback-protected rename on other hosts, which can briefly
-leave the path absent). A storage publication failure has an unknown outcome and
-is not automatically retried. Existing failure/recovery transition notifications
-are retained; failed retry attempts do not invoke success alert evaluation.
+Cancellation keeps that artifact even if the build process exits cleanly. The
+worker can accept cancellation until it starts replacing the served output.
+With object storage, this point follows the upload to the build's separate
+storage location. New output is promoted by atomic directory exchange on Linux
+or a rollback-protected rename on other hosts, which can briefly leave the path
+absent. A lost worker during the final publication step leaves the outcome
+unconfirmed and holds the report's run slot. A storage publication failure can
+have an unknown outcome and is not automatically retried. Existing
+failure/recovery transition notifications are retained; failed retry attempts
+do not invoke success alert evaluation.
 Notification execution remains best effort after the terminal database commit;
 a crash there can omit a notification rather than replay an uncertain delivery.

@@ -39,6 +39,7 @@ from datetime import datetime, timezone as dt_tz
 from pathlib import Path
 
 from django.conf import settings
+from django.core.exceptions import PermissionDenied
 from django.db import DatabaseError, transaction
 from django.utils import timezone as dj_tz
 
@@ -421,6 +422,10 @@ class RunningProc:
     run_dir: str
     output_dir: str
     timeout_seconds: int = 3600
+    report_id: int | None = None
+    run_created_at: datetime | None = None
+    publication_admitted: bool = False
+    failure_status_attempted: bool = False
     published_output_dir: str = ""
     diagnostics_path: str = ""
     output_published: bool = False
@@ -437,6 +442,15 @@ class RunningProc:
     memory_cap_kind: str = "none"
     peak_memory_mb: int | None = None
     ai_broker: object | None = field(default=None, repr=False)
+
+
+class PublicationDeclined(Exception):
+    """The attempt lost authority before changing the served output."""
+
+    def __init__(self, status, cause):
+        super().__init__(cause)
+        self.status = status
+        self.cause = cause
 
 
 def _close_ai_broker(broker):
@@ -542,9 +556,11 @@ class Executor:
                 run.studio = current_report.studio
                 deny(run.studio, run.slug, run.report.slug, (run.report.config or {}).get("slug"))
                 check_directory(run.studio, run.studio.reports_dir / run.slug)
-                if run.status == Run.QUEUED:
-                    run.status = Run.STARTING
-                    run.save(update_fields=['status'])
+                if run.worker_id and run.worker_id != self.worker_id:
+                    return False
+                run.status = Run.STARTING
+                run.worker_id = self.worker_id
+                run.save(update_fields=["status", "worker_id"])
         except QuarantineBusy:
             # No setup has happened. A sync may have acquired the exclusive
             # safety lock after claim committed; put our untouched claim back
@@ -589,9 +605,10 @@ class Executor:
                     extra={"run_id": str(run.pk), "studio": str(studio), "report_slug": slug,
                            "worker_id": self.worker_id, "trigger": run.trigger, "reason": "source_blocked"},
                 )
-                now = dj_tz.now()
-                self._record_start_failure(run, message, cause="source_blocked")
-                self._write_error(output_dir, message, blocked_by=[b.name for b in blockers])
+                self._record_start_failure(
+                    run, message, cause="source_blocked",
+                    output_dir=output_dir, blocked_by=[b.name for b in blockers],
+                )
                 return False
 
             if not report_dir.is_dir():
@@ -741,6 +758,8 @@ class Executor:
                 run_dir=run_dir_base,
                 output_dir=output_dir,
                 timeout_seconds=timeout,
+                report_id=run.report_id,
+                run_created_at=run.created_at,
                 published_output_dir=published_output_dir,
                 diagnostics_path=diagnostics_path,
                 ai_broker=ai_broker,
@@ -749,7 +768,10 @@ class Executor:
                 memory_cap_mb=memory_cap_mb,
                 memory_cap_kind=memory_cap_kind,
             )
-            Run.objects.filter(pk=run.pk).update(
+            Run.objects.filter(
+                pk=run.pk, status=Run.STARTING, worker_id=self.worker_id,
+                report_id=run.report_id, created_at=run.created_at,
+            ).exclude(diagnostics__contains={"cause": "worker_outcome_unconfirmed"}).update(
                 status=Run.RUNNING,
                 pid=proc.pid,  # None for sandboxed runs (containers have no host pid)
                 container_id=getattr(proc, "container_id", ""),
@@ -783,22 +805,35 @@ class Executor:
             shutil.rmtree(log_dir, ignore_errors=True)
             if run_dir_base:
                 shutil.rmtree(run_dir_base, ignore_errors=True)
-            self._record_start_failure(run, f"start_failed: {type(exc).__name__}: {exc}")
+            self._record_start_failure(
+                run, f"start_failed: {type(exc).__name__}: {exc}",
+                output_dir=str(studio.output_dir / slug),
+            )
             if output_dir != str(studio.output_dir / slug):
                 shutil.rmtree(output_dir, ignore_errors=True)
-            self._write_error(str(studio.output_dir / slug), f"start_failed: {type(exc).__name__}: {exc}")
             return False
 
-    def _record_start_failure(self, run: Run, message: str, *, cause="start_failed") -> None:
+    def _record_start_failure(
+        self, run: Run, message: str, *, cause="start_failed", output_dir="", blocked_by=(),
+    ) -> None:
         from apps.reports.models import Report
         from apps.runner.recovery import complete_run
 
         with transaction.atomic():
-            Report.objects.select_for_update().get(pk=run.report_id)
-            current = Run.objects.select_for_update().get(pk=run.pk)
-            if current.status not in Run.ACTIVE_STATUSES:
+            report = Report.objects.select_for_update().filter(pk=run.report_id).first()
+            if report is None:
                 return
-            current.status = Run.ERROR
+            current = Run.objects.select_for_update().filter(
+                pk=run.pk, report_id=run.report_id, studio_id=run.studio_id, slug=run.slug,
+                created_at=run.created_at, worker_id=run.worker_id,
+                status__in=(Run.QUEUED, Run.STARTING),
+            ).exclude(diagnostics__contains={"cause": "worker_outcome_unconfirmed"}).first()
+            if current is None:
+                return
+            current.status = Run.STOPPED if current.stop_requested else Run.ERROR
+            if (output_dir and current.status == Run.ERROR and report.slug == current.slug
+                    and not self._report_has_newer_success(current)):
+                self._write_error(output_dir, message, blocked_by=blocked_by)
             current.started_at = current.finished_at = dj_tz.now()
             current.stderr_tail = message
             current.worker_id = self.worker_id
@@ -892,12 +927,73 @@ class Executor:
         evidence = read_diagnostics(proc.diagnostics_path) if proc.diagnostics_path else {}
         return {**evidence, "timeout_seconds": proc.timeout_seconds}
 
-    def _persist_diagnostics(self, proc: RunningProc) -> None:
-        # Persist before polling/signalling: SIGKILL cannot produce a traceback.
-        evidence = self._diagnostics(proc)
-        Run.objects.filter(pk=proc.run_id, status__in=Run.ACTIVE_STATUSES).update(
-            diagnostics=evidence
+    def _attempt(self, proc: RunningProc):
+        return Run.objects.filter(
+            pk=proc.run_id, report_id=proc.report_id, studio_id=proc.studio_id,
+            slug=proc.slug, created_at=proc.run_created_at, worker_id=self.worker_id,
+            status__in=(Run.STARTING, Run.RUNNING),
         )
+
+    def _lock_attempt(self, proc: RunningProc):
+        from apps.reports.models import Report
+
+        report = Report.objects.select_for_update().filter(pk=proc.report_id).first()
+        if report is None:
+            return None, None
+        return report, self._attempt(proc).select_for_update().first()
+
+    def _persist_diagnostics(self, proc: RunningProc) -> None:
+        # Keep server-side publication and stale-owner evidence across ticks.
+        self._attempt(proc).exclude(diagnostics__has_key="portal_publication").exclude(
+            diagnostics__contains={"cause": "worker_outcome_unconfirmed"},
+        ).exclude(
+            diagnostics__contains={"cause": "process_termination_unconfirmed"},
+        ).update(diagnostics=self._diagnostics(proc))
+
+    @staticmethod
+    def _report_has_newer_success(run):
+        return Run.objects.filter(
+            studio_id=run.studio_id, slug=run.slug, status=Run.SUCCESS,
+            created_at__gt=run.created_at,
+        ).exists()
+
+    def _authorize_publication(self, proc, diagnostics, *, staging=False, error_status=False):
+        from apps.reports.quarantine import admission_lock, deny
+
+        with transaction.atomic():
+            admission_lock(proc.studio_id)
+            report, run = self._lock_attempt(proc)
+            if run is None:
+                raise PublicationDeclined(None, "attempt_no_longer_current")
+            if run.stop_requested or proc.user_stopped:
+                raise PublicationDeclined(Run.STOPPED, "cancelled")
+            if (run.diagnostics or {}).get("cause") == "worker_outcome_unconfirmed":
+                raise PublicationDeclined(Run.ERROR, "worker_outcome_unconfirmed")
+            current = run.diagnostics or {}
+            if current.get("portal_publication") == "committing":
+                raise PublicationDeclined(Run.ERROR, "publication_outcome_unconfirmed")
+            if (report.studio_id != proc.studio_id or report.slug != proc.slug
+                    or self._report_has_newer_success(run)):
+                raise PublicationDeclined(Run.ERROR, "attempt_no_longer_current")
+            try:
+                deny(run.studio, proc.slug, report.slug, (report.config or {}).get("slug"))
+            except PermissionDenied as exc:
+                raise PublicationDeclined(Run.STOPPED, "source_quarantined") from exc
+            if run.recovery_id and not error_status:
+                from apps.runner.recovery import replay_safe
+
+                if (report.disabled or not report.present_in_scan
+                        or report.refresh_suspended_at is not None or not replay_safe(report)
+                        or run.recovery.state != "running" or run.recovery.current_run_id != run.pk
+                        or dj_tz.now() >= run.recovery.expires_at):
+                    raise PublicationDeclined(Run.STOPPED, "recovery_no_longer_allowed")
+            evidence = {**diagnostics, "stage": "publish", "state": "active",
+                        "portal_publication": "staging" if staging else "committing",
+                        "transient": False, "unknown_write_outcome": True}
+            run.diagnostics = evidence
+            run.save(update_fields=["diagnostics"])
+        if not staging:
+            proc.publication_admitted = True
 
     @staticmethod
     def _signal_process_tree(proc: RunningProc, sig) -> None:
@@ -946,6 +1042,9 @@ class Executor:
         return False
 
     def _record_completion(self, proc: RunningProc, exit_code: int) -> bool | None:
+        from apps.core import storage
+        from apps.reports.quarantine import QuarantineBusy
+
         now = dj_tz.now()
         stdout = read_tail(proc.stdout_path)
         stderr = read_tail(proc.stderr_path)
@@ -953,90 +1052,92 @@ class Executor:
         status = Run.SUCCESS if exit_code == 0 else Run.ERROR
         if os.name != "nt" and exit_code in (-signal.SIGTERM, 128 + signal.SIGTERM):
             status = Run.STOPPED
-        # A sandbox container reports OOM authoritatively via its OOMKilled
-        # flag; trust that over exit-code archaeology (137 is forgeable).
-        if getattr(proc.process, "oom_killed", False):
-            status = Run.OOM_KILLED
         # Our own intent beats exit-code archaeology.
         if proc.timed_out:
             status = Run.TIMEOUT
-        elif proc.user_stopped and status != Run.SUCCESS:
+        elif proc.user_stopped:
             status = Run.STOPPED
         elif os.name == "nt" and proc.sigterm_at is not None and status == Run.ERROR:
             status = Run.STOPPED
 
+        # Docker's OOMKilled flag is authoritative, unlike the exit code.
         if getattr(proc.process, "oom_killed", False):
             status = Run.OOM_KILLED
 
-        run = Run.objects.filter(pk=proc.run_id).first()
+        run = self._attempt(proc).first()
         duration = (now - _aware(proc.started_at)).total_seconds()
-
-        from apps.reports.models import Report
-
         diagnostics = self._diagnostics(proc)
         termination_confirmed = self._termination_confirmed(proc)
-        if run is not None and run.status not in Run.ACTIVE_STATUSES:
+        if not termination_confirmed:
+            # An exited leader may still have descendants. Keep ownership of
+            # its resources until we confirm the entire process stopped.
+            if run is not None:
+                evidence = {**diagnostics, "cause": "process_termination_unconfirmed",
+                            "transient": False, "recovery": {
+                                "state": "unconfirmed", "reason": "process_termination_unconfirmed",
+                                "attempt": run.recovery_attempt or 0, "due_at": None,
+                            }}
+                self._attempt(proc).exclude(diagnostics__has_key="portal_publication").exclude(
+                    diagnostics__contains={"cause": "worker_outcome_unconfirmed"},
+                ).update(diagnostics=evidence, termination_confirmed=False)
+            return False
+        if run is None:
             self._cleanup(proc)
             return
-        if not termination_confirmed:
-            # Parent exit is insufficient: descendants may still be performing
-            # side effects. Keep the active admission fence until stopped.
-            diagnostics.update(cause="process_termination_unconfirmed", transient=False,
-                               recovery={"state": "unconfirmed", "reason": "process_termination_unconfirmed", "attempt": (run.recovery_attempt or 0) if run else 0, "due_at": None})
-            Run.objects.filter(pk=proc.run_id, status__in=Run.ACTIVE_STATUSES).update(
-                diagnostics=diagnostics, termination_confirmed=False,
-            )
-            return False
+        if proc.output_published or proc.remote_published:
+            status = Run.SUCCESS
+        elif run.stop_requested and not proc.publication_admitted:
+            status = Run.STOPPED
+
+        suppress_error_status = False
+        if (run.diagnostics or {}).get("cause") == "worker_outcome_unconfirmed" and not proc.publication_admitted:
+            status = Run.STOPPED if run.stop_requested else Run.ERROR
+            diagnostics = run.diagnostics
+            suppress_error_status = True
         if proc.publication_error:
             status = Run.ERROR
             stderr += f"\n{proc.publication_error}"
             diagnostics.update(stage="publish", state="failed", cause="publication_failed",
                                transient=False, unknown_write_outcome=True)
-        publication_started = None
-        if status == Run.SUCCESS and run is not None and not proc.output_published:
-            publication_started = time.monotonic()
-            # Publication can die after a write reaches storage. Persist that
-            # stage before beginning any write, independent of child progress.
-            diagnostics.update(stage="publish", state="active", transient=False,
-                               unknown_write_outcome=True)
-            Run.objects.filter(pk=run.pk, status__in=Run.ACTIVE_STATUSES).update(
-                diagnostics=diagnostics
-            )
-        # With a remote store the build is not finished when the process exits
-        # — the output still has to reach the place the web process reads from.
-        # A publish failure therefore downgrades the run: output that only
-        # exists on this runner's disk is output nobody can open, and calling
-        # that "success" produces a green report that 404s.
-        if status == Run.SUCCESS and run is not None and not proc.output_published:
-            from apps.core import storage
 
-            if storage.is_remote() and not proc.remote_published:
-                try:
+        publication_started = None
+        if status == Run.SUCCESS and not proc.output_published:
+            publication_started = time.monotonic()
+            remote = storage.is_remote()
+            try:
+                if remote and not proc.remote_published:
+                    self._authorize_publication(proc, diagnostics, staging=True)
                     storage.publish_build(
-                        run.studio, proc.slug, proc.output_dir, run.pk
+                        run.studio, proc.slug, proc.output_dir, run.pk,
+                        before_activate=lambda: self._authorize_publication(proc, diagnostics),
                     )
                     proc.remote_published = True
-                except Exception as exc:  # noqa: BLE001 - surfaced as run failure
-                    status = Run.ERROR
-                    msg = f"publish to object storage failed: {type(exc).__name__}: {exc}"
-                    proc.publication_error = msg
-                    logger.error(msg, extra=self._log_context(proc))
-                    # Append the publishing failure to the captured build stderr.
-                    stderr = f"{stderr}\n{msg}" if stderr else msg
-                    diagnostics.update(stage="publish", state="failed", cause="publication_failed",
-                                       transient=False, unknown_write_outcome=True)
-
-        if status == Run.SUCCESS and proc.published_output_dir and not proc.output_published:
-            try:
-                _promote_output(proc.output_dir, proc.published_output_dir)
+                elif not proc.publication_admitted:
+                    self._authorize_publication(proc, diagnostics)
+                if proc.published_output_dir:
+                    _promote_output(proc.output_dir, proc.published_output_dir)
                 proc.output_published = True
-                diagnostics.update(stage="publish", state="completed", unknown_write_outcome=False)
-            except Exception as exc:
+            except PublicationDeclined as exc:
+                if exc.status is None:
+                    self._cleanup(proc)
+                    return
+                status = exc.status
+                if exc.cause == "publication_outcome_unconfirmed":
+                    diagnostics.update(stage="publish", state="failed", unknown_write_outcome=True)
+                diagnostics.update(cause=exc.cause, transient=False)
+                suppress_error_status = True
+            except QuarantineBusy:
+                return False
+            except DatabaseError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - surfaced as run failure
                 status = Run.ERROR
+                prefix = "publish to object storage failed" if remote and not proc.remote_published else "local publication failed"
+                proc.publication_error = f"{prefix}: {type(exc).__name__}: {exc}"
+                logger.error(proc.publication_error, extra=self._log_context(proc))
+                stderr += f"\n{proc.publication_error}"
                 diagnostics.update(stage="publish", state="failed", cause="publication_failed",
                                    transient=False, unknown_write_outcome=True)
-                proc.publication_error = f"local publication failed: {type(exc).__name__}"
-                stderr += f"\n{proc.publication_error}"
 
         if publication_started is not None:
             proc.publication_elapsed_ms = min(14_400_000, int((time.monotonic() - publication_started) * 1000))
@@ -1065,10 +1166,12 @@ class Executor:
                 "DATABASE CONNECTION ENDED: the Vertica driver reported 'Connection closed by Vertica'; "
                 f"the cause is unconfirmed. {_memory_note(proc)}"
             )
+        elif status == Run.ERROR and suppress_error_status:
+            diagnosis = "BUILD OUTPUT DISCARDED: this attempt no longer owns publication."
         elif status == Run.ERROR:
             diagnosis = (
                 "BUILD FAILED: report output could not be published."
-                if exit_code == 0 and "publish to object storage failed" in stderr
+                if proc.publication_error
                 else f"BUILD FAILED: subprocess exited with code {exit_code}."
             )
         if status == Run.OOM_KILLED:
@@ -1076,7 +1179,8 @@ class Executor:
         elif "MemoryError" in stderr:
             diagnostics.update(cause="memory_allocation_failed", transient=False)
         elif status == Run.STOPPED:
-            diagnostics.update(cause="cancelled", transient=False)
+            diagnostics.setdefault("cause", "cancelled")
+            diagnostics.update(transient=False)
         elif proc.timed_out:
             diagnostics.update(cause="build_timeout")
         elif exit_code in (-getattr(signal, "SIGKILL", 9), 137):
@@ -1084,15 +1188,44 @@ class Executor:
         if diagnosis:
             stderr = f"{diagnosis}\n{stderr}" if stderr else diagnosis
 
+        output_dir = proc.published_output_dir or proc.output_dir
+        failed = (Run.ERROR, Run.OOM_KILLED, Run.TIMEOUT)
+        error_status = status in failed and not (suppress_error_status or proc.publication_error)
+        remote = error_status and storage.is_remote()
+        if remote and not proc.failure_status_attempted:
+            # Keep the admission slot through the shared status write. A
+            # newer build may start as soon as the terminal save commits.
+            try:
+                self._authorize_publication(proc, diagnostics, error_status=True)
+            except PublicationDeclined:
+                suppress_error_status = True
+            except QuarantineBusy:
+                return False
+            else:
+                proc.failure_status_attempted = True
+                self._write_error(output_dir, stderr)
+                try:
+                    storage.publish_meta(run.studio, proc.slug, output_dir)
+                except Exception as exc:  # noqa: BLE001 - never mask the run failure
+                    logger.warning("publishing failure status for %s: %s", proc.slug, exc,
+                                   extra=self._log_context(proc))
+
         with transaction.atomic():
+            report, run = self._lock_attempt(proc)
             if run is not None:
-                # All admissions/finalizers lock in report -> run order.
-                Report.objects.select_for_update().get(pk=run.report_id)
-                run = Run.objects.select_for_update().select_related("studio").get(pk=run.pk)
-                if run.status not in Run.ACTIVE_STATUSES:
-                    self._cleanup(proc)
-                    return
-            if run is not None:
+                if not proc.publication_admitted:
+                    if (run.diagnostics or {}).get("cause") == "worker_outcome_unconfirmed":
+                        status = Run.ERROR
+                        diagnostics = run.diagnostics
+                        suppress_error_status = True
+                    if run.stop_requested:
+                        status = Run.STOPPED
+                        diagnostics.update(cause="cancelled", transient=False)
+                if error_status and status in failed and not remote and not suppress_error_status:
+                    if report.slug == proc.slug and not self._report_has_newer_success(run):
+                        self._write_error(output_dir, stderr)
+                    else:
+                        suppress_error_status = True
                 run.status = status
                 run.finished_at = now
                 run.exit_code = exit_code
@@ -1107,29 +1240,32 @@ class Executor:
 
                 complete_run(run, diagnostics=diagnostics, termination_confirmed=termination_confirmed)
                 if status == Run.SUCCESS:
-                    Report.objects.filter(pk=run.report_id).update(
-                        last_built_at=now, data_expired_at=None
-                    )
+                    report.last_built_at = now
+                    report.data_expired_at = None
+                    report.save(update_fields=["last_built_at", "data_expired_at"])
 
-        if run is not None:
-            # Alert-on-transition / scheduled-delivery bookkeeping must never
-            # break the completed build path.
+        if run is None:
+            self._cleanup(proc)
+            return
+
+        # Alert-on-transition / scheduled-delivery bookkeeping must never
+        # break the completed build path.
+        try:
+            from apps.reports.notify import run_finished as notify_run_finished
+
+            notify_run_finished(run)
+        except Exception as exc:  # noqa: BLE001 - notifications must not break builds
+            logger.exception(f"notify run_finished: {type(exc).__name__}: {exc}")
+
+        # Agentic alert rules watching this report, on success only. Same
+        # never-break-a-build guarantee.
+        if status == Run.SUCCESS:
             try:
-                from apps.reports.notify import run_finished as notify_run_finished
+                from apps.alerts.evaluator import evaluate_after_build
 
-                notify_run_finished(run)
-            except Exception as exc:  # noqa: BLE001 - notifications must not break builds
-                logger.exception(f"notify run_finished: {type(exc).__name__}: {exc}")
-
-            # Agentic alert rules watching this report, on success only. Same
-            # never-break-a-build guarantee.
-            if status == Run.SUCCESS:
-                try:
-                    from apps.alerts.evaluator import evaluate_after_build
-
-                    evaluate_after_build(run)
-                except Exception as exc:  # noqa: BLE001 - alerts must not break builds
-                    logger.exception(f"alerts after build: {type(exc).__name__}: {exc}")
+                evaluate_after_build(run)
+            except Exception as exc:  # noqa: BLE001 - alerts must not break builds
+                logger.exception(f"alerts after build: {type(exc).__name__}: {exc}")
 
         icon = {"success": "✓", "error": "✗", "stopped": "■", "timeout": "⏱", "oom_killed": "💥"}.get(status, "?")
         logger.log(
@@ -1137,44 +1273,22 @@ class Executor:
             f"{icon} {proc.slug} — {status} in {round(duration, 1)}s (exit {exit_code})",
             extra={
                 **self._log_context(proc), "status": status,
-                "trigger": run.trigger if run is not None else "",
+                "trigger": run.trigger,
                 "duration_seconds": round(duration, 1), "exit_code": exit_code,
             },
         )
-        if status in (Run.ERROR, Run.OOM_KILLED, Run.TIMEOUT):
+        if status in failed:
             for line in (stderr or "").strip().split("\n")[-3:]:
                 if line.strip():
                     logger.error(f"{line.strip()[:120]}", extra=self._log_context(proc))
-            msg = stderr or diagnosis or f"exit code {exit_code}"
-            self._write_error(proc.published_output_dir or proc.output_dir, msg)
-            # The failure has to travel too: with a remote store the registry
-            # reads status from the bucket, and an error that stays on this
-            # runner's disk leaves every web node showing the previous outcome
-            # forever. Status only — publishing the output directory of a
-            # failed run would overwrite good objects with whatever mix of old
-            # and half-written files the build died with, and the serving
-            # pointer never moves on failure.
-            if run is not None:
-                from apps.core import storage
 
-                if storage.is_remote():
-                    try:
-                        storage.publish_meta(run.studio, proc.slug, proc.published_output_dir or proc.output_dir)
-                    except Exception as exc:  # noqa: BLE001 - never mask the run failure
-                        logger.warning(
-                            f"publishing failure status for {proc.slug}: "
-                            f"{type(exc).__name__}: {exc}",
-                            extra=self._log_context(proc),
-                        )
+        try:
+            from apps.reports.source_summary import finish_attempt
 
-        if run is not None:
-            try:
-                from apps.reports.source_summary import finish_attempt
-
-                finish_attempt(run.report_id, run.pk, status)
-            except Exception:
-                # The durable operation fence remains for restart repair.
-                logger.exception("source summary completion enqueue failed")
+            finish_attempt(run.report_id, run.pk, status)
+        except Exception:
+            # The durable operation fence remains for restart repair.
+            logger.exception("source summary completion enqueue failed")
 
         # A build that died may have died on a source. Re-checking the
         # report's sources can take 30 s, so it happens off the tick; the
@@ -1185,7 +1299,7 @@ class Executor:
             or exit_code in (-getattr(signal, "SIGKILL", 9), 128 + 9)
             or "Connection closed by Vertica" in stderr
         )
-        if status == Run.ERROR and exit_code != 0 and run is not None and not preserve_diagnosis:
+        if status == Run.ERROR and exit_code != 0 and not (preserve_diagnosis or suppress_error_status):
             threading.Thread(
                 target=self._attribute_failure, args=(run.pk, proc.published_output_dir or proc.output_dir), daemon=True
             ).start()
@@ -1251,22 +1365,27 @@ class Executor:
                 if not ok:
                     text = f"Data source '{state.name}': {detail}"
                     break
-            latest = (
-                Run.objects.filter(report_id=run.report_id)
-                .order_by("-created_at").values_list("pk", flat=True).first()
-            )
-            if not text or latest != run.pk:
+            if not text:
                 return
+            from apps.reports.models import Report
+
             note = (
                 f"Subsequent data source check for '{state.name}' failed: {detail}. "
                 "This does not establish the cause of the build failure."
             )
             updated_error = f"{run.stderr_tail}\n\n{note}" if run.stderr_tail else note
-            Run.objects.filter(pk=run.pk).update(
-                stderr_tail=updated_error
-            )
-            # Keep the primary failure in metadata; the run retains the full context.
-            self._write_error(output_dir, updated_error)
+            with transaction.atomic():
+                report = Report.objects.select_for_update().filter(pk=run.report_id).first()
+                if report is None or report.slug != run.slug or self._report_has_newer_success(run):
+                    return
+                latest = (
+                    Run.objects.filter(report_id=run.report_id)
+                    .order_by("-created_at").values_list("pk", flat=True).first()
+                )
+                if latest != run.pk:
+                    return
+                Run.objects.filter(pk=run.pk).update(stderr_tail=updated_error)
+                self._write_error(output_dir, updated_error)
         except Exception as exc:  # noqa: BLE001 - never surface attribution as a crash
             logger.warning(f"attribution skipped for run {run_id}: {type(exc).__name__}: {exc}")
         finally:

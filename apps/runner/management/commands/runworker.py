@@ -351,7 +351,8 @@ class Command(BaseCommand):
         A rotating bounded page also visits rows already fenced as unconfirmed.
         Missing containers on this daemon say nothing about another host.
         """
-        from apps.reports.models import Report
+        import shutil
+
         from apps.runner.recovery import complete_run
         from apps.runner.sandbox import DockerSandbox, sandbox_mode
 
@@ -373,43 +374,59 @@ class Command(BaseCommand):
         for run in candidates:
             self._recovery_cursor = (run.created_at, run.pk)
             with transaction.atomic():
-                # Same lock order as admission, cancellation and completion.
-                report = Report.objects.select_for_update(skip_locked=True).filter(pk=run.report_id).first()
-                if report is None:
-                    continue
-                locked = Run.objects.select_for_update(skip_locked=True).filter(pk=run.pk).first()
+                locked = self._lock_stale_run(run, self_worker_id)
                 if locked is None:
                     continue
-                if (locked.status not in (Run.STARTING, Run.RUNNING)
-                        or locked.worker_id != run.worker_id
-                        or (self_worker_id and locked.worker_id == self_worker_id)
-                        or WorkerHeartbeat.alive().filter(worker_id=locked.worker_id).exists()):
-                    continue
                 evidence = dict(locked.diagnostics or {})
-                # Stopping the child cannot establish whether its last write
-                # committed. Never turn stale transient evidence into a retry.
-                evidence.update(cause="worker_outcome_unconfirmed", transient=False,
-                                unknown_write_outcome=True)
-                confirmed = sandbox is not None and sandbox.stop_orphan(locked)
-                if confirmed:
-                    locked.status = Run.STOPPED if locked.stop_requested else Run.ERROR
-                    locked.finished_at = timezone.now()
-                    stderr = locked.stderr_tail + "\nWorker lost; abandoned sandbox stopped.\n"
-                    locked.stderr_tail = stderr.encode("utf-8")[-65536:].decode("utf-8", errors="ignore")
-                    locked.save(update_fields=["status", "finished_at", "stderr_tail"])
-                    complete_run(locked, diagnostics=evidence, termination_confirmed=True)
-                else:
-                    evidence["recovery"] = {
-                        "state": "unconfirmed", "reason": "prior_process_not_confirmed_stopped",
+                publishing = evidence.get("portal_publication") == "committing"
+                evidence.update(
+                    cause="worker_outcome_unconfirmed", transient=False, unknown_write_outcome=True,
+                    recovery={
+                        "state": "unconfirmed",
+                        "reason": "publication_outcome_unconfirmed" if publishing else "prior_process_not_confirmed_stopped",
                         "attempt": locked.recovery_attempt or 0, "due_at": None,
-                    }
-                    locked.diagnostics = evidence
-                    locked.termination_confirmed = False
-                    locked.save(update_fields=["diagnostics", "termination_confirmed"])
+                    },
+                )
+                locked.diagnostics = evidence
+                locked.termination_confirmed = False
+                locked.save(update_fields=["diagnostics", "termination_confirmed"])
+
+            # The child has already stopped at the publication handoff. Its
+            # status cannot tell us whether the worker's shared write landed.
+            if not publishing and sandbox is not None and sandbox.stop_orphan(locked):
+                with transaction.atomic():
+                    current = self._lock_stale_run(locked, self_worker_id)
+                    if current is not None:
+                        current.status = Run.STOPPED if current.stop_requested else Run.ERROR
+                        current.finished_at = timezone.now()
+                        stderr = current.stderr_tail + "\nWorker lost; abandoned sandbox stopped.\n"
+                        current.stderr_tail = stderr.encode("utf-8")[-65536:].decode("utf-8", errors="ignore")
+                        current.save(update_fields=["status", "finished_at", "stderr_tail"])
+                        complete_run(current, diagnostics=current.diagnostics, termination_confirmed=True)
+                if current is not None:
+                    shutil.rmtree(current.studio.output_dir / f".build-{current.pk}", ignore_errors=True)
             # One slow daemon must not hold up ordinary claims indefinitely.
             # Each recovery API call has its own short socket timeout too.
             if time.monotonic() >= deadline:
                 break
+
+    @staticmethod
+    def _lock_stale_run(run, self_worker_id):
+        from apps.reports.models import Report
+
+        # Same lock order as admission, cancellation and completion.
+        report = Report.objects.select_for_update(skip_locked=True).filter(pk=run.report_id).first()
+        if report is None:
+            return None
+        locked = Run.objects.select_for_update(skip_locked=True).filter(
+            pk=run.pk, report_id=run.report_id, studio_id=run.studio_id,
+            slug=run.slug, created_at=run.created_at, worker_id=run.worker_id,
+            status__in=(Run.STARTING, Run.RUNNING),
+        ).first()
+        if (locked is None or (self_worker_id and locked.worker_id == self_worker_id)
+                or WorkerHeartbeat.alive().filter(worker_id=locked.worker_id).exists()):
+            return None
+        return locked
 
     def _sweep_orphan_sandboxes(self) -> None:
         import shutil
