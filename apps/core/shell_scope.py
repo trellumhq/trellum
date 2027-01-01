@@ -20,7 +20,7 @@ def cached_roles(request, org):
 def organization_choices(request):
     rows = Organization.objects.filter(is_active=True).order_by('slug', 'pk')
     user = request.user
-    if not user.is_authenticated:
+    if not user.is_authenticated or not user.is_active:
         return rows.none()
     key = getattr(request, 'api_key', None)
     if key is not None:
@@ -36,7 +36,7 @@ def organization_choices(request):
 
 def studio_choices(request, org):
     rows = Studio.objects.filter(org=org).order_by('slug', 'pk')
-    if not org.is_active or not request.user.is_authenticated:
+    if not org.is_active or not request.user.is_authenticated or not request.user.is_active:
         return rows.none()
     key = getattr(request, 'api_key', None)
     if key is not None and key.org_id != org.pk:

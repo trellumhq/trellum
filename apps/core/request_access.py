@@ -77,7 +77,7 @@ def _org_access(request, org) -> RequestOrgAccess:
 
 def _actor_org_facts(user, org, *, api_key=None) -> tuple[str | None, bool]:
     """Current actor facts, with an optional bearer restriction for requests."""
-    if not org.is_active or user is None or not user.is_authenticated:
+    if not org.is_active or user is None or not user.is_authenticated or not user.is_active:
         return None, False
     if api_key is not None and api_key.org_id != org.pk:
         return None, False
@@ -103,6 +103,8 @@ def _actor_memberships(user):
 def active_membership_summaries(request):
     """The identity endpoint lists explicit memberships, even for operators."""
     user = request.user
+    if not user.is_authenticated or not user.is_active:
+        return []
     rows = _actor_memberships(user).filter(org__is_active=True)
     key = getattr(request, "api_key", None)
     if key is not None:
@@ -122,6 +124,8 @@ def actor_studio_access(user, studio, *, org=None) -> StudioAccess:
     ``request_org_access`` to enforce the request's API-key organization.
     """
     org = org if org is not None else studio.org
+    if studio.org_id != org.pk:
+        return StudioAccess()
     role, admin = _actor_org_facts(user, org)
     facts = _studio_access_for_user(user, org, studio, is_member=role is not None, is_admin=admin)
     return StudioAccess(facts.role, facts.full, admin, facts.studio_audience)

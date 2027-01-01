@@ -502,3 +502,74 @@ def test_shell_cache_tracks_known_tenant_studio_and_active_user(
     assert shell(request)['shell_can_manage_deliveries']
     org_admin.is_active = False
     assert not shell(request)['shell_can_manage_deliveries']
+
+
+def test_foreign_studio_does_not_inherit_org_admin_facts(org_admin, org, studio, other_studio):
+    assert actor_studio_access(org_admin, studio, org=org).is_org_admin
+    assert not actor_studio_access(org_admin, other_studio, org=org).is_org_admin
+
+
+@pytest.mark.parametrize("admin", [False, True])
+def test_inactive_accounts_have_no_request_or_background_access(
+    admin, org_admin, superuser, org, studio, report_row,
+):
+    from apps.core.report_access import can_view_report, visible_reports
+    from apps.core.request_access import active_membership_summaries
+    from apps.core.shell_scope import organization_choices
+
+    user = superuser if admin else org_admin
+    request = request_for(user, org, studio)
+    access = request_org_access(request, org)
+    assert access.is_org_admin and access.role_for(studio) == roles.ADMIN
+    assert actor_studio_access(user, studio).role == roles.ADMIN
+    assert can_view_report(user, report_row, request=request)
+    assert bulk_can_view_report([user], report_row) == {user.pk: True}
+    assert list(organization_choices(request)) == [org]
+
+    user.is_active = False
+    assert not access.is_org_admin
+    assert not request_org_access(request, org).is_member
+    assert not actor_studio_access(user, studio).role
+    assert not get_effective(request, org).is_member
+    assert not visible_reports(user, Report.objects.all(), request=request).exists()
+    assert not can_view_report(user, report_row, request=request)
+    assert bulk_can_view_report([user], report_row) == {user.pk: False}
+    assert not visible_studios(user, org, request=request).exists()
+    assert not organization_choices(request).exists()
+    assert active_membership_summaries(request) == []
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [("direct", roles.DEVELOPER), ("group_default", roles.VIEWER),
+     ("group_admin", roles.ADMIN), ("org_admin", roles.ADMIN), ("operator", roles.ADMIN)],
+)
+def test_resolved_roles_are_bound_to_organization(
+    source, expected, org, studio, other_studio, member, org_admin, superuser,
+    grant_studio, make_group, attach_group, django_assert_num_queries,
+):
+    actor = member
+    if source == "direct":
+        grant_studio(member, studio, expected)
+    elif source == "group_default":
+        attach_group(member, make_group("Default viewer", default_studio_role=expected))
+    elif source == "group_admin":
+        attach_group(member, make_group("Organization admin", org_role=roles.ORG_ADMIN))
+    elif source == "org_admin":
+        actor = org_admin
+    else:
+        actor = superuser
+
+    resolved = effective_roles(actor, org)
+    matching_studio = SimpleNamespace(pk=studio.pk, org_id=org.pk)
+    foreign_studio = SimpleNamespace(pk=other_studio.pk, org_id=other_studio.org_id)
+    with django_assert_num_queries(0):
+        for candidate in (studio, matching_studio):
+            assert resolved.role_for(candidate) == expected
+            assert resolved.has_full_studio_visibility(candidate)
+            assert resolved.has_studio_audience_access(candidate)
+        for candidate in (other_studio, foreign_studio, SimpleNamespace(pk=studio.pk)):
+            assert resolved.role_for(candidate) is None
+            assert resolved.report_scope_for(candidate) == frozenset()
+            assert not resolved.has_full_studio_visibility(candidate)
+            assert not resolved.has_studio_audience_access(candidate)

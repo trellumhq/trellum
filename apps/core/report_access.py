@@ -162,7 +162,7 @@ def _report_scope_queryset(user, queryset, *, request, blocked, raw):
         key = getattr(request, "api_key", None)
         if key is not None:
             queryset = queryset.filter(studio__org_id=key.org_id)
-    if user is None or not user.is_authenticated:
+    if user is None or not user.is_authenticated or not user.is_active:
         return queryset.none()
     if user.is_superuser:
         return queryset.filter(studio__org__is_active=True)
@@ -237,7 +237,7 @@ class ReportAccessBatch:
             raise ValueError("report does not belong to the resolved organization")
         if user.pk not in self._users or self._users[user.pk] is not user:
             raise ValueError("user was not included in this access batch")
-        if not self._org.is_active or not user.is_authenticated:
+        if not self._org.is_active or not user.is_authenticated or not user.is_active:
             return False
         if report.expires_at is not None and expiry_enforcement_block_reason():
             return False
