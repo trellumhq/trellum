@@ -15,6 +15,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Changed
 
+- The website, GitHub README, and connector guide walk through the source catalogue and saved sources with screenshots and an example of reading Firebase Analytics in a report.
 - Portal badges, chips, and filters now use compact rectangles. Longer labels, including data source connection timestamps, wrap with centered text and even spacing. Clickable labels highlight the whole box on hover without underlining the text or shifting the layout.
 
 ### Fixed
