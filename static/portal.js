@@ -3479,7 +3479,7 @@ function opsRun(slug, mode) {
     }
     _opsApplyFilterToRows(window._opsLatestStatus || {}, focusedSlug);
 
-    studioFetch('/api/reports/' + encodeURIComponent(slug) + '/run', {
+    boundedFetch(apiUrl('/api/reports/' + encodeURIComponent(slug) + '/run'), {
         method:'POST', headers:{'Content-Type':'application/json'},
         body:JSON.stringify({cache:mode||'normal', cache_mode:mode||'normal'})
     }).then(function(resp) {
@@ -3515,10 +3515,11 @@ function opsResumeRefresh(slug) {
         showToast('Could not resume auto-refresh: ' + (error.message || 'network error'), 'error');
     });
 }
-var _opsStopsPending = new Set();
+var _opsStopsPending = new Map();
 function opsStop(slug) {
     if (_opsStopsPending.has(slug)) return;
-    _opsStopsPending.add(slug);
+    var request = new AbortController();
+    _opsStopsPending.set(slug, request);
     var label = document.querySelector('[data-ops-row="' + CSS.escape(slug) + '"] .ops-status-text');
     if (label) label.textContent = 'Stopping...';
     _opsLiveRequests[slug] = (_opsLiveRequests[slug] || 0) + 1;
@@ -3526,14 +3527,16 @@ function opsStop(slug) {
     /* Keep the active row until status confirms the stop. An idle response
        must still reconcile the expanded terminal, history and live poller. */
     _opsRefreshAfterAction(slug, false);
-    studioFetch('/api/reports/' + encodeURIComponent(slug) + '/stop', {method:'POST'}).then(function(resp) {
+    boundedFetch(apiUrl('/api/reports/' + encodeURIComponent(slug) + '/stop'), {method:'POST', signal:request.signal}).then(function(resp) {
         if (!resp.ok) throw new Error('HTTP ' + resp.status);
         return resp.json();
     }).then(function(data) {
         if (!data || data.stopped !== true) throw new Error(data && data.error || 'Stop was not accepted');
     }).catch(function(error) {
+        if (_opsStopsPending.get(slug) !== request) return;
         showToast('Stop request could not be confirmed: ' + (error.message || 'network error'), 'error');
     }).finally(function() {
+        if (_opsStopsPending.get(slug) !== request) return;
         _opsStopsPending.delete(slug);
         _opsRefreshAfterAction(slug, false);
     });
@@ -4106,6 +4109,13 @@ function _opsApplyStatus(status, revision, cycle) {
             var wasFinishing = !!tr.querySelector('.ops-status.finishing');
 
             if ((window._opsRunPending || {})[slug]) return;
+            if (!isRunning && !isQueued && _opsStopsPending.has(slug)) {
+                // A later build can start after this one settles, even if
+                // the server's acknowledgement of Stop never comes back.
+                var settledStop = _opsStopsPending.get(slug);
+                _opsStopsPending.delete(slug);
+                settledStop.abort();
+            }
             if (r) {
                 r._statusRev = revision;
                 if (isRunning || isQueued) r.build_status = isRunning ? 'running' : 'queued';

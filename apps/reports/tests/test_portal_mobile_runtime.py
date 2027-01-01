@@ -1495,3 +1495,60 @@ def test_operations_stop_settles_expanded_run_without_reload(mobile_browser, ini
         assert row.locator("[data-ops-run-menu]").evaluate("el => el === document.activeElement")
     finally:
         context.close()
+
+
+@pytest.mark.parametrize("action", ["stop", "run"])
+@pytest.mark.parametrize("width", [1440, pytest.param(390, marks=pytest.mark.heavy)])
+def test_operations_releases_unanswered_actions(mobile_browser, action, width):
+    context = mobile_browser.new_context(viewport={"width": width, "height": 844})
+    page = context.new_page()
+    slug = REPORT["slug"]
+    running = {slug: {"elapsed_seconds": 1}}
+    status = {"running": running if action == "stop" else {}, "queue": []}
+    reports = [{**REPORT, "last_status": "success"}]
+    calls = []
+
+    def extra(route, path, query, reply):
+        if route.request.method != "POST" or not path.endswith(("/stop", "/run")):
+            return False
+        return True  # Simulate a request sent to the server whose response never arrives.
+
+    page.on("request", lambda request: calls.append(request.url.rsplit("/", 1)[-1])
+            if request.method == "POST" and request.url.endswith(("/stop", "/run")) else None)
+    page.route("**/*", _ops_respond(lambda: reports, lambda: status, extra=extra))
+    try:
+        page.goto("http://portal.test/s/acme/analytics/operations")
+        row = page.locator(f'[data-ops-row="{slug}"]')
+        stop = row.locator("[data-ops-stop]")
+        def update(active, outcome):
+            status.update(running=running if active else {}, queue=[])
+            reports[0] = {**REPORT, "last_status": outcome, "build_status": outcome}
+            page.evaluate("status => _opsApplyStatus(status, _opsStatusRevision, _opsStatusCycle)", status)
+
+        if action == "stop":
+            stop.wait_for()
+            with page.expect_request(lambda request: request.method == "POST" and request.url.endswith("/stop")):
+                stop.click()
+            stop.click()
+            assert calls == ["stop"]
+            update(False, "stopped")
+            update(True, "running")
+            with page.expect_request(lambda request: request.method == "POST" and request.url.endswith("/stop")):
+                stop.click()
+            assert calls == ["stop", "stop"]
+            return
+
+        page.evaluate("""() => {
+            const schedule = window.setTimeout.bind(window);
+            window.setTimeout = (fn, delay, ...args) => schedule(fn, delay === 8000 ? 150 : delay, ...args);
+        }""")
+        row.locator("[data-ops-run-menu]").click()
+        with page.expect_request(lambda request: request.method == "POST" and request.url.endswith("/run")):
+            row.locator('[data-ops-run-mode="normal"]').click()
+        status.update(running=running, queue=[])
+        reports[0] = {**REPORT, "build_status": "running"}
+        page.get_by_text("Run request could not be confirmed:", exact=False).wait_for(timeout=3000)
+        stop.wait_for(timeout=4000)
+        assert calls == ["run"]
+    finally:
+        context.close()
