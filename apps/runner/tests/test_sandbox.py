@@ -8,6 +8,7 @@ behind the ``docker_sandbox`` marker and skips when no daemon is present.
 from __future__ import annotations
 
 import shlex
+import socket
 import sys
 import types
 from pathlib import Path
@@ -959,11 +960,16 @@ class TestRealDaemon:
 
 
 class TestStopOrphan:
+    @pytest.fixture(autouse=True)
+    def mount_settings(self, settings, sbox_dir):
+        self.data_path = sbox_dir
+
     def _setup(self, *, labels=None, container_id="c1", running=True):
         run = types.SimpleNamespace(pk=uuid4(), container_id=container_id)
-        container = FakeContainer(labels=labels, state={"Running": running})
-        if labels is None:
-            container.labels = {"trellum.sandbox": "1", "trellum.run-id": str(run.pk)}
+        container = TestSweepOrphans._sandbox(self.data_path, str(run.pk), cid="c1")
+        container.attrs["State"] = {"Running": running}
+        if labels is not None:
+            container.labels = labels
         client = FakeClient()
         client.containers.get = lambda name: container
         return run, container, DockerSandbox(client=client)
@@ -1041,13 +1047,54 @@ class TestStopOrphan:
         assert sandbox.stop_orphan(run) is False
         assert not container.killed
 
-    def test_recovery_client_has_short_timeout_and_is_closed(self, monkeypatch):
+    @pytest.mark.parametrize("saved_id", ["c1", ""])
+    @pytest.mark.parametrize("running", [True, False])
+    @pytest.mark.parametrize("kind", ["bind", "volume"])
+    def test_foreign_mount_cannot_stop_or_confirm_exit(self, settings, saved_id, running, kind):
+        run, _, sandbox = self._setup(container_id=saved_id, running=running)
+        foreign = TestSweepOrphans._sandbox(
+            self.data_path, str(run.pk), cid="c1", kind=kind, source="/foreign" if kind == "bind" else "other-data",
+        )
+        foreign.attrs["State"] = {"Running": running}
+        signals = []
+        foreign.stop = lambda timeout: signals.append(timeout)
+        if kind == "bind":
+            settings.TRELLUM_DATA_VOLUME = ""
+        worker = types.SimpleNamespace(attrs={"Mounts": [
+            {"Destination": "/data", "Type": "bind", "Source": "/restored"},
+        ]})
+        sandbox.client.containers.get = lambda name: worker if name == socket.gethostname() else foreign
+        assert sandbox.stop_orphan(run) is False
+        assert signals == []
+        assert foreign.killed == []
+
+    @pytest.mark.parametrize("copies", [0, 2])
+    def test_missing_or_ambiguous_attempt_mount_is_not_stop_evidence(self, copies):
         run, container, sandbox = self._setup(running=False)
+        container.attrs["Mounts"] *= copies
+        assert sandbox.stop_orphan(run) is False
+
+    def test_recovery_client_has_short_timeout_and_is_closed(self, monkeypatch, settings):
+        run, _, sandbox = self._setup(running=False)
+        settings.TRELLUM_DATA_VOLUME = ""
         client = sandbox.client
+        container = TestSweepOrphans._sandbox(
+            self.data_path, str(run.pk), cid="c1", kind="bind", source="/local-data",
+        )
+        container.attrs["State"] = {"Running": False}
+        worker = types.SimpleNamespace(attrs={"Mounts": [
+            {"Destination": "/data", "Type": "bind", "Source": "/local-data"},
+        ]})
+        lookups = []
+        def lookup(name):
+            lookups.append(name)
+            return worker if name == socket.gethostname() else container
+        client.containers.get = lookup
         closed = []
         client.close = lambda: closed.append(True)
         timeouts = []
         monkeypatch.setattr("docker.from_env", lambda **kwargs: timeouts.append(kwargs["timeout"]) or client)
         assert DockerSandbox().stop_orphan(run)
         assert timeouts == [2]
+        assert lookups == ["c1", socket.gethostname()]
         assert closed == [True]
